@@ -1,0 +1,349 @@
+-- 1. Master Storefront Listings & Immutable Specimen SKU Registry
+CREATE TABLE IF NOT EXISTS storefront_listing (
+    inventory_item_id TEXT PRIMARY KEY,
+    storefront_listing_id TEXT,
+    sku TEXT UNIQUE NOT NULL,
+    target_channel TEXT NOT NULL DEFAULT 'DIRECT' CHECK (UPPER(target_channel) IN ('DIRECT', 'EBAY', 'COLNECT')),
+    channel_custom_name TEXT,
+    external_listing_id TEXT,
+    external_listing_url TEXT,
+    showcase_url TEXT,
+    listing_status TEXT NOT NULL DEFAULT 'DRAFT' CHECK (listing_status IN ('DRAFT', 'QUEUED', 'ACTIVE', 'RESERVED', 'SOLD', 'ENDED', 'ERROR')),
+    asking_price REAL CHECK (asking_price IS NULL OR asking_price >= 0),
+    currency TEXT NOT NULL DEFAULT 'GBP',
+    allow_best_offer INTEGER NOT NULL DEFAULT 0 CHECK (allow_best_offer IN (0, 1)),
+    auto_accept_price REAL,
+    minimum_offer_price REAL,
+    listing_title_override TEXT,
+    seller_notes TEXT,
+    payload_json TEXT NOT NULL,
+    last_error_message TEXT,
+    last_synced_at TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_bo_listing_status ON storefront_listing(listing_status);
+CREATE INDEX IF NOT EXISTS idx_bo_listing_storefront_id ON storefront_listing(storefront_listing_id);
+CREATE INDEX IF NOT EXISTS idx_bo_listing_ext_id ON storefront_listing(external_listing_id);
+
+
+
+-- 2. Buyer Inquiries Inbox (Item-Specific & General /contact Inquiries)
+CREATE TABLE IF NOT EXISTS storefront_inquiry (
+    inquiry_id TEXT PRIMARY KEY,
+    inventory_item_id TEXT,
+    sku TEXT,
+    item_title TEXT,
+    channel TEXT NOT NULL DEFAULT 'showcase',
+    sender_name TEXT NOT NULL,
+    sender_email TEXT,
+    message TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'UNREAD' CHECK (status IN ('UNREAD', 'READ', 'REPLIED', 'CONVERTED', 'CONVERTED_TO_HOLD', 'CLOSED', 'ARCHIVED')),
+    seller_reply_notes TEXT,
+    received_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_bo_inquiry_status ON storefront_inquiry(status);
+CREATE INDEX IF NOT EXISTS idx_bo_inquiry_item ON storefront_inquiry(inventory_item_id);
+
+-- 3. Specimen Reservations & Offline Order Fulfillment (Cheque / Postal Order / PayPal / BACS)
+CREATE TABLE IF NOT EXISTS storefront_reservation (
+    reservation_id TEXT PRIMARY KEY,
+    inventory_item_id TEXT NOT NULL,
+    storefront_listing_id TEXT,
+    sku TEXT NOT NULL,
+    item_title TEXT NOT NULL,
+    buyer_name TEXT NOT NULL,
+    buyer_email TEXT,
+    buyer_postal_address TEXT,
+    payment_method TEXT NOT NULL DEFAULT 'CHEQUE' CHECK (payment_method IN ('CHEQUE', 'POSTAL_ORDER', 'PAYPAL_INVOICE', 'BACS', 'OTHER')),
+    agreed_price REAL NOT NULL,
+    postage_amount REAL NOT NULL DEFAULT 0.0,
+    currency TEXT NOT NULL DEFAULT 'GBP',
+    payment_reference TEXT,
+    status TEXT NOT NULL DEFAULT 'PENDING_PAYMENT' CHECK (status IN ('PENDING_PAYMENT', 'PAID_SOLD', 'EXPIRED_RELEASED', 'CANCELLED')),
+    reserved_at TEXT NOT NULL,
+    hold_expires_at TEXT NOT NULL,
+    completed_at TEXT,
+    notes TEXT,
+    source_inquiry_id TEXT REFERENCES storefront_inquiry(inquiry_id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_bo_reservation_status ON storefront_reservation(status);
+CREATE INDEX IF NOT EXISTS idx_bo_reservation_item ON storefront_reservation(inventory_item_id);
+
+-- 4. Sync Event Audit Log
+CREATE TABLE IF NOT EXISTS sync_event_log (
+    event_id TEXT PRIMARY KEY,
+    timestamp TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    inventory_item_id TEXT,
+    channel TEXT,
+    summary TEXT NOT NULL,
+    raw_payload_json TEXT NOT NULL,
+    processed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 5. BackOffice Configuration & Cursors
+CREATE TABLE IF NOT EXISTS backoffice_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+-- Queries for storefront_listing
+
+getListingByInventoryItemId:
+SELECT * FROM storefront_listing WHERE inventory_item_id = :inventoryItemId;
+
+getListingByStorefrontId:
+SELECT * FROM storefront_listing WHERE storefront_listing_id = :storefrontListingId;
+
+getListingBySku:
+SELECT * FROM storefront_listing WHERE sku = :sku;
+
+getAllListings:
+SELECT * FROM storefront_listing ORDER BY updated_at DESC;
+
+getListingsByStatus:
+SELECT * FROM storefront_listing WHERE listing_status = :status ORDER BY updated_at DESC;
+
+getMaxSkuNumber:
+SELECT MAX(CAST(SUBSTR(sku, INSTR(sku, '-') + 1) AS INTEGER))
+FROM storefront_listing
+WHERE sku LIKE (:prefix || '-%');
+
+insertOrReplaceListing:
+INSERT OR REPLACE INTO storefront_listing (
+    inventory_item_id,
+    storefront_listing_id,
+    sku,
+    target_channel,
+    channel_custom_name,
+    external_listing_id,
+    external_listing_url,
+    showcase_url,
+    listing_status,
+    asking_price,
+    currency,
+    allow_best_offer,
+    auto_accept_price,
+    minimum_offer_price,
+    listing_title_override,
+    seller_notes,
+    payload_json,
+    last_error_message,
+    last_synced_at,
+    created_at,
+    updated_at
+) VALUES (
+    :inventory_item_id,
+    :storefront_listing_id,
+    :sku,
+    :target_channel,
+    :channel_custom_name,
+    :external_listing_id,
+    :external_listing_url,
+    :showcase_url,
+    :listing_status,
+    :asking_price,
+    :currency,
+    :allow_best_offer,
+    :auto_accept_price,
+    :minimum_offer_price,
+    :listing_title_override,
+    :seller_notes,
+    :payload_json,
+    :last_error_message,
+    :last_synced_at,
+    COALESCE(:created_at, CURRENT_TIMESTAMP),
+    CURRENT_TIMESTAMP
+);
+
+updateListingStatus:
+UPDATE storefront_listing
+SET listing_status = :listing_status,
+    last_error_message = :last_error_message,
+    last_synced_at = :last_synced_at,
+    updated_at = CURRENT_TIMESTAMP
+WHERE inventory_item_id = :inventory_item_id;
+
+updateListingRemoteDetails:
+UPDATE storefront_listing
+SET storefront_listing_id = :storefront_listing_id,
+    showcase_url = :showcase_url,
+    external_listing_id = :external_listing_id,
+    external_listing_url = :external_listing_url,
+    listing_status = :listing_status,
+    last_synced_at = :last_synced_at,
+    updated_at = CURRENT_TIMESTAMP
+WHERE inventory_item_id = :inventory_item_id;
+
+deleteListing:
+DELETE FROM storefront_listing WHERE inventory_item_id = :inventoryItemId;
+
+-- Queries for storefront_inquiry
+
+getInquiryById:
+SELECT * FROM storefront_inquiry WHERE inquiry_id = :inquiryId;
+
+getAllInquiries:
+SELECT * FROM storefront_inquiry ORDER BY received_at DESC;
+
+getInquiriesByStatus:
+SELECT * FROM storefront_inquiry WHERE status = :status ORDER BY received_at DESC;
+
+getInquiriesForInventoryItem:
+SELECT * FROM storefront_inquiry WHERE inventory_item_id = :inventoryItemId ORDER BY received_at DESC;
+
+getUnreadInquiriesCount:
+SELECT COUNT(*) FROM storefront_inquiry WHERE status = 'UNREAD';
+
+insertInquiry:
+INSERT OR REPLACE INTO storefront_inquiry (
+    inquiry_id,
+    inventory_item_id,
+    sku,
+    item_title,
+    channel,
+    sender_name,
+    sender_email,
+    message,
+    status,
+    seller_reply_notes,
+    received_at,
+    updated_at
+) VALUES (
+    :inquiry_id,
+    :inventory_item_id,
+    :sku,
+    :item_title,
+    :channel,
+    :sender_name,
+    :sender_email,
+    :message,
+    :status,
+    :seller_reply_notes,
+    :received_at,
+    CURRENT_TIMESTAMP
+);
+
+updateInquiryStatus:
+UPDATE storefront_inquiry
+SET status = :status,
+    seller_reply_notes = :seller_reply_notes,
+    updated_at = CURRENT_TIMESTAMP
+WHERE inquiry_id = :inquiry_id;
+
+-- Queries for storefront_reservation
+
+getReservationById:
+SELECT * FROM storefront_reservation WHERE reservation_id = :reservationId;
+
+getAllReservations:
+SELECT * FROM storefront_reservation ORDER BY reserved_at DESC;
+
+getReservationsByStatus:
+SELECT * FROM storefront_reservation WHERE status = :status ORDER BY reserved_at DESC;
+
+getReservationForInventoryItem:
+SELECT * FROM storefront_reservation WHERE inventory_item_id = :inventoryItemId;
+
+getPendingReservations:
+SELECT * FROM storefront_reservation WHERE status = 'PENDING_PAYMENT' ORDER BY hold_expires_at ASC;
+
+insertOrReplaceReservation:
+INSERT OR REPLACE INTO storefront_reservation (
+    reservation_id,
+    inventory_item_id,
+    storefront_listing_id,
+    sku,
+    item_title,
+    buyer_name,
+    buyer_email,
+    buyer_postal_address,
+    payment_method,
+    agreed_price,
+    postage_amount,
+    currency,
+    payment_reference,
+    status,
+    reserved_at,
+    hold_expires_at,
+    completed_at,
+    notes,
+    source_inquiry_id
+) VALUES (
+    :reservation_id,
+    :inventory_item_id,
+    :storefront_listing_id,
+    :sku,
+    :item_title,
+    :buyer_name,
+    :buyer_email,
+    :buyer_postal_address,
+    :payment_method,
+    :agreed_price,
+    :postage_amount,
+    :currency,
+    :payment_reference,
+    :status,
+    :reserved_at,
+    :hold_expires_at,
+    :completed_at,
+    :notes,
+    :source_inquiry_id
+);
+
+updateReservationStatus:
+UPDATE storefront_reservation
+SET status = :status,
+    completed_at = :completed_at,
+    notes = :notes
+WHERE reservation_id = :reservation_id;
+
+extendReservationHold:
+UPDATE storefront_reservation
+SET hold_expires_at = :hold_expires_at
+WHERE reservation_id = :reservation_id;
+
+-- Queries for sync_event_log
+
+insertSyncEvent:
+INSERT OR REPLACE INTO sync_event_log (
+    event_id,
+    timestamp,
+    event_type,
+    inventory_item_id,
+    channel,
+    summary,
+    raw_payload_json,
+    processed_at
+) VALUES (
+    :event_id,
+    :timestamp,
+    :event_type,
+    :inventory_item_id,
+    :channel,
+    :summary,
+    :raw_payload_json,
+    CURRENT_TIMESTAMP
+);
+
+getRecentSyncEvents:
+SELECT * FROM sync_event_log ORDER BY timestamp DESC LIMIT :limit;
+
+getAllSyncEvents:
+SELECT * FROM sync_event_log ORDER BY timestamp DESC;
+
+-- Queries for backoffice_settings
+
+getSetting:
+SELECT value FROM backoffice_settings WHERE key = :key;
+
+setSetting:
+INSERT OR REPLACE INTO backoffice_settings (key, value) VALUES (:key, :value);
+
+getAllSettings:
+SELECT * FROM backoffice_settings;

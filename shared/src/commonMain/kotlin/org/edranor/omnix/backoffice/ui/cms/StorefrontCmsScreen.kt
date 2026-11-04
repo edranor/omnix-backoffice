@@ -1,0 +1,758 @@
+/*
+ * Copyright (C) 2026 Robert Scott
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package org.edranor.omnix.backoffice.ui.cms
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Article
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.FormatListNumbered
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.edranor.omnix.backoffice.theme.Dimens
+import org.edranor.omnix.backoffice.theme.OmnixNavy
+
+@Composable
+fun StorefrontCmsScreen(
+    viewModel: StorefrontCmsViewModel,
+) {
+    val state by viewModel.uiState.collectAsState()
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .padding(Dimens.paddingLarge),
+    ) {
+        // Header
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column {
+                Text(
+                    text = "Storefront Content & Theme",
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = OmnixNavy,
+                )
+                Text(
+                    text = "Customise public storefront branding, content, and price bands.",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { viewModel.loadConfig() }) {
+                    Icon(Icons.Outlined.Refresh, contentDescription = "Reload", tint = OmnixNavy)
+                }
+                Spacer(modifier = Modifier.width(Dimens.spacingMedium))
+                Button(
+                    onClick = { viewModel.saveAndPublish() },
+                    enabled = !state.isSaving,
+                    colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                ) {
+                    if (state.isSaving) {
+                        CircularProgressIndicator(color = Color.White, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.width(8.dp))
+                    } else {
+                        Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text("Save & Publish to Storefront")
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+        // Feedback Banner
+        if (state.feedbackMessage != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (state.isError) Color(0xFFFFEBEE) else OmnixNavy.copy(alpha = 0.1f))
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = state.feedbackMessage ?: "",
+                        color = if (state.isError) Color(0xFFC62828) else OmnixNavy,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                    )
+                    IconButton(
+                        onClick = { viewModel.dismissFeedback() },
+                        modifier = Modifier.size(24.dp),
+                    ) {
+                        Icon(Icons.Outlined.Close, contentDescription = "Dismiss", tint = OmnixNavy, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+        }
+
+        // Tabs
+        TabRow(
+            selectedTabIndex = state.selectedTab,
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = OmnixNavy,
+        ) {
+            Tab(
+                selected = state.selectedTab == 0,
+                onClick = { viewModel.selectTab(0) },
+                text = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Palette, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Branding & Identity", fontWeight = FontWeight.SemiBold)
+                    }
+                },
+            )
+            Tab(
+                selected = state.selectedTab == 1,
+                onClick = { viewModel.selectTab(1) },
+                text = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.AutoMirrored.Outlined.Article, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Content Pages (Markdown)", fontWeight = FontWeight.SemiBold)
+                    }
+                },
+            )
+            Tab(
+                selected = state.selectedTab == 2,
+                onClick = { viewModel.selectTab(2) },
+                text = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.FormatListNumbered, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Price Bands (${state.priceBands.size})", fontWeight = FontWeight.SemiBold)
+                    }
+                },
+            )
+        }
+
+        Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+        // Content
+        if (state.isLoading) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = OmnixNavy)
+            }
+        } else {
+            when (state.selectedTab) {
+                0 -> BrandingTab(state, viewModel)
+                1 -> ContentPagesTab(state, viewModel)
+                2 -> PriceBandsTab(state, viewModel)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BrandingTab(
+    state: StorefrontCmsUiState,
+    viewModel: StorefrontCmsViewModel,
+) {
+    Card(
+        modifier = Modifier.fillMaxSize(),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(Dimens.paddingLarge)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            Text(text = "Store Identity", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
+            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+            OutlinedTextField(
+                value = state.storeName,
+                onValueChange = { viewModel.updateBranding(storeName = it) },
+                label = { Text("Store Name *") },
+                modifier = Modifier.fillMaxWidth(0.6f),
+                singleLine = true,
+            )
+
+            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+            OutlinedTextField(
+                value = state.tagline,
+                onValueChange = { viewModel.updateBranding(tagline = it) },
+                label = { Text("Store Tagline / Subtitle") },
+                modifier = Modifier.fillMaxWidth(0.8f),
+                singleLine = true,
+            )
+
+            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
+            HorizontalDivider()
+            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
+
+            // Theme Presets
+            Text(text = "Theme Preset & Color Scheme", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
+            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Dimens.spacingMedium),
+            ) {
+                listOf(
+                    Triple("OMNIX_CLASSIC", "Omnix Classic", Pair(Color(0xFF041E49), Color(0xFFD4AF37))),
+                    Triple("DARK_VELVET", "Dark Velvet", Pair(Color(0xFF1B4D3E), Color(0xFF2E7D32))),
+                    Triple("ROYAL_GOLD", "Royal Gold", Pair(Color(0xFF8B0000), Color(0xFFDAA520))),
+                    Triple("SLATE_MODERN", "Slate Modern", Pair(Color(0xFF1E3A8A), Color(0xFF64748B))),
+                ).forEach { (presetCode, presetTitle, colors) ->
+                    val isSelected = state.themePreset == presetCode
+                    Card(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable {
+                                val hex = when (presetCode) {
+                                    "OMNIX_CLASSIC" -> "#041E49"
+                                    "DARK_VELVET" -> "#1B4D3E"
+                                    "ROYAL_GOLD" -> "#8B0000"
+                                    "SLATE_MODERN" -> "#1E3A8A"
+                                    else -> "#041E49"
+                                }
+                                viewModel.updateBranding(themePreset = presetCode, accentColorHex = hex)
+                            }
+                            .border(
+                                width = if (isSelected) 2.dp else 1.dp,
+                                color = if (isSelected) OmnixNavy else MaterialTheme.colorScheme.outlineVariant,
+                                shape = RoundedCornerShape(10.dp),
+                            ),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = CardDefaults.cardColors(containerColor = if (isSelected) OmnixNavy.copy(alpha = 0.05f) else MaterialTheme.colorScheme.surface),
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(modifier = Modifier.size(16.dp).clip(CircleShape).background(colors.first))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Box(modifier = Modifier.size(16.dp).clip(CircleShape).background(colors.second))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(text = presetTitle, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium, fontSize = 13.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = state.accentColorHex,
+                    onValueChange = { viewModel.updateBranding(accentColorHex = it) },
+                    label = { Text("Accent Color Hex") },
+                    modifier = Modifier.width(200.dp),
+                    singleLine = true,
+                )
+                Spacer(modifier = Modifier.width(Dimens.spacingMedium))
+                // Color Swatch Box
+                val swatchColor = try {
+                    val cleanHex = state.accentColorHex.removePrefix("#")
+                    val colorLong = cleanHex.toLong(16) or 0xFF000000L
+                    Color(colorLong)
+                } catch (_: Exception) {
+                    OmnixNavy
+                }
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(swatchColor)
+                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp)),
+                )
+            }
+
+            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
+            HorizontalDivider()
+            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
+
+            // Branding Image Hashes
+            Text(text = "Showcase Logo & Hero Banner Images", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
+            Text(text = "Specify the SHA-256 asset hash verified on your Storefront cloud server.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+            OutlinedTextField(
+                value = state.logoImageHash,
+                onValueChange = { viewModel.updateBranding(logoImageHash = it) },
+                label = { Text("Logo Image SHA-256 Hash") },
+                modifier = Modifier.fillMaxWidth(0.8f),
+                singleLine = true,
+            )
+
+            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+            OutlinedTextField(
+                value = state.heroBannerImageHash,
+                onValueChange = { viewModel.updateBranding(heroBannerImageHash = it) },
+                label = { Text("Hero Banner Image SHA-256 Hash") },
+                modifier = Modifier.fillMaxWidth(0.8f),
+                singleLine = true,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ContentPagesTab(
+    state: StorefrontCmsUiState,
+    viewModel: StorefrontCmsViewModel,
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Page sub-selector
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(
+                0 to "About Us (/about)",
+                1 to "Terms & Guarantee (/terms)",
+                2 to "Contact & Remittance (/contact)",
+            ).forEach { (idx, title) ->
+                val isSelected = state.selectedPageTab == idx
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isSelected) OmnixNavy else MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable { viewModel.selectPageTab(idx) }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        text = title,
+                        fontSize = 12.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                        color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+        // Split Editor & Live Preview
+        Row(modifier = Modifier.fillMaxSize()) {
+            // Editor Left (weight 1f)
+            Card(
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(Dimens.paddingLarge)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    when (state.selectedPageTab) {
+                        0 -> {
+                            Text("Edit About Page", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = OmnixNavy)
+                            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+                            OutlinedTextField(
+                                value = state.aboutHeadline,
+                                onValueChange = { viewModel.updateAboutPage(headline = it) },
+                                label = { Text("Page Headline") },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                            )
+                            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+                            OutlinedTextField(
+                                value = state.aboutMarkdown,
+                                onValueChange = { viewModel.updateAboutPage(markdown = it) },
+                                label = { Text("About Page Markdown Body") },
+                                modifier = Modifier.fillMaxWidth().height(360.dp),
+                                maxLines = 50,
+                            )
+                        }
+                        1 -> {
+                            Text("Edit Terms & Authenticity Guarantee", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = OmnixNavy)
+                            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+                            OutlinedTextField(
+                                value = state.termsHeadline,
+                                onValueChange = { viewModel.updateTermsPage(headline = it) },
+                                label = { Text("Terms Headline") },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                            )
+                            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+                            OutlinedTextField(
+                                value = state.termsMarkdown,
+                                onValueChange = { viewModel.updateTermsPage(termsMarkdown = it) },
+                                label = { Text("Guarantee & Terms Markdown Body") },
+                                modifier = Modifier.fillMaxWidth().height(220.dp),
+                                maxLines = 40,
+                            )
+                            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+                            OutlinedTextField(
+                                value = state.shippingAndReturnsMarkdown,
+                                onValueChange = { viewModel.updateTermsPage(shippingMarkdown = it) },
+                                label = { Text("Shipping & Postal Returns Markdown") },
+                                modifier = Modifier.fillMaxWidth().height(160.dp),
+                                maxLines = 30,
+                            )
+                        }
+                        2 -> {
+                            Text("Edit Contact & Remittance Directives", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = OmnixNavy)
+                            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+                            OutlinedTextField(
+                                value = state.contactHeadline,
+                                onValueChange = { viewModel.updateContactPage(headline = it) },
+                                label = { Text("Contact Headline") },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                            )
+                            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = state.publicEmail,
+                                    onValueChange = { viewModel.updateContactPage(email = it) },
+                                    label = { Text("Public Contact Email") },
+                                    modifier = Modifier.weight(1f),
+                                    singleLine = true,
+                                )
+                                OutlinedTextField(
+                                    value = state.locationSummary,
+                                    onValueChange = { viewModel.updateContactPage(location = it) },
+                                    label = { Text("Location City / Region") },
+                                    modifier = Modifier.weight(1f),
+                                    singleLine = true,
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+                            OutlinedTextField(
+                                value = state.contactMarkdown,
+                                onValueChange = { viewModel.updateContactPage(contactMarkdown = it) },
+                                label = { Text("Remittance Instructions & Address (Markdown)") },
+                                modifier = Modifier.fillMaxWidth().height(300.dp),
+                                maxLines = 40,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.width(Dimens.spacingMedium))
+
+            // Live Preview Right (weight 1f)
+            Card(
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(Dimens.paddingLarge)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "LIVE STOREFRONT PREVIEW",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = OmnixNavy,
+                            letterSpacing = 1.sp,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color(0xFF2E7D32).copy(alpha = 0.15f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        ) {
+                            Text("HTML5 Render", color = Color(0xFF2E7D32), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+                    HorizontalDivider()
+                    Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+                    val rawContent = when (state.selectedPageTab) {
+                        0 -> "# ${state.aboutHeadline}\n\n${state.aboutMarkdown}"
+                        1 -> "# ${state.termsHeadline}\n\n${state.termsMarkdown}\n\n${state.shippingAndReturnsMarkdown}"
+                        2 -> "# ${state.contactHeadline}\n\n**Email:** ${state.publicEmail}\n**Location:** ${state.locationSummary}\n\n${state.contactMarkdown}"
+                        else -> ""
+                    }
+
+                    SimpleMarkdownPreview(rawContent)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SimpleMarkdownPreview(markdown: String) {
+    val lines = markdown.split("\n")
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        lines.forEach { line ->
+            val trimmed = line.trim()
+            when {
+                trimmed.startsWith("### ") -> {
+                    Text(
+                        text = trimmed.removePrefix("### "),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = OmnixNavy,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+                trimmed.startsWith("## ") -> {
+                    Text(
+                        text = trimmed.removePrefix("## "),
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = OmnixNavy,
+                        modifier = Modifier.padding(top = 10.dp),
+                    )
+                }
+                trimmed.startsWith("# ") -> {
+                    Text(
+                        text = trimmed.removePrefix("# "),
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = OmnixNavy,
+                        modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+                    )
+                }
+                trimmed.startsWith("> ") -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                            .border(width = 2.dp, color = OmnixNavy, shape = RoundedCornerShape(4.dp))
+                            .padding(8.dp),
+                    ) {
+                        Text(
+                            text = trimmed.removePrefix("> "),
+                            fontSize = 13.sp,
+                            fontStyle = FontStyle.Italic,
+                        )
+                    }
+                }
+                trimmed.startsWith("- ") || trimmed.startsWith("* ") -> {
+                    Row(modifier = Modifier.padding(start = 12.dp)) {
+                        Text(text = "• ", fontWeight = FontWeight.Bold, color = OmnixNavy)
+                        Text(
+                            text = trimmed.removePrefix("- ").removePrefix("* ").replace("**", ""),
+                            fontSize = 13.sp,
+                        )
+                    }
+                }
+                trimmed.isBlank() -> {
+                    Spacer(modifier = Modifier.height(4.dp))
+                }
+                else -> {
+                    Text(
+                        text = trimmed.replace("**", ""),
+                        fontSize = 13.sp,
+                        lineHeight = 20.sp,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PriceBandsTab(
+    state: StorefrontCmsUiState,
+    viewModel: StorefrontCmsViewModel,
+) {
+    var newLabel by remember { mutableStateOf("") }
+    var newMin by remember { mutableStateOf("") }
+    var newMax by remember { mutableStateOf("") }
+
+    Card(
+        modifier = Modifier.fillMaxSize(),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(Dimens.paddingLarge),
+        ) {
+            Text(
+                text = "Curated Price Bands (Storefront Drawer Navigation)",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = OmnixNavy,
+            )
+            Text(
+                text = "These price brackets are exposed to buyers in the storefront sidebar to quickly browse by budget.",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+            // Add Band Bar
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = newLabel,
+                    onValueChange = { newLabel = it },
+                    label = { Text("Band Label (e.g. Budget < £50)") },
+                    modifier = Modifier.weight(2f),
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = newMin,
+                    onValueChange = { newMin = it },
+                    label = { Text("Min Price (£)") },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = newMax,
+                    onValueChange = { newMax = it },
+                    label = { Text("Max Price (£)") },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                )
+                Button(
+                    onClick = {
+                        if (newLabel.isNotBlank()) {
+                            viewModel.addPriceBand(
+                                label = newLabel.trim(),
+                                min = newMin.toDoubleOrNull(),
+                                max = newMax.toDoubleOrNull(),
+                            )
+                            newLabel = ""
+                            newMin = ""
+                            newMax = ""
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                ) {
+                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Add Band")
+                }
+            }
+
+            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
+            HorizontalDivider()
+            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+            // Bands Table
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                itemsIndexed(state.priceBands) { index, band ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column {
+                            Text(text = band.label, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
+                            val rangeText = when {
+                                band.min != null && band.max != null -> "£%.2f to £%.2f".format(band.min, band.max)
+                                band.min != null -> "From £%.2f+".format(band.min)
+                                band.max != null -> "Up to £%.2f".format(band.max)
+                                else -> "Any price / Dynamic"
+                            }
+                            Text(text = "Range: $rangeText", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+
+                        IconButton(onClick = { viewModel.removePriceBand(index) }) {
+                            Icon(Icons.Outlined.Delete, contentDescription = "Delete", tint = Color(0xFFC62828))
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+            }
+        }
+    }
+}

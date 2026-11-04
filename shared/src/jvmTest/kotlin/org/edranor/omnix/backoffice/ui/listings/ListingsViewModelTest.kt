@@ -1,0 +1,379 @@
+/*
+ * Copyright (C) 2026 Robert Scott
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package org.edranor.omnix.backoffice.ui.listings
+
+import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.edranor.omnix.backoffice.database.BackofficeDatabaseManager
+import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
+import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
+import org.edranor.omnix.backoffice.warehouse.WarehouseImageInfo
+import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ListingsViewModelTest {
+
+    private val testDispatcher = StandardTestDispatcher()
+    private lateinit var driver: JdbcSqliteDriver
+    private lateinit var repository: BackofficeRepository
+    private lateinit var fakeWarehouse: FakeWarehouseGateway
+    private lateinit var viewModel: ListingsViewModel
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(testDispatcher)
+        driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+        val db = BackofficeDatabaseManager.initializeDatabase(driver)
+        repository = BackofficeRepository(db)
+        fakeWarehouse = FakeWarehouseGateway()
+        val apiClient = StorefrontApiClient()
+
+        fakeWarehouse.itemsForSale.add(
+            WarehouseItemSummary(
+                inventoryItemId = "item_val_1",
+                categoryCode = "COIN",
+                title = "1887 Double Florin",
+                status = "FOR_SALE_VALIDATION",
+                askingPrice = 120.0,
+                images = listOf(WarehouseImageInfo(hash = "hash_val_1", isPrimary = true)),
+            )
+        )
+
+        viewModel = ListingsViewModel(repository, fakeWarehouse, apiClient)
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+        driver.close()
+    }
+
+    @Test
+    fun testPublishExceptionItemAssignsSkuAndSavesListing() = runTest(testDispatcher) {
+        advanceUntilIdle()
+
+        val item = viewModel.uiState.value.exceptionItems.first()
+        viewModel.retryPublish(item, channel = "DIRECT")
+        advanceUntilIdle()
+
+        val saved = repository.getListing("item_val_1")
+        assertNotNull(saved)
+        assertEquals("COIN-10001", saved.sku)
+        assertEquals("ACTIVE", saved.listing_status)
+        assertEquals(120.0, saved.asking_price)
+        assertEquals("COIN-10001", fakeWarehouse.trackedSkus["item_val_1"])
+        assertEquals("FOR_SALE", fakeWarehouse.itemStatuses["item_val_1"])
+    }
+
+    @Test
+    fun testTabSwitchingAndSelection() = runTest(testDispatcher) {
+        advanceUntilIdle()
+
+        assertEquals(ListingsTab.ACTIVE_HISTORICAL, viewModel.uiState.value.currentTab)
+        viewModel.setTab(ListingsTab.EXCEPTIONS)
+        assertEquals(ListingsTab.EXCEPTIONS, viewModel.uiState.value.currentTab)
+
+        viewModel.toggleItemSelection("item_val_1")
+        assertTrue(viewModel.uiState.value.selectedItemIds.contains("item_val_1"))
+
+        viewModel.clearSelection()
+        assertTrue(viewModel.uiState.value.selectedItemIds.isEmpty())
+    }
+
+    @Test
+    fun testDismissToOwnedSetsStatusAndNote() = runTest(testDispatcher) {
+        advanceUntilIdle()
+
+        viewModel.dismissToOwned("item_val_1")
+        advanceUntilIdle()
+
+        assertEquals("OWNED", fakeWarehouse.itemStatuses["item_val_1"])
+        assertTrue(fakeWarehouse.provenanceNotes.any { it.first == "item_val_1" && it.second.contains("Validation exception dismissed") })
+    }
+
+    @Test
+    fun testRetryPublishWithPriceResolvesValidationException() = runTest(testDispatcher) {
+        val zeroItem = WarehouseItemSummary(
+            inventoryItemId = "item_zero_val",
+            categoryCode = "COIN",
+            title = "1920 Penny",
+            status = "FOR_SALE_VALIDATION",
+            askingPrice = 0.0,
+            images = listOf(WarehouseImageInfo(hash = "hash_zero_val", isPrimary = true)),
+        )
+        fakeWarehouse.itemsForSale.add(zeroItem)
+        viewModel.loadData()
+        advanceUntilIdle()
+
+        viewModel.retryPublish(zeroItem, newPrice = 15.0, channel = "EBAY")
+        advanceUntilIdle()
+
+        val saved = repository.getListing("item_zero_val")
+        assertNotNull(saved)
+        assertEquals(15.0, saved.asking_price)
+        assertEquals("ACTIVE", saved.listing_status)
+        assertEquals("FOR_SALE", fakeWarehouse.itemStatuses["item_zero_val"])
+    }
+
+    @Test
+    fun testPublishItemDefaultsToItemTargetChannel() = runTest(testDispatcher) {
+        val itemWithEbay = WarehouseItemSummary(
+            inventoryItemId = "item_ebay_1",
+            categoryCode = "COIN",
+            title = "1887 Double Florin",
+            status = "FOR_SALE_VALIDATION",
+            targetChannel = "EBAY",
+            askingPrice = 120.0,
+            images = listOf(WarehouseImageInfo(hash = "hash_ebay_1", isPrimary = true)),
+        )
+        fakeWarehouse.itemsForSale.add(itemWithEbay)
+        viewModel.publishItem(itemWithEbay)
+        advanceUntilIdle()
+
+        val saved = repository.getListing("item_ebay_1")
+        assertNotNull(saved)
+        assertEquals("ebay", saved.target_channel.lowercase())
+    }
+
+    @Test
+    fun testBulkPublishWithCountryDefault() = runTest(testDispatcher) {
+        val itemUk = WarehouseItemSummary(
+            inventoryItemId = "item_uk",
+            categoryCode = "COIN",
+            title = "1902 Sovereign",
+            status = "FOR_SALE_VALIDATION",
+            targetChannel = "EBAY",
+            askingPrice = 450.0,
+            images = listOf(WarehouseImageInfo(hash = "hash_uk", isPrimary = true)),
+        )
+        fakeWarehouse.itemsForSale.add(itemUk)
+        viewModel.loadData()
+        advanceUntilIdle()
+
+        viewModel.toggleItemSelection("item_uk")
+        viewModel.bulkPublish("COUNTRY_DEFAULT")
+        advanceUntilIdle()
+
+        val saved = repository.getListing("item_uk")
+        assertNotNull(saved)
+        assertEquals("ebay", saved.target_channel.lowercase())
+    }
+
+    @Test
+    fun testBulkPublishSkipsZeroPriceItemsByDefault() = runTest(testDispatcher) {
+        val zeroPriceItem = WarehouseItemSummary(
+            inventoryItemId = "item_zero",
+            categoryCode = "COIN",
+            title = "1980 Italy 10 Lire",
+            status = "FOR_SALE_VALIDATION",
+            askingPrice = 0.0,
+            images = listOf(WarehouseImageInfo(hash = "hash_zero", isPrimary = true)),
+        )
+        fakeWarehouse.itemsForSale.add(zeroPriceItem)
+        viewModel.loadData()
+        advanceUntilIdle()
+
+        viewModel.toggleItemSelection("item_zero")
+        viewModel.bulkPublish(targetChannel = "DIRECT", skipZeroPrice = true)
+        advanceUntilIdle()
+
+        // Should NOT have published because price is 0.0 and skipZeroPrice = true
+        val saved = repository.getListing("item_zero")
+        assertNull(saved)
+    }
+
+    @Test
+    fun testBulkPublishAllowsZeroPriceWhenExplicitlyRequested() = runTest(testDispatcher) {
+        repository.setSetting("allow_zero_price_items", "true")
+        val zeroPriceItem = WarehouseItemSummary(
+            inventoryItemId = "item_zero_override",
+            categoryCode = "COIN",
+            title = "1980 Italy 10 Lire Override",
+            status = "FOR_SALE_VALIDATION",
+            askingPrice = 0.0,
+            images = listOf(WarehouseImageInfo(hash = "hash_zero_ov", isPrimary = true)),
+        )
+        fakeWarehouse.itemsForSale.add(zeroPriceItem)
+        viewModel.loadData()
+        advanceUntilIdle()
+
+        viewModel.toggleItemSelection("item_zero_override")
+        viewModel.bulkPublish(targetChannel = "DIRECT", skipZeroPrice = false)
+        advanceUntilIdle()
+
+        // Should be published when skipZeroPrice is explicitly false and setting is enabled
+        val saved = repository.getListing("item_zero_override")
+        assertNotNull(saved)
+        assertEquals(0.0, saved.asking_price)
+    }
+
+    @Test
+    fun testPublishZeroPriceItemWithoutFlagTransitionsToForSaleValidation() = runTest(testDispatcher) {
+        repository.setSetting("allow_zero_price_items", "false")
+        val zeroPriceItem = WarehouseItemSummary(
+            inventoryItemId = "item_val_test",
+            categoryCode = "COIN",
+            title = "1970 Coin Free",
+            status = "FOR_SALE",
+            askingPrice = 0.0,
+            images = listOf(WarehouseImageInfo(hash = "hash_val_test", isPrimary = true)),
+        )
+        fakeWarehouse.itemsForSale.add(zeroPriceItem)
+        viewModel.loadData()
+        advanceUntilIdle()
+
+        viewModel.publishItem(zeroPriceItem)
+        advanceUntilIdle()
+
+        // Listing must NOT be saved as active
+        assertNull(repository.getListing("item_val_test"))
+        // Inventory status in warehouse must transition to FOR_SALE_VALIDATION
+        assertEquals("FOR_SALE_VALIDATION", fakeWarehouse.itemStatuses["item_val_test"])
+    }
+
+    @Test
+    fun testPublishZeroPriceItemWithFlagPermitted() = runTest(testDispatcher) {
+        repository.setSetting("allow_zero_price_items", "true")
+        val zeroPriceItem = WarehouseItemSummary(
+            inventoryItemId = "item_permitted",
+            categoryCode = "COIN",
+            title = "1970 Coin Permitted Free",
+            status = "FOR_SALE",
+            askingPrice = 0.0,
+            images = listOf(WarehouseImageInfo(hash = "hash_perm", isPrimary = true)),
+        )
+        fakeWarehouse.itemsForSale.add(zeroPriceItem)
+        viewModel.loadData()
+        advanceUntilIdle()
+
+        viewModel.publishItem(zeroPriceItem)
+        advanceUntilIdle()
+
+        // Listing must be saved as active when flag is enabled
+        val saved = repository.getListing("item_permitted")
+        assertNotNull(saved)
+        assertEquals(0.0, saved.asking_price)
+    }
+
+    @Test
+    fun testPublishItemWithoutImagesTransitionsToForSaleValidation() = runTest(testDispatcher) {
+        val noImageItem = WarehouseItemSummary(
+            inventoryItemId = "item_no_img",
+            categoryCode = "COIN",
+            title = "1920 Penny No Photo",
+            status = "FOR_SALE",
+            askingPrice = 25.0,
+            images = emptyList(),
+        )
+        fakeWarehouse.itemsForSale.add(noImageItem)
+        viewModel.loadData()
+        advanceUntilIdle()
+
+        viewModel.publishItem(noImageItem)
+        advanceUntilIdle()
+
+        assertNull(repository.getListing("item_no_img"))
+        assertEquals("FOR_SALE_VALIDATION", fakeWarehouse.itemStatuses["item_no_img"])
+        assertTrue(fakeWarehouse.provenanceNotes.any { it.first == "item_no_img" && it.second.contains("no images attached") })
+    }
+
+    @Test
+    fun testFormatItemDescriptionPlacesGradeAfterYear() {
+        // Coin with year present in title, additional text, and grade
+        val coinDesc = formatItemDescription("Great Britain 1/- 1817", "George III", 1817L, "EF")
+        assertEquals("Great Britain 1/- 1817 [George III] Grade:EF", coinDesc)
+
+        // Coin where title already had suffix " - George III"
+        val coinDescSuffix = formatItemDescription("Great Britain 1/- 1817 - George III", "George III", 1817L, "EF")
+        assertEquals("Great Britain 1/- 1817 [George III] Grade:EF", coinDescSuffix)
+
+        // Without additional text, only grade
+        val noAddTextDesc = formatItemDescription("South Korea 500 Won 1996", null, 1996L, "BU")
+        assertEquals("South Korea 500 Won 1996 Grade:BU", noAddTextDesc)
+
+        // Stamp with year, additional text, and grade
+        val stampDesc = formatItemDescription("Great Britain 1d 1840 Penny Black", "Penny Black", 1840L, "MNH")
+        assertEquals("Great Britain 1d 1840 [Penny Black] Grade:MNH", stampDesc)
+
+        // Card with year, additional text, and grade
+        val cardDesc = formatItemDescription("John Player Film Stars 1938 #12 Clark Gable", "Clark Gable", 1938L, "VG")
+        assertEquals("John Player Film Stars 1938 [Clark Gable] Grade:VG #12", cardDesc)
+
+        // Without year in title
+        val noYearDesc = formatItemDescription("Victorian Commemorative Card", "Queen Victoria", null, "EX")
+        assertEquals("Victorian Commemorative Card [Queen Victoria] Grade:EX", noYearDesc)
+
+        // Without grade
+        val noGradeDesc = formatItemDescription("France 5 Francs 1873", "Napoleon III", 1873L, null)
+        assertEquals("France 5 Francs 1873 [Napoleon III]", noGradeDesc)
+
+        // Without grade and without additional text
+        val plainDesc = formatItemDescription("France 5 Francs 1873", null, 1873L, null)
+        assertEquals("France 5 Francs 1873", plainDesc)
+    }
+
+    private class FakeWarehouseGateway : WarehouseGateway {
+        val itemsForSale = mutableListOf<WarehouseItemSummary>()
+        val trackedSkus = mutableMapOf<String, String>()
+        val itemStatuses = mutableMapOf<String, String>()
+        val provenanceNotes = mutableListOf<Pair<String, String>>()
+
+        override suspend fun isAvailable(): Boolean = true
+        override suspend fun getItemById(inventoryItemId: String): WarehouseItemSummary? = null
+        override suspend fun getItemsForSale(): List<WarehouseItemSummary> = itemsForSale
+        override suspend fun getImagesForItem(inventoryItemId: String): List<WarehouseImageInfo> = emptyList()
+        override suspend fun getImageBytes(hash: String): ByteArray? = null
+        override suspend fun markItemSold(inventoryItemId: String, soldPrice: Double?, soldDate: String, soldTo: String?): Boolean = true
+        override suspend fun markItemReserved(inventoryItemId: String): Boolean = true
+        override suspend fun markItemActive(inventoryItemId: String): Boolean = true
+        override suspend fun markItemStatus(inventoryItemId: String, status: String): Boolean {
+            itemStatuses[inventoryItemId] = status
+            return true
+        }
+        override suspend fun addProvenanceNote(inventoryItemId: String, note: String, title: String?): Boolean {
+            provenanceNotes.add(inventoryItemId to note)
+            return true
+        }
+        override suspend fun updateStorefrontTracking(
+            inventoryItemId: String,
+            storefrontListingId: String?,
+            sku: String?,
+            status: String,
+            askingPrice: Double?,
+            showcaseUrl: String?,
+            lastErrorMessage: String?,
+        ): Boolean {
+            if (sku != null) trackedSkus[inventoryItemId] = sku
+            return true
+        }
+    }
+}

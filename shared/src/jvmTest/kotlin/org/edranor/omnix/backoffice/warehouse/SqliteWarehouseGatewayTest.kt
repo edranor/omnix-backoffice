@@ -1,0 +1,524 @@
+/*
+ * Copyright (C) 2026 Robert Scott
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package org.edranor.omnix.backoffice.warehouse
+
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import java.io.File
+import java.sql.DriverManager
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+class SqliteWarehouseGatewayTest {
+
+    private lateinit var tempDbFile: File
+    private lateinit var gateway: SqliteWarehouseGateway
+
+    @Before
+    fun setUp() {
+        tempDbFile = File.createTempFile("omnix_warehouse_test", ".db")
+        gateway = SqliteWarehouseGateway(explicitDatabasePath = tempDbFile.absolutePath)
+
+        val conn = DriverManager.getConnection("jdbc:sqlite:${tempDbFile.absolutePath}")
+        conn.createStatement().use { stmt ->
+            stmt.execute("PRAGMA journal_mode = WAL;")
+
+            // Create schema matching omnix.db
+            stmt.execute("""
+                CREATE TABLE category_schema (
+                    id TEXT PRIMARY KEY,
+                    code TEXT NOT NULL,
+                    name TEXT NOT NULL
+                );
+            """.trimIndent())
+
+            stmt.execute("""
+                CREATE TABLE country (
+                    id TEXT PRIMARY KEY,
+                    code TEXT,
+                    name TEXT NOT NULL
+                );
+            """.trimIndent())
+
+            stmt.execute("""
+                CREATE TABLE catalog_section (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL
+                );
+            """.trimIndent())
+
+            stmt.execute("""
+                CREATE TABLE condition_grade (
+                    id INTEGER PRIMARY KEY,
+                    code TEXT NOT NULL,
+                    description TEXT NOT NULL
+                );
+            """.trimIndent())
+
+            stmt.execute("""
+                CREATE TABLE reference_item (
+                    id TEXT PRIMARY KEY,
+                    category_id TEXT REFERENCES category_schema(id),
+                    country_id TEXT REFERENCES country(id),
+                    section_id TEXT REFERENCES catalog_section(id),
+                    title TEXT,
+                    issue_year INTEGER,
+                    face_value TEXT,
+                    face_value_inscription TEXT,
+                    additional_text TEXT,
+                    details TEXT DEFAULT '{}'
+                );
+            """.trimIndent())
+
+            stmt.execute("""
+                CREATE TABLE inventory_item (
+                    id TEXT PRIMARY KEY,
+                    reference_item_id TEXT REFERENCES reference_item(id),
+                    condition_id INTEGER REFERENCES condition_grade(id),
+                    status TEXT DEFAULT 'OWNED',
+                    acquisition_date TEXT,
+                    acquisition_date_num INTEGER,
+                    acquired_from TEXT,
+                    sold_date TEXT,
+                    sold_date_num INTEGER,
+                    sold_to TEXT,
+                    custom_attributes TEXT DEFAULT '{}'
+                );
+            """.trimIndent())
+
+            stmt.execute("""
+                CREATE TABLE images (
+                    hash TEXT PRIMARY KEY,
+                    image_data BLOB
+                );
+            """.trimIndent())
+
+            stmt.execute("""
+                CREATE TABLE inventory_item_image (
+                    id TEXT PRIMARY KEY,
+                    inventory_item_id TEXT NOT NULL,
+                    image_hash TEXT NOT NULL,
+                    caption TEXT,
+                    is_primary INTEGER DEFAULT 0,
+                    sort_order INTEGER DEFAULT 0
+                );
+            """.trimIndent())
+
+            stmt.execute("""
+                CREATE TABLE inventory_item_note (
+                    id TEXT PRIMARY KEY,
+                    inventory_item_id TEXT NOT NULL,
+                    note_date TEXT NOT NULL,
+                    note_date_num INTEGER NOT NULL,
+                    title TEXT,
+                    content TEXT NOT NULL,
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+                );
+            """.trimIndent())
+
+            stmt.execute("""
+                CREATE TABLE inventory_item_storefront (
+                    inventory_item_id TEXT PRIMARY KEY,
+                    storefront_listing_id TEXT,
+                    target_channel TEXT DEFAULT 'DIRECT',
+                    sku TEXT,
+                    listing_status TEXT DEFAULT 'DRAFT',
+                    asking_price REAL,
+                    currency TEXT DEFAULT 'GBP',
+                    showcase_url TEXT,
+                    seller_notes TEXT,
+                    last_error_message TEXT,
+                    last_synced_at TEXT,
+                    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+                );
+            """.trimIndent())
+
+            stmt.execute("""
+                CREATE TABLE location (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL
+                );
+            """.trimIndent())
+
+            stmt.execute("""
+                CREATE TABLE inventory_item_location_quantity (
+                    inventory_item_id TEXT NOT NULL,
+                    location_id TEXT NOT NULL,
+                    quantity INTEGER DEFAULT 1
+                );
+            """.trimIndent())
+
+            // Seed reference data
+            stmt.execute("INSERT INTO category_schema VALUES ('cat_coins', 'COIN', 'Coins');")
+            stmt.execute("INSERT INTO country VALUES ('cnt_uk', 'GB', 'United Kingdom');")
+            stmt.execute("INSERT INTO catalog_section VALUES ('sec_edward', 'Edward VII');")
+            stmt.execute("INSERT INTO condition_grade VALUES (1, 'EF45', 'Extremely Fine');")
+            stmt.execute("INSERT INTO location VALUES ('loc_tray_a', 'Safe 1 > Tray A');")
+
+            stmt.execute("""
+                INSERT INTO reference_item (id, category_id, country_id, section_id, title, issue_year, face_value, face_value_inscription, additional_text, details)
+                VALUES ('ref_sov', 'cat_coins', 'cnt_uk', 'sec_edward', '1902 Edward VII Sovereign', 1902, '1 Sovereign', 'ONE SOVEREIGN', 'St George', '{"Weight":"7.98g"}');
+            """.trimIndent())
+
+            stmt.execute("""
+                INSERT INTO inventory_item (id, reference_item_id, condition_id, status)
+                VALUES ('inv_sov_1', 'ref_sov', 1, 'FOR_SALE');
+            """.trimIndent())
+
+            stmt.execute("INSERT INTO inventory_item_location_quantity VALUES ('inv_sov_1', 'loc_tray_a', 1);")
+
+            stmt.execute("""
+                INSERT INTO images (hash, image_data) VALUES ('hash_test_img', X'01020304');
+            """.trimIndent())
+
+            stmt.execute("""
+                INSERT INTO inventory_item_image (id, inventory_item_id, image_hash, caption, is_primary, sort_order)
+                VALUES ('img_rel_1', 'inv_sov_1', 'hash_test_img', 'Obverse', 1, 0);
+            """.trimIndent())
+        }
+        conn.close()
+    }
+
+    @After
+    fun tearDown() {
+        tempDbFile.delete()
+    }
+
+    @Test
+    fun testIsAvailable() = runTest {
+        assertTrue(gateway.isAvailable())
+    }
+
+    @Test
+    fun testGetItemByIdWithJoinedDataAndImages() = runTest {
+        val item = gateway.getItemById("inv_sov_1")
+        assertNotNull(item)
+        assertEquals("inv_sov_1", item.inventoryItemId)
+        assertEquals("1902 Edward VII Sovereign", item.title)
+        assertEquals("COIN", item.categoryCode)
+        assertEquals("GB", item.countryCode)
+        assertEquals(1902L, item.issueYear)
+        assertEquals("ONE SOVEREIGN", item.faceValueInscription)
+        assertEquals("EF45", item.conditionCode)
+        assertEquals("7.98g", item.details["Weight"])
+
+        assertEquals(1, item.images.size)
+        assertEquals("hash_test_img", item.images[0].hash)
+        assertTrue(item.images[0].isPrimary)
+    }
+
+    @Test
+    fun testGetImageBytes() = runTest {
+        val bytes = gateway.getImageBytes("hash_test_img")
+        assertNotNull(bytes)
+        assertEquals(4, bytes.size)
+        assertEquals(1, bytes[0])
+    }
+
+    @Test
+    fun testMarkItemSold() = runTest {
+        val ok = gateway.markItemSold("inv_sov_1", 495.0, "2026-11-04", "Collector John")
+        assertTrue(ok)
+
+        val updated = gateway.getItemById("inv_sov_1")
+        assertNotNull(updated)
+        assertEquals("SOLD", updated.status)
+        assertEquals("2026-11-04", updated.soldDate)
+        assertEquals("Collector John", updated.soldTo)
+        assertEquals("SOLD", updated.storefrontStatus)
+    }
+
+    @Test
+    fun testMarkItemReservedAndActive() = runTest {
+        val resOk = gateway.markItemReserved("inv_sov_1")
+        assertTrue(resOk)
+        assertEquals("RESERVED", gateway.getItemById("inv_sov_1")?.storefrontStatus)
+
+        val actOk = gateway.markItemActive("inv_sov_1")
+        assertTrue(actOk)
+        assertEquals("ACTIVE", gateway.getItemById("inv_sov_1")?.storefrontStatus)
+    }
+
+    @Test
+    fun testAddProvenanceNote() = runTest {
+        val ok = gateway.addProvenanceNote("inv_sov_1", "Buyer asked about edge milling.", "Inquiry Note")
+        assertTrue(ok)
+    }
+
+    @Test
+    fun testUpdateStorefrontTracking() = runTest {
+        val ok = gateway.updateStorefrontTracking(
+            inventoryItemId = "inv_sov_1",
+            storefrontListingId = "lst_remote_1",
+            sku = "COIN-10001",
+            status = "ACTIVE",
+            askingPrice = 525.0,
+            showcaseUrl = "https://coins.example.co.uk/item/coin-10001",
+        )
+        assertTrue(ok)
+
+        val item = gateway.getItemById("inv_sov_1")
+        assertNotNull(item)
+        assertEquals("lst_remote_1", item.storefrontListingId)
+        assertEquals("COIN-10001", item.sku)
+        assertEquals("ACTIVE", item.storefrontStatus)
+        assertEquals(525.0, item.askingPrice)
+    }
+
+    @Test
+    fun testSetDatabasePathAndAvailability() = runTest {
+        val newTemp = File.createTempFile("omnix_another_test", ".db")
+        try {
+            gateway.setDatabasePath(newTemp.absolutePath)
+            assertEquals(newTemp.absolutePath, gateway.getResolvedDatabasePath())
+            assertTrue(gateway.isAvailable())
+
+            gateway.setDatabasePath("/non/existent/omnix_db_test.db")
+            kotlin.test.assertFalse(gateway.isAvailable())
+        } finally {
+            newTemp.delete()
+        }
+    }
+
+    @Test
+    fun testMultiCategoryDatabases() = runTest {
+        val tempDir = java.nio.file.Files.createTempDirectory("omnix_multidb_test").toFile()
+        try {
+            val coinsDb = File(tempDir, "coins.db")
+            val banknotesDb = File(tempDir, "banknotes.db")
+
+            fun initSchema(file: File, itemId: String, title: String) {
+                DriverManager.getConnection("jdbc:sqlite:${file.absolutePath}").use { c ->
+                    c.createStatement().use { stmt ->
+                        stmt.execute("CREATE TABLE category_schema (id TEXT PRIMARY KEY, code TEXT, name TEXT);")
+                        stmt.execute("CREATE TABLE country (id TEXT PRIMARY KEY, code TEXT, name TEXT);")
+                        stmt.execute("CREATE TABLE catalog_section (id TEXT PRIMARY KEY, name TEXT);")
+                        stmt.execute("CREATE TABLE condition_grade (id INTEGER PRIMARY KEY, code TEXT, description TEXT);")
+                        stmt.execute("CREATE TABLE reference_item (id TEXT PRIMARY KEY, category_id TEXT, country_id TEXT, section_id TEXT, title TEXT, issue_year INTEGER, face_value TEXT, face_value_inscription TEXT, additional_text TEXT, details TEXT DEFAULT '{}');")
+                        stmt.execute("CREATE TABLE inventory_item (id TEXT PRIMARY KEY, reference_item_id TEXT, condition_id INTEGER, status TEXT, acquisition_date TEXT, acquisition_date_num INTEGER, acquired_from TEXT, sold_date TEXT, sold_date_num INTEGER, sold_to TEXT, custom_attributes TEXT);")
+                        stmt.execute("CREATE TABLE inventory_item_image (id TEXT PRIMARY KEY, inventory_item_id TEXT, image_hash TEXT, is_primary INTEGER, sort_order INTEGER, caption TEXT, original_filename TEXT);")
+                        stmt.execute("CREATE TABLE images (hash TEXT PRIMARY KEY, image_data BLOB);")
+                        stmt.execute("CREATE TABLE inventory_item_storefront (inventory_item_id TEXT PRIMARY KEY, storefront_listing_id TEXT, sku TEXT, listing_status TEXT, asking_price REAL, target_channel TEXT, seller_notes TEXT, showcase_url TEXT, last_error_message TEXT, last_synced_at TEXT, updated_at TEXT);")
+                        stmt.execute("CREATE TABLE inventory_item_note (id TEXT PRIMARY KEY, inventory_item_id TEXT, note_date TEXT, note_date_num INTEGER, title TEXT, content TEXT, created_at TEXT, updated_at TEXT);")
+
+                        stmt.execute("INSERT INTO reference_item (id, title, details) VALUES ('ref_$itemId', '$title', '{}');")
+                        stmt.execute("INSERT INTO inventory_item (id, reference_item_id, status) VALUES ('$itemId', 'ref_$itemId', 'FOR_SALE');")
+                        stmt.execute("INSERT INTO inventory_item_storefront (inventory_item_id, listing_status, asking_price) VALUES ('$itemId', 'QUEUED', 100.0);")
+                    }
+                }
+            }
+
+            initSchema(coinsDb, "coin_1", "1911 Sovereign")
+            initSchema(banknotesDb, "note_1", "1928 White Fiver")
+
+            val multiGateway = SqliteWarehouseGateway(explicitDatabasePath = tempDir.absolutePath)
+            assertTrue(multiGateway.isAvailable())
+
+            val names = multiGateway.getResolvedDatabaseNames()
+            assertEquals(listOf("banknotes.db", "coins.db"), names)
+
+            val items = multiGateway.getItemsForSale()
+            assertEquals(2, items.size)
+            assertTrue(items.any { it.inventoryItemId == "coin_1" && it.title == "1911 Sovereign" })
+            assertTrue(items.any { it.inventoryItemId == "note_1" && it.title == "1928 White Fiver" })
+
+            val noteItem = multiGateway.getItemById("note_1")
+            assertNotNull(noteItem)
+            assertEquals("1928 White Fiver", noteItem.title)
+
+            // Test updating item in banknotes.db
+            val sold = multiGateway.markItemSold("note_1", 120.0, "2026-11-04", "Collector John")
+            assertTrue(sold)
+
+            val updatedNote = multiGateway.getItemById("note_1")
+            assertNotNull(updatedNote)
+            assertEquals("SOLD", updatedNote.status)
+            assertEquals("Collector John", updatedNote.soldTo)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun testCountryDefaultChannelRouting() = runTest {
+        val tempDb = File.createTempFile("test_routing_", ".db")
+        try {
+            DriverManager.getConnection("jdbc:sqlite:${tempDb.absolutePath}").use { c ->
+                c.createStatement().use { stmt ->
+                    stmt.execute("CREATE TABLE category_schema (id TEXT PRIMARY KEY, code TEXT, name TEXT);")
+                    stmt.execute("CREATE TABLE country (id TEXT PRIMARY KEY, code TEXT, name TEXT, default_channel TEXT NOT NULL DEFAULT 'EBAY');")
+                    stmt.execute("CREATE TABLE catalog_section (id TEXT PRIMARY KEY, name TEXT);")
+                    stmt.execute("CREATE TABLE condition_grade (id INTEGER PRIMARY KEY, code TEXT, description TEXT);")
+                    stmt.execute("CREATE TABLE reference_item (id TEXT PRIMARY KEY, category_id TEXT, country_id TEXT, section_id TEXT, title TEXT, issue_year INTEGER, face_value TEXT, face_value_inscription TEXT, additional_text TEXT, details TEXT DEFAULT '{}');")
+                    stmt.execute("CREATE TABLE inventory_item (id TEXT PRIMARY KEY, reference_item_id TEXT, condition_id INTEGER, status TEXT, acquisition_date TEXT, acquisition_date_num INTEGER, acquired_from TEXT, sold_date TEXT, sold_date_num INTEGER, sold_to TEXT, custom_attributes TEXT);")
+                    stmt.execute("CREATE TABLE inventory_item_image (id TEXT PRIMARY KEY, inventory_item_id TEXT, image_hash TEXT, is_primary INTEGER, sort_order INTEGER, caption TEXT, original_filename TEXT);")
+                    stmt.execute("CREATE TABLE images (hash TEXT PRIMARY KEY, image_data BLOB);")
+                    stmt.execute("CREATE TABLE inventory_item_storefront (inventory_item_id TEXT PRIMARY KEY, storefront_listing_id TEXT, sku TEXT, listing_status TEXT, asking_price REAL, target_channel TEXT, seller_notes TEXT, showcase_url TEXT, last_error_message TEXT, last_synced_at TEXT, updated_at TEXT);")
+                    stmt.execute("CREATE TABLE inventory_item_note (id TEXT PRIMARY KEY, inventory_item_id TEXT, note_date TEXT, note_date_num INTEGER, title TEXT, content TEXT, created_at TEXT, updated_at TEXT);")
+
+                    stmt.execute("INSERT INTO country (id, code, name, default_channel) VALUES ('cnt_gb', 'GB', 'United Kingdom', 'EBAY');")
+                    stmt.execute("INSERT INTO country (id, code, name, default_channel) VALUES ('cnt_cu', 'CU', 'Cuba', 'DIRECT');")
+
+                    stmt.execute("INSERT INTO reference_item (id, country_id, title) VALUES ('ref_gb', 'cnt_gb', '1887 Shilling');")
+                    stmt.execute("INSERT INTO inventory_item (id, reference_item_id, status) VALUES ('item_gb', 'ref_gb', 'FOR_SALE');")
+
+                    stmt.execute("INSERT INTO reference_item (id, country_id, title) VALUES ('ref_cu', 'cnt_cu', '1915 Peso');")
+                    stmt.execute("INSERT INTO inventory_item (id, reference_item_id, status) VALUES ('item_cu', 'ref_cu', 'FOR_SALE');")
+                }
+            }
+
+            val gateway = SqliteWarehouseGateway(explicitDatabasePath = tempDb.absolutePath)
+            val items = gateway.getItemsForSale()
+            assertEquals(2, items.size)
+
+            val gbItem = items.first { it.inventoryItemId == "item_gb" }
+            assertEquals("EBAY", gbItem.targetChannel)
+
+            val cuItem = items.first { it.inventoryItemId == "item_cu" }
+            assertEquals("DIRECT", cuItem.targetChannel)
+        } finally {
+            tempDb.delete()
+        }
+    }
+
+    @Test
+    fun testPriceExtractionFromDetailsFallback() = runTest {
+        val tempDb = File.createTempFile("test_price_", ".db")
+        try {
+            DriverManager.getConnection("jdbc:sqlite:${tempDb.absolutePath}").use { c ->
+                c.createStatement().use { stmt ->
+                    stmt.execute("CREATE TABLE category_schema (id TEXT PRIMARY KEY, code TEXT, name TEXT);")
+                    stmt.execute("CREATE TABLE country (id TEXT PRIMARY KEY, code TEXT, name TEXT, default_channel TEXT NOT NULL DEFAULT 'EBAY');")
+                    stmt.execute("CREATE TABLE catalog_section (id TEXT PRIMARY KEY, name TEXT);")
+                    stmt.execute("CREATE TABLE condition_grade (id INTEGER PRIMARY KEY, code TEXT, description TEXT);")
+                    stmt.execute("CREATE TABLE reference_item (id TEXT PRIMARY KEY, category_id TEXT, country_id TEXT, section_id TEXT, title TEXT, issue_year INTEGER, face_value TEXT, face_value_inscription TEXT, additional_text TEXT, details TEXT DEFAULT '{}');")
+                    stmt.execute("CREATE TABLE inventory_item (id TEXT PRIMARY KEY, reference_item_id TEXT, condition_id INTEGER, status TEXT, acquisition_date TEXT, acquisition_date_num INTEGER, acquired_from TEXT, sold_date TEXT, sold_date_num INTEGER, sold_to TEXT, custom_attributes TEXT);")
+                    stmt.execute("CREATE TABLE inventory_item_image (id TEXT PRIMARY KEY, inventory_item_id TEXT, image_hash TEXT, is_primary INTEGER, sort_order INTEGER, caption TEXT, original_filename TEXT);")
+                    stmt.execute("CREATE TABLE images (hash TEXT PRIMARY KEY, image_data BLOB);")
+                    stmt.execute("CREATE TABLE inventory_item_storefront (inventory_item_id TEXT PRIMARY KEY, storefront_listing_id TEXT, sku TEXT, listing_status TEXT, asking_price REAL, target_channel TEXT, seller_notes TEXT, showcase_url TEXT, last_error_message TEXT, last_synced_at TEXT, updated_at TEXT);")
+                    stmt.execute("CREATE TABLE inventory_item_note (id TEXT PRIMARY KEY, inventory_item_id TEXT, note_date TEXT, note_date_num INTEGER, title TEXT, content TEXT, created_at TEXT, updated_at TEXT);")
+
+                    // Item with Price in details
+                    stmt.execute("INSERT INTO reference_item (id, title, details) VALUES ('ref_priced', 'George III Shilling', '{\"Price\": \"28.00 GBP\"}');")
+                    stmt.execute("INSERT INTO inventory_item (id, reference_item_id, status) VALUES ('item_priced', 'ref_priced', 'FOR_SALE');")
+
+                    // Item with zero price in details
+                    stmt.execute("INSERT INTO reference_item (id, title, details) VALUES ('ref_zero', 'Zero Coin', '{\"Price\": \"0.00 GBP\"}');")
+                    stmt.execute("INSERT INTO inventory_item (id, reference_item_id, status) VALUES ('item_zero', 'ref_zero', 'FOR_SALE');")
+                }
+            }
+
+            val gateway = SqliteWarehouseGateway(explicitDatabasePath = tempDb.absolutePath)
+            val items = gateway.getItemsForSale()
+
+            val priced = items.first { it.inventoryItemId == "item_priced" }
+            assertEquals(28.00, priced.askingPrice)
+
+            val zero = items.first { it.inventoryItemId == "item_zero" }
+            assertEquals(null, zero.askingPrice)
+        } finally {
+            tempDb.delete()
+        }
+    }
+
+    @Test
+    fun testMarkItemReservedAndActiveUpdatesBothTables() = runTest {
+        val tempDb = File.createTempFile("test_reserve_", ".db")
+        try {
+            DriverManager.getConnection("jdbc:sqlite:${tempDb.absolutePath}").use { c ->
+                c.createStatement().use { stmt ->
+                    stmt.execute("CREATE TABLE inventory_item (id TEXT PRIMARY KEY, reference_item_id TEXT, status TEXT);")
+                    stmt.execute("CREATE TABLE inventory_item_storefront (inventory_item_id TEXT PRIMARY KEY, listing_status TEXT, updated_at TEXT);")
+                    stmt.execute("INSERT INTO inventory_item (id, status) VALUES ('item_res', 'FOR_SALE');")
+                    stmt.execute("INSERT INTO inventory_item_storefront (inventory_item_id, listing_status) VALUES ('item_res', 'ACTIVE');")
+                }
+            }
+
+            val gateway = SqliteWarehouseGateway(explicitDatabasePath = tempDb.absolutePath)
+
+            // 1. Reserve item
+            val resOk = gateway.markItemReserved("item_res")
+            assertTrue(resOk)
+
+            DriverManager.getConnection("jdbc:sqlite:${tempDb.absolutePath}").use { c ->
+                c.prepareStatement("SELECT status FROM inventory_item WHERE id = 'item_res'").use { stmt ->
+                    val rs = stmt.executeQuery()
+                    assertTrue(rs.next())
+                    assertEquals("RESERVED", rs.getString(1))
+                }
+                c.prepareStatement("SELECT listing_status FROM inventory_item_storefront WHERE inventory_item_id = 'item_res'").use { stmt ->
+                    val rs = stmt.executeQuery()
+                    assertTrue(rs.next())
+                    assertEquals("RESERVED", rs.getString(1))
+                }
+            }
+
+            // 2. Reactivate item
+            val actOk = gateway.markItemActive("item_res")
+            assertTrue(actOk)
+
+            DriverManager.getConnection("jdbc:sqlite:${tempDb.absolutePath}").use { c ->
+                c.prepareStatement("SELECT status FROM inventory_item WHERE id = 'item_res'").use { stmt ->
+                    val rs = stmt.executeQuery()
+                    assertTrue(rs.next())
+                    assertEquals("FOR_SALE", rs.getString(1))
+                }
+                c.prepareStatement("SELECT listing_status FROM inventory_item_storefront WHERE inventory_item_id = 'item_res'").use { stmt ->
+                    val rs = stmt.executeQuery()
+                    assertTrue(rs.next())
+                    assertEquals("ACTIVE", rs.getString(1))
+                }
+            }
+        } finally {
+            tempDb.delete()
+        }
+    }
+
+    @Test
+    fun testStorageLocationResolution() = runTest {
+        val item = gateway.getItemById("inv_sov_1")
+        assertNotNull(item)
+        assertEquals("Safe 1 > Tray A", item.storageLocation)
+
+        val itemsForSale = gateway.getItemsForSale()
+        val found = itemsForSale.find { it.inventoryItemId == "inv_sov_1" }
+        assertNotNull(found)
+        assertEquals("Safe 1 > Tray A", found.storageLocation)
+    }
+
+    @Test
+    fun testRealCoinsDatabaseIfPresent() = runTest {
+        val userCoinsDb = File("/home/example/Documents/Omnix/Data/Databases/coins.db")
+        if (userCoinsDb.exists()) {
+            val realGateway = SqliteWarehouseGateway(explicitDatabasePath = userCoinsDb.absolutePath)
+            assertTrue(realGateway.isAvailable(), "Real coins.db must be available")
+            assertEquals(listOf("coins.db"), realGateway.getResolvedDatabaseNames())
+            val items = realGateway.getItemsForSale()
+            assertTrue(items.isNotEmpty(), "coins.db should return items for sale without error")
+
+            val item13303 = realGateway.getItemById("inv_522aa9ae-8a23-4f05-a827-c62a119a0c73")
+            if (item13303 != null) {
+                assertEquals("Store Stock > World Coins > Iran > Rial", item13303.storageLocation)
+            }
+        }
+    }
+}
