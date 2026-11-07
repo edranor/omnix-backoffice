@@ -18,6 +18,7 @@
 package org.edranor.omnix.backoffice.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -67,51 +68,67 @@ fun HealthIndicatorBar(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                StatusDot(active = isDaemonRunning)
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "Local Service: :$daemonPort",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    StatusPill(
+                        text = "Local Service: :$daemonPort",
+                        active = isDaemonRunning,
+                    )
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                StatusDot(active = isWarehouseConnected)
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "Omnix DB ($databaseName): ${if (isWarehouseConnected) "Connected" else "Disconnected"}",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
+                    StatusPill(
+                        text = "Omnix DB ($databaseName): ${if (isWarehouseConnected) "Connected" else "Disconnected"}",
+                        active = isWarehouseConnected,
+                    )
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                StatusDot(active = isStorefrontConnected)
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "Storefront Cloud: ${if (isStorefrontConnected) "Online" else "Offline"}",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
+                    StatusPill(
+                        text = "Storefront Cloud: ${if (isStorefrontConnected) "Online" else "Offline"}",
+                        active = isStorefrontConnected,
+                    )
+                }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "Adapters: ",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                AdapterChip(name = "Direct", active = true)
-                Spacer(modifier = Modifier.width(4.dp))
-                AdapterChip(name = "eBay", active = isEbayConfigured)
-                Spacer(modifier = Modifier.width(4.dp))
-                AdapterChip(name = "Colnect", active = false)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "Adapters: ",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    AdapterChip(name = "Direct", active = isStorefrontConnected)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    AdapterChip(name = "eBay", active = isEbayConfigured)
+                }
             }
         }
     }
 }
+
+@Composable
+private fun StatusPill(
+    text: String,
+    active: Boolean,
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (active) Color(0xFFE8F5E9) else Color(0xFFFFEBEE))
+            .border(
+                width = 1.dp,
+                color = if (active) Color(0xFFA5D6A7) else Color(0xFFEF9A9A),
+                shape = RoundedCornerShape(12.dp),
+            )
+            .padding(horizontal = 10.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        StatusDot(active = active)
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = text,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (active) Color(0xFF1B5E20) else Color(0xFFB71C1C),
+        )
+    }
 }
 
 @Composable

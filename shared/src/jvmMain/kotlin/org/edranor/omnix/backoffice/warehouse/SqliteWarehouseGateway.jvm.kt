@@ -19,9 +19,13 @@ package org.edranor.omnix.backoffice.warehouse
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
+import org.edranor.omnix.backoffice.storefront.domain.ChannelPolicy
 import org.edranor.omnix.backoffice.storefront.domain.JurisdictionPolicy
 import java.io.File
 import java.sql.Connection
@@ -34,6 +38,7 @@ import java.util.UUID
 class SqliteWarehouseGateway(
     private var explicitDatabasePath: String? = null,
     private val pathProvider: (() -> String?)? = null,
+    private val sellingEnabledProvider: (() -> Boolean)? = null,
 ) : WarehouseGateway {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -247,6 +252,7 @@ class SqliteWarehouseGateway(
     }
 
     override suspend fun isAvailable(): Boolean = withContext(Dispatchers.IO) {
+        if (!isOmnixSellingIntegrationEnabled()) return@withContext false
         val files = resolveDatabaseFiles()
         files.isNotEmpty() && files.any { it.canRead() }
     }
@@ -262,6 +268,17 @@ class SqliteWarehouseGateway(
                     "NULL AS country_default_channel"
                 }
                 val storageLocationCol = getStorageLocationColumn(c)
+                val hasFinancial = hasTable(c, "inventory_item_financial")
+                val askingPriceCol = if (hasFinancial) {
+                    "COALESCE(s.asking_price, iif.current_value) AS asking_price"
+                } else {
+                    "s.asking_price"
+                }
+                val financialJoin = if (hasFinancial) {
+                    "LEFT JOIN inventory_item_financial iif ON ii.id = iif.inventory_item_id"
+                } else {
+                    ""
+                }
                 val sql = """
                     SELECT 
                         ii.id AS inventory_item_id,
@@ -290,9 +307,10 @@ class SqliteWarehouseGateway(
                         s.sku,
                         s.storefront_listing_id,
                         s.listing_status,
-                        s.asking_price,
+                        $askingPriceCol,
                         s.target_channel,
-                        s.seller_notes
+                        s.seller_notes,
+                        s.last_error_message
                     FROM inventory_item ii
                     LEFT JOIN reference_item ri ON ii.reference_item_id = ri.id
                     LEFT JOIN category_schema cs ON ri.category_id = cs.id
@@ -300,6 +318,7 @@ class SqliteWarehouseGateway(
                     LEFT JOIN catalog_section sec ON ri.section_id = sec.id
                     LEFT JOIN condition_grade cg ON ii.condition_id = cg.id
                     LEFT JOIN inventory_item_storefront s ON ii.id = s.inventory_item_id
+                    $financialJoin
                     WHERE ii.id = ?
                 """.trimIndent()
 
@@ -309,15 +328,28 @@ class SqliteWarehouseGateway(
                     if (rs.next()) {
                         val summary = mapRowToSummary(rs)
                         val images = loadImagesForConn(c, inventoryItemId)
-                        val finalStatus = if ((summary.status == "FOR_SALE" || summary.status == "FOR_SALE_VALIDATION") &&
-                            (summary.askingPrice == null || summary.askingPrice <= 0.0 || images.isEmpty()) &&
-                            summary.storefrontStatus.isNullOrBlank()
+                        val summaryWithImages = summary.copy(images = images)
+                        val hasValidationIssues = summaryWithImages.validationIssues(allowZeroPrice = false).isNotEmpty()
+                        val finalStatus = if ((summary.status == "FOR_SALE" || summary.status == "FOR_SALE_INVALID" || summary.status == "FOR_SALE_VALIDATION") &&
+                            hasValidationIssues &&
+                            summary.storefrontStatus != "ACTIVE"
                         ) {
-                            "FOR_SALE_VALIDATION"
+                            "FOR_SALE_INVALID"
+                        } else if ((summary.status == "FOR_SALE_INVALID" || summary.status == "FOR_SALE_VALIDATION") &&
+                            !hasValidationIssues &&
+                            summary.storefrontStatus != "ERROR"
+                        ) {
+                            try {
+                                c.prepareStatement("UPDATE inventory_item SET status = 'FOR_SALE' WHERE id = ?").use { uStmt ->
+                                    uStmt.setString(1, summary.inventoryItemId)
+                                    uStmt.executeUpdate()
+                                }
+                            } catch (_: Exception) {}
+                            "FOR_SALE"
                         } else {
                             summary.status
                         }
-                        summary.copy(images = images, status = finalStatus)
+                        summaryWithImages.copy(status = finalStatus)
                     } else null
                 }
             }
@@ -326,7 +358,26 @@ class SqliteWarehouseGateway(
         null
     }
 
+    private fun isOmnixSellingIntegrationEnabled(): Boolean {
+        sellingEnabledProvider?.let { return it() }
+        val path = explicitDatabasePath
+        val tmpDir = System.getProperty("java.io.tmpdir")?.trimEnd('/', '\\') ?: "/tmp"
+        if (!path.isNullOrBlank() && (path.startsWith("/tmp/") || path.startsWith(tmpDir))) return true
+        return try {
+            val prefs = java.util.prefs.Preferences.userRoot().node("omnix_settings")
+            try {
+                prefs.sync()
+            } catch (_: Exception) {
+            }
+            val raw = prefs.get("selling.enabled", "true")
+            raw.toBooleanStrictOrNull() ?: true
+        } catch (_: Exception) {
+            true
+        }
+    }
+
     override suspend fun getItemsForSale(): List<WarehouseItemSummary> = withContext(Dispatchers.IO) {
+        if (!isOmnixSellingIntegrationEnabled()) return@withContext emptyList()
         val files = resolveDatabaseFiles()
         val allItems = mutableListOf<WarehouseItemSummary>()
         for (file in files) {
@@ -338,6 +389,17 @@ class SqliteWarehouseGateway(
                     "NULL AS country_default_channel"
                 }
                 val storageLocationCol = getStorageLocationColumn(c)
+                val hasFinancial = hasTable(c, "inventory_item_financial")
+                val askingPriceCol = if (hasFinancial) {
+                    "COALESCE(s.asking_price, iif.current_value) AS asking_price"
+                } else {
+                    "s.asking_price"
+                }
+                val financialJoin = if (hasFinancial) {
+                    "LEFT JOIN inventory_item_financial iif ON ii.id = iif.inventory_item_id"
+                } else {
+                    ""
+                }
                 val sql = """
                     SELECT 
                         ii.id AS inventory_item_id,
@@ -366,9 +428,10 @@ class SqliteWarehouseGateway(
                         s.sku,
                         s.storefront_listing_id,
                         s.listing_status,
-                        s.asking_price,
+                        $askingPriceCol,
                         s.target_channel,
-                        s.seller_notes
+                        s.seller_notes,
+                        s.last_error_message
                     FROM inventory_item ii
                     LEFT JOIN reference_item ri ON ii.reference_item_id = ri.id
                     LEFT JOIN category_schema cs ON ri.category_id = cs.id
@@ -376,26 +439,47 @@ class SqliteWarehouseGateway(
                     LEFT JOIN catalog_section sec ON ri.section_id = sec.id
                     LEFT JOIN condition_grade cg ON ii.condition_id = cg.id
                     LEFT JOIN inventory_item_storefront s ON ii.id = s.inventory_item_id
-                    WHERE ii.status IN ('FOR_SALE', 'FOR_SALE_VALIDATION') OR s.listing_status IN ('ACTIVE', 'RESERVED')
+                    $financialJoin
+                    WHERE ii.status IN ('FOR_SALE', 'FOR_SALE_INVALID', 'FOR_SALE_VALIDATION') OR s.listing_status IN ('ACTIVE', 'RESERVED')
                     ORDER BY ii.id DESC
                 """.trimIndent()
 
                 val imagesByItem = loadImagesMapForForSaleItems(c)
+                val healedIds = mutableListOf<String>()
                 c.prepareStatement(sql).use { stmt ->
                     val rs = stmt.executeQuery()
                     while (rs.next()) {
                         val summary = mapRowToSummary(rs)
                         val images = imagesByItem[summary.inventoryItemId] ?: emptyList()
-                        val finalStatus = if ((summary.status == "FOR_SALE" || summary.status == "FOR_SALE_VALIDATION") &&
-                            (summary.askingPrice == null || summary.askingPrice <= 0.0 || images.isEmpty()) &&
-                            summary.storefrontStatus.isNullOrBlank()
+                        val summaryWithImages = summary.copy(images = images)
+                        val hasValidationIssues = summaryWithImages.validationIssues(allowZeroPrice = false).isNotEmpty()
+                        val finalStatus = if ((summary.status == "FOR_SALE" || summary.status == "FOR_SALE_INVALID" || summary.status == "FOR_SALE_VALIDATION") &&
+                            hasValidationIssues &&
+                            summary.storefrontStatus != "ACTIVE"
                         ) {
-                            "FOR_SALE_VALIDATION"
+                            "FOR_SALE_INVALID"
+                        } else if ((summary.status == "FOR_SALE_INVALID" || summary.status == "FOR_SALE_VALIDATION") &&
+                            !hasValidationIssues &&
+                            summary.storefrontStatus != "ERROR"
+                        ) {
+                            healedIds.add(summary.inventoryItemId)
+                            "FOR_SALE"
                         } else {
                             summary.status
                         }
-                        allItems.add(summary.copy(images = images, status = finalStatus))
+                        allItems.add(summaryWithImages.copy(status = finalStatus))
                     }
+                }
+                if (healedIds.isNotEmpty()) {
+                    try {
+                        c.prepareStatement("UPDATE inventory_item SET status = 'FOR_SALE' WHERE id = ?").use { uStmt ->
+                            for (id in healedIds) {
+                                uStmt.setString(1, id)
+                                uStmt.addBatch()
+                            }
+                            uStmt.executeBatch()
+                        }
+                    } catch (_: Exception) {}
                 }
             }
         }
@@ -415,7 +499,7 @@ class SqliteWarehouseGateway(
             FROM inventory_item_image iii
             INNER JOIN inventory_item ii ON iii.inventory_item_id = ii.id
             LEFT JOIN inventory_item_storefront s ON ii.id = s.inventory_item_id
-            WHERE ii.status IN ('FOR_SALE', 'FOR_SALE_VALIDATION') OR s.listing_status IN ('ACTIVE', 'RESERVED')
+            WHERE ii.status IN ('FOR_SALE', 'FOR_SALE_INVALID', 'FOR_SALE_VALIDATION') OR s.listing_status IN ('ACTIVE', 'RESERVED')
             ORDER BY iii.is_primary DESC, iii.sort_order ASC
         """.trimIndent()
 
@@ -429,7 +513,7 @@ class SqliteWarehouseGateway(
             FROM inventory_item_image iii
             INNER JOIN inventory_item ii ON iii.inventory_item_id = ii.id
             LEFT JOIN inventory_item_storefront s ON ii.id = s.inventory_item_id
-            WHERE ii.status IN ('FOR_SALE', 'FOR_SALE_VALIDATION') OR s.listing_status IN ('ACTIVE', 'RESERVED')
+            WHERE ii.status IN ('FOR_SALE', 'FOR_SALE_INVALID', 'FOR_SALE_VALIDATION') OR s.listing_status IN ('ACTIVE', 'RESERVED')
             ORDER BY iii.is_primary DESC, iii.sort_order ASC
         """.trimIndent()
 
@@ -482,7 +566,7 @@ class SqliteWarehouseGateway(
             FROM reference_item_image rii
             INNER JOIN inventory_item ii ON rii.reference_item_id = ii.reference_item_id
             LEFT JOIN inventory_item_storefront s ON ii.id = s.inventory_item_id
-            WHERE ii.status IN ('FOR_SALE', 'FOR_SALE_VALIDATION') OR s.listing_status IN ('ACTIVE', 'RESERVED')
+            WHERE ii.status IN ('FOR_SALE', 'FOR_SALE_INVALID', 'FOR_SALE_VALIDATION') OR s.listing_status IN ('ACTIVE', 'RESERVED')
             ORDER BY rii.is_primary DESC, rii.sort_order ASC
         """.trimIndent()
 
@@ -496,7 +580,7 @@ class SqliteWarehouseGateway(
             FROM reference_item_image rii
             INNER JOIN inventory_item ii ON rii.reference_item_id = ii.reference_item_id
             LEFT JOIN inventory_item_storefront s ON ii.id = s.inventory_item_id
-            WHERE ii.status IN ('FOR_SALE', 'FOR_SALE_VALIDATION') OR s.listing_status IN ('ACTIVE', 'RESERVED')
+            WHERE ii.status IN ('FOR_SALE', 'FOR_SALE_INVALID', 'FOR_SALE_VALIDATION') OR s.listing_status IN ('ACTIVE', 'RESERVED')
             ORDER BY rii.is_primary DESC, rii.sort_order ASC
         """.trimIndent()
 
@@ -835,12 +919,24 @@ class SqliteWarehouseGateway(
                 c.autoCommit = false
                 try {
                     try {
-                        c.prepareStatement("UPDATE inventory_item SET status = 'FOR_SALE' WHERE id = ?").use { stmt ->
+                        c.prepareStatement("""
+                            UPDATE inventory_item 
+                            SET status = 'FOR_SALE',
+                                sold_date = NULL,
+                                sold_date_num = NULL,
+                                sold_to = NULL
+                            WHERE id = ?
+                        """.trimIndent()).use { stmt ->
                             stmt.setString(1, inventoryItemId)
                             stmt.executeUpdate()
                         }
                     } catch (_: Exception) {
-                        // Fallback
+                        try {
+                            c.prepareStatement("UPDATE inventory_item SET status = 'FOR_SALE' WHERE id = ?").use { stmt ->
+                                stmt.setString(1, inventoryItemId)
+                                stmt.executeUpdate()
+                            }
+                        } catch (_: Exception) {}
                     }
 
                     val sql = """
@@ -887,36 +983,170 @@ class SqliteWarehouseGateway(
         false
     }
 
-    override suspend fun addProvenanceNote(
+    override suspend fun setItemChannelOverride(
         inventoryItemId: String,
-        note: String,
-        title: String?,
+        channelOverride: String?,
     ): Boolean = withContext(Dispatchers.IO) {
+        val normOverride = ChannelPolicy.normalizeChannel(channelOverride)
         val files = resolveDatabaseFiles()
         for (file in files) {
             val conn = getConnection(file) ?: continue
             val handled = conn.use { c ->
                 if (!itemExists(c, inventoryItemId)) return@use false
-                val id = UUID.randomUUID().toString()
+                var updated = false
+                if (hasColumn(c, "inventory_item", "custom_attributes")) {
+                    val existingMap = mutableMapOf<String, JsonElement>()
+                    c.prepareStatement("SELECT custom_attributes FROM inventory_item WHERE id = ?").use { stmt ->
+                        stmt.setString(1, inventoryItemId)
+                        val rs = stmt.executeQuery()
+                        if (rs.next()) {
+                            val raw = rs.getString(1)
+                            if (!raw.isNullOrBlank()) {
+                                try {
+                                    val elem = json.parseToJsonElement(raw)
+                                    if (elem is JsonObject) {
+                                        existingMap.putAll(elem)
+                                    }
+                                } catch (_: Exception) {}
+                            }
+                        }
+                    }
+                    if (normOverride != null) {
+                        existingMap["channel_override"] = JsonPrimitive(normOverride)
+                    } else {
+                        existingMap.remove("channel_override")
+                    }
+                    val serialized = json.encodeToString(JsonObject.serializer(), JsonObject(existingMap))
+                    c.prepareStatement("UPDATE inventory_item SET custom_attributes = ? WHERE id = ?").use { stmt ->
+                        stmt.setString(1, serialized)
+                        stmt.setString(2, inventoryItemId)
+                        updated = stmt.executeUpdate() > 0
+                    }
+                }
+                if (normOverride != null && hasTable(c, "inventory_item_storefront") && hasColumn(c, "inventory_item_storefront", "target_channel")) {
+                    try {
+                        c.prepareStatement("UPDATE inventory_item_storefront SET target_channel = ?, updated_at = CURRENT_TIMESTAMP WHERE inventory_item_id = ?").use { stmt ->
+                            stmt.setString(1, normOverride)
+                            stmt.setString(2, inventoryItemId)
+                            stmt.executeUpdate()
+                        }
+                    } catch (_: Exception) {}
+                }
+                updated
+            }
+            if (handled) return@withContext true
+        }
+        false
+    }
+
+    override suspend fun addProvenanceNote(
+        inventoryItemId: String,
+        note: String,
+        title: String?,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val resolvedTitle = title ?: "Buyer Inquiry Provenance"
+        val files = resolveDatabaseFiles()
+        for (file in files) {
+            val conn = getConnection(file) ?: continue
+            val handled = conn.use { c ->
+                if (!itemExists(c, inventoryItemId)) return@use false
                 val nowStr = LocalDate.now().toString()
                 val dateNum = parseDateNum(nowStr) ?: 0
-                val sql = """
-                    INSERT INTO inventory_item_note (id, inventory_item_id, note_date, note_date_num, title, content, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-                """.trimIndent()
-                c.prepareStatement(sql).use { stmt ->
-                    stmt.setString(1, id)
-                    stmt.setString(2, inventoryItemId)
-                    stmt.setString(3, nowStr)
-                    stmt.setInt(4, dateNum)
-                    stmt.setString(5, title ?: "Buyer Inquiry Provenance")
-                    stmt.setString(6, note)
-                    stmt.executeUpdate() > 0
+
+                // Deduplicate identical notes on the same item by updating the timestamp instead of inserting duplicates
+                val existingId = c.prepareStatement(
+                    """
+                    SELECT id FROM inventory_item_note
+                    WHERE inventory_item_id = ? AND COALESCE(title, '') = ? AND content = ?
+                    LIMIT 1
+                    """.trimIndent()
+                ).use { checkStmt ->
+                    checkStmt.setString(1, inventoryItemId)
+                    checkStmt.setString(2, resolvedTitle)
+                    checkStmt.setString(3, note)
+                    val rs = checkStmt.executeQuery()
+                    if (rs.next()) rs.getString(1) else null
+                }
+
+                if (existingId != null) {
+                    c.prepareStatement(
+                        """
+                        UPDATE inventory_item_note
+                        SET note_date = ?, note_date_num = ?, updated_at = CURRENT_TIMESTAMP
+                        WHERE id = ?
+                        """.trimIndent()
+                    ).use { updateStmt ->
+                        updateStmt.setString(1, nowStr)
+                        updateStmt.setInt(2, dateNum)
+                        updateStmt.setString(3, existingId)
+                        updateStmt.executeUpdate() > 0
+                    }
+                } else {
+                    val id = UUID.randomUUID().toString()
+                    val sql = """
+                        INSERT INTO inventory_item_note (id, inventory_item_id, note_date, note_date_num, title, content, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                    """.trimIndent()
+                    c.prepareStatement(sql).use { stmt ->
+                        stmt.setString(1, id)
+                        stmt.setString(2, inventoryItemId)
+                        stmt.setString(3, nowStr)
+                        stmt.setInt(4, dateNum)
+                        stmt.setString(5, resolvedTitle)
+                        stmt.setString(6, note)
+                        stmt.executeUpdate() > 0
+                    }
                 }
             }
             if (handled) return@withContext true
         }
         false
+    }
+
+    override suspend fun clearSystemNotes(
+        inventoryItemId: String?,
+    ): Int = withContext(Dispatchers.IO) {
+        val files = resolveDatabaseFiles()
+        var deletedCount = 0
+        val systemFilterCondition = """
+            (
+                title IN (
+                    'Publishing Error',
+                    'Publishing Pipeline Error',
+                    'Validation Exception Dismissed',
+                    'Item Placed on Hold',
+                    'Hold Released',
+                    'Buyer Inquiry Provenance'
+                )
+                OR title LIKE 'Validation Failed:%'
+                OR title LIKE 'Listing Withdrawn:%'
+                OR content LIKE 'Auto-publish rejected by storefront:%'
+                OR content LIKE 'Storefront publishing rejected:%'
+                OR content LIKE 'Publishing validation failed:%'
+                OR content LIKE 'Auto-publish validation failed:%'
+                OR content LIKE 'Listing update validation failed:%'
+                OR content LIKE 'Validation exception dismissed%'
+            )
+        """.trimIndent()
+
+        for (file in files) {
+            val conn = getConnection(file) ?: continue
+            conn.use { c ->
+                if (!hasTable(c, "inventory_item_note")) return@use
+                val sql = if (!inventoryItemId.isNullOrBlank()) {
+                    "DELETE FROM inventory_item_note WHERE inventory_item_id = ? AND $systemFilterCondition"
+                } else {
+                    "DELETE FROM inventory_item_note WHERE $systemFilterCondition"
+                }
+                c.prepareStatement(sql).use { stmt ->
+                    if (!inventoryItemId.isNullOrBlank()) {
+                        stmt.setString(1, inventoryItemId)
+                    }
+                    deletedCount += stmt.executeUpdate()
+                }
+            }
+        }
+        deletedCount
     }
 
     override suspend fun updateStorefrontTracking(
@@ -927,44 +1157,105 @@ class SqliteWarehouseGateway(
         askingPrice: Double?,
         showcaseUrl: String?,
         lastErrorMessage: String?,
+    ): Boolean = updateStorefrontTracking(
+        inventoryItemId = inventoryItemId,
+        storefrontListingId = storefrontListingId,
+        sku = sku,
+        status = status,
+        askingPrice = askingPrice,
+        showcaseUrl = showcaseUrl,
+        lastErrorMessage = lastErrorMessage,
+        targetChannel = null,
+    )
+
+    override suspend fun updateStorefrontTracking(
+        inventoryItemId: String,
+        storefrontListingId: String?,
+        sku: String?,
+        status: String,
+        askingPrice: Double?,
+        showcaseUrl: String?,
+        lastErrorMessage: String?,
+        targetChannel: String?,
     ): Boolean = withContext(Dispatchers.IO) {
         val files = resolveDatabaseFiles()
         for (file in files) {
             val conn = getConnection(file) ?: continue
             val handled = conn.use { c ->
                 if (!itemExists(c, inventoryItemId)) return@use false
-                val sql = """
-                    INSERT INTO inventory_item_storefront (
-                        inventory_item_id,
-                        storefront_listing_id,
-                        sku,
-                        listing_status,
-                        asking_price,
-                        showcase_url,
-                        last_error_message,
-                        last_synced_at,
-                        updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-                    ON CONFLICT(inventory_item_id) DO UPDATE SET
-                        storefront_listing_id = COALESCE(excluded.storefront_listing_id, inventory_item_storefront.storefront_listing_id),
-                        sku = COALESCE(excluded.sku, inventory_item_storefront.sku),
-                        listing_status = excluded.listing_status,
-                        asking_price = COALESCE(excluded.asking_price, inventory_item_storefront.asking_price),
-                        showcase_url = COALESCE(excluded.showcase_url, inventory_item_storefront.showcase_url),
-                        last_error_message = excluded.last_error_message,
-                        last_synced_at = CURRENT_TIMESTAMP,
-                        updated_at = CURRENT_TIMESTAMP
-                """.trimIndent()
+                val hasTargetChannelCol = hasColumn(c, "inventory_item_storefront", "target_channel")
+                if (hasTargetChannelCol) {
+                    val sql = """
+                        INSERT INTO inventory_item_storefront (
+                            inventory_item_id,
+                            storefront_listing_id,
+                            sku,
+                            target_channel,
+                            listing_status,
+                            asking_price,
+                            showcase_url,
+                            last_error_message,
+                            last_synced_at,
+                            updated_at
+                        ) VALUES (?, ?, ?, COALESCE(?, 'DIRECT'), ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                        ON CONFLICT(inventory_item_id) DO UPDATE SET
+                            storefront_listing_id = COALESCE(excluded.storefront_listing_id, inventory_item_storefront.storefront_listing_id),
+                            sku = COALESCE(excluded.sku, inventory_item_storefront.sku),
+                            target_channel = CASE WHEN ? IS NOT NULL THEN excluded.target_channel ELSE inventory_item_storefront.target_channel END,
+                            listing_status = excluded.listing_status,
+                            asking_price = COALESCE(excluded.asking_price, inventory_item_storefront.asking_price),
+                            showcase_url = COALESCE(excluded.showcase_url, inventory_item_storefront.showcase_url),
+                            last_error_message = excluded.last_error_message,
+                            last_synced_at = CURRENT_TIMESTAMP,
+                            updated_at = CURRENT_TIMESTAMP
+                    """.trimIndent()
+                    val normCh = ChannelPolicy.normalizeChannel(targetChannel)
+                    c.prepareStatement(sql).use { stmt ->
+                        stmt.setString(1, inventoryItemId)
+                        stmt.setString(2, storefrontListingId)
+                        stmt.setString(3, sku)
+                        stmt.setString(4, normCh)
+                        stmt.setString(5, status)
+                        if (askingPrice != null) stmt.setDouble(6, askingPrice) else stmt.setNull(6, java.sql.Types.DOUBLE)
+                        stmt.setString(7, showcaseUrl)
+                        stmt.setString(8, lastErrorMessage)
+                        stmt.setString(9, normCh)
+                        stmt.executeUpdate() > 0
+                    }
+                } else {
+                    val sql = """
+                        INSERT INTO inventory_item_storefront (
+                            inventory_item_id,
+                            storefront_listing_id,
+                            sku,
+                            listing_status,
+                            asking_price,
+                            showcase_url,
+                            last_error_message,
+                            last_synced_at,
+                            updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                        ON CONFLICT(inventory_item_id) DO UPDATE SET
+                            storefront_listing_id = COALESCE(excluded.storefront_listing_id, inventory_item_storefront.storefront_listing_id),
+                            sku = COALESCE(excluded.sku, inventory_item_storefront.sku),
+                            listing_status = excluded.listing_status,
+                            asking_price = COALESCE(excluded.asking_price, inventory_item_storefront.asking_price),
+                            showcase_url = COALESCE(excluded.showcase_url, inventory_item_storefront.showcase_url),
+                            last_error_message = excluded.last_error_message,
+                            last_synced_at = CURRENT_TIMESTAMP,
+                            updated_at = CURRENT_TIMESTAMP
+                    """.trimIndent()
 
-                c.prepareStatement(sql).use { stmt ->
-                    stmt.setString(1, inventoryItemId)
-                    stmt.setString(2, storefrontListingId)
-                    stmt.setString(3, sku)
-                    stmt.setString(4, status)
-                    if (askingPrice != null) stmt.setDouble(5, askingPrice) else stmt.setNull(5, java.sql.Types.DOUBLE)
-                    stmt.setString(6, showcaseUrl)
-                    stmt.setString(7, lastErrorMessage)
-                    stmt.executeUpdate() > 0
+                    c.prepareStatement(sql).use { stmt ->
+                        stmt.setString(1, inventoryItemId)
+                        stmt.setString(2, storefrontListingId)
+                        stmt.setString(3, sku)
+                        stmt.setString(4, status)
+                        if (askingPrice != null) stmt.setDouble(5, askingPrice) else stmt.setNull(5, java.sql.Types.DOUBLE)
+                        stmt.setString(6, showcaseUrl)
+                        stmt.setString(7, lastErrorMessage)
+                        stmt.executeUpdate() > 0
+                    }
                 }
             }
             if (handled) return@withContext true
@@ -1028,6 +1319,25 @@ class SqliteWarehouseGateway(
             }
         }
         updated
+    }
+
+    override suspend fun clearAllStorefrontTracking(): Int = withContext(Dispatchers.IO) {
+        val files = resolveDatabaseFiles()
+        var cleared = 0
+        for (file in files) {
+            val conn = getConnection(file) ?: continue
+            conn.use { c ->
+                if (!hasTable(c, "inventory_item_storefront")) return@use
+                try {
+                    c.createStatement().use { stmt ->
+                        cleared += stmt.executeUpdate("DELETE FROM inventory_item_storefront")
+                        stmt.executeUpdate("UPDATE inventory_item SET status = 'FOR_SALE' WHERE status IN ('RESERVED', 'FOR_SALE_INVALID', 'FOR_SALE_VALIDATION')")
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+        cleared
     }
 
     private fun mapRowToSummary(rs: ResultSet): WarehouseItemSummary {
@@ -1110,7 +1420,29 @@ class SqliteWarehouseGateway(
         val countryDefChannel = try { rs.getString("country_default_channel") } catch (_: Exception) { null }
         val dbTargetChannel = rs.getString("target_channel")
 
-        val rawChannel = dbTargetChannel?.takeIf { it.isNotBlank() }
+        var customChannelOverride: String? = detailsMap["channel_override"]
+        val customAttrsJson = try { rs.getString("custom_attributes") } catch (_: Exception) { null }
+        if (!customAttrsJson.isNullOrBlank()) {
+            try {
+                val elem = json.parseToJsonElement(customAttrsJson)
+                if (elem is JsonObject) {
+                    elem["channel_override"]?.jsonPrimitive?.content?.let {
+                        customChannelOverride = it
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+
+        val evaluatedCountryDefault = JurisdictionPolicy.evaluateChannel(
+            requestedChannel = countryDefChannel?.takeIf { it.isNotBlank() } ?: "EBAY",
+            countryCode = countryCode,
+            countryName = countryName,
+        ).effectiveChannel
+
+        val cleanOverride = ChannelPolicy.normalizeChannel(customChannelOverride)
+
+        val rawChannel = cleanOverride
+            ?: dbTargetChannel?.takeIf { it.isNotBlank() }
             ?: countryDefChannel?.takeIf { it.isNotBlank() }
             ?: "EBAY"
 
@@ -1123,11 +1455,12 @@ class SqliteWarehouseGateway(
         val rawStatus = rs.getString("status") ?: "OWNED"
         val sfStatus = rs.getString("listing_status")
         val storageLocation = try { rs.getString("storage_location")?.takeIf { it.isNotBlank() } } catch (_: Exception) { null }
-        // If an item has zero or missing asking price on migration/warehouse without active listing, it must be flagged FOR_SALE_VALIDATION
-        val effectiveStatus = if ((rawStatus == "FOR_SALE" || rawStatus == "FOR_SALE_VALIDATION") && (askingPrice == null || askingPrice <= 0.0) && sfStatus.isNullOrBlank()) {
-            "FOR_SALE_VALIDATION"
+        // If an item has zero or missing asking price on migration/warehouse without active listing, it must be flagged FOR_SALE_INVALID
+        val normalizedRawStatus = if (rawStatus == "FOR_SALE_VALIDATION") "FOR_SALE_INVALID" else rawStatus
+        val effectiveStatus = if ((normalizedRawStatus == "FOR_SALE" || normalizedRawStatus == "FOR_SALE_INVALID") && (askingPrice == null || askingPrice <= 0.0) && sfStatus != "ACTIVE") {
+            "FOR_SALE_INVALID"
         } else {
-            rawStatus
+            normalizedRawStatus
         }
 
         return WarehouseItemSummary(
@@ -1156,8 +1489,11 @@ class SqliteWarehouseGateway(
             storefrontListingId = rs.getString("storefront_listing_id"),
             storefrontStatus = sfStatus,
             askingPrice = askingPrice,
+            countryDefaultChannel = evaluatedCountryDefault,
+            channelOverride = cleanOverride,
             targetChannel = evaluatedChannel,
             sellerNotes = rs.getString("seller_notes"),
+            lastErrorMessage = try { rs.getString("last_error_message") } catch (_: Exception) { null },
             details = detailsMap,
         )
     }
@@ -1182,6 +1518,280 @@ class SqliteWarehouseGateway(
             if (found != null) return@withContext found
         }
         null
+    }
+
+    override suspend fun getAvailableCountries(): List<String> = withContext(Dispatchers.IO) {
+        val countries = mutableSetOf("Various")
+        val files = resolveDatabaseFiles()
+        for (file in files) {
+            val conn = getConnection(file) ?: continue
+            conn.use { c ->
+                if (!hasTable(c, "country")) return@use
+                val hasDisplayName = hasColumn(c, "country", "display_name")
+                val sql = if (hasDisplayName) {
+                    "SELECT name, display_name FROM country"
+                } else {
+                    "SELECT name FROM country"
+                }
+                try {
+                    c.prepareStatement(sql).use { stmt ->
+                        val rs = stmt.executeQuery()
+                        while (rs.next()) {
+                            val name = rs.getString("name")?.trim()
+                            val displayName = if (hasDisplayName) rs.getString("display_name")?.trim() else null
+                            val candidate = displayName?.takeIf { it.isNotBlank() } ?: name
+                            if (!candidate.isNullOrBlank() &&
+                                !candidate.equals("Unknown Country", ignoreCase = true) &&
+                                !candidate.equals("Unknown", ignoreCase = true)
+                            ) {
+                                countries.add(candidate)
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+        countries.sortedWith(String.CASE_INSENSITIVE_ORDER)
+    }
+
+    override suspend fun applyValidationFixes(fix: WarehouseValidationFix): Boolean = withContext(Dispatchers.IO) {
+        val files = resolveDatabaseFiles()
+        var updatedAny = false
+        for (file in files) {
+            val conn = getConnection(file) ?: continue
+            val handled = conn.use { c ->
+                if (!itemExists(c, fix.inventoryItemId)) return@use false
+                val prevAuto = c.autoCommit
+                c.autoCommit = false
+                try {
+                    val refId = c.prepareStatement("SELECT reference_item_id FROM inventory_item WHERE id = ?").use { stmt ->
+                        stmt.setString(1, fix.inventoryItemId)
+                        val rs = stmt.executeQuery()
+                        if (rs.next()) rs.getString(1)?.takeIf { it.isNotBlank() } else null
+                    }
+
+                    val hasRefUpdatedAt = hasColumn(c, "reference_item", "updated_at")
+                    val updatedAtClause = if (hasRefUpdatedAt) ", updated_at = CURRENT_TIMESTAMP" else ""
+
+                    if (refId != null) {
+                        val requestedCountry = fix.countryName?.trim()?.takeIf {
+                            it.isNotBlank() &&
+                                !it.equals("Unknown Country", ignoreCase = true) &&
+                                !it.equals("Unknown", ignoreCase = true)
+                        }
+                        if (requestedCountry != null) {
+                            val (currentCountryId, currentCountryName) = c.prepareStatement(
+                                """
+                                SELECT ri.country_id, cnt.name
+                                FROM reference_item ri
+                                LEFT JOIN country cnt ON ri.country_id = cnt.id
+                                WHERE ri.id = ?
+                                """.trimIndent()
+                            ).use { stmt ->
+                                stmt.setString(1, refId)
+                                val rs = stmt.executeQuery()
+                                if (rs.next()) {
+                                    rs.getString(1) to rs.getString(2)
+                                } else {
+                                    null to null
+                                }
+                            }
+                            val isCurrentCountryUnknown = currentCountryId.isNullOrBlank() ||
+                                currentCountryName.isNullOrBlank() ||
+                                currentCountryName.equals("Unknown Country", ignoreCase = true) ||
+                                currentCountryName.equals("Unknown", ignoreCase = true)
+
+                            if (isCurrentCountryUnknown) {
+                                val resolvedCountryId = resolveOrCreateCountryId(c, requestedCountry)
+                                c.prepareStatement("UPDATE reference_item SET country_id = ?$updatedAtClause WHERE id = ?").use { stmt ->
+                                    stmt.setString(1, resolvedCountryId)
+                                    stmt.setString(2, refId)
+                                    stmt.executeUpdate()
+                                }
+                            }
+                        }
+
+                        val requestedTitle = fix.title?.trim()?.takeIf {
+                            it.isNotBlank() && !it.equals("Untitled Item", ignoreCase = true)
+                        }
+                        if (requestedTitle != null) {
+                            c.prepareStatement("UPDATE reference_item SET title = ?$updatedAtClause WHERE id = ?").use { stmt ->
+                                stmt.setString(1, requestedTitle)
+                                stmt.setString(2, refId)
+                                stmt.executeUpdate()
+                            }
+                        }
+
+                        if (fix.issueYear != null) {
+                            c.prepareStatement("UPDATE reference_item SET issue_year = ?$updatedAtClause WHERE id = ?").use { stmt ->
+                                stmt.setLong(1, fix.issueYear)
+                                stmt.setString(2, refId)
+                                stmt.executeUpdate()
+                            }
+                        }
+
+                        val requestedFaceValue = fix.faceValue?.trim()?.takeIf { it.isNotBlank() }
+                        if (requestedFaceValue != null) {
+                            if (hasColumn(c, "reference_item", "face_value_inscription")) {
+                                c.prepareStatement(
+                                    "UPDATE reference_item SET face_value = ?, face_value_inscription = ?$updatedAtClause WHERE id = ?"
+                                ).use { stmt ->
+                                    stmt.setString(1, requestedFaceValue)
+                                    stmt.setString(2, requestedFaceValue)
+                                    stmt.setString(3, refId)
+                                    stmt.executeUpdate()
+                                }
+                            } else {
+                                c.prepareStatement("UPDATE reference_item SET face_value = ?$updatedAtClause WHERE id = ?").use { stmt ->
+                                    stmt.setString(1, requestedFaceValue)
+                                    stmt.setString(2, refId)
+                                    stmt.executeUpdate()
+                                }
+                            }
+
+                            if (requestedTitle == null) {
+                                val (curTitle, curCountry, curYear) = c.prepareStatement(
+                                    """
+                                    SELECT ri.title, cnt.name, ri.issue_year
+                                    FROM reference_item ri
+                                    LEFT JOIN country cnt ON ri.country_id = cnt.id
+                                    WHERE ri.id = ?
+                                    """.trimIndent()
+                                ).use { stmt ->
+                                    stmt.setString(1, refId)
+                                    val rs = stmt.executeQuery()
+                                    if (rs.next()) {
+                                        val yr = rs.getLong(3).let { if (rs.wasNull()) null else it }
+                                        Triple(rs.getString(1)?.trim(), rs.getString(2)?.trim(), yr)
+                                    } else {
+                                        Triple(null, null, null)
+                                    }
+                                }
+                                val countryAndYearOnly = listOfNotNull(curCountry, curYear?.toString()).joinToString(" ")
+                                if (!curTitle.isNullOrBlank() && countryAndYearOnly.isNotBlank() && curTitle.equals(countryAndYearOnly, ignoreCase = true)) {
+                                    val enrichedTitle = listOfNotNull(curCountry, requestedFaceValue, curYear?.toString()).joinToString(" ")
+                                    c.prepareStatement("UPDATE reference_item SET title = ?$updatedAtClause WHERE id = ?").use { stmt ->
+                                        stmt.setString(1, enrichedTitle)
+                                        stmt.setString(2, refId)
+                                        stmt.executeUpdate()
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (fix.askingPrice != null && fix.askingPrice > 0.0) {
+                        var savedInFinancial = false
+                        if (hasTable(c, "inventory_item_financial")) {
+                            val updatedRows = c.prepareStatement(
+                                "UPDATE inventory_item_financial SET current_value = ? WHERE inventory_item_id = ?"
+                            ).use { stmt ->
+                                stmt.setDouble(1, fix.askingPrice)
+                                stmt.setString(2, fix.inventoryItemId)
+                                stmt.executeUpdate()
+                            }
+                            if (updatedRows == 0) {
+                                c.prepareStatement(
+                                    "INSERT INTO inventory_item_financial (inventory_item_id, current_value, currency) VALUES (?, ?, 'GBP')"
+                                ).use { stmt ->
+                                    stmt.setString(1, fix.inventoryItemId)
+                                    stmt.setDouble(2, fix.askingPrice)
+                                    stmt.executeUpdate()
+                                }
+                            }
+                            savedInFinancial = true
+                        }
+                        if (hasTable(c, "inventory_item_storefront")) {
+                            val hasUpdatedAt = hasColumn(c, "inventory_item_storefront", "updated_at")
+                            val sfUpdSql = if (hasUpdatedAt) {
+                                "UPDATE inventory_item_storefront SET asking_price = ?, updated_at = CURRENT_TIMESTAMP WHERE inventory_item_id = ?"
+                            } else {
+                                "UPDATE inventory_item_storefront SET asking_price = ? WHERE inventory_item_id = ?"
+                            }
+                            val sfUpdated = c.prepareStatement(sfUpdSql).use { stmt ->
+                                stmt.setDouble(1, fix.askingPrice)
+                                stmt.setString(2, fix.inventoryItemId)
+                                stmt.executeUpdate()
+                            }
+                            if (sfUpdated == 0 && !savedInFinancial) {
+                                c.prepareStatement(
+                                    "INSERT INTO inventory_item_storefront (inventory_item_id, asking_price, listing_status) VALUES (?, ?, 'DRAFT')"
+                                ).use { stmt ->
+                                    stmt.setString(1, fix.inventoryItemId)
+                                    stmt.setDouble(2, fix.askingPrice)
+                                    stmt.executeUpdate()
+                                }
+                            }
+                        }
+                    }
+
+                    c.commit()
+                    true
+                } catch (_: Exception) {
+                    try { c.rollback() } catch (_: Exception) {}
+                    false
+                } finally {
+                    try { c.autoCommit = prevAuto } catch (_: Exception) {}
+                }
+            }
+            if (handled) {
+                updatedAny = true
+                // Re-fetch via getItemById to trigger automatic FOR_SALE healing if all validation issues are now resolved
+                getItemById(fix.inventoryItemId)
+                break
+            }
+        }
+        updatedAny
+    }
+
+    private fun resolveOrCreateCountryId(conn: Connection, countryName: String): String {
+        val trimmed = countryName.trim()
+        val hasDisplayName = hasColumn(conn, "country", "display_name")
+        val hasDefaultChannel = hasColumn(conn, "country", "default_channel")
+        val lookupSql = if (hasDisplayName) {
+            "SELECT id FROM country WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)) OR LOWER(TRIM(COALESCE(display_name, ''))) = LOWER(TRIM(?)) OR LOWER(TRIM(COALESCE(code, ''))) = LOWER(TRIM(?)) LIMIT 1"
+        } else {
+            "SELECT id FROM country WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)) OR LOWER(TRIM(COALESCE(code, ''))) = LOWER(TRIM(?)) LIMIT 1"
+        }
+        conn.prepareStatement(lookupSql).use { stmt ->
+            stmt.setString(1, trimmed)
+            stmt.setString(2, trimmed)
+            if (hasDisplayName) {
+                stmt.setString(3, trimmed)
+            }
+            val rs = stmt.executeQuery()
+            if (rs.next()) {
+                return rs.getString(1)
+            }
+        }
+
+        val slug = trimmed.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+        val newId = if (trimmed.equals("Various", ignoreCase = true)) "co_various" else "co_${slug.ifBlank { UUID.randomUUID().toString().take(8) }}"
+        val code = if (trimmed.equals("Various", ignoreCase = true)) "VAR" else null
+        val defChannel = JurisdictionPolicy.evaluateChannel("EBAY", code, trimmed).effectiveChannel
+
+        val insertSql = when {
+            hasDisplayName && hasDefaultChannel ->
+                "INSERT OR IGNORE INTO country (id, name, code, display_name, default_channel) VALUES (?, ?, ?, ?, ?)"
+            hasDisplayName ->
+                "INSERT OR IGNORE INTO country (id, name, code, display_name) VALUES (?, ?, ?, ?)"
+            else ->
+                "INSERT OR IGNORE INTO country (id, name, code) VALUES (?, ?, ?)"
+        }
+        conn.prepareStatement(insertSql).use { stmt ->
+            stmt.setString(1, newId)
+            stmt.setString(2, trimmed)
+            stmt.setString(3, code)
+            if (hasDisplayName) {
+                stmt.setString(4, trimmed)
+            }
+            if (hasDisplayName && hasDefaultChannel) {
+                stmt.setString(5, defChannel)
+            }
+            stmt.executeUpdate()
+        }
+        return newId
     }
 
     private fun parseDateNum(dateStr: String?): Int? {

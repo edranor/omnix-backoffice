@@ -35,6 +35,7 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -169,6 +170,48 @@ class FulfillmentViewModelTest {
     }
 
     @Test
+    fun testInquiryForReservedItemDisablesReservationAction() = runTest(testDispatcher) {
+        // Given an inquiry for coin-13303 which is already reserved
+        repository.saveListing(
+            inventoryItemId = "item_13303",
+            storefrontListingId = "lst_13303",
+            sku = "COIN-13303",
+            listingStatus = "RESERVED",
+            askingPrice = 250.0,
+            payloadJson = "{}",
+        )
+        repository.saveInquiry(
+            inquiryId = "inq_13303",
+            inventoryItemId = "item_13303",
+            sku = "COIN-13303",
+            itemTitle = "1887 Double Florin",
+            senderName = "Interested Collector",
+            senderEmail = "collector@example.com",
+            message = "Is coin-13303 available?",
+            status = "UNREAD",
+            receivedAt = "2026-11-05T08:00:00",
+        )
+        viewModel.loadData()
+        advanceUntilIdle()
+
+        val inq = repository.getInquiry("inq_13303")!!
+        viewModel.selectInquiry(inq)
+        advanceUntilIdle()
+
+        // 1. isSelectedInquiryReserved must be true
+        assertTrue(viewModel.uiState.value.isSelectedInquiryReserved)
+        assertTrue(viewModel.checkIsItemReserved(inq))
+
+        // 2. Attempting to open reservation dialog must be blocked
+        viewModel.openReservationDialogForInquiry(inq)
+        advanceUntilIdle()
+
+        assertFalse(viewModel.uiState.value.showHoldDialog)
+        assertNotNull(viewModel.uiState.value.feedbackMessage)
+        assertTrue(viewModel.uiState.value.feedbackMessage!!.contains("already on hold"))
+    }
+
+    @Test
     fun testMarkReservationSold() = runTest(testDispatcher) {
         advanceUntilIdle()
 
@@ -274,6 +317,162 @@ class FulfillmentViewModelTest {
         // 6. Test filter 'UNREAD' now returns 0
         viewModel.setInquiryFilter("UNREAD")
         assertEquals(0, viewModel.uiState.value.filteredInquiries.size)
+    }
+
+    @Test
+    fun testReleasedItemsExcludedFromDefaultCustomerHoldsAndBasketOrdersGrouped() = runTest(testDispatcher) {
+        advanceUntilIdle()
+
+        // Default filter must be ACTIVE so released holds are hidden by default while active orders/holds are shown
+        assertEquals("ACTIVE", viewModel.uiState.value.reservationFilter)
+
+        // Seed a 3-item basket order sharing paymentReference = "REF-res_basket1"
+        val items = listOf(
+            Triple("res_basket1", "item_b1", "COIN-20001"),
+            Triple("res_basket1_2", "item_b2", "COIN-20002"),
+            Triple("res_basket1_3", "item_b3", "COIN-20003"),
+        )
+        items.forEachIndexed { index, (resId, itemId, sku) ->
+            repository.saveListing(
+                inventoryItemId = itemId,
+                storefrontListingId = "lst_$itemId",
+                sku = sku,
+                listingStatus = "RESERVED",
+                askingPrice = 10.0 * (index + 1),
+                payloadJson = "{}",
+            )
+            repository.saveReservation(
+                reservationId = resId,
+                inventoryItemId = itemId,
+                storefrontListingId = "lst_$itemId",
+                sku = sku,
+                itemTitle = "Basket Coin ${index + 1}",
+                buyerName = "Evelyn Vance",
+                buyerEmail = "evelyn@example.com",
+                buyerPostalAddress = "10 High Street",
+                paymentMethod = "BACS",
+                agreedPrice = 10.0 * (index + 1),
+                postageAmount = if (index == 0) 2.50 else 0.0,
+                currency = "GBP",
+                paymentReference = "REF-res_basket1",
+                status = "PENDING_PAYMENT",
+                reservedAt = "2026-11-06T12:00:00Z",
+                holdExpiresAt = "2026-11-13T23:59:59",
+                notes = "Basket order",
+                sourceInquiryId = null,
+            )
+        }
+
+        viewModel.loadData()
+        advanceUntilIdle()
+
+        // All 3 basket items must be grouped into 1 ReservationOrderGroup
+        val activeGroups = viewModel.uiState.value.filteredReservationGroups
+        assertEquals(1, activeGroups.size)
+        val group = activeGroups.first()
+        assertTrue(group.isBasketOrder)
+        assertEquals(3, group.itemCount)
+        assertEquals(60.0, group.itemsSubtotal, 0.001)
+        assertEquals(2.50, group.postageAmount, 0.001)
+        assertEquals(62.50, group.totalAmount, 0.001)
+
+        // Releasing the basket hold releases all 3 items and removes them from the default PENDING_PAYMENT filter
+        viewModel.releaseHold(group.primaryReservation)
+        advanceUntilIdle()
+
+        assertEquals(0, viewModel.uiState.value.filteredReservationGroups.size)
+        assertEquals(0, viewModel.uiState.value.filteredReservations.size)
+        assertTrue(fakeWarehouse.activeItems.containsAll(listOf("item_b1", "item_b2", "item_b3")))
+
+        // Switching filter to EXPIRED_RELEASED shows the released basket group
+        viewModel.setReservationFilter("EXPIRED_RELEASED")
+        assertEquals(1, viewModel.uiState.value.filteredReservationGroups.size)
+        assertEquals(3, viewModel.uiState.value.filteredReservationGroups.first().itemCount)
+    }
+
+    @Test
+    fun testActiveFilterIncludesBothHoldsAndPaidOrders() = runTest(testDispatcher) {
+        advanceUntilIdle()
+
+        // Seed listings first for foreign key constraints
+        repository.saveListing(
+            inventoryItemId = "item_hold_1",
+            storefrontListingId = "store_hold_1",
+            sku = "COIN-HOLD-1",
+            listingStatus = "RESERVED",
+            askingPrice = 50.0,
+            payloadJson = "{}",
+        )
+        repository.saveListing(
+            inventoryItemId = "item_paid_1",
+            storefrontListingId = "store_paid_1",
+            sku = "COIN-PAID-1",
+            listingStatus = "SOLD",
+            askingPrice = 75.0,
+            payloadJson = "{}",
+        )
+
+        // 1. Seed a PENDING_PAYMENT hold
+        repository.saveReservation(
+            reservationId = "res_hold_1",
+            inventoryItemId = "item_hold_1",
+            storefrontListingId = "store_hold_1",
+            sku = "COIN-HOLD-1",
+            itemTitle = "Hold Coin",
+            buyerName = "Hold Buyer",
+            buyerEmail = "buyer@hold.com",
+            buyerPostalAddress = "1 Hold St",
+            paymentMethod = "CHEQUE",
+            agreedPrice = 50.0,
+            postageAmount = 2.0,
+            currency = "GBP",
+            paymentReference = "REF-HOLD-1",
+            status = "PENDING_PAYMENT",
+            reservedAt = "2026-11-07T10:00:00Z",
+            holdExpiresAt = "2026-11-21T23:59:59",
+            notes = null,
+            sourceInquiryId = null,
+        )
+
+        // 2. Seed a PAID_SOLD order
+        repository.saveReservation(
+            reservationId = "res_paid_1",
+            inventoryItemId = "item_paid_1",
+            storefrontListingId = "store_paid_1",
+            sku = "COIN-PAID-1",
+            itemTitle = "Paid Coin",
+            buyerName = "Paid Buyer",
+            buyerEmail = "buyer@paid.com",
+            buyerPostalAddress = "2 Paid Way",
+            paymentMethod = "PAYPAL_INVOICE",
+            agreedPrice = 75.0,
+            postageAmount = 3.0,
+            currency = "GBP",
+            paymentReference = "ORD-2026-9999",
+            status = "PAID_SOLD",
+            reservedAt = "2026-11-07T12:00:00Z",
+            holdExpiresAt = "2026-11-21T23:59:59",
+            notes = "[Online Payment Confirmed]",
+            sourceInquiryId = null,
+        )
+
+        viewModel.loadData()
+        advanceUntilIdle()
+
+        // Default filter is ACTIVE: both PENDING_PAYMENT and PAID_SOLD are visible
+        assertEquals("ACTIVE", viewModel.uiState.value.reservationFilter)
+        assertEquals(2, viewModel.uiState.value.filteredReservationGroups.size)
+        assertEquals(2, viewModel.uiState.value.filteredReservations.size)
+
+        // PAID_SOLD filter: only the paid order is visible
+        viewModel.setReservationFilter("PAID_SOLD")
+        assertEquals(1, viewModel.uiState.value.filteredReservationGroups.size)
+        assertEquals("res_paid_1", viewModel.uiState.value.filteredReservationGroups.first().primaryReservation.reservation_id)
+
+        // PENDING_PAYMENT filter: only the customer hold is visible
+        viewModel.setReservationFilter("PENDING_PAYMENT")
+        assertEquals(1, viewModel.uiState.value.filteredReservationGroups.size)
+        assertEquals("res_hold_1", viewModel.uiState.value.filteredReservationGroups.first().primaryReservation.reservation_id)
     }
 
     private class FakeWarehouseGateway : WarehouseGateway {

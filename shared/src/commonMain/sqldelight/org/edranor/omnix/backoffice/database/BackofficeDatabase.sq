@@ -164,6 +164,7 @@ INSERT OR REPLACE INTO storefront_listing (
 updateListingStatus:
 UPDATE storefront_listing
 SET listing_status = :listing_status,
+    asking_price = COALESCE(:asking_price, asking_price),
     last_error_message = :last_error_message,
     last_synced_at = :last_synced_at,
     updated_at = CURRENT_TIMESTAMP
@@ -182,6 +183,18 @@ WHERE inventory_item_id = :inventory_item_id;
 
 deleteListing:
 DELETE FROM storefront_listing WHERE inventory_item_id = :inventoryItemId;
+
+deleteAllListings:
+DELETE FROM storefront_listing;
+
+deleteAllInquiries:
+DELETE FROM storefront_inquiry;
+
+deleteAllReservations:
+DELETE FROM storefront_reservation;
+
+deleteAllSyncEvents:
+DELETE FROM sync_event_log;
 
 -- Queries for storefront_inquiry
 
@@ -308,6 +321,11 @@ UPDATE storefront_reservation
 SET hold_expires_at = :hold_expires_at
 WHERE reservation_id = :reservation_id;
 
+updateReservationPostage:
+UPDATE storefront_reservation
+SET postage_amount = :postage_amount
+WHERE reservation_id = :reservation_id;
+
 -- Queries for sync_event_log
 
 insertSyncEvent:
@@ -331,11 +349,68 @@ INSERT OR REPLACE INTO sync_event_log (
     CURRENT_TIMESTAMP
 );
 
+repairSyncEventTimestamps:
+UPDATE sync_event_log
+SET timestamp = CASE
+        WHEN UPPER(timestamp) = 'CURRENT_TIMESTAMP' OR TRIM(timestamp) = '' THEN replace(processed_at, ' ', 'T')
+        ELSE timestamp
+    END,
+    summary = replace(
+        replace(
+            replace(
+                replace(
+                    replace(
+                        replace(
+                            replace(
+                                replace(
+                                    replace(
+                                        replace(summary, 'Specimen', 'Item'),
+                                        'specimen', 'item'
+                                    ),
+                                    'Inquiry', 'Enquiry'
+                                ),
+                                'inquiry', 'enquiry'
+                            ),
+                            'physical item', 'item'
+                        ),
+                        ' in warehouse.', '.'
+                    ),
+                    ' in warehouse', ''
+                ),
+                ' based on warehouse change.', '.'
+            ),
+            'staged warehouse item', 'item'
+        ),
+        'changed to RESERVED', 'changed to HELD'
+    )
+WHERE UPPER(timestamp) = 'CURRENT_TIMESTAMP'
+   OR TRIM(timestamp) = ''
+   OR summary LIKE '%specimen%'
+   OR summary LIKE '%Specimen%'
+   OR summary LIKE '%inquiry%'
+   OR summary LIKE '%Inquiry%'
+   OR summary LIKE '%physical item%'
+   OR summary LIKE '%warehouse%'
+   OR summary LIKE '%RESERVED%';
+
 getRecentSyncEvents:
-SELECT * FROM sync_event_log ORDER BY timestamp DESC LIMIT :limit;
+SELECT * FROM sync_event_log
+ORDER BY
+    CASE
+        WHEN UPPER(timestamp) = 'CURRENT_TIMESTAMP' OR TRIM(timestamp) = '' THEN replace(SUBSTR(processed_at, 1, 19), 'T', ' ')
+        ELSE replace(SUBSTR(timestamp, 1, 19), 'T', ' ')
+    END DESC,
+    rowid DESC
+LIMIT :limit;
 
 getAllSyncEvents:
-SELECT * FROM sync_event_log ORDER BY timestamp DESC;
+SELECT * FROM sync_event_log
+ORDER BY
+    CASE
+        WHEN UPPER(timestamp) = 'CURRENT_TIMESTAMP' OR TRIM(timestamp) = '' THEN replace(SUBSTR(processed_at, 1, 19), 'T', ' ')
+        ELSE replace(SUBSTR(timestamp, 1, 19), 'T', ' ')
+    END DESC,
+    rowid DESC;
 
 -- Queries for backoffice_settings
 

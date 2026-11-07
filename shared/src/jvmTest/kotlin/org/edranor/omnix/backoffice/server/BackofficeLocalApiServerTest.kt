@@ -94,6 +94,10 @@ class BackofficeLocalApiServerTest {
         val health = json.decodeFromString(HealthResponse.serializer(), resp.bodyAsText())
         assertEquals("ok", health.status)
         assertEquals("BACKOFFICE", health.role)
+
+        repository.setSetting("sync_daemon_paused", "true")
+        val pausedResp = client.get("http://127.0.0.1:$testPort/api/v1/health")
+        assertEquals(HttpStatusCode.ServiceUnavailable, pausedResp.status)
     }
 
     @Test
@@ -195,7 +199,7 @@ class BackofficeLocalApiServerTest {
 
         assertEquals(HttpStatusCode.UnprocessableEntity, resp.status)
         assertEquals(null, repository.getListing("inv_coin_zero"))
-        assertEquals("FOR_SALE_VALIDATION", warehouseGateway.itemStatuses["inv_coin_zero"])
+        assertEquals("FOR_SALE_INVALID", warehouseGateway.itemStatuses["inv_coin_zero"])
     }
 
     @Test
@@ -219,7 +223,7 @@ class BackofficeLocalApiServerTest {
 
         assertEquals(HttpStatusCode.UnprocessableEntity, resp.status)
         assertEquals(null, repository.getListing("inv_coin_no_img"))
-        assertEquals("FOR_SALE_VALIDATION", warehouseGateway.itemStatuses["inv_coin_no_img"])
+        assertEquals("FOR_SALE_INVALID", warehouseGateway.itemStatuses["inv_coin_no_img"])
     }
 
     @Test

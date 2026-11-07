@@ -28,11 +28,18 @@ import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.database.Storefront_listing
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.storefront.domain.ChannelPolicy
+import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails
 import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
+import org.edranor.omnix.backoffice.storefront.domain.ListingPricing
 import org.edranor.omnix.backoffice.storefront.domain.SkuGenerator
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontPayloadBuilder
+import org.edranor.omnix.backoffice.storefront.domain.ThresholdDriftEvaluation
+import org.edranor.omnix.backoffice.storefront.domain.ThresholdDriftType
+import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
+import org.edranor.omnix.backoffice.warehouse.WarehouseValidationFix
 import java.util.UUID
 
 enum class ListingsTab {
@@ -45,8 +52,13 @@ data class ListingsUiState(
     val searchQuery: String = "",
     val statusFilter: String = "ALL",
     val channelFilter: String = "ALL",
+    val minEbayItemValue: Double = ChannelPolicy.DEFAULT_MIN_EBAY_VALUE,
     val exceptionItems: List<WarehouseItemSummary> = emptyList(),
     val historicalListings: List<Storefront_listing> = emptyList(),
+    val itemDescriptions: Map<String, String> = emptyMap(),
+    val itemPrices: Map<String, Double> = emptyMap(),
+    val thresholdDriftByItemId: Map<String, ThresholdDriftEvaluation> = emptyMap(),
+    val availableCountries: List<String> = listOf("Various"),
     val selectedItemIds: Set<String> = emptySet(),
     val isBulkDialogOpen: Boolean = false,
     val isLoading: Boolean = false,
@@ -99,6 +111,9 @@ class ListingsViewModel(
         _uiState.value = _uiState.value.copy(selectedItemIds = emptySet())
     }
 
+    suspend fun getImageBytes(hash: String): ByteArray? =
+        warehouseGateway.getImageBytes(hash)
+
     fun setBulkDialogOpen(open: Boolean) {
         _uiState.value = _uiState.value.copy(isBulkDialogOpen = open)
     }
@@ -107,23 +122,105 @@ class ListingsViewModel(
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true)
 
+            val minEbayVal = repository.getSetting("min_ebay_item_value")
+                ?.trim('\'', '"', ' ')
+                ?.toDoubleOrNull()
+                ?: ChannelPolicy.DEFAULT_MIN_EBAY_VALUE
+
             val boListings = repository.getAllListings()
-            val boItemIds = boListings.map { it.inventory_item_id }.toSet()
+            val boActiveItemIds = boListings
+                .filter { it.listing_status == "ACTIVE" }
+                .map { it.inventory_item_id }
+                .toSet()
             val warehouseItems = if (warehouseGateway.isAvailable()) {
                 warehouseGateway.getItemsForSale()
             } else emptyList()
+            val availableCountries = if (warehouseGateway.isAvailable()) {
+                warehouseGateway.getAvailableCountries().ifEmpty { listOf("Various") }
+            } else {
+                listOf("Various")
+            }
+
+            val whById = warehouseItems.associateBy { it.inventoryItemId }.toMutableMap()
 
             val exceptions = warehouseItems.filter {
-                it.status == "FOR_SALE_VALIDATION" &&
-                    !boItemIds.contains(it.inventoryItemId) &&
+                it.status == "FOR_SALE_INVALID" &&
+                    !boActiveItemIds.contains(it.inventoryItemId) &&
                     it.storefrontStatus != "ACTIVE"
+            }
+
+            val descriptions = mutableMapOf<String, String>()
+            for (item in warehouseItems) {
+                descriptions[item.inventoryItemId] = item.toDerivedDescription()
+            }
+            val driftMap = mutableMapOf<String, ThresholdDriftEvaluation>()
+            val prices = mutableMapOf<String, Double>()
+            for (listing in boListings) {
+                var whItem = whById[listing.inventory_item_id]
+                if (whItem == null && warehouseGateway.isAvailable()) {
+                    whItem = try { warehouseGateway.getItemById(listing.inventory_item_id) } catch (_: Exception) { null }
+                    if (whItem != null) {
+                        whById[listing.inventory_item_id] = whItem
+                    }
+                }
+                val p = listing.asking_price?.takeIf { it > 0.0 }
+                    ?: whItem?.askingPrice?.takeIf { it > 0.0 }
+                    ?: whItem?.purchasePrice?.takeIf { it > 0.0 }
+                    ?: 0.0
+                prices[listing.inventory_item_id] = p
+                if (!descriptions.containsKey(listing.inventory_item_id)) {
+                    val desc = whItem?.toDerivedDescription()
+                        ?: listing.toDerivedDescription(json)
+                    if (desc != null) {
+                        descriptions[listing.inventory_item_id] = desc
+                    }
+                }
+                if (listing.listing_status in listOf("ACTIVE", "RESERVED")) {
+                    val drift = ChannelPolicy.evaluateListingThresholdDrift(
+                        currentListingChannel = listing.target_channel,
+                        askingPrice = p,
+                        countryDefaultChannel = whItem?.countryDefaultChannel ?: whItem?.targetChannel ?: "EBAY",
+                        channelOverride = whItem?.channelOverride,
+                        countryCode = whItem?.countryCode,
+                        countryName = whItem?.countryName,
+                        minEbayItemValue = minEbayVal,
+                    )
+                    if (drift.driftType != ThresholdDriftType.NONE) {
+                        driftMap[listing.inventory_item_id] = drift
+                    }
+                }
             }
 
             _uiState.value = _uiState.value.copy(
                 isLoading = false,
+                minEbayItemValue = minEbayVal,
                 exceptionItems = exceptions,
                 historicalListings = boListings,
+                itemDescriptions = descriptions,
+                itemPrices = prices,
+                thresholdDriftByItemId = driftMap,
+                availableCountries = availableCountries,
             )
+        }
+    }
+
+    fun setItemChannelOverride(
+        inventoryItemId: String,
+        channelOverride: String?,
+    ) {
+        viewModelScope.launch {
+            val norm = ChannelPolicy.normalizeChannel(channelOverride)
+            warehouseGateway.setItemChannelOverride(inventoryItemId, norm)
+            val label = when (norm) {
+                "EBAY" -> "eBay (Explicit Override)"
+                "DIRECT" -> "Direct (Explicit Override)"
+                null -> "Default (Country & Price Threshold)"
+                else -> norm
+            }
+            _uiState.value = _uiState.value.copy(
+                statusMessage = "Updated channel preference to $label.",
+            )
+            loadData()
         }
     }
 
@@ -135,16 +232,25 @@ class ListingsViewModel(
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true)
 
-            val resolvedChannel = channel?.takeIf { it != "COUNTRY_DEFAULT" }
-                ?: item.targetChannel
-                ?: "EBAY"
-
-            val allowZeroPrice = repository.getSetting("allow_zero_price_items")?.toBooleanStrictOrNull() ?: false
+            val allowZeroPrice = repository.getSetting("allow_zero_price_items")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false
             val effectivePrice = askingPrice ?: item.askingPrice ?: item.purchasePrice ?: 0.0
+            val minEbayVal = repository.getSetting("min_ebay_item_value")?.trim('\'', '"', ' ')?.toDoubleOrNull() ?: ChannelPolicy.DEFAULT_MIN_EBAY_VALUE
+
+            val explicitOverride = ChannelPolicy.normalizeChannel(channel)
+            if (explicitOverride != null) {
+                warehouseGateway.setItemChannelOverride(item.inventoryItemId, explicitOverride)
+            }
+            val channelRes = ChannelPolicy.resolveForItem(
+                item = item,
+                minEbayItemValue = minEbayVal,
+                explicitOverrideParam = explicitOverride,
+                askingPriceOverride = effectivePrice,
+            )
+            val resolvedChannel = channelRes.effectiveChannel
 
             // Pre-publish Validation: Zero Asking Price check
             if (effectivePrice <= 0.0 && !allowZeroPrice) {
-                warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_VALIDATION")
+                warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_INVALID")
                 warehouseGateway.addProvenanceNote(
                     inventoryItemId = item.inventoryItemId,
                     note = "Publishing validation failed: Item asking price is £0.00 and zero-price listings are not permitted by policy.",
@@ -160,15 +266,15 @@ class ListingsViewModel(
 
             // Pre-publish Validation: Mandatory Images check
             if (item.images.isEmpty()) {
-                warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_VALIDATION")
+                warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_INVALID")
                 warehouseGateway.addProvenanceNote(
                     inventoryItemId = item.inventoryItemId,
-                    note = "Publishing validation failed: Specimen has no images attached. At least one image is required.",
+                    note = "Publishing validation failed: Item has no images attached. At least one image is required.",
                     title = "Validation Failed: Missing Images",
                 )
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
-                    errorMessage = "Validation failed for ${item.title}: Specimen has no images attached. At least one image is required.",
+                    errorMessage = "Validation failed for ${item.title}: Item has no images attached. At least one image is required.",
                 )
                 loadData()
                 return@launch
@@ -204,9 +310,9 @@ class ListingsViewModel(
                         remoteId = resp.storefrontListingId
                         showcaseUrl = resp.showcaseUrl
                     } else {
-                        // Storefront rejected listing -> transition status to FOR_SALE_VALIDATION
+                        // Storefront rejected listing -> transition status to FOR_SALE_INVALID
                         val errorDetail = pubRes.exceptionOrNull()?.message ?: "Marketplace rejected listing"
-                        warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_VALIDATION")
+                        warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_INVALID")
                         warehouseGateway.addProvenanceNote(
                             inventoryItemId = item.inventoryItemId,
                             note = "Storefront publishing rejected: $errorDetail",
@@ -235,6 +341,8 @@ class ListingsViewModel(
                     listingStatus = "ACTIVE",
                     askingPrice = payload.pricing.askingPrice,
                     currency = payload.pricing.currency,
+                    listingTitleOverride = item.title,
+                    sellerNotes = item.sellerNotes,
                     payloadJson = payloadJson,
                 )
 
@@ -246,15 +354,26 @@ class ListingsViewModel(
                     status = "ACTIVE",
                     askingPrice = payload.pricing.askingPrice,
                     showcaseUrl = showcaseUrl,
+                    targetChannel = payload.targetChannel,
+                )
+
+                repository.logSyncEvent(
+                    eventId = "evt_pub_${item.inventoryItemId}_${System.currentTimeMillis()}",
+                    timestamp = BackofficeRepository.currentIsoTimestamp(),
+                    eventType = "ITEM_PUBLISHED",
+                    inventoryItemId = item.inventoryItemId,
+                    channel = payload.targetChannel,
+                    summary = "Published item ${item.title} with SKU $assignedSku on ${payload.targetChannel}.",
+                    rawPayloadJson = payloadJson,
                 )
 
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
-                    statusMessage = "Specimen published successfully with SKU $assignedSku!",
+                    statusMessage = "Item published successfully with SKU $assignedSku!",
                 )
                 loadData()
             } catch (e: Exception) {
-                warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_VALIDATION")
+                warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_INVALID")
                 warehouseGateway.addProvenanceNote(
                     inventoryItemId = item.inventoryItemId,
                     note = "Publishing error: ${e.message}",
@@ -278,13 +397,47 @@ class ListingsViewModel(
         publishItem(item = item.copy(askingPrice = targetPrice), channel = channel, askingPrice = targetPrice)
     }
 
+    fun applyValidationFixes(
+        item: WarehouseItemSummary,
+        fix: WarehouseValidationFix,
+        publishAfterFix: Boolean = false,
+        channel: String? = null,
+    ) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true)
+            warehouseGateway.applyValidationFixes(fix)
+            val refreshed = warehouseGateway.getItemById(item.inventoryItemId)
+                ?: item.copy(
+                    title = fix.title?.takeIf { it.isNotBlank() } ?: item.title,
+                    countryName = fix.countryName?.takeIf { it.isNotBlank() } ?: item.countryName,
+                    issueYear = fix.issueYear ?: item.issueYear,
+                    faceValue = fix.faceValue?.takeIf { it.isNotBlank() } ?: item.faceValue,
+                    askingPrice = fix.askingPrice ?: item.askingPrice,
+                )
+            if (publishAfterFix) {
+                val targetPrice = fix.askingPrice ?: refreshed.askingPrice ?: refreshed.purchasePrice ?: 0.0
+                publishItem(
+                    item = refreshed.copy(askingPrice = targetPrice),
+                    channel = channel ?: refreshed.channelOverride,
+                    askingPrice = targetPrice,
+                )
+            } else {
+                _uiState.value = _uiState.value.copy(
+                    isLoading = false,
+                    statusMessage = "Saved validation fixes to Omnix database.",
+                )
+                loadData()
+            }
+        }
+    }
+
     fun dismissToOwned(inventoryItemId: String) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true)
             warehouseGateway.markItemStatus(inventoryItemId, "OWNED")
             warehouseGateway.addProvenanceNote(
                 inventoryItemId = inventoryItemId,
-                note = "Validation exception dismissed: Specimen returned to Owned inventory status.",
+                note = "Validation exception dismissed: Item returned to Owned inventory status.",
                 title = "Validation Exception Dismissed",
             )
             _uiState.value = _uiState.value.copy(
@@ -305,7 +458,7 @@ class ListingsViewModel(
                 warehouseGateway.markItemStatus(id, "OWNED")
                 warehouseGateway.addProvenanceNote(
                     inventoryItemId = id,
-                    note = "Validation exception dismissed in bulk: Specimen returned to Owned inventory status.",
+                    note = "Validation exception dismissed in bulk: Item returned to Owned inventory status.",
                     title = "Validation Exception Dismissed",
                 )
             }
@@ -318,7 +471,11 @@ class ListingsViewModel(
         }
     }
 
-    fun bulkPublish(targetChannel: String = "COUNTRY_DEFAULT", skipZeroPrice: Boolean = true) {
+    fun bulkPublish(
+        targetChannel: String = "COUNTRY_DEFAULT",
+        skipZeroPrice: Boolean = true,
+        routeBelowThresholdToDirect: Boolean = true,
+    ) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true)
 
@@ -326,15 +483,16 @@ class ListingsViewModel(
                 _uiState.value.selectedItemIds.contains(it.inventoryItemId)
             }
 
-            val allowZeroPrice = repository.getSetting("allow_zero_price_items")?.toBooleanStrictOrNull() ?: false
+            val allowZeroPrice = repository.getSetting("allow_zero_price_items")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false
+            val minEbayVal = repository.getSetting("min_ebay_item_value")?.trim('\'', '"', ' ')?.toDoubleOrNull() ?: ChannelPolicy.DEFAULT_MIN_EBAY_VALUE
             var count = 0
             var skipped = 0
             for (item in selectedItems) {
                 if (item.images.isEmpty()) {
-                    warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_VALIDATION")
+                    warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_INVALID")
                     warehouseGateway.addProvenanceNote(
                         inventoryItemId = item.inventoryItemId,
-                        note = "Publishing validation failed: Specimen has no images attached. At least one image is required.",
+                        note = "Publishing validation failed: Item has no images attached. At least one image is required.",
                         title = "Validation Failed: Missing Images",
                     )
                     skipped++
@@ -342,7 +500,7 @@ class ListingsViewModel(
                 }
                 val price = item.askingPrice ?: item.purchasePrice ?: 0.0
                 if (price <= 0.0 && !allowZeroPrice) {
-                    warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_VALIDATION")
+                    warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_INVALID")
                     warehouseGateway.addProvenanceNote(
                         inventoryItemId = item.inventoryItemId,
                         note = "Publishing validation failed: Item asking price is £0.00 and zero-price listings are not permitted by policy.",
@@ -355,10 +513,14 @@ class ListingsViewModel(
                     skipped++
                     continue
                 }
-                val itemChannel = if (targetChannel == "COUNTRY_DEFAULT") {
-                    item.targetChannel ?: "EBAY"
-                } else {
-                    targetChannel
+                val itemChannel = when {
+                    targetChannel == "COUNTRY_DEFAULT" || targetChannel == "DEFAULT" -> null
+                    targetChannel.equals("EBAY", ignoreCase = true) &&
+                        routeBelowThresholdToDirect &&
+                        minEbayVal > 0.0 &&
+                        price > 0.0 &&
+                        price + 0.0001 < minEbayVal -> "DIRECT"
+                    else -> targetChannel
                 }
                 publishItem(item, itemChannel)
                 count++
@@ -380,31 +542,334 @@ class ListingsViewModel(
         }
     }
 
+    fun keepListingCurrentChannel(inventoryItemId: String) {
+        viewModelScope.launch {
+            val listing = repository.getListing(inventoryItemId) ?: return@launch
+            val norm = ChannelPolicy.normalizeChannel(listing.target_channel) ?: "DIRECT"
+            warehouseGateway.setItemChannelOverride(inventoryItemId, norm)
+            _uiState.value = _uiState.value.copy(
+                statusMessage = "Pinned ${listing.sku} to $norm (threshold drift dismissed).",
+            )
+            loadData()
+        }
+    }
+
+    fun migrateListingChannel(
+        inventoryItemId: String,
+        newChannel: String,
+    ) {
+        viewModelScope.launch {
+            val listing = repository.getListing(inventoryItemId) ?: return@launch
+            val normChannel = ChannelPolicy.normalizeChannel(newChannel) ?: return@launch
+            _uiState.value = _uiState.value.copy(isLoading = true)
+            val nowStr = BackofficeRepository.currentIsoTimestamp()
+
+            val whItem = if (warehouseGateway.isAvailable()) {
+                try { warehouseGateway.getItemById(inventoryItemId) } catch (_: Exception) { null }
+            } else null
+
+            val existingPayload = listing.payload_json.let { raw ->
+                try { json.decodeFromString(ListingPayload.serializer(), raw) } catch (_: Exception) { null }
+            }
+            val updatedPayload = if (whItem != null) {
+                StorefrontPayloadBuilder.buildListingPayload(
+                    item = whItem,
+                    sku = listing.sku,
+                    targetChannel = normChannel,
+                    askingPrice = listing.asking_price ?: whItem.askingPrice,
+                ).copy(
+                    storefrontListingId = listing.storefront_listing_id,
+                    status = listing.listing_status,
+                )
+            } else {
+                (existingPayload ?: ListingPayload(
+                    inventoryItemId = inventoryItemId,
+                    targetChannel = normChannel,
+                    pricing = ListingPricing(askingPrice = listing.asking_price, currency = listing.currency ?: "GBP"),
+                    item = ListingItemDetails(title = listing.listing_title_override ?: "Item Listing", sku = listing.sku),
+                    sku = listing.sku,
+                    storefrontListingId = listing.storefront_listing_id,
+                    status = listing.listing_status,
+                )).copy(targetChannel = normChannel)
+            }
+
+            val sfUrl = repository.getSetting("storefront_url")
+            val sfToken = repository.getSetting("storefront_token")
+            val remoteId = listing.storefront_listing_id?.takeIf { it.isNotBlank() } ?: inventoryItemId
+            var showcaseUrl = listing.showcase_url
+            if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank()) {
+                try {
+                    val updRes = apiClient.updateListing(sfUrl, sfToken, remoteId, updatedPayload)
+                    if (updRes.isSuccess) {
+                        showcaseUrl = updRes.getOrThrow().showcaseUrl ?: showcaseUrl
+                    }
+                } catch (_: Exception) {}
+            }
+
+            val payloadJson = json.encodeToString(ListingPayload.serializer(), updatedPayload)
+            repository.saveListing(
+                inventoryItemId = inventoryItemId,
+                storefrontListingId = listing.storefront_listing_id,
+                sku = listing.sku,
+                targetChannel = normChannel,
+                showcaseUrl = showcaseUrl,
+                listingStatus = listing.listing_status,
+                askingPrice = listing.asking_price,
+                currency = listing.currency ?: "GBP",
+                listingTitleOverride = listing.listing_title_override,
+                sellerNotes = listing.seller_notes,
+                payloadJson = payloadJson,
+                lastSyncedAt = nowStr,
+            )
+
+            warehouseGateway.updateStorefrontTracking(
+                inventoryItemId = inventoryItemId,
+                storefrontListingId = listing.storefront_listing_id,
+                sku = listing.sku,
+                status = listing.listing_status,
+                askingPrice = listing.asking_price,
+                showcaseUrl = showcaseUrl,
+                targetChannel = normChannel,
+            )
+
+            repository.logSyncEvent(
+                eventId = "evt_ch_mig_${inventoryItemId}_${System.currentTimeMillis()}",
+                timestamp = nowStr,
+                eventType = "LISTING_REVISED",
+                inventoryItemId = inventoryItemId,
+                channel = normChannel,
+                summary = "Migrated listing ${listing.sku} channel from ${listing.target_channel} to $normChannel.",
+                rawPayloadJson = payloadJson,
+            )
+
+            _uiState.value = _uiState.value.copy(
+                isLoading = false,
+                statusMessage = "Migrated ${listing.sku} to $normChannel.",
+            )
+            loadData()
+        }
+    }
+
     fun markSold(inventoryItemId: String, price: Double?) {
         viewModelScope.launch {
-            repository.updateListingStatus(inventoryItemId, "SOLD")
-            warehouseGateway.markItemSold(inventoryItemId, price, "CURRENT_TIMESTAMP", "BackOffice Manual Sale")
+            val nowStr = BackofficeRepository.currentIsoTimestamp()
+            val listing = repository.getListing(inventoryItemId)
+            val whItem = if (warehouseGateway.isAvailable()) {
+                try { warehouseGateway.getItemById(inventoryItemId) } catch (_: Exception) { null }
+            } else null
+            val effectivePrice = price?.takeIf { it > 0.0 }
+                ?: listing?.asking_price?.takeIf { it > 0.0 }
+                ?: whItem?.askingPrice?.takeIf { it > 0.0 }
+                ?: whItem?.purchasePrice?.takeIf { it > 0.0 }
+                ?: 0.0
+
+            repository.updateListingStatus(
+                inventoryItemId = inventoryItemId,
+                listingStatus = "SOLD",
+                askingPrice = effectivePrice.takeIf { it > 0.0 },
+                lastSyncedAt = nowStr,
+            )
+            warehouseGateway.markItemSold(inventoryItemId, effectivePrice, nowStr, "BackOffice Manual Sale")
+            repository.logSyncEvent(
+                eventId = "evt_sold_${inventoryItemId}_${System.currentTimeMillis()}",
+                timestamp = nowStr,
+                eventType = "ITEM_SOLD",
+                inventoryItemId = inventoryItemId,
+                channel = listing?.target_channel ?: "DIRECT",
+                summary = "Marked ${listing?.sku ?: inventoryItemId} as SOLD (£%.2f).".format(effectivePrice),
+            )
+            _uiState.value = _uiState.value.copy(
+                statusMessage = "Marked ${listing?.sku ?: inventoryItemId} as SOLD (£%.2f).".format(effectivePrice),
+            )
             loadData()
         }
     }
 
     fun markReserved(inventoryItemId: String) {
         viewModelScope.launch {
-            repository.updateListingStatus(inventoryItemId, "RESERVED")
+            val nowStr = BackofficeRepository.currentIsoTimestamp()
+            repository.updateListingStatus(inventoryItemId, "RESERVED", lastSyncedAt = nowStr)
             warehouseGateway.markItemReserved(inventoryItemId)
+
+            val listing = repository.getListing(inventoryItemId)
+            val remoteId = listing?.storefront_listing_id?.takeIf { it.isNotBlank() } ?: inventoryItemId
+            val sfUrl = repository.getSetting("storefront_url")
+            val sfToken = repository.getSetting("storefront_token")
+            if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank()) {
+                try {
+                    val existingPayload = listing?.payload_json?.let { raw ->
+                        try { json.decodeFromString(ListingPayload.serializer(), raw) } catch (_: Exception) { null }
+                    }
+                    val payload = (existingPayload ?: ListingPayload(
+                        inventoryItemId = inventoryItemId,
+                        targetChannel = listing?.target_channel ?: "DIRECT",
+                        pricing = ListingPricing(askingPrice = listing?.asking_price, currency = listing?.currency ?: "GBP"),
+                        item = ListingItemDetails(title = listing?.listing_title_override ?: "Item Listing", sku = listing?.sku),
+                        sku = listing?.sku,
+                        storefrontListingId = remoteId,
+                        status = "RESERVED",
+                    )).copy(status = "RESERVED")
+                    apiClient.updateListing(sfUrl, sfToken, remoteId, payload)
+                } catch (_: Exception) {
+                }
+            }
+
+            warehouseGateway.addProvenanceNote(
+                inventoryItemId = inventoryItemId,
+                note = "Item placed on hold in BackOffice Listings.",
+                title = "Item Placed on Hold",
+            )
+            repository.logSyncEvent(
+                eventId = "evt_hold_${inventoryItemId}_${System.currentTimeMillis()}",
+                timestamp = nowStr,
+                eventType = "ITEM_RESERVED",
+                inventoryItemId = inventoryItemId,
+                channel = listing?.target_channel ?: "DIRECT",
+                summary = "Placed ${listing?.sku ?: inventoryItemId} on hold.",
+            )
+            loadData()
+        }
+    }
+
+    fun releaseHold(inventoryItemId: String) = unreserveItem(inventoryItemId)
+
+    fun unreserveItem(inventoryItemId: String) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true)
+            val nowStr = BackofficeRepository.currentIsoTimestamp()
+
+            // 1. Mark listing ACTIVE in BackOffice
+            repository.updateListingStatus(inventoryItemId, "ACTIVE", lastSyncedAt = nowStr)
+
+            // 2. Mark item ACTIVE in warehouse
+            warehouseGateway.markItemActive(inventoryItemId)
+
+            // 3. Expire/release any active pending reservation for this item
+            val reservation = repository.getReservationForInventoryItem(inventoryItemId)
+            if (reservation != null && reservation.status == "PENDING_PAYMENT") {
+                repository.updateReservationStatus(
+                    reservationId = reservation.reservation_id,
+                    status = "EXPIRED_RELEASED",
+                    completedAt = nowStr,
+                    notes = (reservation.notes ?: "") + " [Hold Released from Listings]",
+                )
+            }
+
+            // 4. Update remote Storefront listing back to ACTIVE if connected
+            val listing = repository.getListing(inventoryItemId)
+            val remoteId = listing?.storefront_listing_id?.takeIf { it.isNotBlank() } ?: inventoryItemId
+            val sfUrl = repository.getSetting("storefront_url")
+            val sfToken = repository.getSetting("storefront_token")
+            if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank()) {
+                try {
+                    val existingPayload = listing?.payload_json?.let { raw ->
+                        try { json.decodeFromString(ListingPayload.serializer(), raw) } catch (_: Exception) { null }
+                    }
+                    val payload = (existingPayload ?: ListingPayload(
+                        inventoryItemId = inventoryItemId,
+                        targetChannel = listing?.target_channel ?: "DIRECT",
+                        pricing = ListingPricing(askingPrice = listing?.asking_price, currency = listing?.currency ?: "GBP"),
+                        item = ListingItemDetails(title = listing?.listing_title_override ?: "Item Listing", sku = listing?.sku),
+                        sku = listing?.sku,
+                        storefrontListingId = remoteId,
+                        status = "ACTIVE",
+                    )).copy(status = "ACTIVE")
+                    apiClient.updateListing(sfUrl, sfToken, remoteId, payload)
+                } catch (_: Exception) {
+                }
+            }
+
+            warehouseGateway.addProvenanceNote(
+                inventoryItemId = inventoryItemId,
+                note = "Item hold released: Restored to Active for-sale listing.",
+                title = "Hold Released",
+            )
+
+            repository.logSyncEvent(
+                eventId = "evt_rel_${inventoryItemId}_${System.currentTimeMillis()}",
+                timestamp = nowStr,
+                eventType = "HOLD_RELEASED",
+                inventoryItemId = inventoryItemId,
+                channel = listing?.target_channel ?: "DIRECT",
+                summary = "Released hold on ${listing?.sku ?: inventoryItemId}; restored to Active status.",
+            )
+
+            _uiState.value = _uiState.value.copy(
+                isLoading = false,
+                statusMessage = "Hold released. Item restored to Active status.",
+            )
+            loadData()
+        }
+    }
+
+    fun relistItem(inventoryItemId: String) {
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true)
+            val nowStr = BackofficeRepository.currentIsoTimestamp()
+
+            // 1. Mark listing ACTIVE in BackOffice
+            repository.updateListingStatus(inventoryItemId, "ACTIVE", lastSyncedAt = nowStr)
+
+            // 2. Mark item FOR_SALE in warehouse (and clear sold_date / sold_to)
+            warehouseGateway.markItemActive(inventoryItemId)
+
+            // 3. Update remote Storefront listing back to ACTIVE if connected
+            val listing = repository.getListing(inventoryItemId)
+            val remoteId = listing?.storefront_listing_id?.takeIf { it.isNotBlank() } ?: inventoryItemId
+            val sfUrl = repository.getSetting("storefront_url")
+            val sfToken = repository.getSetting("storefront_token")
+            if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank()) {
+                try {
+                    val existingPayload = listing?.payload_json?.let { raw ->
+                        try { json.decodeFromString(ListingPayload.serializer(), raw) } catch (_: Exception) { null }
+                    }
+                    val payload = (existingPayload ?: ListingPayload(
+                        inventoryItemId = inventoryItemId,
+                        targetChannel = listing?.target_channel ?: "DIRECT",
+                        pricing = ListingPricing(askingPrice = listing?.asking_price, currency = listing?.currency ?: "GBP"),
+                        item = ListingItemDetails(title = listing?.listing_title_override ?: "Item Listing", sku = listing?.sku),
+                        sku = listing?.sku,
+                        storefrontListingId = remoteId,
+                        status = "ACTIVE",
+                    )).copy(status = "ACTIVE")
+                    apiClient.updateListing(sfUrl, sfToken, remoteId, payload)
+                } catch (_: Exception) {
+                }
+            }
+
+            warehouseGateway.addProvenanceNote(
+                inventoryItemId = inventoryItemId,
+                note = "Item relisted: Sale reversed and returned to Active for-sale inventory.",
+                title = "Item Relisted",
+            )
+
+            repository.logSyncEvent(
+                eventId = "evt_relist_${inventoryItemId}_${System.currentTimeMillis()}",
+                timestamp = nowStr,
+                eventType = "ITEM_RELISTED",
+                inventoryItemId = inventoryItemId,
+                channel = listing?.target_channel ?: "DIRECT",
+                summary = "Relisted ${listing?.sku ?: inventoryItemId}; returned to Active status.",
+            )
+
+            _uiState.value = _uiState.value.copy(
+                isLoading = false,
+                statusMessage = "Item relisted and returned to Active inventory.",
+            )
             loadData()
         }
     }
 
     fun endListing(inventoryItemId: String) {
         viewModelScope.launch {
+            val nowStr = BackofficeRepository.currentIsoTimestamp()
             val listing = repository.getListing(inventoryItemId)
             val sfUrl = repository.getSetting("storefront_url")
             val sfToken = repository.getSetting("storefront_token")
             if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && listing?.storefront_listing_id != null) {
                 apiClient.endListing(sfUrl, sfToken, listing.storefront_listing_id)
             }
-            repository.updateListingStatus(inventoryItemId, "ENDED")
+            repository.updateListingStatus(inventoryItemId, "ENDED", lastSyncedAt = nowStr)
             warehouseGateway.markItemStatus(inventoryItemId, "OWNED")
             warehouseGateway.updateStorefrontTracking(
                 inventoryItemId = inventoryItemId,
@@ -413,6 +878,30 @@ class ListingsViewModel(
                 status = "ENDED",
                 askingPrice = listing?.asking_price,
                 showcaseUrl = listing?.showcase_url,
+            )
+            repository.logSyncEvent(
+                eventId = "evt_end_${inventoryItemId}_${System.currentTimeMillis()}",
+                timestamp = nowStr,
+                eventType = "LISTING_ENDED",
+                inventoryItemId = inventoryItemId,
+                channel = listing?.target_channel ?: "DIRECT",
+                summary = "Ended listing ${listing?.sku ?: inventoryItemId} and returned item to Owned status.",
+            )
+            loadData()
+        }
+    }
+
+    fun clearSystemNotes(inventoryItemId: String? = null) {
+        viewModelScope.launch {
+            val cleared = warehouseGateway.clearSystemNotes(inventoryItemId)
+            val msg = if (!inventoryItemId.isNullOrBlank()) {
+                "Cleared $cleared system note(s) for item."
+            } else {
+                "Cleared $cleared system-generated note(s) across Omnix inventory (user notes preserved)."
+            }
+            _uiState.value = _uiState.value.copy(
+                statusMessage = msg,
+                errorMessage = null,
             )
             loadData()
         }

@@ -61,11 +61,69 @@ data class StoreCapabilities(
 )
 
 @Serializable
+data class CapabilitiesListResponse(
+    val adapters: List<StoreCapabilities> = emptyList(),
+    val capabilities: List<StoreCapabilities> = emptyList(),
+)
+
+@Serializable
+data class EbayAdapterConfig(
+    val enabled: Boolean = false,
+    val environment: String = "SANDBOX",
+    val marketplaceId: String = "EBAY_GB",
+    val clientId: String = "",
+    val devId: String = "",
+    val clientSecret: String = "",
+    val ruName: String = "",
+    val refreshToken: String = "",
+    val merchantLocationKey: String = "DEFAULT_UK",
+    val fulfillmentPolicyId: String = "",
+    val paymentPolicyId: String = "",
+    val returnPolicyId: String = "",
+)
+
+@Serializable
+data class EbayVerifyResponse(
+    val ok: Boolean = false,
+    val environment: String? = null,
+    val marketplaceId: String? = null,
+    val sellerUsername: String? = null,
+    val message: String? = null,
+)
+
+@Serializable
 data class PriceBandConfig(
     val label: String,
     val min: Double? = null,
     val max: Double? = null,
 )
+
+@Serializable
+data class ShippingRateOption(
+    val id: String,
+    val label: String,
+    val amount: Double,
+)
+
+@Serializable
+data class ShippingRateConfig(
+    val options: List<ShippingRateOption> = defaultShippingRateOptions(),
+    val ukRate: Double = 1.25,
+    val europeRate: Double = 4.00,
+    val restOfWorldRate: Double = 6.00,
+    val currency: String = "GBP",
+    val restrictedDestinationNotice: String = "Unfortunately I can no longer because of losses in the post send items to Russia unless it is clearly understood that the buyer stands all losses.",
+    val minimumBundleValue: Double = 5.00,
+) {
+    companion object {
+        fun defaultShippingRateOptions(): List<ShippingRateOption> = listOf(
+            ShippingRateOption(id = "uk_1st", label = "Royal Mail 1st Class (UK only)", amount = 1.25),
+            ShippingRateOption(id = "uk_signed", label = "Royal Mail Signed For (UK only)", amount = 2.95),
+            ShippingRateOption(id = "europe", label = "Royal Mail (Europe)", amount = 4.00),
+            ShippingRateOption(id = "row", label = "Royal Mail (Rest of the World)", amount = 6.00),
+        )
+    }
+}
 
 @Serializable
 data class StorefrontBranding(
@@ -101,12 +159,21 @@ data class StorefrontTermsPage(
 )
 
 @Serializable
+data class PaymentMethodConfig(
+    val enableStripe: Boolean = true,
+    val enablePaypal: Boolean = true,
+    val enableInvoice: Boolean = true,
+)
+
+@Serializable
 data class StorefrontConfigPayload(
     val branding: StorefrontBranding,
     val aboutPage: StorefrontAboutPage = StorefrontAboutPage(),
     val contactPage: StorefrontContactPage,
     val termsPage: StorefrontTermsPage,
     val priceBands: List<PriceBandConfig>? = null,
+    val shippingRates: ShippingRateConfig? = null,
+    val paymentMethods: PaymentMethodConfig? = PaymentMethodConfig(),
 )
 
 @Serializable
@@ -244,10 +311,203 @@ data class SaleDetails(
 )
 
 @Serializable
+data class BundleItemSummary(
+    val inventoryItemId: String,
+    val sku: String? = null,
+    val title: String,
+    val askingPrice: Double,
+)
+
+@Serializable
+data class PurgeListingsResponse(
+    val clearedCount: Int = 0,
+    val status: String = "PURGED",
+    val timestamp: String? = null,
+)
+
+@Serializable
 data class InquiryDetails(
+    val orderId: String? = null,
+    val orderNumber: String? = null,
+    val customerId: String? = null,
+    val orderStatus: String? = null,
+    val paymentReference: String? = null,
     val senderName: String,
     val senderEmail: String? = null,
     val message: String = "",
+    val postalAddress: String? = null,
+    val paymentMethod: String? = null,
+    val inquiryType: String? = null,
+    val shippingZone: String? = null,
+    val agreedPrice: Double? = null,
+    val postageAmount: Double? = null,
+    val holdDurationDays: Int? = null,
+    val bundleItems: List<BundleItemSummary> = emptyList(),
+)
+
+@Serializable
+data class StorefrontCustomerAddressDto(
+    val id: String,
+    val customerId: String,
+    val label: String = "Home",
+    val recipientName: String,
+    val line1: String,
+    val line2: String? = null,
+    val city: String,
+    val county: String? = null,
+    val postcode: String,
+    val countryCode: String = "GB",
+    val countryName: String = "United Kingdom",
+    val isDefault: Boolean = false,
+)
+
+@Serializable
+data class StorefrontCustomerDto(
+    val id: String,
+    val email: String,
+    val name: String = "",
+    val phone: String? = null,
+    val emailVerified: Boolean = false,
+    val status: String = "ACTIVE",
+    val invoiceRequested: Boolean = false,
+    val invoiceRequestedAt: String? = null,
+    val invoiceApproved: Boolean = false,
+    val invoiceApprovedAt: String? = null,
+    val abandonedLockCount: Int = 0,
+    val notes: String? = null,
+    val orderCount: Int = 0,
+    val paidOrderCount: Int = 0,
+    val totalSpent: Double = 0.0,
+    val addresses: List<StorefrontCustomerAddressDto> = emptyList(),
+    val createdAt: String = "",
+    val updatedAt: String = "",
+) {
+    val fullName: String get() = name
+    val totalSpentGbp: Double get() = totalSpent
+}
+
+@Serializable
+data class StorefrontCustomersResponse(
+    val customers: List<StorefrontCustomerDto> = emptyList(),
+)
+
+@Serializable
+data class UpdateStorefrontCustomerRequest(
+    val customerId: String,
+    val invoiceApproved: Boolean? = null,
+    val invoiceRequested: Boolean? = null,
+    val status: String? = null,
+    val notes: String? = null,
+)
+
+@Serializable
+data class StorefrontOrderItemDto(
+    val id: String,
+    val orderId: String,
+    val inventoryItemId: String,
+    val listingId: String? = null,
+    val sku: String? = null,
+    val title: String,
+    val price: Double,
+    val currency: String = "GBP",
+    val primaryImageHash: String? = null,
+)
+
+@Serializable
+data class StorefrontOrderDto(
+    val id: String,
+    val orderNumber: String,
+    val customerId: String,
+    val customerEmail: String,
+    val customerName: String,
+    val status: String,
+    val paymentMethod: String,
+    val paymentReference: String? = null,
+    val subtotalAmount: Double,
+    val shippingOptionId: String,
+    val shippingLabel: String,
+    val shippingAmount: Double,
+    val totalAmount: Double,
+    val currency: String = "GBP",
+    val shippingAddressJson: String = "{}",
+    val customerNote: String? = null,
+    val invoiceSentAt: String? = null,
+    val paidAt: String? = null,
+    val dispatchedAt: String? = null,
+    val trackingNumber: String? = null,
+    val expiresAt: String? = null,
+    val createdAt: String,
+    val updatedAt: String,
+    val items: List<StorefrontOrderItemDto> = emptyList(),
+)
+
+@Serializable
+data class StorefrontOrdersResponse(
+    val orders: List<StorefrontOrderDto> = emptyList(),
+)
+
+@Serializable
+data class UpdateStorefrontOrderRequest(
+    val orderId: String? = null,
+    val orderNumber: String? = null,
+    val status: String? = null,
+    val invoiceSent: Boolean? = null,
+    val trackingNumber: String? = null,
+    val trackingCarrier: String? = null,
+    val paymentReference: String? = null,
+)
+
+@Serializable
+data class DrupalMigrationCustomer(
+    val id: String? = null,
+    val name: String = "",
+    val email: String = "",
+    val orderCount: Int = 1,
+    val totalSpend: Double = 0.0,
+)
+
+@Serializable
+data class DrupalMigrationOrderItem(
+    val referenceItemId: String? = null,
+    val sku: String? = null,
+    val drupalNid: Long? = null,
+    val title: String = "Archived Coin",
+    val country: String? = null,
+    val denomination: String? = null,
+    val issueYear: kotlinx.serialization.json.JsonElement? = null,
+    val conditionGrade: String? = null,
+    val soldPrice: Double = 0.0,
+    val currency: String = "GBP",
+)
+
+@Serializable
+data class DrupalMigrationOrder(
+    val orderId: Long = 0L,
+    val orderReference: String = "",
+    val status: String = "COMPLETED",
+    val customerName: String = "Archived Customer",
+    val customerEmail: String = "",
+    val orderDate: String = "",
+    val currency: String = "GBP",
+    val totalAmount: Double = 0.0,
+    val itemCount: Int = 0,
+    val items: List<DrupalMigrationOrderItem> = emptyList(),
+)
+
+@Serializable
+data class DrupalArchivePayload(
+    val source: String? = null,
+    val version: String? = null,
+    val customers: List<DrupalMigrationCustomer> = emptyList(),
+    val orders: List<DrupalMigrationOrder> = emptyList(),
+)
+
+@Serializable
+data class DrupalMigrationResponse(
+    val status: String = "IMPORTED",
+    val importedCustomers: Int = 0,
+    val importedOrders: Int = 0,
+    val importedItems: Int = 0,
 )
 
 @Serializable

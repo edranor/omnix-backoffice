@@ -50,16 +50,23 @@ fun StatusBadge(
 ) {
     val norm = status.trim().uppercase()
     val (bgColor, textColor) = when (norm) {
-        "ACTIVE", "PAID_SOLD" -> ActivePillBg to ActivePillText
-        "RESERVED", "PENDING_PAYMENT", "PENDING", "UNREAD", "CONVERTED", "CONVERTED_TO_HOLD" -> ReservedPillBg to ReservedPillText
-        "QUEUED", "FOR_SALE", "REPLIED" -> QueuedPillBg to QueuedPillText
-        "SOLD" -> SoldPillBg to SoldPillText
-        "ENDED", "CLOSED", "EXPIRED_RELEASED" -> EndedPillBg to EndedPillText
-        "ERROR" -> ErrorPillBg to ErrorPillText
+        "ACTIVE", "PAID_SOLD", "ITEM_PUBLISHED", "QUEUE_DRAINED", "ITEM_RELISTED" -> ActivePillBg to ActivePillText
+        "RESERVED", "PENDING_PAYMENT", "PENDING", "UNREAD", "CONVERTED", "CONVERTED_TO_HOLD", "ITEM_RESERVED", "INQUIRY_RECEIVED" -> ReservedPillBg to ReservedPillText
+        "QUEUED", "FOR_SALE", "REPLIED", "LISTING_REVISED", "HOLD_RELEASED" -> QueuedPillBg to QueuedPillText
+        "SOLD", "ITEM_SOLD" -> SoldPillBg to SoldPillText
+        "ENDED", "CLOSED", "EXPIRED_RELEASED", "LISTING_ENDED" -> EndedPillBg to EndedPillText
+        "ERROR", "LISTING_ERROR" -> ErrorPillBg to ErrorPillText
         else -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
     }
 
-    val displayText = if (norm == "CONVERTED_TO_HOLD" || norm == "CONVERTED") "RESERVED" else norm
+    val displayText = when (norm) {
+        "RESERVED", "CONVERTED_TO_HOLD", "CONVERTED", "HELD", "ON_HOLD", "ON HOLD" -> "ON HOLD"
+        "ITEM_RESERVED" -> "ITEM ON HOLD"
+        "ITEM_RELISTED" -> "ITEM RELISTED"
+        "INQUIRY_RECEIVED" -> "ENQUIRY RECEIVED"
+        "EXPIRED_RELEASED" -> "RELEASED"
+        else -> norm.replace('_', ' ')
+    }
 
     Box(
         modifier = modifier

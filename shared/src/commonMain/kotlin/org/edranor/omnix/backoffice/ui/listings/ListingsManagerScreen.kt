@@ -41,9 +41,11 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.HourglassBottom
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Publish
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -55,6 +57,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -70,10 +73,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.edranor.omnix.backoffice.storefront.domain.ChannelPolicy
+import org.edranor.omnix.backoffice.storefront.domain.ThresholdDriftEvaluation
+import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixNavy
 import org.edranor.omnix.backoffice.ui.components.ChannelBadge
 import org.edranor.omnix.backoffice.ui.components.StatusBadge
+import org.edranor.omnix.backoffice.warehouse.hasFixableValidationIssues
+import org.edranor.omnix.backoffice.warehouse.validationIssues
 
 @Composable
 fun ListingsManagerScreen(
@@ -82,7 +90,10 @@ fun ListingsManagerScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     var inspectingItem by remember { mutableStateOf<org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary?>(null) }
-    var zeroPriceItem by remember { mutableStateOf<org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary?>(null) }
+    var fixingItem by remember { mutableStateOf<org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary?>(null) }
+    var itemToSell by remember { mutableStateOf<org.edranor.omnix.backoffice.database.Storefront_listing?>(null) }
+    var sellPriceInput by remember { mutableStateOf("") }
+    var itemToRelist by remember { mutableStateOf<org.edranor.omnix.backoffice.database.Storefront_listing?>(null) }
 
     Column(
         modifier = modifier
@@ -133,6 +144,34 @@ fun ListingsManagerScreen(
             }
         }
 
+        if (!state.statusMessage.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(Dimens.spacingSmall))
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Outlined.CheckCircle,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = state.statusMessage!!,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+        }
+
         Spacer(modifier = Modifier.height(Dimens.spacingMedium))
 
         // Search and Filter Bar
@@ -153,13 +192,20 @@ fun ListingsManagerScreen(
 
             // Status filter chips for Active & Historical tab
             if (state.currentTab == ListingsTab.ACTIVE_HISTORICAL) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     listOf("ALL", "ACTIVE", "RESERVED", "SOLD", "ENDED", "ERROR").forEach { status ->
                         val isSelected = state.statusFilter == status
                         FilterChip(
-                            label = status,
+                            label = if (status == "RESERVED") "ON HOLD" else status,
                             isSelected = isSelected,
                             onClick = { viewModel.setStatusFilter(status) },
+                        )
+                    }
+                    if (state.thresholdDriftByItemId.isNotEmpty() || state.statusFilter == "THRESHOLD_DRIFT") {
+                        FilterChip(
+                            label = "THRESHOLD DRIFT (${state.thresholdDriftByItemId.size})",
+                            isSelected = state.statusFilter == "THRESHOLD_DRIFT",
+                            onClick = { viewModel.setStatusFilter("THRESHOLD_DRIFT") },
                         )
                     }
                 }
@@ -198,6 +244,12 @@ fun ListingsManagerScreen(
                             Text("Select All Exceptions")
                         }
                     }
+                    OutlinedButton(
+                        onClick = { viewModel.clearSystemNotes(null) },
+                        shape = RoundedCornerShape(8.dp),
+                    ) {
+                        Text("Clear System Notes")
+                    }
                 }
             }
         }
@@ -217,17 +269,20 @@ fun ListingsManagerScreen(
                 ExceptionsTable(
                     items = state.exceptionItems.filter {
                         if (state.searchQuery.isBlank()) true else {
+                            val issuesText = it.validationIssues().joinToString(" ")
                             it.title.contains(state.searchQuery, ignoreCase = true) ||
                                 (it.categoryCode ?: "").contains(state.searchQuery, ignoreCase = true) ||
-                                it.inventoryItemId.contains(state.searchQuery, ignoreCase = true)
+                                (it.sku ?: "").contains(state.searchQuery, ignoreCase = true) ||
+                                it.inventoryItemId.contains(state.searchQuery, ignoreCase = true) ||
+                                issuesText.contains(state.searchQuery, ignoreCase = true)
                         }
                     },
+                    minEbayItemValue = state.minEbayItemValue,
                     selectedIds = state.selectedItemIds,
                     onToggleSelect = { viewModel.toggleItemSelection(it) },
                     onRetryPublish = { item ->
-                        val price = item.askingPrice ?: item.purchasePrice ?: 0.0
-                        if (price <= 0.0) {
-                            zeroPriceItem = item
+                        if (item.hasFixableValidationIssues()) {
+                            fixingItem = item
                         } else {
                             viewModel.retryPublish(item)
                         }
@@ -241,14 +296,34 @@ fun ListingsManagerScreen(
                         val matchesSearch = if (state.searchQuery.isBlank()) true else {
                             (it.listing_title_override ?: "").contains(state.searchQuery, ignoreCase = true) ||
                                 it.sku.contains(state.searchQuery, ignoreCase = true) ||
-                                it.inventory_item_id.contains(state.searchQuery, ignoreCase = true)
+                                it.inventory_item_id.contains(state.searchQuery, ignoreCase = true) ||
+                                (state.itemDescriptions[it.inventory_item_id] ?: "").contains(state.searchQuery, ignoreCase = true)
                         }
-                        val matchesStatus = state.statusFilter == "ALL" || it.listing_status.equals(state.statusFilter, ignoreCase = true)
+                        val matchesStatus = when (state.statusFilter) {
+                            "ALL" -> true
+                            "THRESHOLD_DRIFT" -> state.thresholdDriftByItemId.containsKey(it.inventory_item_id)
+                            else -> it.listing_status.equals(state.statusFilter, ignoreCase = true)
+                        }
                         matchesSearch && matchesStatus
                     },
-                    onMarkSold = { id, price -> viewModel.markSold(id, price) },
+                    itemDescriptions = state.itemDescriptions,
+                    itemPrices = state.itemPrices,
+                    thresholdDriftByItemId = state.thresholdDriftByItemId,
+                    onMarkSold = { listing ->
+                        val p = listing.asking_price?.takeIf { it > 0.0 }
+                            ?: state.itemPrices[listing.inventory_item_id]
+                            ?: 0.0
+                        sellPriceInput = if (p > 0.0) {
+                            if (p % 1.0 == 0.0) p.toInt().toString() else "%.2f".format(p)
+                        } else ""
+                        itemToSell = listing
+                    },
                     onMarkReserved = { id -> viewModel.markReserved(id) },
+                    onRelease = { id -> viewModel.unreserveItem(id) },
+                    onRelist = { listing -> itemToRelist = listing },
                     onEndListing = { id -> viewModel.endListing(id) },
+                    onMigrateChannel = { id, ch -> viewModel.migrateListingChannel(id, ch) },
+                    onKeepChannel = { id -> viewModel.keepListingCurrentChannel(id) },
                 )
             }
         }
@@ -258,8 +333,11 @@ fun ListingsManagerScreen(
         val selectedItems = state.exceptionItems.filter { state.selectedItemIds.contains(it.inventoryItemId) }
         BulkPublishDialog(
             itemsToPublish = selectedItems,
+            minEbayItemValue = state.minEbayItemValue,
             isPublishing = state.isLoading,
-            onConfirmPublish = { channel, skipZeroPrice -> viewModel.bulkPublish(channel, skipZeroPrice) },
+            onConfirmPublish = { channel, skipZeroPrice, routeBelowThresholdToDirect ->
+                viewModel.bulkPublish(channel, skipZeroPrice, routeBelowThresholdToDirect)
+            },
             onDismiss = { viewModel.setBulkDialogOpen(false) },
         )
     }
@@ -267,26 +345,75 @@ fun ListingsManagerScreen(
     inspectingItem?.let { item ->
         InventoryDetailsDialog(
             item = item,
+            minEbayItemValue = state.minEbayItemValue,
+            onLoadImageBytes = { hash -> viewModel.getImageBytes(hash) },
+            onChannelOverrideChange = { newOverride ->
+                viewModel.setItemChannelOverride(item.inventoryItemId, newOverride)
+                inspectingItem = item.copy(channelOverride = newOverride)
+            },
+            onClearSystemNotes = {
+                viewModel.clearSystemNotes(item.inventoryItemId)
+                inspectingItem = item.copy(sellerNotes = null)
+            },
             onPublish = { toPub ->
-                val price = toPub.askingPrice ?: toPub.purchasePrice ?: 0.0
-                if (price <= 0.0) {
-                    zeroPriceItem = toPub
+                if (toPub.hasFixableValidationIssues()) {
+                    fixingItem = toPub
                 } else {
-                    viewModel.retryPublish(toPub, newPrice = price, channel = toPub.targetChannel ?: "EBAY")
+                    val price = toPub.askingPrice ?: toPub.purchasePrice ?: 0.0
+                    viewModel.retryPublish(toPub, newPrice = price, channel = toPub.channelOverride)
                 }
             },
             onDismiss = { inspectingItem = null },
         )
     }
 
-    zeroPriceItem?.let { item ->
-        ZeroPriceWarningDialog(
+    fixingItem?.let { item ->
+        ValidationFixDialog(
             item = item,
-            onConfirmPublish = { newPrice ->
-                viewModel.retryPublish(item, newPrice = newPrice, channel = item.targetChannel ?: "EBAY")
-                zeroPriceItem = null
+            availableCountries = state.availableCountries,
+            onLoadImageBytes = { hash -> viewModel.getImageBytes(hash) },
+            onSaveFixes = { fix, publishAfterFix ->
+                viewModel.applyValidationFixes(
+                    item = item,
+                    fix = fix,
+                    publishAfterFix = publishAfterFix,
+                    channel = item.channelOverride,
+                )
+                fixingItem = null
             },
-            onDismiss = { zeroPriceItem = null },
+            onDismiss = { fixingItem = null },
+        )
+    }
+
+    itemToSell?.let { listing ->
+        val desc = state.itemDescriptions[listing.inventory_item_id] ?: listing.listing_title_override
+        ConfirmSaleDialog(
+            listing = listing,
+            description = desc,
+            priceInput = sellPriceInput,
+            onPriceInputChange = { sellPriceInput = it },
+            onConfirm = { confirmedPrice ->
+                viewModel.markSold(listing.inventory_item_id, confirmedPrice)
+                itemToSell = null
+            },
+            onDismiss = { itemToSell = null },
+        )
+    }
+
+    itemToRelist?.let { listing ->
+        val desc = state.itemDescriptions[listing.inventory_item_id] ?: listing.listing_title_override
+        val price = listing.asking_price?.takeIf { it > 0.0 }
+            ?: state.itemPrices[listing.inventory_item_id]
+            ?: 0.0
+        ConfirmRelistDialog(
+            listing = listing,
+            description = desc,
+            effectivePrice = price,
+            onConfirm = {
+                viewModel.relistItem(listing.inventory_item_id)
+                itemToRelist = null
+            },
+            onDismiss = { itemToRelist = null },
         )
     }
 }
@@ -294,6 +421,7 @@ fun ListingsManagerScreen(
 @Composable
 private fun ExceptionsTable(
     items: List<org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary>,
+    minEbayItemValue: Double = ChannelPolicy.DEFAULT_MIN_EBAY_VALUE,
     selectedIds: Set<String>,
     onToggleSelect: (String) -> Unit,
     onRetryPublish: (org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary) -> Unit,
@@ -341,10 +469,20 @@ private fun ExceptionsTable(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Spacer(modifier = Modifier.width(36.dp))
-                Text("Item Description", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(3.2f))
-                Text("Issue", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.8f))
-                Text("Price", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.9f))
-                Text("Channel", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.7f))
+                Text(
+                    "Item Description",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    modifier = Modifier.weight(2.8f).padding(end = 24.dp),
+                )
+                Text(
+                    "Issue",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    modifier = Modifier.weight(2.0f).padding(end = 12.dp),
+                )
+                Text("Price", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.8f))
+                Text("Channel", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.8f))
                 Text("Actions", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(2.0f))
             }
             HorizontalDivider()
@@ -366,9 +504,10 @@ private fun ExceptionsTable(
 
                 Row(
                     modifier = Modifier
-                        .weight(3.2f)
+                        .weight(2.8f)
+                        .padding(end = 24.dp)
                         .clickable { onInspect(item) },
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = Alignment.Top,
                 ) {
                     val gradeCode = item.conditionCode?.takeIf { it.isNotBlank() } ?: item.details["Grade"]?.takeIf { it.isNotBlank() }
                     val addText = item.additionalText?.takeIf { it.isNotBlank() } ?: item.section?.takeIf { it.isNotBlank() }
@@ -378,7 +517,7 @@ private fun ExceptionsTable(
                         text = itemDescription,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
@@ -387,18 +526,21 @@ private fun ExceptionsTable(
                         Icons.Outlined.Visibility,
                         contentDescription = "View Details",
                         tint = OmnixNavy.copy(alpha = 0.65f),
-                        modifier = Modifier.size(15.dp),
+                        modifier = Modifier.padding(top = 2.dp).size(15.dp),
                     )
                 }
 
+                val channelRes = ChannelPolicy.resolveForItem(item, minEbayItemValue = minEbayItemValue)
+                val issues = item.validationIssues() + listOfNotNull(channelRes.warningMessage)
                 val issueText = when {
-                    item.images.isEmpty() -> "Missing Image(s)"
-                    item.askingPrice == null || item.askingPrice <= 0.0 -> "£0.00 Asking Price"
+                    issues.isNotEmpty() -> issues.joinToString(" • ")
                     !item.sellerNotes.isNullOrBlank() -> item.sellerNotes
                     else -> "Validation Failed"
                 }
                 Row(
-                    modifier = Modifier.weight(1.8f),
+                    modifier = Modifier
+                        .weight(2.0f)
+                        .padding(end = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
@@ -413,7 +555,7 @@ private fun ExceptionsTable(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color(0xFFE65100),
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -424,7 +566,7 @@ private fun ExceptionsTable(
                         text = "£${asking}",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(0.9f),
+                        modifier = Modifier.weight(0.8f),
                     )
                 } else {
                     Text(
@@ -432,26 +574,33 @@ private fun ExceptionsTable(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFFE65100),
-                        modifier = Modifier.weight(0.9f),
+                        modifier = Modifier.weight(0.8f),
                     )
                 }
 
-                val channel = item.targetChannel ?: "EBAY"
-                Box(modifier = Modifier.weight(0.7f)) {
+                val channel = channelRes.effectiveChannel
+                Box(modifier = Modifier.weight(0.8f)) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
                             .background(
-                                if (channel == "EBAY") OmnixNavy.copy(alpha = 0.12f)
-                                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                when {
+                                    channelRes.isBelowEbayThresholdWarning -> Color(0xFFFFF3E0)
+                                    channel == "EBAY" -> OmnixNavy.copy(alpha = 0.12f)
+                                    else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                }
                             )
                             .padding(horizontal = 6.dp, vertical = 2.dp),
                     ) {
                         Text(
-                            text = if (channel == "EBAY") "eBay" else "Direct",
+                            text = channelRes.displayBadgeLabel,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (channel == "EBAY") OmnixNavy else MaterialTheme.colorScheme.onSurface,
+                            color = when {
+                                channelRes.isBelowEbayThresholdWarning -> Color(0xFFE65100)
+                                channel == "EBAY" -> OmnixNavy
+                                else -> MaterialTheme.colorScheme.onSurface
+                            },
                         )
                     }
                 }
@@ -467,7 +616,13 @@ private fun ExceptionsTable(
                         shape = RoundedCornerShape(6.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
                     ) {
-                        Text("Fix Price & Retry", fontSize = 11.sp)
+                        val hasFixable = item.hasFixableValidationIssues()
+                        val btnText = when {
+                            hasFixable && item.images.isEmpty() -> "Fix Issues"
+                            hasFixable -> "Fix & Retry"
+                            else -> "Retry Publish"
+                        }
+                        Text(btnText, fontSize = 11.sp)
                     }
 
                     OutlinedButton(
@@ -489,9 +644,16 @@ private fun ExceptionsTable(
 @Composable
 private fun HistoricalTable(
     listings: List<org.edranor.omnix.backoffice.database.Storefront_listing>,
-    onMarkSold: (String, Double?) -> Unit,
+    itemDescriptions: Map<String, String> = emptyMap(),
+    itemPrices: Map<String, Double> = emptyMap(),
+    thresholdDriftByItemId: Map<String, ThresholdDriftEvaluation> = emptyMap(),
+    onMarkSold: (org.edranor.omnix.backoffice.database.Storefront_listing) -> Unit,
     onMarkReserved: (String) -> Unit,
+    onRelease: (String) -> Unit,
+    onRelist: (org.edranor.omnix.backoffice.database.Storefront_listing) -> Unit = {},
     onEndListing: (String) -> Unit,
+    onMigrateChannel: (String, String) -> Unit = { _, _ -> },
+    onKeepChannel: (String) -> Unit = {},
 ) {
     if (listings.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -511,15 +673,16 @@ private fun HistoricalTable(
             ) {
                 Text("SKU", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1f))
                 Text("Title", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(2f))
-                Text("Channel", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                Text("Asking Price", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                Text("Status", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                Text("Actions", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.8f))
+                Text("Channel", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.9f))
+                Text("Asking Price", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.9f))
+                Text("Status", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.9f))
+                Text("Actions", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(2.1f))
             }
             HorizontalDivider()
         }
 
         items(listings) { listing ->
+            val drift = thresholdDriftByItemId[listing.inventory_item_id]
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -535,37 +698,94 @@ private fun HistoricalTable(
                 )
 
                 Column(modifier = Modifier.weight(2f)) {
+                    val derivedDesc = itemDescriptions[listing.inventory_item_id]
+                    val overrideTitle = listing.listing_title_override?.takeIf { it.isNotBlank() }
+                    val title = overrideTitle ?: derivedDesc ?: "Item Listing"
                     Text(
-                        text = listing.listing_title_override ?: "Specimen Listing",
+                        text = title,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    Text(
-                        text = "Item ID: ${listing.inventory_item_id}",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    val subText = if (overrideTitle != null && derivedDesc != null && overrideTitle != derivedDesc) {
+                        derivedDesc
+                    } else if (overrideTitle == null && derivedDesc == null) {
+                        "Item ID: ${listing.inventory_item_id}"
+                    } else null
+
+                    if (subText != null) {
+                        Text(
+                            text = subText,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (drift?.description != null) {
+                        Text(
+                            text = drift.description,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFE65100),
+                        )
+                    }
                 }
 
-                Box(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier.weight(0.9f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                     ChannelBadge(channel = listing.target_channel)
+                    if (drift?.badgeLabel != null) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color(0xFFFFF3E0))
+                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                        ) {
+                            Text(
+                                text = drift.badgeLabel,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFE65100),
+                            )
+                        }
+                    }
                 }
 
+                val p = listing.asking_price?.takeIf { it > 0.0 } ?: itemPrices[listing.inventory_item_id] ?: 0.0
                 Text(
-                    text = "£${listing.asking_price ?: 0.0}",
+                    text = if (p % 1.0 == 0.0) "£${p.toInt()}" else "£%.2f".format(p),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(0.9f),
                 )
 
-                Box(modifier = Modifier.weight(1f)) {
+                Box(modifier = Modifier.weight(0.9f)) {
                     StatusBadge(status = listing.listing_status)
                 }
 
                 Row(
-                    modifier = Modifier.weight(1.8f),
+                    modifier = Modifier.weight(2.1f),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (drift != null) {
+                        val recLabel = if (drift.recommendedChannel == "EBAY") "To eBay" else "To Direct"
+                        Button(
+                            onClick = { onMigrateChannel(listing.inventory_item_id, drift.recommendedChannel) },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE65100)),
+                            shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Text(recLabel, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = { onKeepChannel(listing.inventory_item_id) },
+                            shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Text("Keep", fontSize = 10.sp)
+                        }
+                    }
                     if (listing.listing_status == "ACTIVE") {
                         OutlinedButton(
                             onClick = { onMarkReserved(listing.inventory_item_id) },
@@ -577,13 +797,13 @@ private fun HistoricalTable(
                         }
 
                         Button(
-                            onClick = { onMarkSold(listing.inventory_item_id, listing.asking_price) },
+                            onClick = { onMarkSold(listing) },
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
                             shape = RoundedCornerShape(6.dp),
                         ) {
                             Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(2.dp))
-                            Text("Sold", fontSize = 11.sp)
+                            Text("Sell", fontSize = 11.sp)
                         }
 
                         OutlinedButton(
@@ -594,11 +814,34 @@ private fun HistoricalTable(
                         }
                     } else if (listing.listing_status == "RESERVED") {
                         Button(
-                            onClick = { onMarkSold(listing.inventory_item_id, listing.asking_price) },
+                            onClick = { onMarkSold(listing) },
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
                             shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         ) {
+                            Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
                             Text("Paid -> SOLD", fontSize = 11.sp)
+                        }
+
+                        OutlinedButton(
+                            onClick = { onRelease(listing.inventory_item_id) },
+                            shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("Release", fontSize = 11.sp)
+                        }
+                    } else if (listing.listing_status == "SOLD") {
+                        OutlinedButton(
+                            onClick = { onRelist(listing) },
+                            shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("Relist", fontSize = 11.sp)
                         }
                     }
                 }
@@ -606,6 +849,165 @@ private fun HistoricalTable(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
         }
     }
+}
+
+@Composable
+private fun ConfirmSaleDialog(
+    listing: org.edranor.omnix.backoffice.database.Storefront_listing,
+    description: String?,
+    priceInput: String,
+    onPriceInputChange: (String) -> Unit,
+    onConfirm: (Double) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Outlined.CheckCircle,
+                    contentDescription = null,
+                    tint = Color(0xFF2E7D32),
+                    modifier = Modifier.size(22.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Confirm Sale", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Are you sure you want to mark this item as SOLD? The active listing will be withdrawn, and warehouse inventory status will be updated to SOLD.",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("SKU:", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
+                            Text(listing.sku, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                        if (!description.isNullOrBlank()) {
+                            Text(description, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                OutlinedTextField(
+                    value = priceInput,
+                    onValueChange = onPriceInputChange,
+                    label = { Text("Sold / Agreed Price (£)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val parsed = priceInput.trim().replace("£", "").toDoubleOrNull() ?: listing.asking_price ?: 0.0
+                    onConfirm(parsed)
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
+                shape = RoundedCornerShape(8.dp),
+            ) {
+                Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Confirm Sell")
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(8.dp),
+            ) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+@Composable
+private fun ConfirmRelistDialog(
+    listing: org.edranor.omnix.backoffice.database.Storefront_listing,
+    description: String?,
+    effectivePrice: Double,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Outlined.Refresh,
+                    contentDescription = null,
+                    tint = OmnixNavy,
+                    modifier = Modifier.size(22.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Confirm Relist", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Are you sure you want to relist this item? This will reverse the sale, restore the item to Active for-sale inventory in the warehouse, and reactivate the Storefront listing.",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("SKU:", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
+                            Text(listing.sku, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                        if (!description.isNullOrBlank()) {
+                            Text(description, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Asking Price:", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                "£${if (effectivePrice % 1.0 == 0.0) effectivePrice.toInt() else "%.2f".format(effectivePrice)}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                shape = RoundedCornerShape(8.dp),
+            ) {
+                Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Confirm Relist")
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(8.dp),
+            ) {
+                Text("Cancel")
+            }
+        },
+    )
 }
 
 @Composable
@@ -679,41 +1081,9 @@ fun formatItemDescription(
     additionalText: String? = null,
     issueYear: Long? = null,
     gradeCode: String? = null,
-): String {
-    val cleanAddText = additionalText?.trim()?.takeIf { it.isNotBlank() }
-    val formattedAddText = if (cleanAddText != null) "[$cleanAddText]" else null
-    val formattedGrade = gradeCode?.trim()?.takeIf { it.isNotBlank() }?.let { "Grade:$it" }
-
-    var baseTitle = title.trim()
-    if (cleanAddText != null) {
-        if (baseTitle.endsWith(" - $cleanAddText")) {
-            baseTitle = baseTitle.removeSuffix(" - $cleanAddText").trim()
-        } else if (baseTitle.endsWith(" [$cleanAddText]")) {
-            baseTitle = baseTitle.removeSuffix(" [$cleanAddText]").trim()
-        } else if (baseTitle.endsWith(" $cleanAddText")) {
-            baseTitle = baseTitle.removeSuffix(" $cleanAddText").trim()
-        }
-    }
-
-    val extraParts = listOfNotNull(formattedAddText, formattedGrade)
-    val extraStr = if (extraParts.isNotEmpty()) extraParts.joinToString(" ") else null
-
-    if (issueYear != null) {
-        val yStr = issueYear.toString()
-        if (baseTitle.contains(yStr)) {
-            return if (extraStr != null) {
-                baseTitle.replaceFirst(yStr, "$yStr $extraStr")
-            } else {
-                baseTitle
-            }
-        } else {
-            return if (extraStr != null) {
-                "$baseTitle $yStr $extraStr"
-            } else {
-                "$baseTitle $yStr"
-            }
-        }
-    }
-
-    return if (extraStr != null) "$baseTitle $extraStr" else baseTitle
-}
+): String = org.edranor.omnix.backoffice.storefront.domain.formatItemDescription(
+    title = title,
+    additionalText = additionalText,
+    issueYear = issueYear,
+    gradeCode = gradeCode,
+)

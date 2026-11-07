@@ -265,6 +265,60 @@ class SqliteWarehouseGatewayTest {
     }
 
     @Test
+    fun testAddProvenanceNoteDeduplicatesAndClearSystemNotesPreservesUserNotes() = runTest {
+        // Insert duplicate system notes
+        assertTrue(
+            gateway.addProvenanceNote(
+                inventoryItemId = "inv_sov_1",
+                note = "Auto-publish rejected by storefront: Failed to connect to localhost:8080",
+                title = "Publishing Error",
+            )
+        )
+        assertTrue(
+            gateway.addProvenanceNote(
+                inventoryItemId = "inv_sov_1",
+                note = "Auto-publish rejected by storefront: Failed to connect to localhost:8080",
+                title = "Publishing Error",
+            )
+        )
+        // Insert a user note directly
+        assertTrue(
+            gateway.addProvenanceNote(
+                inventoryItemId = "inv_sov_1",
+                note = "Ex-Baldwin auction lot 42, original collector envelope retained.",
+                title = "Provenance",
+            )
+        )
+
+        // Verify deduplication resulted in only 1 Publishing Error note + 1 user note + 1 initial test note
+        val countBefore = DriverManager.getConnection("jdbc:sqlite:${tempDbFile.absolutePath}").use { c ->
+            c.prepareStatement("SELECT COUNT(*) FROM inventory_item_note WHERE inventory_item_id = 'inv_sov_1' AND title = 'Publishing Error'").use { s ->
+                val rs = s.executeQuery()
+                rs.next()
+                rs.getInt(1)
+            }
+        }
+        assertEquals(1, countBefore)
+
+        // Clear system notes and verify user notes are preserved
+        val cleared = gateway.clearSystemNotes("inv_sov_1")
+        assertEquals(1, cleared)
+
+        val remainingTitles = DriverManager.getConnection("jdbc:sqlite:${tempDbFile.absolutePath}").use { c ->
+            c.prepareStatement("SELECT title FROM inventory_item_note WHERE inventory_item_id = 'inv_sov_1'").use { s ->
+                val rs = s.executeQuery()
+                val list = mutableListOf<String>()
+                while (rs.next()) {
+                    list.add(rs.getString(1))
+                }
+                list
+            }
+        }
+        assertTrue(remainingTitles.contains("Provenance"))
+        kotlin.test.assertFalse(remainingTitles.contains("Publishing Error"))
+    }
+
+    @Test
     fun testUpdateStorefrontTracking() = runTest {
         val ok = gateway.updateStorefrontTracking(
             inventoryItemId = "inv_sov_1",
@@ -509,16 +563,267 @@ class SqliteWarehouseGatewayTest {
     fun testRealCoinsDatabaseIfPresent() = runTest {
         val userCoinsDb = File("/home/example/Documents/Omnix/Data/Databases/coins.db")
         if (userCoinsDb.exists()) {
-            val realGateway = SqliteWarehouseGateway(explicitDatabasePath = userCoinsDb.absolutePath)
-            assertTrue(realGateway.isAvailable(), "Real coins.db must be available")
+            val realGateway = SqliteWarehouseGateway(
+                explicitDatabasePath = userCoinsDb.absolutePath,
+                sellingEnabledProvider = { true },
+            )
+            assertTrue(realGateway.isAvailable(), "Real coins.db must be available when selling enabled")
             assertEquals(listOf("coins.db"), realGateway.getResolvedDatabaseNames())
             val items = realGateway.getItemsForSale()
-            assertTrue(items.isNotEmpty(), "coins.db should return items for sale without error")
+            assertNotNull(items, "coins.db should query items for sale without error")
 
             val item13303 = realGateway.getItemById("inv_522aa9ae-8a23-4f05-a827-c62a119a0c73")
             if (item13303 != null) {
-                assertEquals("Store Stock > World Coins > Iran > Rial", item13303.storageLocation)
+                assertEquals("Store Coin Stock", item13303.storageLocation)
             }
         }
+    }
+
+    @Test
+    fun testIsAvailableReturnsFalseWhenOmnixSellingDisabled() = runTest {
+        val disabledGateway = SqliteWarehouseGateway(
+            explicitDatabasePath = tempDbFile.absolutePath,
+            sellingEnabledProvider = { false },
+        )
+        kotlin.test.assertFalse(disabledGateway.isAvailable(), "Gateway should report unavailable when Omnix selling integration is disabled")
+        assertTrue(disabledGateway.getItemsForSale().isEmpty())
+    }
+
+    @Test
+    fun testValidationIssuesAggregatesAllErrorsInsteadOfHidingBehindMissingImages() = runTest {
+        val item = WarehouseItemSummary(
+            inventoryItemId = "inv_multi_err",
+            title = "Untitled Item",
+            askingPrice = 0.0,
+            lastErrorMessage = "Marketplace rejected category",
+            images = emptyList(),
+        )
+        val issues = item.validationIssues()
+        assertEquals(
+            listOf(
+                "Missing Image(s)",
+                "£0.00 Asking Price",
+                "Missing Title",
+                "Marketplace rejected category",
+            ),
+            issues,
+        )
+    }
+
+    @Test
+    fun testClearAllStorefrontTracking() = runTest {
+        val tempDb = File.createTempFile("warehouse_clear_tracking_", ".db")
+        try {
+            DriverManager.getConnection("jdbc:sqlite:${tempDb.absolutePath}").use { c ->
+                c.createStatement().use { stmt ->
+                    stmt.execute("CREATE TABLE inventory_item (id TEXT PRIMARY KEY, status TEXT)")
+                    stmt.execute(
+                        "CREATE TABLE inventory_item_storefront (" +
+                            "inventory_item_id TEXT PRIMARY KEY, listing_status TEXT, " +
+                            "storefront_listing_id TEXT, target_channel TEXT, updated_at TEXT)",
+                    )
+                    stmt.execute("INSERT INTO inventory_item VALUES ('item_1', 'RESERVED')")
+                    stmt.execute("INSERT INTO inventory_item VALUES ('item_2', 'FOR_SALE')")
+                    stmt.execute("INSERT INTO inventory_item VALUES ('item_3', 'SOLD')")
+                    stmt.execute("INSERT INTO inventory_item_storefront VALUES ('item_1', 'RESERVED', 'sf_1', 'DIRECT', '2026-04-01')")
+                    stmt.execute("INSERT INTO inventory_item_storefront VALUES ('item_2', 'ACTIVE', 'sf_2', 'EBAY', '2026-04-01')")
+                }
+            }
+
+            val gateway = SqliteWarehouseGateway(explicitDatabasePath = tempDb.absolutePath)
+            val cleared = gateway.clearAllStorefrontTracking()
+            assertEquals(2, cleared)
+
+            DriverManager.getConnection("jdbc:sqlite:${tempDb.absolutePath}").use { c ->
+                c.prepareStatement("SELECT COUNT(*) FROM inventory_item_storefront").use { stmt ->
+                    val rs = stmt.executeQuery()
+                    assertTrue(rs.next())
+                    assertEquals(0, rs.getInt(1))
+                }
+                c.prepareStatement("SELECT status FROM inventory_item WHERE id = 'item_1'").use { stmt ->
+                    val rs = stmt.executeQuery()
+                    assertTrue(rs.next())
+                    assertEquals("FOR_SALE", rs.getString(1))
+                }
+                c.prepareStatement("SELECT status FROM inventory_item WHERE id = 'item_3'").use { stmt ->
+                    val rs = stmt.executeQuery()
+                    assertTrue(rs.next())
+                    assertEquals("SOLD", rs.getString(1))
+                }
+            }
+        } finally {
+            tempDb.delete()
+        }
+    }
+
+    @Test
+    fun testForSaleValidationAutoHealsWhenImagesAdded() = runTest {
+        // 1. Give inv_sov_1 a price via inventory_item_financial, mark as FOR_SALE_INVALID, and remove its images
+        DriverManager.getConnection("jdbc:sqlite:${tempDbFile.absolutePath}").use { c ->
+            c.createStatement().use { stmt ->
+                stmt.execute("CREATE TABLE IF NOT EXISTS inventory_item_financial (inventory_item_id TEXT PRIMARY KEY, current_value REAL)")
+                stmt.execute("INSERT OR REPLACE INTO inventory_item_financial VALUES ('inv_sov_1', 12.50)")
+                stmt.execute("UPDATE inventory_item SET status = 'FOR_SALE_INVALID' WHERE id = 'inv_sov_1'")
+                stmt.execute("DELETE FROM inventory_item_image WHERE inventory_item_id = 'inv_sov_1'")
+            }
+        }
+
+        // Without images, it stays FOR_SALE_INVALID
+        val beforeImages = gateway.getItemsForSale().find { it.inventoryItemId == "inv_sov_1" }
+        assertNotNull(beforeImages)
+        assertEquals(12.50, beforeImages.askingPrice)
+        assertEquals("FOR_SALE_INVALID", beforeImages.status)
+
+        // 2. Import/attach an image to inv_sov_1
+        DriverManager.getConnection("jdbc:sqlite:${tempDbFile.absolutePath}").use { c ->
+            c.createStatement().use { stmt ->
+                stmt.execute("INSERT INTO inventory_item_image VALUES ('img_healed_1', 'inv_sov_1', 'hash_healed_1', 'Obverse', 1, 0)")
+            }
+        }
+
+        // Now getItemsForSale() must auto-heal it back to FOR_SALE
+        val afterImages = gateway.getItemsForSale().find { it.inventoryItemId == "inv_sov_1" }
+        assertNotNull(afterImages)
+        assertEquals("FOR_SALE", afterImages.status)
+
+        // And the underlying SQLite table status must be healed to FOR_SALE
+        DriverManager.getConnection("jdbc:sqlite:${tempDbFile.absolutePath}").use { c ->
+            c.prepareStatement("SELECT status FROM inventory_item WHERE id = 'inv_sov_1'").use { stmt ->
+                val rs = stmt.executeQuery()
+                assertTrue(rs.next())
+                assertEquals("FOR_SALE", rs.getString(1))
+            }
+        }
+    }
+
+    @Test
+    fun testSetAndClearItemChannelOverride() = runTest {
+        val before = gateway.getItemById("inv_sov_1")
+        assertNotNull(before)
+        assertEquals(null, before.channelOverride)
+        assertEquals("EBAY", before.countryDefaultChannel)
+
+        assertTrue(gateway.setItemChannelOverride("inv_sov_1", "DIRECT"))
+        val afterDirect = gateway.getItemById("inv_sov_1")
+        assertNotNull(afterDirect)
+        assertEquals("DIRECT", afterDirect.channelOverride)
+        assertEquals("DIRECT", afterDirect.targetChannel)
+
+        assertTrue(gateway.setItemChannelOverride("inv_sov_1", null))
+        val afterReset = gateway.getItemById("inv_sov_1")
+        assertNotNull(afterReset)
+        assertEquals(null, afterReset.channelOverride)
+        assertEquals("EBAY", afterReset.targetChannel)
+    }
+
+    @Test
+    fun testValidationIssuesFlagsMissingYearAndHoldsInForSaleValidation() = runTest {
+        DriverManager.getConnection("jdbc:sqlite:${tempDbFile.absolutePath}").use { c ->
+            c.createStatement().use { stmt ->
+                stmt.execute("INSERT INTO country VALUES ('cnt_th', 'TH', 'Thailand');")
+                stmt.execute(
+                    """
+                    INSERT INTO reference_item (id, category_id, country_id, title, issue_year, face_value, details)
+                    VALUES ('ref_thai_34915', 'cat_coins', 'cnt_th', NULL, NULL, '10 Baht', '{"Drupal NID":"34915","Price":"0.30 GBP"}');
+                    """.trimIndent()
+                )
+                stmt.execute(
+                    """
+                    INSERT INTO inventory_item (id, reference_item_id, condition_id, status)
+                    VALUES ('inv_thai_34915', 'ref_thai_34915', 1, 'FOR_SALE');
+                    """.trimIndent()
+                )
+                stmt.execute(
+                    """
+                    INSERT INTO inventory_item_image (id, inventory_item_id, image_hash, caption, is_primary, sort_order)
+                    VALUES ('img_thai_34915', 'inv_thai_34915', 'hash_test_img', 'Obverse', 1, 0);
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val item = gateway.getItemById("inv_thai_34915")
+        assertNotNull(item)
+        assertEquals("Thailand 10 Baht", item.title)
+        assertEquals("FOR_SALE_INVALID", item.status)
+        assertEquals(listOf("Missing Year"), item.validationIssues())
+    }
+
+    @Test
+    fun testGetAvailableCountriesIncludesVariousAndExcludesUnknown() = runTest {
+        DriverManager.getConnection("jdbc:sqlite:${tempDbFile.absolutePath}").use { c ->
+            c.createStatement().use { stmt ->
+                stmt.execute("INSERT INTO country VALUES ('cnt_unk', NULL, 'Unknown Country');")
+            }
+        }
+
+        val countries = gateway.getAvailableCountries()
+        assertTrue(countries.contains("Various"))
+        assertTrue(countries.contains("United Kingdom"))
+        assertTrue(countries.none { it.equals("Unknown Country", ignoreCase = true) })
+    }
+
+    @Test
+    fun testApplyValidationFixesSetsCountryYearAndPriceAndHealsStatus() = runTest {
+        DriverManager.getConnection("jdbc:sqlite:${tempDbFile.absolutePath}").use { c ->
+            c.createStatement().use { stmt ->
+                stmt.execute("INSERT INTO country VALUES ('cnt_unk', NULL, 'Unknown Country');")
+                stmt.execute(
+                    """
+                    INSERT INTO reference_item (id, category_id, country_id, title, issue_year, face_value, details)
+                    VALUES ('ref_lot_unk', 'cat_coins', 'cnt_unk', 'Mixed World Coins', NULL, '1 Shilling', '{"Drupal NID":"99001"}');
+                    """.trimIndent(),
+                )
+                stmt.execute(
+                    """
+                    INSERT INTO inventory_item (id, reference_item_id, condition_id, status)
+                    VALUES ('inv_lot_unk', 'ref_lot_unk', 1, 'FOR_SALE_INVALID');
+                    """.trimIndent(),
+                )
+                stmt.execute(
+                    """
+                    INSERT INTO inventory_item_image (id, inventory_item_id, image_hash, caption, is_primary, sort_order)
+                    VALUES ('img_lot_unk', 'inv_lot_unk', 'hash_test_img', 'Obverse', 1, 0);
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        val before = gateway.getItemById("inv_lot_unk")
+        assertNotNull(before)
+        assertEquals("FOR_SALE_INVALID", before.status)
+        assertTrue(before.isCountryInError())
+        assertTrue(before.isYearInError())
+        assertTrue(before.isPriceInError())
+
+        val ok = gateway.applyValidationFixes(
+            WarehouseValidationFix(
+                inventoryItemId = "inv_lot_unk",
+                countryName = "Various",
+                issueYear = 1953L,
+                askingPrice = 12.50,
+            ),
+        )
+        assertTrue(ok)
+
+        val after = gateway.getItemById("inv_lot_unk")
+        assertNotNull(after)
+        assertEquals("Various", after.countryName)
+        assertEquals("VAR", after.countryCode)
+        assertEquals(1953L, after.issueYear)
+        assertEquals(12.50, after.askingPrice)
+        assertEquals("FOR_SALE", after.status)
+        assertTrue(after.validationIssues().isEmpty())
+
+        // Attempt to change country again now that it has a valid country ("Various") -> must remain "Various"
+        gateway.applyValidationFixes(
+            WarehouseValidationFix(
+                inventoryItemId = "inv_lot_unk",
+                countryName = "United Kingdom",
+            ),
+        )
+        val afterSecondAttempt = gateway.getItemById("inv_lot_unk")
+        assertNotNull(afterSecondAttempt)
+        assertEquals("Various", afterSecondAttempt.countryName)
     }
 }

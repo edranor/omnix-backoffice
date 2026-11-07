@@ -26,7 +26,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.storefront.domain.PaymentMethodConfig
 import org.edranor.omnix.backoffice.storefront.domain.PriceBandConfig
+import org.edranor.omnix.backoffice.storefront.domain.ShippingRateConfig
+import org.edranor.omnix.backoffice.storefront.domain.ShippingRateOption
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontAboutPage
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontBranding
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontConfigPayload
@@ -50,7 +53,7 @@ data class StorefrontCmsUiState(
     val aboutMarkdown: String = """
 # Welcome to Omnix Collectibles
 
-We specialize in curated historical collectibles, rare specimens, and philatelic, numismatic, card, and ephemera collections.
+We specialise in curated historical collectibles, rare items, and philatelic, numismatic, card, and ephemera collections.
 
 ### Authentication & Standards
 Every piece in our inventory has been carefully inspected for authenticity, condition, and provenance.
@@ -71,16 +74,30 @@ All items offered are unconditional lifetime guaranteed authentic without time l
 - **BACS Wire**: Same-day dispatch upon settlement confirmation.
     """.trimIndent(),
     val shippingAndReturnsMarkdown: String = """
-### Secure Postal Dispatch
-All orders are shipped via Royal Mail Special Delivery Guaranteed (Insured up to £2,500) or international tracked courier.
+### Flat-Rate Postage & Packaging
+- **£1.25**: Royal Mail 1st Class (UK only)
+- **£2.95**: Royal Mail Signed For (UK only)
+- **£4.00**: Royal Mail (Europe)
+- **£6.00**: Royal Mail (Rest of the World)
+
+### Postal Risk Notice (Russia)
+Unfortunately I can no longer, because of losses in the post, send items to Russia unless it is clearly understood that the buyer stands all losses.
 
 ### 14-Day Inspection Return Window
 Items may be returned in original unaltered state within 14 days for full refund less shipping.
     """.trimIndent(),
     val requireTermsAcknowledgement: Boolean = true,
+    val shippingRateOptions: List<ShippingRateOption> = ShippingRateConfig.defaultShippingRateOptions(),
+    val shippingUkRate: Double = 1.25,
+    val shippingEuropeRate: Double = 4.00,
+    val shippingRowRate: Double = 6.00,
+    val restrictedDestinationNotice: String = "Unfortunately I can no longer because of losses in the post send items to Russia unless it is clearly understood that the buyer stands all losses.",
+    val enableStripe: Boolean = true,
+    val enablePaypal: Boolean = true,
+    val enableInvoice: Boolean = true,
 
     // Contact
-    val contactHeadline: String = "Inquiries & Physical Remittance",
+    val contactHeadline: String = "Enquiries & Physical Remittance",
     val contactMarkdown: String = """
 ### Physical Remittance Address
 Cheques, Postal Orders, and postal correspondence should be remitted to:
@@ -163,6 +180,10 @@ class StorefrontCmsViewModel(
         termsMarkdown: String? = null,
         shippingMarkdown: String? = null,
         requireAck: Boolean? = null,
+        ukRate: Double? = null,
+        europeRate: Double? = null,
+        rowRate: Double? = null,
+        restrictedNotice: String? = null,
     ) {
         _uiState.update { current ->
             current.copy(
@@ -170,7 +191,54 @@ class StorefrontCmsViewModel(
                 termsMarkdown = termsMarkdown ?: current.termsMarkdown,
                 shippingAndReturnsMarkdown = shippingMarkdown ?: current.shippingAndReturnsMarkdown,
                 requireTermsAcknowledgement = requireAck ?: current.requireTermsAcknowledgement,
+                shippingUkRate = ukRate ?: current.shippingUkRate,
+                shippingEuropeRate = europeRate ?: current.shippingEuropeRate,
+                shippingRowRate = rowRate ?: current.shippingRowRate,
+                restrictedDestinationNotice = restrictedNotice ?: current.restrictedDestinationNotice,
             )
+        }
+    }
+
+    fun updatePaymentMethods(
+        enableStripe: Boolean? = null,
+        enablePaypal: Boolean? = null,
+        enableInvoice: Boolean? = null,
+    ) {
+        _uiState.update { current ->
+            current.copy(
+                enableStripe = enableStripe ?: current.enableStripe,
+                enablePaypal = enablePaypal ?: current.enablePaypal,
+                enableInvoice = enableInvoice ?: current.enableInvoice,
+            )
+        }
+    }
+
+    fun addShippingRateOption(label: String, amount: Double) {
+        _uiState.update { current ->
+            val cleanId = label.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifBlank { "rate_${current.shippingRateOptions.size + 1}" }
+            val updated = current.shippingRateOptions + ShippingRateOption(id = cleanId, label = label, amount = amount)
+            current.copy(shippingRateOptions = updated)
+        }
+    }
+
+    fun updateShippingRateOption(index: Int, label: String, amount: Double) {
+        _uiState.update { current ->
+            if (index in current.shippingRateOptions.indices) {
+                val updated = current.shippingRateOptions.toMutableList()
+                val existing = updated[index]
+                updated[index] = existing.copy(label = label, amount = amount)
+                current.copy(shippingRateOptions = updated)
+            } else current
+        }
+    }
+
+    fun removeShippingRateOption(index: Int) {
+        _uiState.update { current ->
+            if (index in current.shippingRateOptions.indices) {
+                val updated = current.shippingRateOptions.toMutableList()
+                updated.removeAt(index)
+                current.copy(shippingRateOptions = updated)
+            } else current
         }
     }
 
@@ -230,18 +298,32 @@ class StorefrontCmsViewModel(
             val localAccent = repository.getSetting("storefront_accent")
             val localLogo = repository.getSetting("storefront_logo_hash")
             val localBanner = repository.getSetting("storefront_banner_hash")
+            val localUkRate = repository.getSetting("shipping_rate_uk")?.toDoubleOrNull()
+            val localEuropeRate = repository.getSetting("shipping_rate_europe")?.toDoubleOrNull()
+            val localRowRate = repository.getSetting("shipping_rate_row")?.toDoubleOrNull()
+            val localRestrictedNotice = repository.getSetting("shipping_restricted_notice")
+            val localShippingOptions = repository.getShippingRateOptions()
+            val localEnableStripe = repository.getSetting("payment_enable_stripe")?.toBooleanStrictOrNull()
+            val localEnablePaypal = repository.getSetting("payment_enable_paypal")?.toBooleanStrictOrNull()
+            val localEnableInvoice = repository.getSetting("payment_enable_invoice")?.toBooleanStrictOrNull()
 
-            if (!localStoreName.isNullOrBlank()) {
-                _uiState.update { current ->
-                    current.copy(
-                        storeName = localStoreName,
-                        tagline = localTagline ?: current.tagline,
-                        themePreset = localTheme ?: current.themePreset,
-                        accentColorHex = localAccent ?: current.accentColorHex,
-                        logoImageHash = localLogo ?: current.logoImageHash,
-                        heroBannerImageHash = localBanner ?: current.heroBannerImageHash,
-                    )
-                }
+            _uiState.update { current ->
+                current.copy(
+                    storeName = localStoreName?.takeIf { it.isNotBlank() } ?: current.storeName,
+                    tagline = localTagline ?: current.tagline,
+                    themePreset = localTheme ?: current.themePreset,
+                    accentColorHex = localAccent ?: current.accentColorHex,
+                    logoImageHash = localLogo ?: current.logoImageHash,
+                    heroBannerImageHash = localBanner ?: current.heroBannerImageHash,
+                    shippingRateOptions = localShippingOptions,
+                    shippingUkRate = localUkRate ?: current.shippingUkRate,
+                    shippingEuropeRate = localEuropeRate ?: current.shippingEuropeRate,
+                    shippingRowRate = localRowRate ?: current.shippingRowRate,
+                    restrictedDestinationNotice = localRestrictedNotice ?: current.restrictedDestinationNotice,
+                    enableStripe = localEnableStripe ?: current.enableStripe,
+                    enablePaypal = localEnablePaypal ?: current.enablePaypal,
+                    enableInvoice = localEnableInvoice ?: current.enableInvoice,
+                )
             }
 
             // 2. Fetch from storefront cloud if connected
@@ -265,6 +347,14 @@ class StorefrontCmsViewModel(
                             termsMarkdown = remote.termsPage.termsMarkdown,
                             shippingAndReturnsMarkdown = remote.termsPage.shippingAndReturnsMarkdown,
                             requireTermsAcknowledgement = remote.termsPage.requireTermsAcknowledgementOnInquiry,
+                            shippingRateOptions = remote.shippingRates?.options?.takeIf { it.isNotEmpty() } ?: current.shippingRateOptions,
+                            shippingUkRate = remote.shippingRates?.ukRate ?: current.shippingUkRate,
+                            shippingEuropeRate = remote.shippingRates?.europeRate ?: current.shippingEuropeRate,
+                            shippingRowRate = remote.shippingRates?.restOfWorldRate ?: current.shippingRowRate,
+                            restrictedDestinationNotice = remote.shippingRates?.restrictedDestinationNotice ?: current.restrictedDestinationNotice,
+                            enableStripe = remote.paymentMethods?.enableStripe ?: current.enableStripe,
+                            enablePaypal = remote.paymentMethods?.enablePaypal ?: current.enablePaypal,
+                            enableInvoice = remote.paymentMethods?.enableInvoice ?: current.enableInvoice,
                             contactHeadline = remote.contactPage.headline,
                             contactMarkdown = remote.contactPage.bodyMarkdown,
                             publicEmail = remote.contactPage.publicEmail ?: "",
@@ -285,6 +375,16 @@ class StorefrontCmsViewModel(
             _uiState.update { it.copy(isSaving = true) }
             val state = _uiState.value
 
+            val derivedUk = state.shippingRateOptions.firstOrNull {
+                it.id.contains("uk", ignoreCase = true) || it.label.contains("UK", ignoreCase = true)
+            }?.amount ?: state.shippingRateOptions.firstOrNull()?.amount ?: state.shippingUkRate
+            val derivedEurope = state.shippingRateOptions.firstOrNull {
+                it.id.contains("eu", ignoreCase = true) || it.label.contains("Europe", ignoreCase = true)
+            }?.amount ?: state.shippingEuropeRate
+            val derivedRow = state.shippingRateOptions.firstOrNull {
+                it.id.contains("row", ignoreCase = true) || it.label.contains("World", ignoreCase = true)
+            }?.amount ?: state.shippingRowRate
+
             // 1. Cache to local repository
             repository.setSetting("storefront_name", state.storeName)
             repository.setSetting("storefront_tagline", state.tagline)
@@ -292,6 +392,14 @@ class StorefrontCmsViewModel(
             repository.setSetting("storefront_accent", state.accentColorHex)
             repository.setSetting("storefront_logo_hash", state.logoImageHash)
             repository.setSetting("storefront_banner_hash", state.heroBannerImageHash)
+            repository.setShippingRateOptions(state.shippingRateOptions)
+            repository.setSetting("shipping_rate_uk", "%.2f".format(derivedUk))
+            repository.setSetting("shipping_rate_europe", "%.2f".format(derivedEurope))
+            repository.setSetting("shipping_rate_row", "%.2f".format(derivedRow))
+            repository.setSetting("shipping_restricted_notice", state.restrictedDestinationNotice)
+            repository.setSetting("payment_enable_stripe", state.enableStripe.toString())
+            repository.setSetting("payment_enable_paypal", state.enablePaypal.toString())
+            repository.setSetting("payment_enable_invoice", state.enableInvoice.toString())
 
             val payload = StorefrontConfigPayload(
                 branding = StorefrontBranding(
@@ -320,6 +428,18 @@ class StorefrontCmsViewModel(
                     enableGeneralInquiryForm = state.enableInquiryForm,
                 ),
                 priceBands = state.priceBands,
+                shippingRates = ShippingRateConfig(
+                    options = state.shippingRateOptions,
+                    ukRate = derivedUk,
+                    europeRate = derivedEurope,
+                    restOfWorldRate = derivedRow,
+                    restrictedDestinationNotice = state.restrictedDestinationNotice,
+                ),
+                paymentMethods = PaymentMethodConfig(
+                    enableStripe = state.enableStripe,
+                    enablePaypal = state.enablePaypal,
+                    enableInvoice = state.enableInvoice,
+                ),
             )
 
             // 2. Publish to remote Storefront if reachable

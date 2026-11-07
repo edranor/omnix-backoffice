@@ -57,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import org.edranor.omnix.backoffice.storefront.domain.ChannelPolicy
 import org.edranor.omnix.backoffice.storefront.domain.JurisdictionPolicy
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixNavy
@@ -65,16 +66,24 @@ import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 @Composable
 fun BulkPublishDialog(
     itemsToPublish: List<WarehouseItemSummary>,
+    minEbayItemValue: Double = ChannelPolicy.DEFAULT_MIN_EBAY_VALUE,
     isPublishing: Boolean,
-    onConfirmPublish: (channel: String, skipZeroPrice: Boolean) -> Unit,
+    onConfirmPublish: (channel: String, skipZeroPrice: Boolean, routeBelowThresholdToDirect: Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var selectedChannel by remember { mutableStateOf("COUNTRY_DEFAULT") }
     val unpricedItems = remember(itemsToPublish) {
         itemsToPublish.filter { (it.askingPrice ?: it.purchasePrice ?: 0.0) <= 0.0 }
     }
+    val belowThresholdItems = remember(itemsToPublish, minEbayItemValue) {
+        itemsToPublish.filter {
+            val price = it.askingPrice ?: it.purchasePrice ?: 0.0
+            minEbayItemValue > 0.0 && price > 0.0 && price + 0.0001 < minEbayItemValue
+        }
+    }
     var skipUnpriced by remember { mutableStateOf(true) }
     var allowUnpricedPublish by remember { mutableStateOf(false) }
+    var routeBelowThresholdToDirect by remember { mutableStateOf(true) }
 
     val eligibleItems = remember(itemsToPublish, skipUnpriced) {
         if (skipUnpriced) itemsToPublish.filter { (it.askingPrice ?: it.purchasePrice ?: 0.0) > 0.0 }
@@ -118,7 +127,6 @@ fun BulkPublishDialog(
                         "COUNTRY_DEFAULT" to "Country Default (Omnix)",
                         "EBAY" to "eBay",
                         "DIRECT" to "Direct Storefront",
-                        "COLNECT" to "Colnect",
                     ).forEach { (code, label) ->
                         val isSelected = selectedChannel == code
                         Box(
@@ -158,12 +166,21 @@ fun BulkPublishDialog(
                 ) {
                     LazyColumn {
                         items(itemsToPublish) { item ->
-                            val requested = if (selectedChannel == "COUNTRY_DEFAULT") {
-                                item.targetChannel ?: "EBAY"
-                            } else {
-                                selectedChannel
+                            val itemPrice = item.askingPrice ?: item.purchasePrice ?: 0.0
+                            val explicitParam = when {
+                                selectedChannel == "COUNTRY_DEFAULT" -> null
+                                selectedChannel == "EBAY" &&
+                                    routeBelowThresholdToDirect &&
+                                    minEbayItemValue > 0.0 &&
+                                    itemPrice > 0.0 &&
+                                    itemPrice + 0.0001 < minEbayItemValue -> "DIRECT"
+                                else -> selectedChannel
                             }
-                            val eval = JurisdictionPolicy.evaluateChannel(requested, item.countryCode, item.countryName)
+                            val channelRes = ChannelPolicy.resolveForItem(
+                                item = item,
+                                minEbayItemValue = minEbayItemValue,
+                                explicitOverrideParam = explicitParam,
+                            )
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -179,7 +196,7 @@ fun BulkPublishDialog(
                                         maxLines = 1,
                                     )
                                     Text(
-                                        text = "${item.categoryCode ?: "ITEM"} • ${item.countryName ?: "Unknown"} • Price: £${item.askingPrice ?: item.purchasePrice ?: 0.0}",
+                                        text = "${item.categoryCode ?: "ITEM"} • ${item.countryName ?: "Unknown"} • Price: £$itemPrice",
                                         fontSize = 11.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -189,7 +206,7 @@ fun BulkPublishDialog(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    if (eval.isMarketplaceRestricted && requested == "EBAY") {
+                                    if (channelRes.isMarketplaceRestricted && selectedChannel == "EBAY") {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Icon(
                                                 Icons.Outlined.Warning,
@@ -210,22 +227,68 @@ fun BulkPublishDialog(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(4.dp))
                                                 .background(
-                                                    if (eval.effectiveChannel == "EBAY") OmnixNavy.copy(alpha = 0.12f)
-                                                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                                    when {
+                                                        channelRes.isBelowEbayThresholdWarning -> Color(0xFFFFF3E0)
+                                                        channelRes.effectiveChannel == "EBAY" -> OmnixNavy.copy(alpha = 0.12f)
+                                                        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                                    }
                                                 )
                                                 .padding(horizontal = 6.dp, vertical = 2.dp),
                                         ) {
                                             Text(
-                                                text = if (eval.effectiveChannel == "EBAY") "eBay" else "Direct",
+                                                text = channelRes.displayBadgeLabel,
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = if (eval.effectiveChannel == "EBAY") OmnixNavy else MaterialTheme.colorScheme.onSurface,
+                                                color = when {
+                                                    channelRes.isBelowEbayThresholdWarning -> Color(0xFFE65100)
+                                                    channelRes.effectiveChannel == "EBAY" -> OmnixNavy
+                                                    else -> MaterialTheme.colorScheme.onSurface
+                                                },
                                             )
                                         }
                                     }
                                 }
                             }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                        }
+                    }
+                }
+
+                if (selectedChannel == "EBAY" && belowThresholdItems.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFFFFF3E0))
+                            .padding(Dimens.paddingSmall),
+                    ) {
+                        Column {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Outlined.Warning, contentDescription = null, tint = Color(0xFFE65100), modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "${belowThresholdItems.size} selected items are priced below the £%.2f eBay threshold".format(minEbayItemValue),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFE65100),
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(
+                                    checked = routeBelowThresholdToDirect,
+                                    onCheckedChange = { routeBelowThresholdToDirect = it },
+                                    modifier = Modifier.size(24.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Route items below £%.2f to Direct Storefront (Recommended)".format(minEbayItemValue),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
                         }
                     }
                 }
@@ -301,7 +364,7 @@ fun BulkPublishDialog(
                     }
 
                     Button(
-                        onClick = { onConfirmPublish(selectedChannel, skipUnpriced) },
+                        onClick = { onConfirmPublish(selectedChannel, skipUnpriced, routeBelowThresholdToDirect) },
                         enabled = !isPublishing && canProceed,
                         colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
                         shape = RoundedCornerShape(8.dp),

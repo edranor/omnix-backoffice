@@ -31,6 +31,7 @@ import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseImageInfo
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
+import org.edranor.omnix.backoffice.warehouse.WarehouseValidationFix
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -62,7 +63,7 @@ class ListingsViewModelTest {
                 inventoryItemId = "item_val_1",
                 categoryCode = "COIN",
                 title = "1887 Double Florin",
-                status = "FOR_SALE_VALIDATION",
+                status = "FOR_SALE_INVALID",
                 askingPrice = 120.0,
                 images = listOf(WarehouseImageInfo(hash = "hash_val_1", isPrimary = true)),
             )
@@ -110,6 +111,36 @@ class ListingsViewModelTest {
     }
 
     @Test
+    fun testExceptionItemWithHistoricalEndedListingAppearsInExceptions() = runTest(testDispatcher) {
+        // Given an item that was previously listed but is now ENDED in Backoffice repository
+        repository.saveListing(
+            inventoryItemId = "item_ended_val",
+            storefrontListingId = "lst_ended",
+            sku = "COIN-9999",
+            targetChannel = "EBAY",
+            listingStatus = "ENDED",
+            askingPrice = 0.0,
+            payloadJson = "{}",
+        )
+        fakeWarehouse.itemsForSale.add(
+            WarehouseItemSummary(
+                inventoryItemId = "item_ended_val",
+                categoryCode = "COIN",
+                title = "Ended Sovereign",
+                status = "FOR_SALE_INVALID",
+                askingPrice = 0.0,
+                storefrontStatus = "ENDED",
+            )
+        )
+        viewModel.loadData()
+        advanceUntilIdle()
+
+        // It must appear in exceptionItems, not filtered out!
+        val exceptions = viewModel.uiState.value.exceptionItems
+        assertTrue(exceptions.any { it.inventoryItemId == "item_ended_val" })
+    }
+
+    @Test
     fun testDismissToOwnedSetsStatusAndNote() = runTest(testDispatcher) {
         advanceUntilIdle()
 
@@ -126,7 +157,7 @@ class ListingsViewModelTest {
             inventoryItemId = "item_zero_val",
             categoryCode = "COIN",
             title = "1920 Penny",
-            status = "FOR_SALE_VALIDATION",
+            status = "FOR_SALE_INVALID",
             askingPrice = 0.0,
             images = listOf(WarehouseImageInfo(hash = "hash_zero_val", isPrimary = true)),
         )
@@ -150,7 +181,7 @@ class ListingsViewModelTest {
             inventoryItemId = "item_ebay_1",
             categoryCode = "COIN",
             title = "1887 Double Florin",
-            status = "FOR_SALE_VALIDATION",
+            status = "FOR_SALE_INVALID",
             targetChannel = "EBAY",
             askingPrice = 120.0,
             images = listOf(WarehouseImageInfo(hash = "hash_ebay_1", isPrimary = true)),
@@ -170,7 +201,7 @@ class ListingsViewModelTest {
             inventoryItemId = "item_uk",
             categoryCode = "COIN",
             title = "1902 Sovereign",
-            status = "FOR_SALE_VALIDATION",
+            status = "FOR_SALE_INVALID",
             targetChannel = "EBAY",
             askingPrice = 450.0,
             images = listOf(WarehouseImageInfo(hash = "hash_uk", isPrimary = true)),
@@ -194,7 +225,7 @@ class ListingsViewModelTest {
             inventoryItemId = "item_zero",
             categoryCode = "COIN",
             title = "1980 Italy 10 Lire",
-            status = "FOR_SALE_VALIDATION",
+            status = "FOR_SALE_INVALID",
             askingPrice = 0.0,
             images = listOf(WarehouseImageInfo(hash = "hash_zero", isPrimary = true)),
         )
@@ -218,7 +249,7 @@ class ListingsViewModelTest {
             inventoryItemId = "item_zero_override",
             categoryCode = "COIN",
             title = "1980 Italy 10 Lire Override",
-            status = "FOR_SALE_VALIDATION",
+            status = "FOR_SALE_INVALID",
             askingPrice = 0.0,
             images = listOf(WarehouseImageInfo(hash = "hash_zero_ov", isPrimary = true)),
         )
@@ -256,8 +287,8 @@ class ListingsViewModelTest {
 
         // Listing must NOT be saved as active
         assertNull(repository.getListing("item_val_test"))
-        // Inventory status in warehouse must transition to FOR_SALE_VALIDATION
-        assertEquals("FOR_SALE_VALIDATION", fakeWarehouse.itemStatuses["item_val_test"])
+        // Inventory status in warehouse must transition to FOR_SALE_INVALID
+        assertEquals("FOR_SALE_INVALID", fakeWarehouse.itemStatuses["item_val_test"])
     }
 
     @Test
@@ -302,7 +333,7 @@ class ListingsViewModelTest {
         advanceUntilIdle()
 
         assertNull(repository.getListing("item_no_img"))
-        assertEquals("FOR_SALE_VALIDATION", fakeWarehouse.itemStatuses["item_no_img"])
+        assertEquals("FOR_SALE_INVALID", fakeWarehouse.itemStatuses["item_no_img"])
         assertTrue(fakeWarehouse.provenanceNotes.any { it.first == "item_no_img" && it.second.contains("no images attached") })
     }
 
@@ -341,6 +372,295 @@ class ListingsViewModelTest {
         assertEquals("France 5 Francs 1873", plainDesc)
     }
 
+    @Test
+    fun testActiveListingsItemDescriptionsDerived() = runTest(testDispatcher) {
+        val summary = WarehouseItemSummary(
+            inventoryItemId = "item_coin_desc",
+            categoryCode = "COIN",
+            title = "Great Britain 1/- 1817",
+            issueYear = 1817L,
+            conditionCode = "EF",
+            additionalText = "George III",
+            status = "FOR_SALE",
+        )
+        fakeWarehouse.itemsForSale.add(summary)
+        repository.saveListing(
+            inventoryItemId = "item_coin_desc",
+            storefrontListingId = "lst_desc",
+            sku = "COIN-20001",
+            listingStatus = "ACTIVE",
+            askingPrice = 65.0,
+            payloadJson = "{}",
+        )
+        viewModel.loadData()
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals("Great Britain 1/- 1817 [George III] Grade:EF", state.itemDescriptions["item_coin_desc"])
+    }
+
+    @Test
+    fun testUnreserveItemRestoresActiveStatusAndReleasesHold() = runTest(testDispatcher) {
+        // Given an active listing
+        repository.saveListing(
+            inventoryItemId = "item_res_test",
+            storefrontListingId = "lst_res_test",
+            sku = "COIN-50001",
+            listingStatus = "ACTIVE",
+            askingPrice = 100.0,
+            payloadJson = "{}",
+        )
+        fakeWarehouse.itemsForSale.add(
+            WarehouseItemSummary(
+                inventoryItemId = "item_res_test",
+                categoryCode = "COIN",
+                title = "1887 Double Florin",
+                status = "FOR_SALE",
+                askingPrice = 100.0,
+            )
+        )
+        viewModel.loadData()
+        advanceUntilIdle()
+
+        // 1. Reserve the item
+        viewModel.markReserved("item_res_test")
+        advanceUntilIdle()
+
+        assertEquals("RESERVED", repository.getListing("item_res_test")?.listing_status)
+        assertEquals("RESERVED", fakeWarehouse.itemStatuses["item_res_test"])
+
+        // Also add an active reservation in repository to ensure it gets released
+        repository.saveReservation(
+            reservationId = "res_test_1",
+            inventoryItemId = "item_res_test",
+            storefrontListingId = "lst_res_test",
+            sku = "COIN-50001",
+            itemTitle = "1887 Double Florin",
+            buyerName = "Collector",
+            buyerEmail = null,
+            buyerPostalAddress = null,
+            paymentMethod = "CHEQUE",
+            agreedPrice = 100.0,
+            postageAmount = 0.0,
+            currency = "GBP",
+            paymentReference = "REF-res_test_1",
+            status = "PENDING_PAYMENT",
+            reservedAt = "2026-11-05T08:00:00",
+            holdExpiresAt = "2026-11-19T08:00:00",
+            notes = "Pending payment",
+        )
+
+        // 2. Unreserve the item
+        viewModel.unreserveItem("item_res_test")
+        advanceUntilIdle()
+
+        // Listing and warehouse must be restored to ACTIVE / FOR_SALE
+        assertEquals("ACTIVE", repository.getListing("item_res_test")?.listing_status)
+        assertEquals("FOR_SALE", fakeWarehouse.itemStatuses["item_res_test"])
+
+        // Reservation must be released
+        val res = repository.getReservation("res_test_1")
+        assertEquals("EXPIRED_RELEASED", res?.status)
+        assertTrue(res?.notes?.contains("Hold Released from Listings") == true)
+        assertTrue(fakeWarehouse.provenanceNotes.any { it.first == "item_res_test" && it.second.contains("Restored to Active") })
+    }
+
+    @Test
+    fun testPublishLowValueEbayItemRoutesToDirect() = runTest(testDispatcher) {
+        repository.setSetting("min_ebay_item_value", "2.50")
+        val lowValueEbayItem = WarehouseItemSummary(
+            inventoryItemId = "item_low_ebay",
+            categoryCode = "COIN",
+            title = "1940 Farthing",
+            status = "FOR_SALE",
+            targetChannel = "EBAY",
+            askingPrice = 0.85,
+            images = listOf(WarehouseImageInfo(hash = "hash_farthing", isPrimary = true)),
+        )
+        fakeWarehouse.itemsForSale.add(lowValueEbayItem)
+        viewModel.loadData()
+        advanceUntilIdle()
+
+        viewModel.publishItem(lowValueEbayItem)
+        advanceUntilIdle()
+
+        val saved = repository.getListing("item_low_ebay")
+        assertNotNull(saved)
+        assertEquals("DIRECT", saved.target_channel)
+    }
+
+    @Test
+    fun testPublishExplicitEbayOverrideBelowThresholdHonorsUserIntent() = runTest(testDispatcher) {
+        repository.setSetting("min_ebay_item_value", "5.00")
+        val lowValueExplicitEbay = WarehouseItemSummary(
+            inventoryItemId = "item_explicit_ebay",
+            categoryCode = "COIN",
+            title = "1940 Farthing Explicit eBay",
+            status = "FOR_SALE",
+            countryDefaultChannel = "EBAY",
+            channelOverride = "EBAY",
+            targetChannel = "EBAY",
+            askingPrice = 1.50,
+            images = listOf(WarehouseImageInfo(hash = "hash_farthing_exp", isPrimary = true)),
+        )
+        fakeWarehouse.itemsForSale.add(lowValueExplicitEbay)
+        viewModel.loadData()
+        advanceUntilIdle()
+
+        viewModel.publishItem(lowValueExplicitEbay)
+        advanceUntilIdle()
+
+        val saved = repository.getListing("item_explicit_ebay")
+        assertNotNull(saved)
+        assertEquals("EBAY", saved.target_channel.uppercase())
+    }
+
+    @Test
+    fun testThresholdChangeDetectsDriftAndSupportsMigrationAndPinning() = runTest(testDispatcher) {
+        repository.setSetting("min_ebay_item_value", "5.00")
+        val item1 = WarehouseItemSummary(
+            inventoryItemId = "item_drift_ebay",
+            categoryCode = "COIN",
+            title = "1936 Penny",
+            status = "FOR_SALE",
+            countryDefaultChannel = "EBAY",
+            targetChannel = "EBAY",
+            askingPrice = 3.00,
+            images = listOf(WarehouseImageInfo(hash = "hash_drift_1", isPrimary = true)),
+        )
+        fakeWarehouse.itemsForSale.add(item1)
+        repository.saveListing(
+            inventoryItemId = "item_drift_ebay",
+            storefrontListingId = "lst_drift_1",
+            sku = "COIN-30001",
+            targetChannel = "EBAY",
+            listingStatus = "ACTIVE",
+            askingPrice = 3.00,
+            payloadJson = "{}",
+        )
+
+        viewModel.loadData()
+        advanceUntilIdle()
+
+        val drift = viewModel.uiState.value.thresholdDriftByItemId["item_drift_ebay"]
+        assertNotNull(drift)
+        assertEquals("DIRECT", drift.recommendedChannel)
+
+        // Migrate channel to DIRECT
+        viewModel.migrateListingChannel("item_drift_ebay", "DIRECT")
+        advanceUntilIdle()
+
+        assertEquals("DIRECT", repository.getListing("item_drift_ebay")?.target_channel)
+        assertNull(viewModel.uiState.value.thresholdDriftByItemId["item_drift_ebay"])
+
+        // Now lower threshold to £2.00 -> item on DIRECT at £3.00 is now eligible for EBAY
+        repository.setSetting("min_ebay_item_value", "2.00")
+        viewModel.loadData()
+        advanceUntilIdle()
+
+        val reverseDrift = viewModel.uiState.value.thresholdDriftByItemId["item_drift_ebay"]
+        assertNotNull(reverseDrift)
+        assertEquals("EBAY", reverseDrift.recommendedChannel)
+
+        // Pin current channel (Keep DIRECT) -> dismisses drift
+        viewModel.keepListingCurrentChannel("item_drift_ebay")
+        advanceUntilIdle()
+
+        assertNull(viewModel.uiState.value.thresholdDriftByItemId["item_drift_ebay"])
+    }
+
+    @Test
+    fun testApplyValidationFixesUpdatesOmnixAndPublishesWhenRequested() = runTest(testDispatcher) {
+        val invalidItem = WarehouseItemSummary(
+            inventoryItemId = "item_missing_country",
+            categoryCode = "COIN",
+            title = "Mixed Coin Lot",
+            countryName = "Unknown Country",
+            issueYear = null,
+            faceValue = "Various",
+            status = "FOR_SALE_INVALID",
+            askingPrice = 0.0,
+            details = mapOf("Drupal NID" to "1001"),
+            images = listOf(WarehouseImageInfo(hash = "hash_lot_1", isPrimary = true)),
+        )
+        fakeWarehouse.itemsForSale.add(invalidItem)
+        viewModel.loadData()
+        advanceUntilIdle()
+
+        val fix = WarehouseValidationFix(
+            inventoryItemId = "item_missing_country",
+            countryName = "Various",
+            issueYear = 1960L,
+            askingPrice = 25.0,
+        )
+        viewModel.applyValidationFixes(
+            item = invalidItem,
+            fix = fix,
+            publishAfterFix = true,
+            channel = "DIRECT",
+        )
+        advanceUntilIdle()
+
+        val updatedWhItem = fakeWarehouse.getItemById("item_missing_country")
+        assertNotNull(updatedWhItem)
+        assertEquals("Various", updatedWhItem.countryName)
+        assertEquals(1960L, updatedWhItem.issueYear)
+        assertEquals(25.0, updatedWhItem.askingPrice)
+
+        val savedListing = repository.getListing("item_missing_country")
+        assertNotNull(savedListing)
+        assertEquals("ACTIVE", savedListing.listing_status)
+        assertEquals(25.0, savedListing.asking_price)
+    }
+
+    @Test
+    fun testRelistItemRestoresItemToActiveStatusAndLogsEvent() = runTest(testDispatcher) {
+        repository.saveListing(
+            inventoryItemId = "item_sold_1",
+            storefrontListingId = "lst_sold_1",
+            sku = "COIN-20001",
+            listingStatus = "SOLD",
+            askingPrice = 75.0,
+            payloadJson = "{}",
+        )
+        fakeWarehouse.itemStatuses["item_sold_1"] = "SOLD"
+
+        viewModel.relistItem("item_sold_1")
+        advanceUntilIdle()
+
+        val updated = repository.getListing("item_sold_1")
+        assertNotNull(updated)
+        assertEquals("ACTIVE", updated.listing_status)
+        assertEquals("FOR_SALE", fakeWarehouse.itemStatuses["item_sold_1"])
+
+        val recentEvents = repository.getRecentSyncEvents(10L)
+        val relistEvent = recentEvents.find { it.inventory_item_id == "item_sold_1" }
+        assertNotNull(relistEvent)
+        assertEquals("ITEM_RELISTED", relistEvent.event_type)
+    }
+
+    @Test
+    fun testMarkSoldPersistsAskingPriceAndUpdatesStatusMessage() = runTest(testDispatcher) {
+        repository.saveListing(
+            inventoryItemId = "item_sell_test",
+            storefrontListingId = "lst_sell_1",
+            sku = "COIN-20002",
+            listingStatus = "ACTIVE",
+            askingPrice = null,
+            payloadJson = "{}",
+        )
+        fakeWarehouse.itemStatuses["item_sell_test"] = "FOR_SALE"
+
+        viewModel.markSold("item_sell_test", 45.0)
+        advanceUntilIdle()
+
+        val updated = repository.getListing("item_sell_test")
+        assertNotNull(updated)
+        assertEquals("SOLD", updated.listing_status)
+        assertEquals(45.0, updated.asking_price)
+        assertEquals("Marked COIN-20002 as SOLD (£45.00).", viewModel.uiState.value.statusMessage)
+    }
+
     private class FakeWarehouseGateway : WarehouseGateway {
         val itemsForSale = mutableListOf<WarehouseItemSummary>()
         val trackedSkus = mutableMapOf<String, String>()
@@ -348,15 +668,42 @@ class ListingsViewModelTest {
         val provenanceNotes = mutableListOf<Pair<String, String>>()
 
         override suspend fun isAvailable(): Boolean = true
-        override suspend fun getItemById(inventoryItemId: String): WarehouseItemSummary? = null
+        override suspend fun getItemById(inventoryItemId: String): WarehouseItemSummary? =
+            itemsForSale.find { it.inventoryItemId == inventoryItemId }
         override suspend fun getItemsForSale(): List<WarehouseItemSummary> = itemsForSale
         override suspend fun getImagesForItem(inventoryItemId: String): List<WarehouseImageInfo> = emptyList()
         override suspend fun getImageBytes(hash: String): ByteArray? = null
+        override suspend fun applyValidationFixes(fix: WarehouseValidationFix): Boolean {
+            val idx = itemsForSale.indexOfFirst { it.inventoryItemId == fix.inventoryItemId }
+            if (idx < 0) return false
+            val current = itemsForSale[idx]
+            itemsForSale[idx] = current.copy(
+                title = fix.title ?: current.title,
+                countryName = fix.countryName ?: current.countryName,
+                issueYear = fix.issueYear ?: current.issueYear,
+                faceValue = fix.faceValue ?: current.faceValue,
+                askingPrice = fix.askingPrice ?: current.askingPrice,
+            )
+            return true
+        }
         override suspend fun markItemSold(inventoryItemId: String, soldPrice: Double?, soldDate: String, soldTo: String?): Boolean = true
-        override suspend fun markItemReserved(inventoryItemId: String): Boolean = true
-        override suspend fun markItemActive(inventoryItemId: String): Boolean = true
+        override suspend fun markItemReserved(inventoryItemId: String): Boolean {
+            itemStatuses[inventoryItemId] = "RESERVED"
+            return true
+        }
+        override suspend fun markItemActive(inventoryItemId: String): Boolean {
+            itemStatuses[inventoryItemId] = "FOR_SALE"
+            return true
+        }
         override suspend fun markItemStatus(inventoryItemId: String, status: String): Boolean {
             itemStatuses[inventoryItemId] = status
+            return true
+        }
+        override suspend fun setItemChannelOverride(inventoryItemId: String, channelOverride: String?): Boolean {
+            val idx = itemsForSale.indexOfFirst { it.inventoryItemId == inventoryItemId }
+            if (idx >= 0) {
+                itemsForSale[idx] = itemsForSale[idx].copy(channelOverride = channelOverride)
+            }
             return true
         }
         override suspend fun addProvenanceNote(inventoryItemId: String, note: String, title: String?): Boolean {

@@ -30,6 +30,7 @@ import org.edranor.omnix.backoffice.database.BackofficeDatabaseManager
 import org.edranor.omnix.backoffice.platform.BackgroundServiceController
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.storefront.domain.EbayAdapterConfig
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseImageInfo
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
@@ -90,6 +91,39 @@ class SettingsViewModelTest {
             exchange.close()
         }
 
+        server.createContext("/api/v1/adapters/capabilities") { exchange ->
+            val resp = """[
+                {"adapterId":"direct","displayName":"Direct Storefront","isConfigured":true},
+                {"adapterId":"ebay","displayName":"eBay Sandbox","isConfigured":true}
+            ]""".trimIndent()
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, resp.toByteArray().size.toLong())
+            exchange.responseBody.write(resp.toByteArray())
+            exchange.close()
+        }
+
+        server.createContext("/api/v1/adapters/ebay/config") { exchange ->
+            val reqBytes = exchange.requestBody.readBytes()
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            val resp = if (exchange.requestMethod == "PUT" && reqBytes.isNotEmpty()) {
+                String(reqBytes)
+            } else {
+                """{"enabled":true,"environment":"SANDBOX","marketplaceId":"EBAY_GB","clientId":"sbx-app-id","merchantLocationKey":"DEFAULT_UK"}"""
+            }
+            exchange.sendResponseHeaders(200, resp.toByteArray().size.toLong())
+            exchange.responseBody.write(resp.toByteArray())
+            exchange.close()
+        }
+
+        server.createContext("/api/v1/adapters/ebay/verify") { exchange ->
+            exchange.requestBody.readBytes()
+            val resp = """{"ok":true,"environment":"SANDBOX","marketplaceId":"EBAY_GB","sellerUsername":"testuser_uk","message":"Sandbox token verified"}"""
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, resp.toByteArray().size.toLong())
+            exchange.responseBody.write(resp.toByteArray())
+            exchange.close()
+        }
+
         server.createContext("/api/v1/listings") { exchange ->
             exchange.requestBody.readBytes()
             exchange.responseHeaders.add("Content-Type", "application/json")
@@ -125,6 +159,10 @@ class SettingsViewModelTest {
                         }
                     ]
                 }""".trimIndent()
+                exchange.sendResponseHeaders(200, resp.toByteArray().size.toLong())
+                exchange.responseBody.write(resp.toByteArray())
+            } else if (exchange.requestMethod == "DELETE") {
+                val resp = """{"clearedCount":3,"status":"PURGED","timestamp":"2026-11-05T12:00:00Z"}"""
                 exchange.sendResponseHeaders(200, resp.toByteArray().size.toLong())
                 exchange.responseBody.write(resp.toByteArray())
             } else {
@@ -196,6 +234,23 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun testToggleDaemonPersistsAndInvokesCallback() = runTest(testDispatcher) {
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.isDaemonRunning)
+
+        var callbackFired = false
+        viewModel.toggleDaemon(false) { callbackFired = true }
+
+        assertTrue(callbackFired)
+        assertFalse(viewModel.uiState.value.isDaemonRunning)
+        assertEquals("true", repository.getSetting("sync_daemon_paused"))
+
+        viewModel.toggleDaemon(true)
+        assertTrue(viewModel.uiState.value.isDaemonRunning)
+        assertEquals("false", repository.getSetting("sync_daemon_paused"))
+    }
+
+    @Test
     fun testHealthTestConnection() = runTest(testDispatcher) {
         viewModel.testStorefrontConnection()
         var attempts = 0
@@ -258,8 +313,78 @@ class SettingsViewModelTest {
         assertTrue(remaining.none { it.issueType == AuditIssueType.PRICE_DRIFT })
     }
 
+    @Test
+    fun testSaveAndVerifyEbayConfig() = runTest(testDispatcher) {
+        val config = EbayAdapterConfig(
+            enabled = true,
+            environment = "SANDBOX",
+            marketplaceId = "EBAY_GB",
+            clientId = "my-sbx-client-id",
+            devId = "my-sbx-dev-id",
+            clientSecret = "my-sbx-secret",
+            ruName = "my-ru-name",
+            refreshToken = "v^1.1#i^1#sandbox-token",
+            merchantLocationKey = "DEFAULT_UK",
+            fulfillmentPolicyId = "1001",
+            paymentPolicyId = "1002",
+            returnPolicyId = "1003",
+        )
+
+        var savedCallbackInvoked = false
+        viewModel.saveEbayConfig(config) { savedCallbackInvoked = true }
+        var attempts = 0
+        while (!savedCallbackInvoked && attempts++ < 50) {
+            advanceUntilIdle()
+            Thread.sleep(20)
+        }
+
+        assertTrue(savedCallbackInvoked)
+        assertEquals("true", repository.getSetting("ebay_enabled"))
+        assertEquals("SANDBOX", repository.getSetting("ebay_environment"))
+        assertEquals("my-sbx-client-id", repository.getSetting("ebay_client_id"))
+        assertEquals("v^1.1#i^1#sandbox-token", repository.getSetting("ebay_refresh_token"))
+        assertTrue(viewModel.uiState.value.adapterCapabilities.any { it.adapterId == "ebay" && it.isConfigured })
+
+        viewModel.verifyEbayConnection(config)
+        attempts = 0
+        while (viewModel.uiState.value.ebayVerifyStatus != "VERIFIED" && attempts++ < 50) {
+            advanceUntilIdle()
+            Thread.sleep(20)
+        }
+
+        assertEquals("VERIFIED", viewModel.uiState.value.ebayVerifyStatus)
+        assertEquals("Sandbox token verified", viewModel.uiState.value.ebayVerifyMessage)
+    }
+
+    @Test
+    fun testResetStorefrontAndBackofficePurgesAllListingsAndTracking() = runTest(testDispatcher) {
+        repository.saveListing(
+            inventoryItemId = "item_coin_1",
+            storefrontListingId = "store_1",
+            sku = "COIN-10001",
+            targetChannel = "DIRECT",
+            listingStatus = "ACTIVE",
+            askingPrice = 120.0,
+            payloadJson = "{}",
+        )
+        assertEquals(1, repository.getAllListings().size)
+
+        viewModel.resetStorefrontAndBackoffice()
+        var attempts = 0
+        while (viewModel.uiState.value.feedbackMessage?.contains("Storefront reset complete") != true && attempts++ < 50) {
+            advanceUntilIdle()
+            Thread.sleep(20)
+        }
+        advanceUntilIdle()
+
+        assertTrue(repository.getAllListings().isEmpty())
+        assertTrue(fakeWarehouse.clearedAllTracking)
+        assertTrue(viewModel.uiState.value.feedbackMessage?.contains("Storefront reset complete") == true)
+    }
+
     private class FakeWarehouseGateway : WarehouseGateway {
         val items = mutableMapOf<String, WarehouseItemSummary>()
+        var clearedAllTracking = false
 
         override suspend fun isAvailable(): Boolean = true
         override suspend fun getItemById(inventoryItemId: String): WarehouseItemSummary? = items[inventoryItemId]
@@ -270,6 +395,10 @@ class SettingsViewModelTest {
         override suspend fun markItemReserved(inventoryItemId: String): Boolean = true
         override suspend fun markItemActive(inventoryItemId: String): Boolean = true
         override suspend fun addProvenanceNote(inventoryItemId: String, note: String, title: String?): Boolean = true
+        override suspend fun clearAllStorefrontTracking(): Int {
+            clearedAllTracking = true
+            return items.size
+        }
         override suspend fun updateStorefrontTracking(
             inventoryItemId: String,
             storefrontListingId: String?,

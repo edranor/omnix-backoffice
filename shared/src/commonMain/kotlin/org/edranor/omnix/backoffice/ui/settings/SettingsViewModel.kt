@@ -27,9 +27,12 @@ import kotlinx.coroutines.launch
 import org.edranor.omnix.backoffice.platform.BackgroundServiceController
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.storefront.domain.EbayAdapterConfig
 import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails
 import org.edranor.omnix.backoffice.storefront.domain.ListingPricing
 import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
+import org.edranor.omnix.backoffice.storefront.domain.ShippingRateConfig
+import org.edranor.omnix.backoffice.storefront.domain.StoreCapabilities
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 
@@ -67,6 +70,14 @@ data class SettingsUiState(
     val isAuditing: Boolean = false,
     val auditIssues: List<AuditIssue> = emptyList(),
     val allowZeroPriceItems: Boolean = false,
+    val minEbayItemValue: Double = 2.50,
+    val minimumBundleValue: Double = 5.00,
+    val isResettingStorefront: Boolean = false,
+    val adapterCapabilities: List<StoreCapabilities> = emptyList(),
+    val ebayConfig: EbayAdapterConfig = EbayAdapterConfig(),
+    val isSavingEbay: Boolean = false,
+    val ebayVerifyStatus: String = "IDLE", // IDLE, VERIFYING, VERIFIED, ERROR
+    val ebayVerifyMessage: String? = null,
     val feedbackMessage: String? = null,
     val isError: Boolean = false,
 )
@@ -86,23 +97,45 @@ class SettingsViewModel(
         loadSettings()
     }
 
+    fun refreshLocalStatus() {
+        scope.launch {
+            val daemonPaused = repository.getSetting("sync_daemon_paused")?.trim()?.toBooleanStrictOrNull() ?: false
+            val isWhAvailable = try { warehouseGateway.isAvailable() } catch (_: Exception) { false }
+            val dbNames = if (isWhAvailable) {
+                try { warehouseGateway.getResolvedDatabaseNames() } catch (_: Exception) { emptyList() }
+            } else emptyList()
+            _uiState.update {
+                it.copy(
+                    isDaemonRunning = !daemonPaused,
+                    isWarehouseConnected = isWhAvailable,
+                    connectedDatabases = dbNames,
+                )
+            }
+        }
+    }
+
     fun loadSettings() {
         scope.launch {
             val url = repository.getSetting("storefront_url") ?: "https://storefront.example.com"
             val token = repository.getSetting("storefront_token") ?: ""
-            val interval = repository.getSetting("storefront_sync_interval")?.toIntOrNull() ?: 30
+            val interval = repository.getSetting("storefront_sync_interval")?.trim('\'', '"', ' ')?.toIntOrNull() ?: 30
             val savedPath = repository.getSetting("warehouse_db_path")
             val resolved = warehouseGateway.getResolvedDatabasePath()
             val dbPath = savedPath?.takeIf { it.isNotBlank() } ?: resolved ?: "~/.local/share/omnix/omnix.db"
 
             warehouseGateway.setDatabasePath(dbPath)
             val isWhAvailable = warehouseGateway.isAvailable()
-            val dbNames = warehouseGateway.getResolvedDatabaseNames()
+            val dbNames = if (isWhAvailable) warehouseGateway.getResolvedDatabaseNames() else emptyList()
 
             val autostartSupported = autostartController?.isAutostartSupported ?: false
             val autostartEnabled = autostartController?.isAutostartEnabled() ?: false
             val command = autostartController?.getAutostartCommand()
-            val allowZeroPrice = repository.getSetting("allow_zero_price_items")?.toBooleanStrictOrNull() ?: false
+            val allowZeroPrice = repository.getSetting("allow_zero_price_items")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false
+            val minEbayVal = repository.getSetting("min_ebay_item_value")?.trim('\'', '"', ' ')?.toDoubleOrNull() ?: 2.50
+            val minBundleVal = repository.getSetting("minimum_bundle_value")?.trim('\'', '"', ' ')?.toDoubleOrNull() ?: 5.00
+            val daemonPaused = repository.getSetting("sync_daemon_paused")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false
+
+            val localEbayConfig = loadLocalEbayConfig()
 
             _uiState.update {
                 it.copy(
@@ -110,22 +143,245 @@ class SettingsViewModel(
                     storefrontToken = token,
                     syncIntervalSeconds = interval,
                     warehouseDbPath = dbPath,
+                    isDaemonRunning = !daemonPaused,
                     isAutostartSupported = autostartSupported,
                     isAutostartEnabled = autostartEnabled,
                     autostartCommand = command,
                     isWarehouseConnected = isWhAvailable,
                     connectedDatabases = dbNames,
                     allowZeroPriceItems = allowZeroPrice,
+                    minEbayItemValue = minEbayVal,
+                    minimumBundleValue = minBundleVal,
+                    ebayConfig = localEbayConfig,
                 )
+            }
+
+            if (url.isNotBlank() && token.isNotBlank()) {
+                val capsRes = apiClient.getCapabilities(url, token)
+                val remoteEbayRes = apiClient.getEbayConfig(url, token)
+                val hasLocalEnabledPref = repository.getSetting("ebay_enabled") != null
+                _uiState.update { current ->
+                    val mergedEbay = if (remoteEbayRes.isSuccess) {
+                        val rem = remoteEbayRes.getOrThrow()
+                        rem.copy(
+                            enabled = if (hasLocalEnabledPref) current.ebayConfig.enabled else (rem.enabled && rem.refreshToken.isNotBlank()),
+                            clientSecret = rem.clientSecret.ifBlank { current.ebayConfig.clientSecret },
+                            refreshToken = rem.refreshToken.ifBlank { current.ebayConfig.refreshToken },
+                        )
+                    } else current.ebayConfig
+                    current.copy(
+                        adapterCapabilities = capsRes.getOrNull() ?: current.adapterCapabilities,
+                        ebayConfig = mergedEbay,
+                    )
+                }
             }
         }
     }
 
-    fun validateAndSetDbPath(newPath: String) {
+    fun toggleEbayEnabled(enabled: Boolean, onChanged: (() -> Unit)? = null) {
+        scope.launch {
+            repository.setSetting("ebay_enabled", enabled.toString())
+            _uiState.update { current ->
+                current.copy(
+                    ebayConfig = current.ebayConfig.copy(enabled = enabled),
+                )
+            }
+            onChanged?.invoke()
+        }
+    }
+
+    private fun loadLocalEbayConfig(): EbayAdapterConfig {
+        return EbayAdapterConfig(
+            enabled = repository.getSetting("ebay_enabled")?.toBooleanStrictOrNull() ?: false,
+            environment = repository.getSetting("ebay_environment")?.takeIf { it.isNotBlank() } ?: "SANDBOX",
+            marketplaceId = repository.getSetting("ebay_marketplace_id")?.takeIf { it.isNotBlank() } ?: "EBAY_GB",
+            clientId = repository.getSetting("ebay_client_id") ?: "",
+            devId = repository.getSetting("ebay_dev_id") ?: "",
+            clientSecret = repository.getSetting("ebay_client_secret") ?: "",
+            ruName = repository.getSetting("ebay_ru_name") ?: "",
+            refreshToken = repository.getSetting("ebay_refresh_token") ?: "",
+            merchantLocationKey = repository.getSetting("ebay_merchant_location_key")?.takeIf { it.isNotBlank() } ?: "DEFAULT_UK",
+            fulfillmentPolicyId = repository.getSetting("ebay_fulfillment_policy_id") ?: "",
+            paymentPolicyId = repository.getSetting("ebay_payment_policy_id") ?: "",
+            returnPolicyId = repository.getSetting("ebay_return_policy_id") ?: "",
+        )
+    }
+
+    private fun saveLocalEbayConfig(config: EbayAdapterConfig) {
+        repository.setSetting("ebay_enabled", config.enabled.toString())
+        repository.setSetting("ebay_environment", config.environment.trim())
+        repository.setSetting("ebay_marketplace_id", config.marketplaceId.trim())
+        repository.setSetting("ebay_client_id", config.clientId.trim())
+        repository.setSetting("ebay_dev_id", config.devId.trim())
+        repository.setSetting("ebay_client_secret", config.clientSecret.trim())
+        repository.setSetting("ebay_ru_name", config.ruName.trim())
+        repository.setSetting("ebay_refresh_token", config.refreshToken.trim())
+        repository.setSetting("ebay_merchant_location_key", config.merchantLocationKey.trim())
+        repository.setSetting("ebay_fulfillment_policy_id", config.fulfillmentPolicyId.trim())
+        repository.setSetting("ebay_payment_policy_id", config.paymentPolicyId.trim())
+        repository.setSetting("ebay_return_policy_id", config.returnPolicyId.trim())
+    }
+
+    fun refreshAdapterCapabilities() {
+        scope.launch {
+            val url = _uiState.value.storefrontUrl
+            val token = _uiState.value.storefrontToken
+            if (url.isBlank() || token.isBlank()) {
+                _uiState.update {
+                    it.copy(
+                        feedbackMessage = "Configure Storefront Base URL and Bearer Token first to query adapter capabilities.",
+                        isError = true,
+                    )
+                }
+                return@launch
+            }
+            val capsRes = apiClient.getCapabilities(url, token)
+            if (capsRes.isSuccess) {
+                val caps = capsRes.getOrThrow()
+                _uiState.update {
+                    it.copy(
+                        adapterCapabilities = caps,
+                        feedbackMessage = "Refreshed capabilities from Storefront (${caps.size} adapters reported).",
+                        isError = false,
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        feedbackMessage = "Could not query Storefront capabilities: ${capsRes.exceptionOrNull()?.message}",
+                        isError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    fun saveEbayConfig(config: EbayAdapterConfig, onSaved: (() -> Unit)? = null) {
+        scope.launch {
+            val cleaned = config.copy(
+                environment = config.environment.trim().uppercase().ifBlank { "SANDBOX" },
+                marketplaceId = config.marketplaceId.trim().uppercase().ifBlank { "EBAY_GB" },
+                clientId = config.clientId.trim(),
+                devId = config.devId.trim(),
+                clientSecret = config.clientSecret.trim(),
+                ruName = config.ruName.trim(),
+                refreshToken = config.refreshToken.trim(),
+                merchantLocationKey = config.merchantLocationKey.trim().ifBlank { "DEFAULT_UK" },
+                fulfillmentPolicyId = config.fulfillmentPolicyId.trim(),
+                paymentPolicyId = config.paymentPolicyId.trim(),
+                returnPolicyId = config.returnPolicyId.trim(),
+            )
+            _uiState.update { it.copy(isSavingEbay = true, ebayConfig = cleaned) }
+            saveLocalEbayConfig(cleaned)
+
+            val url = _uiState.value.storefrontUrl
+            val token = _uiState.value.storefrontToken
+            if (url.isBlank() || token.isBlank()) {
+                _uiState.update {
+                    it.copy(
+                        isSavingEbay = false,
+                        feedbackMessage = "eBay configuration saved locally. Connect Storefront Cloud to push adapter credentials.",
+                        isError = false,
+                    )
+                }
+                onSaved?.invoke()
+                return@launch
+            }
+
+            val pushRes = apiClient.updateEbayConfig(url, token, cleaned)
+            val capsRes = apiClient.getCapabilities(url, token)
+            if (pushRes.isSuccess) {
+                _uiState.update {
+                    it.copy(
+                        isSavingEbay = false,
+                        ebayConfig = cleaned,
+                        adapterCapabilities = capsRes.getOrNull() ?: it.adapterCapabilities,
+                        feedbackMessage = "eBay (${cleaned.environment}) configuration saved and pushed to Storefront.",
+                        isError = false,
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isSavingEbay = false,
+                        ebayConfig = cleaned,
+                        adapterCapabilities = capsRes.getOrNull() ?: it.adapterCapabilities,
+                        feedbackMessage = "Saved locally, but Storefront push returned: ${pushRes.exceptionOrNull()?.message}",
+                        isError = true,
+                    )
+                }
+            }
+            onSaved?.invoke()
+        }
+    }
+
+    fun verifyEbayConnection(config: EbayAdapterConfig) {
+        scope.launch {
+            val url = _uiState.value.storefrontUrl
+            val token = _uiState.value.storefrontToken
+            if (url.isBlank() || token.isBlank()) {
+                _uiState.update {
+                    it.copy(
+                        ebayVerifyStatus = "ERROR",
+                        ebayVerifyMessage = "Storefront URL and Token are required.",
+                        feedbackMessage = "Configure Storefront connection before verifying eBay adapter.",
+                        isError = true,
+                    )
+                }
+                return@launch
+            }
+
+            _uiState.update {
+                it.copy(
+                    ebayVerifyStatus = "VERIFYING",
+                    ebayVerifyMessage = "Storefront is testing eBay ${config.environment} credentials...",
+                )
+            }
+
+            val res = apiClient.verifyEbayConfig(url, token, config)
+            if (res.isSuccess) {
+                val body = res.getOrThrow()
+                if (body.ok) {
+                    val sellerInfo = body.sellerUsername?.let { " (Seller: $it)" } ?: ""
+                    val msg = body.message ?: "eBay ${body.environment ?: config.environment} connection verified$sellerInfo."
+                    _uiState.update {
+                        it.copy(
+                            ebayVerifyStatus = "VERIFIED",
+                            ebayVerifyMessage = msg,
+                            feedbackMessage = msg,
+                            isError = false,
+                        )
+                    }
+                } else {
+                    val err = body.message ?: "eBay verification rejected by Storefront."
+                    _uiState.update {
+                        it.copy(
+                            ebayVerifyStatus = "ERROR",
+                            ebayVerifyMessage = err,
+                            feedbackMessage = "eBay verification failed: $err",
+                            isError = true,
+                        )
+                    }
+                }
+            } else {
+                val err = res.exceptionOrNull()?.message ?: "Unknown verification error"
+                _uiState.update {
+                    it.copy(
+                        ebayVerifyStatus = "ERROR",
+                        ebayVerifyMessage = err,
+                        feedbackMessage = "eBay verification failed: $err",
+                        isError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    fun validateAndSetDbPath(newPath: String, onChanged: (() -> Unit)? = null) {
         scope.launch {
             warehouseGateway.setDatabasePath(newPath.trim())
             val available = warehouseGateway.isAvailable()
-            val dbNames = warehouseGateway.getResolvedDatabaseNames()
+            val dbNames = if (available) warehouseGateway.getResolvedDatabaseNames() else emptyList()
             _uiState.update {
                 it.copy(
                     warehouseDbPath = newPath.trim(),
@@ -141,6 +397,7 @@ class SettingsViewModel(
             if (available) {
                 repository.setSetting("warehouse_db_path", newPath.trim())
             }
+            onChanged?.invoke()
         }
     }
 
@@ -164,7 +421,8 @@ class SettingsViewModel(
         }
     }
 
-    fun toggleDaemon(running: Boolean) {
+    fun toggleDaemon(running: Boolean, onChanged: (() -> Unit)? = null) {
+        repository.setSetting("sync_daemon_paused", (!running).toString())
         if (running) {
             orchestrator?.startSyncLoop(
                 baseUrlProvider = { repository.getSetting("storefront_url") },
@@ -176,6 +434,7 @@ class SettingsViewModel(
             orchestrator?.stopSyncLoop()
             _uiState.update { it.copy(isDaemonRunning = false, feedbackMessage = "Daemon sync engine stopped.") }
         }
+        onChanged?.invoke()
     }
 
     fun toggleAllowZeroPriceItems(allow: Boolean) {
@@ -191,21 +450,56 @@ class SettingsViewModel(
         }
     }
 
+    fun updateThresholdSettings(minEbayValue: Double, minBundleValue: Double) {
+        scope.launch {
+            val cleanEbay = minEbayValue.coerceAtLeast(0.0)
+            val cleanBundle = minBundleValue.coerceAtLeast(0.0)
+            repository.setSetting("min_ebay_item_value", cleanEbay.toString())
+            repository.setSetting("minimum_bundle_value", cleanBundle.toString())
+            _uiState.update {
+                it.copy(
+                    minEbayItemValue = cleanEbay,
+                    minimumBundleValue = cleanBundle,
+                )
+            }
+        }
+    }
+
     fun saveConnectivitySettings(
         url: String,
         token: String,
         intervalSeconds: Int,
         dbPath: String,
+        minEbayItemValue: Double = _uiState.value.minEbayItemValue,
+        minimumBundleValue: Double = _uiState.value.minimumBundleValue,
+        onSaved: (() -> Unit)? = null,
     ) {
         scope.launch {
+            val cleanEbay = minEbayItemValue.coerceAtLeast(0.0)
+            val cleanBundle = minimumBundleValue.coerceAtLeast(0.0)
             repository.setSetting("storefront_url", url.trim())
             repository.setSetting("storefront_token", token.trim())
             repository.setSetting("storefront_sync_interval", intervalSeconds.toString())
             repository.setSetting("warehouse_db_path", dbPath.trim())
+            repository.setSetting("min_ebay_item_value", cleanEbay.toString())
+            repository.setSetting("minimum_bundle_value", cleanBundle.toString())
 
             warehouseGateway.setDatabasePath(dbPath.trim())
             val isWhAvailable = warehouseGateway.isAvailable()
-            val dbNames = warehouseGateway.getResolvedDatabaseNames()
+            val dbNames = if (isWhAvailable) warehouseGateway.getResolvedDatabaseNames() else emptyList()
+
+            // Push minimumBundleValue to Storefront shippingRates if connected
+            if (url.isNotBlank() && token.isNotBlank()) {
+                val sfConfigRes = apiClient.getStorefrontConfig(url.trim(), token.trim())
+                if (sfConfigRes.isSuccess) {
+                    val existingConfig = sfConfigRes.getOrThrow()
+                    val currentShipping = existingConfig.shippingRates ?: ShippingRateConfig()
+                    val updatedConfig = existingConfig.copy(
+                        shippingRates = currentShipping.copy(minimumBundleValue = cleanBundle),
+                    )
+                    apiClient.updateStorefrontConfig(url.trim(), token.trim(), updatedConfig)
+                }
+            }
 
             // Restart orchestrator loop if daemon running
             if (_uiState.value.isDaemonRunning) {
@@ -222,12 +516,50 @@ class SettingsViewModel(
                     storefrontToken = token.trim(),
                     syncIntervalSeconds = intervalSeconds,
                     warehouseDbPath = dbPath.trim(),
+                    minEbayItemValue = cleanEbay,
+                    minimumBundleValue = cleanBundle,
                     isWarehouseConnected = isWhAvailable,
                     connectedDatabases = dbNames,
                     feedbackMessage = "Settings saved successfully.",
                     isError = false,
                 )
             }
+            onSaved?.invoke()
+        }
+    }
+
+    fun resetStorefrontAndBackoffice(onResetComplete: (() -> Unit)? = null) {
+        scope.launch {
+            // Stop the background sync loop and await any in-flight sync iteration before resetting
+            repository.setSetting("sync_daemon_paused", "true")
+            _uiState.update {
+                it.copy(
+                    isDaemonRunning = false,
+                    isResettingStorefront = true,
+                    feedbackMessage = "Stopping sync daemon, delisting Storefront & clearing BackOffice state...",
+                )
+            }
+            orchestrator?.stopSyncLoopAndAwait()
+            val url = _uiState.value.storefrontUrl
+            val token = _uiState.value.storefrontToken
+            var remoteCleared = 0
+            if (url.isNotBlank() && token.isNotBlank()) {
+                val purgeRes = apiClient.purgeAllListings(url, token, purge = true)
+                if (purgeRes.isSuccess) {
+                    remoteCleared = purgeRes.getOrDefault(0)
+                }
+            }
+            repository.clearAllStorefrontRecords()
+            val whCleared = warehouseGateway.clearAllStorefrontTracking()
+            _uiState.update {
+                it.copy(
+                    isResettingStorefront = false,
+                    auditIssues = emptyList(),
+                    feedbackMessage = "Storefront reset complete: purged $remoteCleared remote listings and unlocked $whCleared Omnix database items. (Sync daemon paused until re-enabled.)",
+                    isError = false,
+                )
+            }
+            onResetComplete?.invoke()
         }
     }
 
@@ -310,11 +642,11 @@ class SettingsViewModel(
                             storefrontListingId = remote.storefrontListingId,
                             inventoryItemId = itemId,
                             sku = remote.sku,
-                            title = remote.item?.title ?: "Orphan Specimen",
+                            title = remote.item?.title ?: "Orphan Item",
                             remotePrice = remote.pricing?.askingPrice,
                             localPrice = null,
                             remoteStatus = remote.status,
-                            description = "Remote listing exists for itemId '$itemId', but item is not found in warehouse DB.",
+                            description = "Remote listing exists for itemId '$itemId', but item is not found in Omnix DB.",
                         ),
                     )
                     continue
@@ -334,7 +666,7 @@ class SettingsViewModel(
                             remotePrice = remPrice,
                             localPrice = locPrice,
                             remoteStatus = remote.status,
-                            description = "Price mismatch: Remote £%.2f vs Warehouse £%.2f".format(remPrice, locPrice),
+                            description = "Price mismatch: Remote £%.2f vs Local £%.2f".format(remPrice, locPrice),
                         ),
                     )
                 }
@@ -353,7 +685,7 @@ class SettingsViewModel(
                                 remotePrice = remPrice,
                                 localPrice = locPrice,
                                 remoteStatus = remote.status,
-                                description = "Specimen marked RESERVED on storefront without an active backoffice hold.",
+                                description = "Item marked ON HOLD on storefront without an active backoffice hold.",
                             ),
                         )
                     }
@@ -374,7 +706,7 @@ class SettingsViewModel(
     fun reconcileCatalog() {
         if (orchestrator == null) return
         scope.launch {
-            _uiState.update { it.copy(isAuditing = true, feedbackMessage = "Reconciling catalog with Storefront & Warehouse...") }
+            _uiState.update { it.copy(isAuditing = true, feedbackMessage = "Reconciling catalog with Storefront & Omnix DB...") }
             val url = _uiState.value.storefrontUrl
             val token = _uiState.value.storefrontToken
             val result = orchestrator.reconcileCatalog(url, token)

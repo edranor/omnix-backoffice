@@ -17,6 +17,7 @@
 
 package org.edranor.omnix.backoffice
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,8 +38,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -62,6 +66,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import omnix_backoffice.shared.generated.resources.Res
+import omnix_backoffice.shared.generated.resources.omnix_logo
+import org.jetbrains.compose.resources.painterResource
 import org.edranor.omnix.backoffice.platform.BackgroundServiceController
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
 import org.edranor.omnix.backoffice.platform.PlatformFilePicker
@@ -72,10 +79,13 @@ import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.GradientEnd
 import org.edranor.omnix.backoffice.theme.GradientStart
 import org.edranor.omnix.backoffice.theme.OmnixBackofficeTheme
+import org.edranor.omnix.backoffice.theme.OmnixBlue
 import org.edranor.omnix.backoffice.theme.OmnixNavy
 import org.edranor.omnix.backoffice.ui.cms.StorefrontCmsScreen
 import org.edranor.omnix.backoffice.ui.cms.StorefrontCmsViewModel
 import org.edranor.omnix.backoffice.ui.components.HealthIndicatorBar
+import org.edranor.omnix.backoffice.ui.customers.CustomersScreen
+import org.edranor.omnix.backoffice.ui.customers.CustomersViewModel
 import org.edranor.omnix.backoffice.ui.dashboard.DashboardScreen
 import org.edranor.omnix.backoffice.ui.dashboard.DashboardViewModel
 import org.edranor.omnix.backoffice.ui.fulfillment.FulfillmentScreen
@@ -90,6 +100,7 @@ enum class AppNavigationDestination {
     DASHBOARD,
     LISTINGS,
     FULFILLMENT,
+    CUSTOMERS,
     STOREFRONT_CMS,
     SETTINGS,
 }
@@ -120,9 +131,15 @@ fun App(
             } else null
         }
 
-        val fulfillmentViewModel = remember(repository, warehouseGateway, apiClient, documentPrinter) {
+        val fulfillmentViewModel = remember(repository, warehouseGateway, apiClient, documentPrinter, orchestrator) {
             if (repository != null && warehouseGateway != null && apiClient != null) {
-                FulfillmentViewModel(repository, warehouseGateway, apiClient, documentPrinter)
+                FulfillmentViewModel(repository, warehouseGateway, apiClient, documentPrinter, orchestrator)
+            } else null
+        }
+
+        val customersViewModel = remember(repository, apiClient, orchestrator) {
+            if (repository != null && apiClient != null) {
+                CustomersViewModel(repository, apiClient, orchestrator)
             } else null
         }
 
@@ -138,39 +155,51 @@ fun App(
             } else null
         }
 
-        Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            // Omnix Classic Top Gradient Bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .background(Brush.horizontalGradient(listOf(GradientStart, GradientEnd)))
-                    .padding(horizontal = Dimens.paddingLarge),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "Omnix BackOffice",
-                        color = OmnixNavy,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.5.sp,
-                    )
+        androidx.compose.runtime.LaunchedEffect(orchestrator, dashboardViewModel, fulfillmentViewModel, listingsViewModel, customersViewModel) {
+            orchestrator?.syncGeneration?.collect { gen ->
+                if (gen > 0L) {
+                    dashboardViewModel?.refresh()
+                    fulfillmentViewModel?.loadData()
+                    listingsViewModel?.loadData()
                 }
             }
+        }
 
+        androidx.compose.runtime.LaunchedEffect(dashboardViewModel, settingsViewModel) {
+            while (true) {
+                kotlinx.coroutines.delay(2000L)
+                dashboardViewModel?.refreshLocalStatus()
+                settingsViewModel?.refreshLocalStatus()
+            }
+        }
+
+        Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             // Main Layout: NavigationRail + Workspace Content
             Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 NavigationRail(
                     modifier = Modifier.fillMaxHeight().width(Dimens.navRailWidth),
                     containerColor = MaterialTheme.colorScheme.surface,
+                    header = {
+                        Box(
+                            modifier = Modifier.padding(top = 16.dp, bottom = 12.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Image(
+                                painter = painterResource(Res.drawable.omnix_logo),
+                                contentDescription = "Omnix Logo",
+                                modifier = Modifier.size(38.dp),
+                            )
+                        }
+                    },
                 ) {
-                    Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+                    Spacer(modifier = Modifier.height(Dimens.spacingSmall))
 
                     NavigationRailItem(
                         selected = currentDestination == AppNavigationDestination.DASHBOARD,
-                        onClick = { currentDestination = AppNavigationDestination.DASHBOARD },
+                        onClick = {
+                            dashboardViewModel?.refresh()
+                            currentDestination = AppNavigationDestination.DASHBOARD
+                        },
                         icon = { Icon(Icons.Outlined.Dashboard, contentDescription = "Dashboard") },
                         label = { Text("Dashboard", fontSize = 10.sp) },
                         colors = NavigationRailItemDefaults.colors(
@@ -182,7 +211,11 @@ fun App(
 
                     NavigationRailItem(
                         selected = currentDestination == AppNavigationDestination.LISTINGS,
-                        onClick = { currentDestination = AppNavigationDestination.LISTINGS },
+                        onClick = {
+                            listingsViewModel?.loadData()
+                            dashboardViewModel?.refreshLocalStatus()
+                            currentDestination = AppNavigationDestination.LISTINGS
+                        },
                         icon = { Icon(Icons.Outlined.Sell, contentDescription = "Listings") },
                         label = { Text("Listings", fontSize = 10.sp) },
                         colors = NavigationRailItemDefaults.colors(
@@ -194,7 +227,11 @@ fun App(
 
                     NavigationRailItem(
                         selected = currentDestination == AppNavigationDestination.FULFILLMENT,
-                        onClick = { currentDestination = AppNavigationDestination.FULFILLMENT },
+                        onClick = {
+                            fulfillmentViewModel?.syncAndLoad()
+                            dashboardViewModel?.refreshLocalStatus()
+                            currentDestination = AppNavigationDestination.FULFILLMENT
+                        },
                         icon = { Icon(Icons.Outlined.Inbox, contentDescription = "Fulfillment") },
                         label = { Text("Fulfillment", fontSize = 10.sp) },
                         colors = NavigationRailItemDefaults.colors(
@@ -204,9 +241,43 @@ fun App(
                         ),
                     )
 
+                    val customerState = customersViewModel?.uiState?.collectAsState()
+                    val pendingInvoiceRequests = customerState?.value?.pendingInvoiceApprovalCount ?: 0
+
+                    NavigationRailItem(
+                        selected = currentDestination == AppNavigationDestination.CUSTOMERS,
+                        onClick = {
+                            customersViewModel?.loadCustomers()
+                            dashboardViewModel?.refreshLocalStatus()
+                            currentDestination = AppNavigationDestination.CUSTOMERS
+                        },
+                        icon = {
+                            BadgedBox(
+                                badge = {
+                                    if (pendingInvoiceRequests > 0) {
+                                        Badge(containerColor = Color(0xFFE65100), contentColor = Color.White) {
+                                            Text(pendingInvoiceRequests.toString(), fontSize = 9.sp)
+                                        }
+                                    }
+                                },
+                            ) {
+                                Icon(Icons.Outlined.People, contentDescription = "Customers")
+                            }
+                        },
+                        label = { Text("Customers", fontSize = 10.sp) },
+                        colors = NavigationRailItemDefaults.colors(
+                            selectedIconColor = OmnixNavy,
+                            selectedTextColor = OmnixNavy,
+                            indicatorColor = GradientStart,
+                        ),
+                    )
+
                     NavigationRailItem(
                         selected = currentDestination == AppNavigationDestination.STOREFRONT_CMS,
-                        onClick = { currentDestination = AppNavigationDestination.STOREFRONT_CMS },
+                        onClick = {
+                            dashboardViewModel?.refreshLocalStatus()
+                            currentDestination = AppNavigationDestination.STOREFRONT_CMS
+                        },
                         icon = { Icon(Icons.Outlined.Palette, contentDescription = "CMS") },
                         label = { Text("CMS", fontSize = 10.sp) },
                         colors = NavigationRailItemDefaults.colors(
@@ -220,7 +291,11 @@ fun App(
 
                     NavigationRailItem(
                         selected = currentDestination == AppNavigationDestination.SETTINGS,
-                        onClick = { currentDestination = AppNavigationDestination.SETTINGS },
+                        onClick = {
+                            settingsViewModel?.loadSettings()
+                            dashboardViewModel?.refreshLocalStatus()
+                            currentDestination = AppNavigationDestination.SETTINGS
+                        },
                         icon = { Icon(Icons.Outlined.Settings, contentDescription = "Settings") },
                         label = { Text("Settings", fontSize = 10.sp) },
                         colors = NavigationRailItemDefaults.colors(
@@ -242,13 +317,19 @@ fun App(
                                     viewModel = dashboardViewModel,
                                     onNavigateToListings = {
                                         listingsViewModel?.setTab(org.edranor.omnix.backoffice.ui.listings.ListingsTab.ACTIVE_HISTORICAL)
+                                        listingsViewModel?.loadData()
                                         currentDestination = AppNavigationDestination.LISTINGS
                                     },
                                     onNavigateToExceptions = {
                                         listingsViewModel?.setTab(org.edranor.omnix.backoffice.ui.listings.ListingsTab.EXCEPTIONS)
+                                        listingsViewModel?.setSearchQuery("")
+                                        listingsViewModel?.loadData()
                                         currentDestination = AppNavigationDestination.LISTINGS
                                     },
-                                    onNavigateToFulfillment = { currentDestination = AppNavigationDestination.FULFILLMENT },
+                                    onNavigateToFulfillment = {
+                                        fulfillmentViewModel?.syncAndLoad()
+                                        currentDestination = AppNavigationDestination.FULFILLMENT
+                                    },
                                 )
                             } else {
                                 DashboardScreenPlaceholder()
@@ -267,7 +348,17 @@ fun App(
                             } else {
                                 PlaceholderWorkspaceScreen(
                                     title = "Enquiries & Order Fulfillment Center",
-                                    subtitle = "Manage buyer enquiries, Cheque/Postal Order specimen reservations, and print order slips.",
+                                    subtitle = "Manage buyer enquiries, Cheque/Postal Order customer holds, and print order slips.",
+                                )
+                            }
+                        }
+                        AppNavigationDestination.CUSTOMERS -> {
+                            if (customersViewModel != null) {
+                                CustomersScreen(viewModel = customersViewModel)
+                            } else {
+                                PlaceholderWorkspaceScreen(
+                                    title = "Storefront Customers",
+                                    subtitle = "Manage customer accounts, saved addresses, Pay by Invoice approvals, and account access.",
                                 )
                             }
                         }
@@ -283,7 +374,15 @@ fun App(
                         }
                         AppNavigationDestination.SETTINGS -> {
                             if (settingsViewModel != null) {
-                                AuditAndSettingsScreen(viewModel = settingsViewModel, filePicker = filePicker)
+                                AuditAndSettingsScreen(
+                                    viewModel = settingsViewModel,
+                                    filePicker = filePicker,
+                                    onEbayConfigSaved = {
+                                        dashboardViewModel?.refresh()
+                                        listingsViewModel?.loadData()
+                                        fulfillmentViewModel?.loadData()
+                                    },
+                                )
                             } else {
                                 PlaceholderWorkspaceScreen(
                                     title = "Remote Audit & BackOffice Settings",
@@ -298,10 +397,12 @@ fun App(
             // Docked Bottom Health & Status Bar across all screens
             if (dashboardViewModel != null) {
                 val dashState by dashboardViewModel.uiState.collectAsState()
+                val settingsState = settingsViewModel?.uiState?.collectAsState()
+                val isSettingsActive = currentDestination == AppNavigationDestination.SETTINGS && settingsState != null
                 HealthIndicatorBar(
-                    isDaemonRunning = dashState.isDaemonRunning,
+                    isDaemonRunning = if (isSettingsActive) settingsState.value.isDaemonRunning else dashState.isDaemonRunning,
                     daemonPort = dashState.daemonPort,
-                    isWarehouseConnected = dashState.isWarehouseConnected,
+                    isWarehouseConnected = if (isSettingsActive) settingsState.value.isWarehouseConnected else dashState.isWarehouseConnected,
                     isStorefrontConnected = dashState.isStorefrontConnected,
                     isEbayConfigured = dashState.isEbayConfigured,
                     databaseName = dashState.databaseName,

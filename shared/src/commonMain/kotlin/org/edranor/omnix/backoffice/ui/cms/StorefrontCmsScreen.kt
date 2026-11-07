@@ -58,6 +58,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -369,6 +370,93 @@ private fun BrandingTab(
                 modifier = Modifier.fillMaxWidth(0.8f),
                 singleLine = true,
             )
+
+            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
+            HorizontalDivider()
+            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
+
+            // Available Payment Methods
+            Text(text = "Available Payment Methods", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
+            Text(
+                text = "Configure which payment methods are available at Storefront checkout. Gateway API secrets remain strictly on the Storefront server (.env).",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+            Column(
+                modifier = Modifier.fillMaxWidth(0.85f),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("PayPal Online Checkout", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = OmnixNavy)
+                        Text(
+                            "Immediate online payment via PayPal (locks items for 20 minutes during payment).",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = state.enablePaypal,
+                        onCheckedChange = { viewModel.updatePaymentMethods(enablePaypal = it) },
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Debit / Credit Card (Stripe)", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = OmnixNavy)
+                        Text(
+                            "Immediate online card checkout via Stripe (locks items for 20 minutes during payment).",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = state.enableStripe,
+                        onCheckedChange = { viewModel.updatePaymentMethods(enableStripe = it) },
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Pay by Invoice (Bank Transfer, Cheque, Postal Order)", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = OmnixNavy)
+                        Text(
+                            "Places items on 14-day hold awaiting offline settlement. Available only to customers approved in the Customers screen.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = state.enableInvoice,
+                        onCheckedChange = { viewModel.updatePaymentMethods(enableInvoice = it) },
+                    )
+                }
+            }
         }
     }
 }
@@ -452,11 +540,109 @@ private fun ContentPagesTab(
                                 singleLine = true,
                             )
                             Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+                            Text("Flat-Rate Shipping Options", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = OmnixNavy)
+                            Text(
+                                text = "Define flat-rate postage options shown on the Storefront order screen and in BackOffice Fulfillment.",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            state.shippingRateOptions.forEachIndexed { idx, option ->
+                                var labelText by remember(option.id, option.label) { mutableStateOf(option.label) }
+                                var amountText by remember(option.id, option.amount) { mutableStateOf("%.2f".format(option.amount)) }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    OutlinedTextField(
+                                        value = amountText,
+                                        onValueChange = {
+                                            amountText = it
+                                            it.toDoubleOrNull()?.let { rate ->
+                                                viewModel.updateShippingRateOption(idx, labelText, rate)
+                                            }
+                                        },
+                                        label = { Text("Rate (£)") },
+                                        modifier = Modifier.width(105.dp),
+                                        singleLine = true,
+                                    )
+                                    OutlinedTextField(
+                                        value = labelText,
+                                        onValueChange = {
+                                            labelText = it
+                                            viewModel.updateShippingRateOption(idx, it, amountText.toDoubleOrNull() ?: option.amount)
+                                        },
+                                        label = { Text("Shipping Service / Zone Description") },
+                                        modifier = Modifier.weight(1f),
+                                        singleLine = true,
+                                    )
+                                    IconButton(
+                                        onClick = { viewModel.removeShippingRateOption(idx) },
+                                        enabled = state.shippingRateOptions.size > 1,
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.Delete,
+                                            contentDescription = "Remove Shipping Option",
+                                            tint = if (state.shippingRateOptions.size > 1) Color(0xFFC62828) else MaterialTheme.colorScheme.outline,
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            var newOptionLabel by remember { mutableStateOf("") }
+                            var newOptionRate by remember { mutableStateOf("") }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                OutlinedTextField(
+                                    value = newOptionRate,
+                                    onValueChange = { newOptionRate = it },
+                                    label = { Text("New Rate (£)") },
+                                    placeholder = { Text("2.95") },
+                                    modifier = Modifier.width(105.dp),
+                                    singleLine = true,
+                                )
+                                OutlinedTextField(
+                                    value = newOptionLabel,
+                                    onValueChange = { newOptionLabel = it },
+                                    label = { Text("Add Shipping Option Description") },
+                                    placeholder = { Text("e.g. Royal Mail Signed For (UK only)") },
+                                    modifier = Modifier.weight(1f),
+                                    singleLine = true,
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        val rate = newOptionRate.toDoubleOrNull()
+                                        if (newOptionLabel.isNotBlank() && rate != null) {
+                                            viewModel.addShippingRateOption(newOptionLabel.trim(), rate)
+                                            newOptionLabel = ""
+                                            newOptionRate = ""
+                                        }
+                                    },
+                                    enabled = newOptionLabel.isNotBlank() && newOptionRate.toDoubleOrNull() != null,
+                                ) {
+                                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Add")
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedTextField(
+                                value = state.restrictedDestinationNotice,
+                                onValueChange = { viewModel.updateTermsPage(restrictedNotice = it) },
+                                label = { Text("Postal Risk / Restricted Destination Notice (e.g. Russia)") },
+                                modifier = Modifier.fillMaxWidth(),
+                                maxLines = 3,
+                            )
+                            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
                             OutlinedTextField(
                                 value = state.termsMarkdown,
                                 onValueChange = { viewModel.updateTermsPage(termsMarkdown = it) },
                                 label = { Text("Guarantee & Terms Markdown Body") },
-                                modifier = Modifier.fillMaxWidth().height(220.dp),
+                                modifier = Modifier.fillMaxWidth().height(180.dp),
                                 maxLines = 40,
                             )
                             Spacer(modifier = Modifier.height(Dimens.spacingMedium))
@@ -464,7 +650,7 @@ private fun ContentPagesTab(
                                 value = state.shippingAndReturnsMarkdown,
                                 onValueChange = { viewModel.updateTermsPage(shippingMarkdown = it) },
                                 label = { Text("Shipping & Postal Returns Markdown") },
-                                modifier = Modifier.fillMaxWidth().height(160.dp),
+                                modifier = Modifier.fillMaxWidth().height(150.dp),
                                 maxLines = 30,
                             )
                         }

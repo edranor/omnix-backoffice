@@ -50,11 +50,20 @@ interface WarehouseGateway {
         status: String,
     ): Boolean = false
 
+    suspend fun setItemChannelOverride(
+        inventoryItemId: String,
+        channelOverride: String?,
+    ): Boolean = false
+
     suspend fun addProvenanceNote(
         inventoryItemId: String,
         note: String,
         title: String? = null,
     ): Boolean
+
+    suspend fun clearSystemNotes(
+        inventoryItemId: String? = null,
+    ): Int = 0
 
     suspend fun updateStorefrontTracking(
         inventoryItemId: String,
@@ -66,9 +75,34 @@ interface WarehouseGateway {
         lastErrorMessage: String? = null,
     ): Boolean
 
+    suspend fun updateStorefrontTracking(
+        inventoryItemId: String,
+        storefrontListingId: String?,
+        sku: String?,
+        status: String,
+        askingPrice: Double?,
+        showcaseUrl: String?,
+        lastErrorMessage: String? = null,
+        targetChannel: String?,
+    ): Boolean = updateStorefrontTracking(
+        inventoryItemId = inventoryItemId,
+        storefrontListingId = storefrontListingId,
+        sku = sku,
+        status = status,
+        askingPrice = askingPrice,
+        showcaseUrl = showcaseUrl,
+        lastErrorMessage = lastErrorMessage,
+    )
+
     suspend fun updateStorefrontTrackingBatch(items: List<WarehouseTrackingUpdate>): Int = 0
 
+    suspend fun clearAllStorefrontTracking(): Int = 0
+
     suspend fun findItemIdByStorefrontOrSku(identifier: String): String? = null
+
+    suspend fun getAvailableCountries(): List<String> = listOf("Various")
+
+    suspend fun applyValidationFixes(fix: WarehouseValidationFix): Boolean = false
 }
 
 data class WarehouseTrackingUpdate(

@@ -32,6 +32,7 @@ import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 import org.edranor.omnix.backoffice.warehouse.WarehouseTrackingUpdate
+import org.edranor.omnix.backoffice.warehouse.validationIssues
 
 class StorefrontSyncOrchestrator(
     private val apiClient: StorefrontApiClient,
@@ -41,7 +42,25 @@ class StorefrontSyncOrchestrator(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private var syncJob: Job? = null
+    private var sseJob: Job? = null
     private val syncMutex = Mutex()
+    @Volatile
+    private var isStopped: Boolean = false
+    private val _syncGeneration = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    val syncGeneration: kotlinx.coroutines.flow.StateFlow<Long> = _syncGeneration
+    private val _customers = kotlinx.coroutines.flow.MutableStateFlow<List<StorefrontCustomerDto>>(emptyList())
+    val customers: kotlinx.coroutines.flow.StateFlow<List<StorefrontCustomerDto>> = _customers
+
+    suspend fun refreshCustomers(
+        baseUrl: String,
+        token: String,
+    ): Result<List<StorefrontCustomerDto>> {
+        val res = apiClient.getCustomers(baseUrl, token)
+        res.onSuccess { list ->
+            _customers.value = list
+        }
+        return res
+    }
 
     suspend fun drainHoldingQueue(
         baseUrl: String,
@@ -58,7 +77,7 @@ class StorefrontSyncOrchestrator(
                 categoryName = null,
             )
 
-            // 1. Resolve or generate immutable specimen SKU
+            // 1. Resolve or generate immutable item SKU
             val existingListing = repository.getListing(inventoryItemId)
             val highestSeq = repository.getMaxSkuNumber(prefix)
             val assignedSku = SkuGenerator.resolveOrGenerateSku(
@@ -69,7 +88,7 @@ class StorefrontSyncOrchestrator(
             )
 
             // 2. Prepare updated payload with ACTIVE status and assigned SKU
-            val itemDetails = (remote.item ?: ListingItemDetails(title = "Specimen")).copy(sku = assignedSku)
+            val itemDetails = (remote.item ?: ListingItemDetails(title = "Item")).copy(sku = assignedSku)
             val payload = ListingPayload(
                 inventoryItemId = inventoryItemId,
                 targetChannel = remote.targetChannel,
@@ -128,7 +147,7 @@ class StorefrontSyncOrchestrator(
 
                 repository.logSyncEvent(
                     eventId = "evt_drain_${remote.storefrontListingId}",
-                    timestamp = "CURRENT_TIMESTAMP",
+                    timestamp = BackofficeRepository.currentIsoTimestamp(),
                     eventType = "QUEUE_DRAINED",
                     inventoryItemId = inventoryItemId,
                     channel = remote.targetChannel,
@@ -179,73 +198,65 @@ class StorefrontSyncOrchestrator(
                 }
                 "INQUIRY_RECEIVED" -> {
                     val inquiry = event.inquiryDetails
-                    val listing = if (!itemId.isNullOrBlank()) repository.getListing(itemId) else null
-                    if (inquiry != null) {
-                        repository.saveInquiry(
-                            inquiryId = event.eventId,
-                            inventoryItemId = itemId,
-                            sku = listing?.sku,
-                            itemTitle = listing?.listing_title_override,
-                            channel = event.channel ?: "showcase",
-                            senderName = inquiry.senderName,
-                            senderEmail = inquiry.senderEmail,
-                            message = inquiry.message,
-                            status = "UNREAD",
-                            receivedAt = event.timestamp,
-                        )
-                        if (!itemId.isNullOrBlank()) {
-                            warehouseGateway.addProvenanceNote(
-                                inventoryItemId = itemId,
-                                note = "Inquiry received from ${inquiry.senderName} (${inquiry.senderEmail ?: "no email"}): ${inquiry.message}",
-                                title = "Storefront Inquiry",
+                    val isPurchaseOrder = inquiry?.inquiryType?.uppercase() in listOf("PURCHASE", "ORDER", "HOLD", "RESERVE") ||
+                        !inquiry?.postalAddress.isNullOrBlank() ||
+                        !inquiry?.paymentMethod.isNullOrBlank()
+
+                    if (isPurchaseOrder && !itemId.isNullOrBlank()) {
+                        handleAutoHoldFromOrderEvent(baseUrl, token, event, itemId, rawJson)
+                    } else {
+                        val listing = if (!itemId.isNullOrBlank()) {
+                            repository.getListing(itemId)
+                                ?: repository.getListingByStorefrontId(itemId)
+                                ?: repository.getListingBySku(itemId)
+                        } else null
+                        val resolvedItemId = listing?.inventory_item_id ?: itemId
+                        if (inquiry != null) {
+                            repository.saveInquiry(
+                                inquiryId = event.eventId,
+                                inventoryItemId = resolvedItemId,
+                                sku = listing?.sku,
+                                itemTitle = listing?.listing_title_override,
+                                channel = event.channel ?: "showcase",
+                                senderName = inquiry.senderName,
+                                senderEmail = inquiry.senderEmail,
+                                message = inquiry.message,
+                                status = "UNREAD",
+                                receivedAt = event.timestamp,
                             )
+                            if (!resolvedItemId.isNullOrBlank()) {
+                                warehouseGateway.addProvenanceNote(
+                                    inventoryItemId = resolvedItemId,
+                                    note = "Enquiry received from ${inquiry.senderName} (${inquiry.senderEmail ?: "no email"}): ${inquiry.message}",
+                                    title = "Storefront Enquiry",
+                                )
+                            }
                         }
-                    }
-                    repository.logSyncEvent(
-                        eventId = event.eventId,
-                        timestamp = event.timestamp,
-                        eventType = "INQUIRY_RECEIVED",
-                        inventoryItemId = itemId,
-                        channel = event.channel,
-                        summary = "Inquiry received from ${inquiry?.senderName} regarding ${itemId ?: "general"}",
-                        rawPayloadJson = rawJson,
-                    )
-                }
-                "ITEM_RESERVED" -> {
-                    if (!itemId.isNullOrBlank()) {
-                        val listing = repository.getListing(itemId)
-                        repository.updateListingStatus(itemId, "RESERVED", lastSyncedAt = event.timestamp)
-                        warehouseGateway.markItemReserved(itemId)
-                        val resId = "res_${event.eventId.removePrefix("evt_")}"
-                        val sourceInquiryId = if (repository.getInquiry(event.eventId) != null) event.eventId else null
-                        repository.saveReservation(
-                            reservationId = resId,
-                            inventoryItemId = itemId,
-                            storefrontListingId = listing?.storefront_listing_id,
-                            sku = listing?.sku ?: "UNKNOWN",
-                            itemTitle = listing?.listing_title_override ?: "Specimen Hold",
-                            buyerName = event.inquiryDetails?.senderName ?: "Buyer Reservation",
-                            buyerEmail = event.inquiryDetails?.senderEmail,
-                            buyerPostalAddress = null,
-                            paymentMethod = "CHEQUE",
-                            agreedPrice = listing?.asking_price ?: 0.0,
-                            postageAmount = 0.0,
-                            currency = listing?.currency ?: "GBP",
-                            status = "PENDING_PAYMENT",
-                            reservedAt = event.timestamp,
-                            holdExpiresAt = event.timestamp,
-                            sourceInquiryId = sourceInquiryId,
+                        repository.logSyncEvent(
+                            eventId = event.eventId,
+                            timestamp = event.timestamp,
+                            eventType = "INQUIRY_RECEIVED",
+                            inventoryItemId = resolvedItemId,
+                            channel = event.channel,
+                            summary = "Enquiry received from ${inquiry?.senderName} regarding ${listing?.sku ?: resolvedItemId ?: "general"}",
+                            rawPayloadJson = rawJson,
                         )
                     }
-                    repository.logSyncEvent(
-                        eventId = event.eventId,
-                        timestamp = event.timestamp,
-                        eventType = "ITEM_RESERVED",
-                        inventoryItemId = itemId,
-                        channel = event.channel,
-                        summary = "Item $itemId reserved / placed on payment hold",
-                        rawPayloadJson = rawJson,
-                    )
+                }
+                "ITEM_RESERVED", "ORDER_RECEIVED" -> {
+                    if (!itemId.isNullOrBlank()) {
+                        handleAutoHoldFromOrderEvent(baseUrl, token, event, itemId, rawJson)
+                    } else {
+                        repository.logSyncEvent(
+                            eventId = event.eventId,
+                            timestamp = event.timestamp,
+                            eventType = "ITEM_RESERVED",
+                            inventoryItemId = null,
+                            channel = event.channel,
+                            summary = "Item placed on hold",
+                            rawPayloadJson = rawJson,
+                        )
+                    }
                 }
                 "LISTING_ERROR" -> {
                     if (!itemId.isNullOrBlank()) {
@@ -284,7 +295,216 @@ class StorefrontSyncOrchestrator(
             repository.setSetting("storefront_sync_cursor", updateData.cursor)
         }
 
+        if (processedCount > 0) {
+            _syncGeneration.value += 1L
+        }
+
         return Result.success(processedCount)
+    }
+
+    private suspend fun handleAutoHoldFromOrderEvent(
+        baseUrl: String,
+        token: String,
+        event: SyncEvent,
+        rawItemId: String,
+        rawJson: String,
+    ) {
+        val inquiry = event.inquiryDetails
+        val bundleItems = inquiry?.bundleItems.orEmpty()
+
+        val targetItems = if (bundleItems.isNotEmpty()) {
+            bundleItems
+        } else {
+            val singleListing = repository.getListing(rawItemId)
+                ?: repository.getListingByStorefrontId(rawItemId)
+                ?: repository.getListingBySku(rawItemId)
+            listOf(
+                BundleItemSummary(
+                    inventoryItemId = singleListing?.inventory_item_id ?: rawItemId,
+                    sku = singleListing?.sku,
+                    title = singleListing?.listing_title_override ?: "Item Hold",
+                    askingPrice = inquiry?.agreedPrice ?: singleListing?.asking_price ?: 0.0,
+                ),
+            )
+        }
+
+        val primaryBundleItem = targetItems.first()
+        val primaryListing = repository.getListing(primaryBundleItem.inventoryItemId)
+            ?: repository.getListingByStorefrontId(primaryBundleItem.inventoryItemId)
+            ?: repository.getListingBySku(primaryBundleItem.inventoryItemId)
+        val resolvedPrimaryId = primaryListing?.inventory_item_id ?: primaryBundleItem.inventoryItemId
+
+        val resId = "res_${event.eventId.removePrefix("evt_")}"
+        val holdDays = (inquiry?.holdDurationDays ?: 14).coerceAtLeast(1)
+        val holdExpiresAt = try {
+            val baseDate = java.time.LocalDate.parse(event.timestamp.take(10))
+            baseDate.plusDays(holdDays.toLong()).toString() + "T23:59:59"
+        } catch (_: Exception) {
+            java.time.LocalDateTime.now()
+                .plusDays(holdDays.toLong())
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
+        }
+
+        val buyerName = inquiry?.senderName?.takeIf { it.isNotBlank() } ?: "Buyer Reservation"
+        val rawPaymentMethod = inquiry?.paymentMethod?.trim()?.uppercase()?.takeIf { it.isNotBlank() } ?: "CHEQUE"
+        val paymentMethod = when (rawPaymentMethod) {
+            "CHEQUE", "POSTAL_ORDER", "PAYPAL_INVOICE", "BACS", "OTHER" -> rawPaymentMethod
+            "PAYPAL" -> "PAYPAL_INVOICE"
+            "BANK_TRANSFER", "WIRE" -> "BACS"
+            else -> "OTHER"
+        }
+        val isOnlinePaid = inquiry?.orderStatus?.equals("PAID", ignoreCase = true) == true
+        val configuredRates = repository.getShippingRateOptions()
+        val zoneKey = inquiry?.shippingZone?.trim()
+        val orderPostageAmount = inquiry?.postageAmount ?: if (!zoneKey.isNullOrBlank()) {
+            configuredRates.firstOrNull {
+                it.id.equals(zoneKey, ignoreCase = true) ||
+                    it.label.equals(zoneKey, ignoreCase = true) ||
+                    it.label.contains(zoneKey, ignoreCase = true)
+            }?.amount ?: when (zoneKey.uppercase()) {
+                "EUROPE", "EU" -> repository.getSetting("shipping_rate_europe")?.toDoubleOrNull() ?: 4.00
+                "ROW", "REST_OF_WORLD", "WORLD" -> repository.getSetting("shipping_rate_row")?.toDoubleOrNull() ?: 6.00
+                "FREE", "NONE" -> 0.0
+                else -> configuredRates.firstOrNull()?.amount ?: 1.25
+            }
+        } else {
+            configuredRates.firstOrNull()?.amount ?: 1.25
+        }
+
+        val sourceInquiryId = if (repository.getInquiry(event.eventId) != null) event.eventId else null
+        val sharedPaymentRef = inquiry?.orderNumber?.takeIf { it.isNotBlank() } ?: "REF-$resId"
+        val targetListingStatus = if (isOnlinePaid) "SOLD" else "RESERVED"
+        val targetReservationStatus = if (isOnlinePaid) "PAID_SOLD" else "PENDING_PAYMENT"
+        val orderNotes = buildList {
+            inquiry?.message?.takeIf { it.isNotBlank() }?.let { add(it) }
+            if (isOnlinePaid) {
+                val pRef = inquiry?.paymentReference?.takeIf { it.isNotBlank() }
+                add(if (pRef != null) "[Online Payment Confirmed: $pRef]" else "[Online Payment Confirmed]")
+            }
+        }.joinToString(" ").ifBlank { null }
+        var totalAgreedPrice = 0.0
+
+        for ((index, bItem) in targetItems.withIndex()) {
+            val itemListing = repository.getListing(bItem.inventoryItemId)
+                ?: repository.getListingByStorefrontId(bItem.inventoryItemId)
+                ?: repository.getListingBySku(bItem.inventoryItemId)
+            val resolvedItemId = itemListing?.inventory_item_id ?: bItem.inventoryItemId
+            val resolvedSku = bItem.sku ?: itemListing?.sku ?: "UNKNOWN"
+            val itemTitle = bItem.title.takeIf { it.isNotBlank() }
+                ?: itemListing?.listing_title_override
+                ?: "Item Hold"
+            val itemPrice = if (targetItems.size == 1) {
+                inquiry?.agreedPrice ?: itemListing?.asking_price ?: bItem.askingPrice
+            } else {
+                bItem.askingPrice.takeIf { it > 0.0 } ?: itemListing?.asking_price ?: 0.0
+            }
+            totalAgreedPrice += itemPrice
+
+            repository.updateListingStatus(resolvedItemId, targetListingStatus, lastSyncedAt = event.timestamp)
+            if (isOnlinePaid) {
+                warehouseGateway.markItemSold(
+                    inventoryItemId = resolvedItemId,
+                    soldPrice = itemPrice,
+                    soldDate = event.timestamp,
+                    soldTo = buyerName,
+                )
+            } else {
+                warehouseGateway.markItemReserved(resolvedItemId)
+            }
+            warehouseGateway.updateStorefrontTracking(
+                inventoryItemId = resolvedItemId,
+                storefrontListingId = itemListing?.storefront_listing_id,
+                sku = itemListing?.sku ?: bItem.sku,
+                status = targetListingStatus,
+                askingPrice = itemListing?.asking_price ?: itemPrice,
+                showcaseUrl = itemListing?.showcase_url,
+            )
+
+            val itemResId = if (index == 0) resId else "${resId}_${index + 1}"
+            val itemPostage = if (index == 0) orderPostageAmount else 0.0
+
+            repository.saveReservation(
+                reservationId = itemResId,
+                inventoryItemId = resolvedItemId,
+                storefrontListingId = itemListing?.storefront_listing_id,
+                sku = resolvedSku,
+                itemTitle = itemTitle,
+                buyerName = buyerName,
+                buyerEmail = inquiry?.senderEmail,
+                buyerPostalAddress = inquiry?.postalAddress,
+                paymentMethod = paymentMethod,
+                agreedPrice = itemPrice,
+                postageAmount = itemPostage,
+                currency = itemListing?.currency ?: "GBP",
+                paymentReference = sharedPaymentRef,
+                status = targetReservationStatus,
+                reservedAt = event.timestamp,
+                holdExpiresAt = holdExpiresAt,
+                notes = orderNotes,
+                sourceInquiryId = sourceInquiryId,
+            )
+            if (isOnlinePaid) {
+                repository.updateReservationStatus(
+                    reservationId = itemResId,
+                    status = "PAID_SOLD",
+                    completedAt = event.timestamp,
+                    notes = orderNotes,
+                )
+            }
+
+            warehouseGateway.addProvenanceNote(
+                inventoryItemId = resolvedItemId,
+                note = if (isOnlinePaid) {
+                    "Order $sharedPaymentRef paid online by $buyerName (${inquiry?.senderEmail ?: "no email"}) via $paymentMethod."
+                } else {
+                    "Order hold ($itemResId, ref $sharedPaymentRef) placed by $buyerName (${inquiry?.senderEmail ?: "no email"}) via $paymentMethod."
+                },
+                title = if (isOnlinePaid) "Order Paid Online" else "Order Placed on Hold",
+            )
+
+            val remoteListingId = itemListing?.storefront_listing_id
+            if (!remoteListingId.isNullOrBlank()) {
+                try {
+                    val existingPayload = itemListing.payload_json.let { raw ->
+                        try {
+                            json.decodeFromString(ListingPayload.serializer(), raw)
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                    val payload = (existingPayload ?: ListingPayload(
+                        inventoryItemId = resolvedItemId,
+                        targetChannel = itemListing.target_channel,
+                        pricing = ListingPricing(askingPrice = itemPrice, currency = itemListing.currency),
+                        item = ListingItemDetails(title = itemTitle, sku = resolvedSku),
+                        sku = resolvedSku,
+                        storefrontListingId = remoteListingId,
+                        status = targetListingStatus,
+                    )).copy(status = targetListingStatus)
+                    apiClient.updateListing(baseUrl, token, remoteListingId, payload)
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        val summaryDesc = if (isOnlinePaid) {
+            "Order $sharedPaymentRef (${targetItems.size} item(s)) paid online by $buyerName (£%.2f).".format(totalAgreedPrice)
+        } else if (targetItems.size > 1) {
+            "Basket order placed on hold ($sharedPaymentRef, ${targetItems.size} items) for $buyerName (£%.2f).".format(totalAgreedPrice)
+        } else {
+            val skuLabel = primaryListing?.sku ?: primaryBundleItem.sku ?: "UNKNOWN"
+            "Order placed on hold ($sharedPaymentRef) for $buyerName ($skuLabel, £%.2f).".format(totalAgreedPrice)
+        }
+
+        repository.logSyncEvent(
+            eventId = event.eventId,
+            timestamp = event.timestamp,
+            eventType = if (isOnlinePaid) "ITEM_SOLD" else "ITEM_RESERVED",
+            inventoryItemId = resolvedPrimaryId,
+            channel = event.channel,
+            summary = summaryDesc,
+            rawPayloadJson = rawJson,
+        )
     }
 
     suspend fun reconcileCatalog(
@@ -442,8 +662,9 @@ class StorefrontSyncOrchestrator(
                 ?: warehouseGateway.getItemById(listing.inventory_item_id)
                 ?: continue
 
-            // 1. If merchant marked the specimen as OWNED, DISPOSAL, or anything other than FOR_SALE
-            if (whItem.status != "FOR_SALE") {
+            // 1. If merchant marked the item as OWNED, DISPOSAL, or anything other than FOR_SALE / RESERVED
+            if (whItem.status !in listOf("FOR_SALE", "RESERVED")) {
+                val displayStatus = if (whItem.status.equals("RESERVED", ignoreCase = true)) "HELD" else whItem.status
                 if (listing.storefront_listing_id != null) {
                     apiClient.endListing(baseUrl, token, listing.storefront_listing_id)
                 }
@@ -458,11 +679,11 @@ class StorefrontSyncOrchestrator(
                 )
                 repository.logSyncEvent(
                     eventId = "evt_wh_delist_${listing.inventory_item_id}",
-                    timestamp = "CURRENT_TIMESTAMP",
+                    timestamp = BackofficeRepository.currentIsoTimestamp(),
                     eventType = "LISTING_ENDED",
                     inventoryItemId = listing.inventory_item_id,
                     channel = listing.target_channel,
-                    summary = "Withdrew listing ${listing.sku} because physical specimen status changed to ${whItem.status} in warehouse.",
+                    summary = "Withdrew listing ${listing.sku} because item status changed to $displayStatus.",
                     rawPayloadJson = "{}",
                 )
                 revisionsCount++
@@ -476,7 +697,7 @@ class StorefrontSyncOrchestrator(
                     apiClient.endListing(baseUrl, token, listing.storefront_listing_id)
                 }
                 repository.updateListingStatus(listing.inventory_item_id, "ENDED")
-                warehouseGateway.markItemStatus(listing.inventory_item_id, "FOR_SALE_VALIDATION")
+                warehouseGateway.markItemStatus(listing.inventory_item_id, "FOR_SALE_INVALID")
                 warehouseGateway.updateStorefrontTracking(
                     inventoryItemId = listing.inventory_item_id,
                     storefrontListingId = listing.storefront_listing_id,
@@ -492,24 +713,24 @@ class StorefrontSyncOrchestrator(
                 )
                 repository.logSyncEvent(
                     eventId = "evt_wh_val_${listing.inventory_item_id}",
-                    timestamp = "CURRENT_TIMESTAMP",
+                    timestamp = BackofficeRepository.currentIsoTimestamp(),
                     eventType = "LISTING_ERROR",
                     inventoryItemId = listing.inventory_item_id,
                     channel = listing.target_channel,
-                    summary = "Withdrew listing ${listing.sku} to Exceptions: price reduced to £0.00 in warehouse.",
+                    summary = "Withdrew listing ${listing.sku} to Exceptions: price reduced to £0.00.",
                     rawPayloadJson = "{}",
                 )
                 revisionsCount++
                 continue
             }
 
-            // 3. If specimen has no images attached (at least one image required)
+            // 3. If item has no images attached (at least one image required)
             if (whItem.images.isEmpty()) {
                 if (listing.storefront_listing_id != null) {
                     apiClient.endListing(baseUrl, token, listing.storefront_listing_id)
                 }
                 repository.updateListingStatus(listing.inventory_item_id, "ENDED")
-                warehouseGateway.markItemStatus(listing.inventory_item_id, "FOR_SALE_VALIDATION")
+                warehouseGateway.markItemStatus(listing.inventory_item_id, "FOR_SALE_INVALID")
                 warehouseGateway.updateStorefrontTracking(
                     inventoryItemId = listing.inventory_item_id,
                     storefrontListingId = listing.storefront_listing_id,
@@ -520,16 +741,16 @@ class StorefrontSyncOrchestrator(
                 )
                 warehouseGateway.addProvenanceNote(
                     inventoryItemId = listing.inventory_item_id,
-                    note = "Listing withdrawn: Specimen has no images attached. At least one image is required by validation policy.",
+                    note = "Listing withdrawn: Item has no images attached. At least one image is required by validation policy.",
                     title = "Listing Withdrawn: Missing Images",
                 )
                 repository.logSyncEvent(
                     eventId = "evt_wh_noimg_${listing.inventory_item_id}",
-                    timestamp = "CURRENT_TIMESTAMP",
+                    timestamp = BackofficeRepository.currentIsoTimestamp(),
                     eventType = "LISTING_ERROR",
                     inventoryItemId = listing.inventory_item_id,
                     channel = listing.target_channel,
-                    summary = "Withdrew listing ${listing.sku} to Exceptions: specimen has no images attached.",
+                    summary = "Withdrew listing ${listing.sku} to Exceptions: item has no images attached.",
                     rawPayloadJson = "{}",
                 )
                 revisionsCount++
@@ -578,11 +799,11 @@ class StorefrontSyncOrchestrator(
                 )
                 repository.logSyncEvent(
                     eventId = "evt_wh_rev_${listing.inventory_item_id}",
-                    timestamp = "CURRENT_TIMESTAMP",
+                    timestamp = BackofficeRepository.currentIsoTimestamp(),
                     eventType = "LISTING_REVISED",
                     inventoryItemId = listing.inventory_item_id,
                     channel = listing.target_channel,
-                    summary = "Revised asking price for ${listing.sku} from £${listing.asking_price} to £${whItem.askingPrice} based on warehouse change.",
+                    summary = "Revised asking price for ${listing.sku} from £${listing.asking_price} to £${whItem.askingPrice}.",
                     rawPayloadJson = payloadJson,
                 )
                 revisionsCount++
@@ -620,12 +841,15 @@ class StorefrontSyncOrchestrator(
 
         var publishedCount = 0
         for (item in candidates) {
+            if (isStopped || kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == false) {
+                return Result.success(publishedCount)
+            }
             val effectivePrice = item.askingPrice ?: item.purchasePrice ?: 0.0
 
             // 1. Validate zero asking price policy
             if (effectivePrice <= 0.0 && !allowZeroPrice) {
-                if (item.status != "FOR_SALE_VALIDATION") {
-                    warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_VALIDATION")
+                if (item.status != "FOR_SALE_INVALID") {
+                    warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_INVALID")
                     warehouseGateway.addProvenanceNote(
                         inventoryItemId = item.inventoryItemId,
                         note = "Auto-publish validation failed: Item asking price is £0.00 and zero-price listings are not permitted by policy.",
@@ -637,18 +861,34 @@ class StorefrontSyncOrchestrator(
 
             // 2. Validate mandatory images policy
             if (item.images.isEmpty()) {
-                if (item.status != "FOR_SALE_VALIDATION") {
-                    warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_VALIDATION")
+                if (item.status != "FOR_SALE_INVALID") {
+                    warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_INVALID")
                     warehouseGateway.addProvenanceNote(
                         inventoryItemId = item.inventoryItemId,
-                        note = "Auto-publish validation failed: Specimen has no images attached. At least one image is required.",
+                        note = "Auto-publish validation failed: Item has no images attached. At least one image is required.",
                         title = "Validation Failed: Missing Images",
                     )
                 }
                 continue
             }
 
-            if (item.status == "FOR_SALE_VALIDATION") {
+            // 3. Validate mandatory catalog metadata (Year, Country, Denomination/Title)
+            val metadataIssues = item.validationIssues(allowZeroPrice = allowZeroPrice)
+                .filterNot { it == "Missing Image(s)" || it == "£0.00 Asking Price" || it == item.lastErrorMessage?.trim() }
+            if (metadataIssues.isNotEmpty()) {
+                if (item.status != "FOR_SALE_INVALID") {
+                    val reasonStr = metadataIssues.joinToString(", ")
+                    warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_INVALID")
+                    warehouseGateway.addProvenanceNote(
+                        inventoryItemId = item.inventoryItemId,
+                        note = "Auto-publish validation failed: Item is missing required catalog data ($reasonStr).",
+                        title = "Validation Failed: $reasonStr",
+                    )
+                }
+                continue
+            }
+
+            if (item.status == "FOR_SALE_INVALID") {
                 continue
             }
 
@@ -665,7 +905,13 @@ class StorefrontSyncOrchestrator(
                 highestSequenceNumberForPrefix = highestSeq,
             )
 
-            val resolvedChannel = item.targetChannel ?: "EBAY"
+            val minEbayVal = repository.getSetting("min_ebay_item_value")?.trim('\'', '"', ' ')?.toDoubleOrNull() ?: 2.50
+            val channelRes = ChannelPolicy.resolveForItem(
+                item = item,
+                minEbayItemValue = minEbayVal,
+                askingPriceOverride = effectivePrice,
+            )
+            val resolvedChannel = channelRes.effectiveChannel
             val payload = StorefrontPayloadBuilder.buildListingPayload(
                 item = item,
                 sku = assignedSku,
@@ -714,21 +960,26 @@ class StorefrontSyncOrchestrator(
                     status = "ACTIVE",
                     askingPrice = payload.pricing.askingPrice,
                     showcaseUrl = resp.showcaseUrl,
+                    targetChannel = payload.targetChannel,
                 )
 
                 repository.logSyncEvent(
                     eventId = "evt_autopub_${item.inventoryItemId}",
-                    timestamp = "CURRENT_TIMESTAMP",
+                    timestamp = BackofficeRepository.currentIsoTimestamp(),
                     eventType = "ITEM_PUBLISHED",
                     inventoryItemId = item.inventoryItemId,
                     channel = payload.targetChannel,
-                    summary = "Auto-published staged warehouse item ${item.inventoryItemId} with SKU $assignedSku.",
+                    summary = "Auto-published item ${item.inventoryItemId} with SKU $assignedSku.",
                     rawPayloadJson = payloadJson,
                 )
                 publishedCount++
             } else {
                 val errorDetail = pubRes.exceptionOrNull()?.message ?: "Marketplace rejected listing"
-                warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_VALIDATION")
+                if (isConnectivityFailure(errorDetail)) {
+                    // Storefront is unreachable/offline: do not mark item as validation exception or spam Publishing Error notes
+                    break
+                }
+                warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_INVALID")
                 warehouseGateway.addProvenanceNote(
                     inventoryItemId = item.inventoryItemId,
                     note = "Auto-publish rejected by storefront: $errorDetail",
@@ -738,6 +989,19 @@ class StorefrontSyncOrchestrator(
         }
 
         return Result.success(publishedCount)
+    }
+
+    private fun isConnectivityFailure(errorMessage: String): Boolean {
+        val lower = errorMessage.lowercase()
+        return lower.contains("failed to connect") ||
+            lower.contains("connection refused") ||
+            lower.contains("connectexception") ||
+            lower.contains("sockettimeoutexception") ||
+            lower.contains("unresolvedaddressexception") ||
+            lower.contains("connection reset") ||
+            lower.contains("eofexception") ||
+            lower.contains("network is unreachable") ||
+            lower.contains("no route to host")
     }
 
     suspend fun runSyncCycle(
@@ -756,6 +1020,11 @@ class StorefrontSyncOrchestrator(
         val drained = drainHoldingQueue(baseUrl, token).getOrDefault(0)
         val polled = pollSyncUpdates(baseUrl, token).getOrDefault(0)
         val revisions = propagateWarehouseRevisions(baseUrl, token, warehouseItems).getOrDefault(0)
+        try {
+            refreshCustomers(baseUrl, token)
+        } catch (_: Exception) {
+        }
+        _syncGeneration.value += 1L
         Result.success(
             SyncCycleResult(
                 drainedCount = drained + autoPublished,
@@ -769,14 +1038,15 @@ class StorefrontSyncOrchestrator(
     fun startSyncLoop(
         baseUrlProvider: () -> String?,
         tokenProvider: () -> String?,
-        intervalMs: Long = 30_000L,
+        intervalMs: Long = 10_000L,
     ) {
         stopSyncLoop()
+        isStopped = false
         syncJob = scope.launch {
-            while (isActive) {
+            while (isActive && !isStopped) {
                 val baseUrl = baseUrlProvider()
                 val token = tokenProvider()
-                if (!baseUrl.isNullOrBlank() && !token.isNullOrBlank()) {
+                if (!baseUrl.isNullOrBlank() && !token.isNullOrBlank() && !isStopped) {
                     try {
                         runSyncCycle(baseUrl, token)
                     } catch (_: Exception) {
@@ -786,10 +1056,47 @@ class StorefrontSyncOrchestrator(
                 delay(intervalMs)
             }
         }
+        sseJob = scope.launch {
+            while (isActive && !isStopped) {
+                val baseUrl = baseUrlProvider()
+                val token = tokenProvider()
+                if (!baseUrl.isNullOrBlank() && !token.isNullOrBlank() && !isStopped) {
+                    try {
+                        apiClient.listenToSyncStream(baseUrl, token) {
+                            if (!isStopped) {
+                                scope.launch {
+                                    try {
+                                        runSyncCycle(baseUrl, token)
+                                    } catch (_: Exception) {
+                                    }
+                                }
+                            }
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+                delay(intervalMs.coerceAtLeast(3_000L))
+            }
+        }
     }
 
     fun stopSyncLoop() {
+        isStopped = true
         syncJob?.cancel()
         syncJob = null
+        sseJob?.cancel()
+        sseJob = null
+    }
+
+    suspend fun stopSyncLoopAndAwait() {
+        isStopped = true
+        val job = syncJob
+        val sJob = sseJob
+        syncJob = null
+        sseJob = null
+        job?.cancel()
+        sJob?.cancel()
+        job?.join()
+        sJob?.join()
     }
 }

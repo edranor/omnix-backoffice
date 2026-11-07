@@ -53,6 +53,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import org.edranor.omnix.backoffice.database.Storefront_inquiry
+import org.edranor.omnix.backoffice.storefront.domain.ShippingRateConfig
+import org.edranor.omnix.backoffice.storefront.domain.ShippingRateOption
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixNavy
 
@@ -62,7 +64,9 @@ fun ReservationHoldDialog(
     itemTitle: String,
     sku: String,
     initialPrice: Double,
+    itemDescription: String? = null,
     sourceInquiry: Storefront_inquiry? = null,
+    shippingRateOptions: List<ShippingRateOption> = ShippingRateConfig.defaultShippingRateOptions(),
     onConfirmReservation: (
         holdDurationDays: Int,
         agreedPrice: Double,
@@ -79,15 +83,16 @@ fun ReservationHoldDialog(
     var customDaysText by remember { mutableStateOf("") }
     var isCustomDays by remember { mutableStateOf(false) }
 
+    val defaultPostage = shippingRateOptions.firstOrNull()?.amount ?: 1.25
     var agreedPriceText by remember { mutableStateOf(if (initialPrice > 0.0) "%.2f".format(initialPrice) else "0.00") }
-    var postageText by remember { mutableStateOf("0.00") }
+    var postageText by remember { mutableStateOf("%.2f".format(defaultPostage)) }
     var selectedPaymentMethod by remember { mutableStateOf("CHEQUE") }
 
     var buyerName by remember { mutableStateOf(sourceInquiry?.sender_name ?: "") }
     var buyerEmail by remember { mutableStateOf(sourceInquiry?.sender_email ?: "") }
     var buyerPostalAddress by remember { mutableStateOf("") }
     var reservationNotes by remember {
-        mutableStateOf(if (sourceInquiry != null) "Reserved from enquiry ${sourceInquiry.inquiry_id}" else "")
+        mutableStateOf(if (sourceInquiry != null) "Hold from enquiry ${sourceInquiry.inquiry_id}" else "")
     }
 
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -98,12 +103,14 @@ fun ReservationHoldDialog(
         holdPeriodDays
     }
 
+    val totalPayable = (agreedPriceText.toDoubleOrNull() ?: 0.0) + (postageText.toDoubleOrNull() ?: 0.0)
+
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 6.dp,
-            modifier = Modifier.width(620.dp),
+            modifier = Modifier.width(640.dp),
         ) {
             Column(
                 modifier = Modifier
@@ -111,13 +118,13 @@ fun ReservationHoldDialog(
                     .verticalScroll(rememberScrollState()),
             ) {
                 Text(
-                    text = "Create Specimen Reservation (Hold)",
+                    text = "Place Item on Hold",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     color = OmnixNavy,
                 )
                 Text(
-                    text = "Place specimen on hold for postal payment, cheque, or bank remittance.",
+                    text = "Place item on hold for postal payment, cheque, or bank remittance.",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -136,6 +143,7 @@ fun ReservationHoldDialog(
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
                                 text = sku.ifBlank { "SKU PENDING" },
@@ -143,18 +151,28 @@ fun ReservationHoldDialog(
                                 fontSize = 12.sp,
                                 color = OmnixNavy,
                             )
-                            Text(
-                                text = "Item ID: $inventoryItemId",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            if (initialPrice > 0.0) {
+                                Text(
+                                    text = "Asking: £%.2f".format(initialPrice),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = OmnixNavy,
+                                )
+                            }
                         }
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = itemTitle,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 14.sp,
                         )
+                        if (!itemDescription.isNullOrBlank() && itemDescription != itemTitle) {
+                            Text(
+                                text = itemDescription,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
 
@@ -167,7 +185,10 @@ fun ReservationHoldDialog(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Spacer(modifier = Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     listOf(7, 14, 30).forEach { days ->
                         val isSelected = !isCustomDays && holdPeriodDays == days
                         Box(
@@ -218,10 +239,48 @@ fun ReservationHoldDialog(
 
                 Spacer(modifier = Modifier.height(Dimens.spacingMedium))
 
-                // Agreed Price & Postage Row
+                // Agreed Price, Postage & Live Total Row
+                Text(
+                    text = "Postage Rate Presets",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val allPresets = shippingRateOptions.map { "${it.label} (£%.2f)".format(it.amount) to "%.2f".format(it.amount) } +
+                        ("Free (£0.00)" to "0.00")
+                    allPresets.chunked(2).forEach { rowPresets ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            rowPresets.forEach { (label, rateStr) ->
+                                val isSelected = postageText.toDoubleOrNull() == rateStr.toDoubleOrNull()
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (isSelected) OmnixNavy else MaterialTheme.colorScheme.surfaceVariant)
+                                        .clickable { postageText = rateStr }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(Dimens.spacingSmall))
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(Dimens.spacingMedium),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     OutlinedTextField(
                         value = agreedPriceText,
@@ -233,10 +292,30 @@ fun ReservationHoldDialog(
                     OutlinedTextField(
                         value = postageText,
                         onValueChange = { postageText = it },
-                        label = { Text("Postage / Shipping (£)") },
+                        label = { Text("Postage (£)") },
                         modifier = Modifier.weight(1f),
                         singleLine = true,
                     )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(OmnixNavy.copy(alpha = 0.08f))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                    ) {
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = "Total Payable",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = "£%.2f".format(totalPayable),
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = OmnixNavy,
+                            )
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(Dimens.spacingMedium))
@@ -280,42 +359,46 @@ fun ReservationHoldDialog(
 
                 Spacer(modifier = Modifier.height(Dimens.spacingMedium))
 
-                // Buyer Information
+                // Buyer Information (2-Column Name + Email)
                 Text(
                     text = "Buyer Contact & Delivery Address",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Spacer(modifier = Modifier.height(6.dp))
-                OutlinedTextField(
-                    value = buyerName,
-                    onValueChange = { buyerName = it },
-                    label = { Text("Buyer Name *") },
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = buyerEmail,
-                    onValueChange = { buyerEmail = it },
-                    label = { Text("Buyer Email") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                )
+                    horizontalArrangement = Arrangement.spacedBy(Dimens.spacingMedium),
+                ) {
+                    OutlinedTextField(
+                        value = buyerName,
+                        onValueChange = { buyerName = it },
+                        label = { Text("Buyer Name *") },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                    )
+                    OutlinedTextField(
+                        value = buyerEmail,
+                        onValueChange = { buyerEmail = it },
+                        label = { Text("Buyer Email") },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                    )
+                }
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(
                     value = buyerPostalAddress,
                     onValueChange = { buyerPostalAddress = it },
                     label = { Text("Buyer Postal Address (for order slip & shipping)") },
                     modifier = Modifier.fillMaxWidth(),
-                    maxLines = 3,
+                    maxLines = 2,
                 )
 
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(
                     value = reservationNotes,
                     onValueChange = { reservationNotes = it },
-                    label = { Text("Internal Reservation Notes") },
+                    label = { Text("Internal Hold Notes") },
                     modifier = Modifier.fillMaxWidth(),
                     maxLines = 2,
                 )
@@ -369,7 +452,7 @@ fun ReservationHoldDialog(
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
                     ) {
-                        Text("Confirm Hold & Reserve Item")
+                        Text("Confirm Hold")
                     }
                 }
             }

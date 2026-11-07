@@ -87,6 +87,18 @@ class BackofficeLocalApiServer(
             }
             routing {
                 get("/api/v1/health") {
+                    val isPaused = repository.getSetting("sync_daemon_paused")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false
+                    if (isPaused) {
+                        call.respond(
+                            HttpStatusCode.ServiceUnavailable,
+                            HealthResponse(
+                                status = "inactive",
+                                role = "BACKOFFICE",
+                                version = "1.0.0",
+                            ),
+                        )
+                        return@get
+                    }
                     call.respond(
                         HttpStatusCode.OK,
                         HealthResponse(
@@ -140,7 +152,7 @@ class BackofficeLocalApiServer(
                     val inventoryItemId = payload.inventoryItemId
                     val allowZeroPrice = repository.getSetting("allow_zero_price_items")?.toBooleanStrictOrNull() ?: false
                     if ((payload.pricing.askingPrice ?: 0.0) <= 0.0 && !allowZeroPrice) {
-                        warehouseGateway.markItemStatus(inventoryItemId, "FOR_SALE_VALIDATION")
+                        warehouseGateway.markItemStatus(inventoryItemId, "FOR_SALE_INVALID")
                         warehouseGateway.addProvenanceNote(
                             inventoryItemId = inventoryItemId,
                             note = "Publishing validation failed: Item asking price is £0.00 and zero-price listings are not permitted by policy.",
@@ -157,7 +169,7 @@ class BackofficeLocalApiServer(
                     }
 
                     if (payload.item.imageHashes.isEmpty()) {
-                        warehouseGateway.markItemStatus(inventoryItemId, "FOR_SALE_VALIDATION")
+                        warehouseGateway.markItemStatus(inventoryItemId, "FOR_SALE_INVALID")
                         warehouseGateway.addProvenanceNote(
                             inventoryItemId = inventoryItemId,
                             note = "Publishing validation failed: Specimen has no images attached. At least one image is required.",
@@ -188,17 +200,32 @@ class BackofficeLocalApiServer(
                         highestSequenceNumberForPrefix = highestSeq,
                     )
 
-                    // Enforce OFAC/Sanctions policy
+                    // Enforce OFAC/Sanctions policy & Minimum eBay Item Value threshold
                     val eval = JurisdictionPolicy.evaluateChannel(
                         requestedChannel = payload.targetChannel,
                         countryCode = payload.item.countryCode,
                         countryName = payload.item.countryName,
                     )
+                    val whItem = if (warehouseGateway.isAvailable()) {
+                        try { warehouseGateway.getItemById(inventoryItemId) } catch (_: Exception) { null }
+                    } else null
+                    val hasExplicitEbayOverride = whItem?.channelOverride?.equals("EBAY", ignoreCase = true) == true
+                    val minEbayVal = repository.getSetting("min_ebay_item_value")?.trim('\'', '"', ' ')?.toDoubleOrNull() ?: 2.50
+                    val itemPrice = payload.pricing.askingPrice ?: 0.0
+                    val routedChannel = if (eval.effectiveChannel.equals("EBAY", ignoreCase = true) &&
+                        !hasExplicitEbayOverride &&
+                        minEbayVal > 0.0 &&
+                        itemPrice + 0.0001 < minEbayVal
+                    ) {
+                        "DIRECT"
+                    } else {
+                        eval.effectiveChannel
+                    }
 
                     val updatedItem = payload.item.copy(sku = assignedSku)
                     val effectivePayload = payload.copy(
                         sku = assignedSku,
-                        targetChannel = eval.effectiveChannel,
+                        targetChannel = routedChannel,
                         item = updatedItem,
                     )
 
@@ -207,7 +234,7 @@ class BackofficeLocalApiServer(
 
                     var remoteListingId = existingListing?.storefront_listing_id
                     var showcaseUrl = existingListing?.showcase_url
-                    var channelResult = ChannelListingResult(channel = eval.effectiveChannel)
+                    var channelResult = ChannelListingResult(channel = routedChannel)
 
                     if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank()) {
                         // Check & upload missing images
@@ -231,7 +258,7 @@ class BackofficeLocalApiServer(
                             channelResult = resp.channelResult ?: channelResult
                         } else {
                             val errorDetail = pubRes.exceptionOrNull()?.message ?: "Marketplace rejected listing"
-                            warehouseGateway.markItemStatus(inventoryItemId, "FOR_SALE_VALIDATION")
+                            warehouseGateway.markItemStatus(inventoryItemId, "FOR_SALE_INVALID")
                             warehouseGateway.addProvenanceNote(
                                 inventoryItemId = inventoryItemId,
                                 note = "Storefront publishing rejected: $errorDetail",
@@ -257,7 +284,7 @@ class BackofficeLocalApiServer(
                         inventoryItemId = inventoryItemId,
                         storefrontListingId = remoteListingId,
                         sku = assignedSku,
-                        targetChannel = eval.effectiveChannel,
+                        targetChannel = routedChannel,
                         showcaseUrl = showcaseUrl,
                         listingStatus = "ACTIVE",
                         askingPrice = effectivePayload.pricing.askingPrice,
@@ -279,6 +306,7 @@ class BackofficeLocalApiServer(
                         status = "ACTIVE",
                         askingPrice = effectivePayload.pricing.askingPrice,
                         showcaseUrl = showcaseUrl,
+                        targetChannel = routedChannel,
                     )
 
                     val resp = ListingResponse(
@@ -303,7 +331,7 @@ class BackofficeLocalApiServer(
 
                     val allowZeroPrice = repository.getSetting("allow_zero_price_items")?.toBooleanStrictOrNull() ?: false
                     if ((payload.pricing.askingPrice ?: 0.0) <= 0.0 && !allowZeroPrice) {
-                        warehouseGateway.markItemStatus(payload.inventoryItemId, "FOR_SALE_VALIDATION")
+                        warehouseGateway.markItemStatus(payload.inventoryItemId, "FOR_SALE_INVALID")
                         warehouseGateway.addProvenanceNote(
                             inventoryItemId = payload.inventoryItemId,
                             note = "Listing update validation failed: Item asking price is £0.00 and zero-price listings are not permitted by policy.",
@@ -320,7 +348,7 @@ class BackofficeLocalApiServer(
                     }
 
                     if (payload.item.imageHashes.isEmpty()) {
-                        warehouseGateway.markItemStatus(payload.inventoryItemId, "FOR_SALE_VALIDATION")
+                        warehouseGateway.markItemStatus(payload.inventoryItemId, "FOR_SALE_INVALID")
                         warehouseGateway.addProvenanceNote(
                             inventoryItemId = payload.inventoryItemId,
                             note = "Listing update validation failed: Specimen has no images attached. At least one image is required.",

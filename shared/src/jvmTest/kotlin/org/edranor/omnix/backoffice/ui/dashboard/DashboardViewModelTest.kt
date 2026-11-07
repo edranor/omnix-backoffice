@@ -99,7 +99,7 @@ class DashboardViewModelTest {
             WarehouseItemSummary(
                 inventoryItemId = "item_val_1",
                 title = "Invalid Specimen",
-                status = "FOR_SALE_VALIDATION",
+                status = "FOR_SALE_INVALID",
                 askingPrice = 0.0,
             )
         )
@@ -121,14 +121,168 @@ class DashboardViewModelTest {
         assertTrue(state.isWarehouseConnected)
         assertEquals(2, state.activeCount)
         assertEquals(400.0, state.activeTotalValue)
-        assertEquals(1, state.exceptionsCount) // 1 in warehouse FOR_SALE_VALIDATION
+        assertEquals(1, state.exceptionsCount) // 1 in warehouse FOR_SALE_INVALID
         assertEquals(1, state.unreadInquiriesCount)
+        assertEquals(0, state.recentSalesCount)
+        assertEquals(0.0, state.recentSalesRevenue)
+    }
+
+    @Test
+    fun testRelistedItemUpdatesRecentSalesCountAndRevenueOnDashboard() = runTest(testDispatcher) {
+        advanceUntilIdle()
+
+        // 1. Add a SOLD listing and log an ITEM_SOLD event
+        repository.saveListing(
+            inventoryItemId = "item_sold_1",
+            storefrontListingId = "lst_sold_1",
+            sku = "COIN-10004",
+            listingStatus = "SOLD",
+            askingPrice = 120.0,
+            payloadJson = "{}",
+        )
+        repository.logSyncEvent(
+            eventId = "evt_sold_1",
+            timestamp = "2026-11-06T10:00:00",
+            eventType = "ITEM_SOLD",
+            inventoryItemId = "item_sold_1",
+            channel = "DIRECT",
+            summary = "Marked COIN-10004 as SOLD (£120.00).",
+            rawPayloadJson = "{}",
+        )
+
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        var state = viewModel.uiState.value
+        assertEquals(2, state.activeCount)
+        assertEquals(400.0, state.activeTotalValue)
+        assertEquals(1, state.recentSalesCount)
+        assertEquals(120.0, state.recentSalesRevenue)
+
+        // 2. Relist the item: restore status to ACTIVE and log ITEM_RELISTED event
+        repository.updateListingStatus("item_sold_1", "ACTIVE")
+        repository.logSyncEvent(
+            eventId = "evt_relist_1",
+            timestamp = "2026-11-07T12:00:00",
+            eventType = "ITEM_RELISTED",
+            inventoryItemId = "item_sold_1",
+            channel = "DIRECT",
+            summary = "Relisted COIN-10004; returned to Active status.",
+            rawPayloadJson = "{}",
+        )
+
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        state = viewModel.uiState.value
+        // Recent sales count must now be 0, not stuck at 1!
+        assertEquals(0, state.recentSalesCount)
+        assertEquals(0.0, state.recentSalesRevenue)
+        // Active listings count and revenue must be incremented
+        assertEquals(3, state.activeCount)
+        assertEquals(520.0, state.activeTotalValue)
+    }
+
+    @Test
+    fun testRecentSalesRevenueFallsBackToWarehousePriceWhenListingPriceNull() = runTest(testDispatcher) {
+        fakeWarehouse.itemsForSale.add(
+            WarehouseItemSummary(
+                inventoryItemId = "item_wh_price_1",
+                categoryCode = "COIN",
+                title = "1890 Sovereign",
+                status = "SOLD",
+                askingPrice = 85.0,
+            )
+        )
+        repository.saveListing(
+            inventoryItemId = "item_wh_price_1",
+            storefrontListingId = "lst_wh_1",
+            sku = "COIN-10005",
+            listingStatus = "SOLD",
+            askingPrice = null,
+            payloadJson = "{}",
+        )
+
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals(1, state.recentSalesCount)
+        assertEquals(85.0, state.recentSalesRevenue)
+    }
+
+    @Test
+    fun testRecentActivityItemDescriptionDerivedFromWarehouse() = runTest(testDispatcher) {
+        val summary = WarehouseItemSummary(
+            inventoryItemId = "item_event_1",
+            categoryCode = "COIN",
+            title = "1887 Double Florin",
+            issueYear = 1887L,
+            conditionCode = "EF",
+            status = "FOR_SALE",
+            additionalText = "Victoria",
+        )
+        fakeWarehouse.itemsForSale.add(summary)
+        repository.logSyncEvent(
+            eventId = "evt_1",
+            timestamp = "2026-11-05T12:00:00",
+            eventType = "PUBLISHED",
+            inventoryItemId = "item_event_1",
+            channel = "EBAY",
+            summary = "Published item to eBay",
+            rawPayloadJson = "{}",
+        )
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals("1887 [Victoria] Grade:EF Double Florin", state.itemDescriptions["item_event_1"])
+    }
+
+    @Test
+    fun testEbayConfiguredReflectedInDashboardState() = runTest(testDispatcher) {
+        advanceUntilIdle()
+        assertEquals(false, viewModel.uiState.value.isEbayConfigured)
+
+        repository.setSetting("ebay_enabled", "true")
+        repository.setSetting("ebay_client_id", "sbx-client-id")
+        repository.setSetting("ebay_refresh_token", "v^1.1#i^1#sandbox-token")
+
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.isEbayConfigured)
+
+        repository.setSetting("ebay_enabled", "false")
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        assertEquals(false, viewModel.uiState.value.isEbayConfigured)
+    }
+
+    @Test
+    fun testDaemonPausedReflectedInDashboardState() = runTest(testDispatcher) {
+        advanceUntilIdle()
+        assertEquals(true, viewModel.uiState.value.isDaemonRunning)
+
+        repository.setSetting("sync_daemon_paused", "true")
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        assertEquals(false, viewModel.uiState.value.isDaemonRunning)
+
+        repository.setSetting("sync_daemon_paused", "false")
+        viewModel.refreshLocalStatus()
+        advanceUntilIdle()
+
+        assertEquals(true, viewModel.uiState.value.isDaemonRunning)
     }
 
     private class FakeWarehouseGateway : WarehouseGateway {
         val itemsForSale = mutableListOf<WarehouseItemSummary>()
         override suspend fun isAvailable(): Boolean = true
-        override suspend fun getItemById(inventoryItemId: String): WarehouseItemSummary? = null
+        override suspend fun getItemById(inventoryItemId: String): WarehouseItemSummary? =
+            itemsForSale.find { it.inventoryItemId == inventoryItemId }
         override suspend fun getItemsForSale(): List<WarehouseItemSummary> = itemsForSale
         override suspend fun getImagesForItem(inventoryItemId: String): List<WarehouseImageInfo> = emptyList()
         override suspend fun getImageBytes(hash: String): ByteArray? = null

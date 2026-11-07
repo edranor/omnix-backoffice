@@ -18,6 +18,7 @@
 package org.edranor.omnix.backoffice.ui.dashboard
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.HourglassEmpty
@@ -54,17 +56,39 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.edranor.omnix.backoffice.database.Sync_event_log
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixNavy
 import org.edranor.omnix.backoffice.ui.components.HealthIndicatorBar
 import org.edranor.omnix.backoffice.ui.components.KpiCard
 import org.edranor.omnix.backoffice.ui.components.StatusBadge
+
+private enum class EventSortColumn {
+    TIMESTAMP,
+    EVENT_TYPE,
+    DETAILS,
+}
+
+private fun formatEventTimestamp(event: Sync_event_log): String {
+    val raw = if (
+        event.timestamp.isBlank() ||
+        event.timestamp.equals("CURRENT_TIMESTAMP", ignoreCase = true)
+    ) {
+        event.processed_at
+    } else {
+        event.timestamp
+    }
+    return raw.removeSuffix("Z").replace('T', ' ').take(19).ifBlank { "—" }
+}
 
 @Composable
 fun DashboardScreen(
@@ -75,6 +99,51 @@ fun DashboardScreen(
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsState()
+    var sortColumn by remember { mutableStateOf(EventSortColumn.TIMESTAMP) }
+    var sortDescending by remember { mutableStateOf(true) }
+    val listState = rememberLazyListState()
+    var previousEventIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    val sortedEvents = remember(state.recentEvents, state.itemDescriptions, sortColumn, sortDescending) {
+        val indexed = state.recentEvents.withIndex().toList()
+        val comparator: Comparator<IndexedValue<Sync_event_log>> = when (sortColumn) {
+            EventSortColumn.TIMESTAMP -> compareBy<IndexedValue<Sync_event_log>> { formatEventTimestamp(it.value) }
+                .thenByDescending { it.index }
+            EventSortColumn.EVENT_TYPE -> compareBy<IndexedValue<Sync_event_log>> { it.value.event_type.lowercase() }
+                .thenByDescending { formatEventTimestamp(it.value) }
+                .thenBy { it.index }
+            EventSortColumn.DETAILS -> compareBy<IndexedValue<Sync_event_log>> {
+                val itemDesc = it.value.inventory_item_id?.let { id -> state.itemDescriptions[id] } ?: ""
+                "${it.value.summary} $itemDesc".lowercase()
+            }
+                .thenByDescending { formatEventTimestamp(it.value) }
+                .thenBy { it.index }
+        }
+        val effectiveComparator = if (sortDescending) comparator.reversed() else comparator
+        indexed.sortedWith(effectiveComparator).map { it.value }
+    }
+
+    androidx.compose.runtime.LaunchedEffect(sortedEvents) {
+        val currentIds = sortedEvents.mapTo(mutableSetOf()) { it.event_id }
+        val addedCount = currentIds.count { it !in previousEventIds }
+        val wasFirstLoad = previousEventIds.isEmpty()
+        previousEventIds = currentIds
+
+        if (!wasFirstLoad && addedCount > 0 && !listState.isScrollInProgress) {
+            if (listState.firstVisibleItemIndex <= addedCount && listState.firstVisibleItemScrollOffset == 0) {
+                listState.scrollToItem(0)
+            }
+        }
+    }
+
+    fun toggleSort(column: EventSortColumn) {
+        if (sortColumn == column) {
+            sortDescending = !sortDescending
+        } else {
+            sortColumn = column
+            sortDescending = (column == EventSortColumn.TIMESTAMP)
+        }
+    }
 
     androidx.compose.runtime.LaunchedEffect(Unit) {
         viewModel.refresh()
@@ -173,9 +242,9 @@ fun DashboardScreen(
             )
 
             KpiCard(
-                title = "Reservations",
+                title = "Orders & Holds",
                 value = "${state.pendingReservationsCount}",
-                subtitle = "Payment holds",
+                subtitle = "Active holds / orders",
                 icon = Icons.Outlined.HourglassEmpty,
                 iconTint = Color(0xFFF57C00),
                 warning = if (state.expiringReservationsCount > 0) "${state.expiringReservationsCount} expiring soon" else null,
@@ -193,13 +262,22 @@ fun DashboardScreen(
                 onClick = onNavigateToFulfillment,
             )
 
+            val revenueSubtitle = if (state.recentSalesRevenue == 0.0) {
+                "Revenue: £0"
+            } else if (state.recentSalesRevenue % 1.0 == 0.0) {
+                "Revenue: £${state.recentSalesRevenue.toInt()}"
+            } else {
+                "Revenue: £${((state.recentSalesRevenue * 100).toLong() / 100.0)}"
+            }
+
             KpiCard(
                 title = "Recent Sales",
                 value = "${state.recentSalesCount}",
-                subtitle = "Revenue: £${state.recentSalesRevenue.toInt()}",
+                subtitle = revenueSubtitle,
                 icon = Icons.Outlined.Paid,
                 iconTint = Color(0xFF00796B),
                 modifier = Modifier.weight(1f),
+                onClick = onNavigateToListings,
             )
         }
 
@@ -219,12 +297,23 @@ fun DashboardScreen(
                     .fillMaxSize()
                     .padding(Dimens.paddingMedium),
             ) {
-                Text(
-                    text = "Recent Activity",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = OmnixNavy,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Recent Activity",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = OmnixNavy,
+                    )
+                    Text(
+                        text = "Event Log (${state.recentEvents.size})",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Spacer(modifier = Modifier.height(Dimens.spacingSmall))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -234,48 +323,84 @@ fun DashboardScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "No recent synchronization events logged.",
+                            text = "No recent activity events logged.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 13.sp,
                         )
                     }
                 } else {
-                    LazyColumn(modifier = Modifier.fillMaxSize()) {
-                        items(state.recentEvents) { event ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                            .padding(horizontal = Dimens.paddingSmall, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SortableHeaderCell(
+                            title = "Date & Time",
+                            isActive = sortColumn == EventSortColumn.TIMESTAMP,
+                            isDescending = sortDescending,
+                            onClick = { toggleSort(EventSortColumn.TIMESTAMP) },
+                            modifier = Modifier.width(148.dp),
+                        )
+                        SortableHeaderCell(
+                            title = "Event",
+                            isActive = sortColumn == EventSortColumn.EVENT_TYPE,
+                            isDescending = sortDescending,
+                            onClick = { toggleSort(EventSortColumn.EVENT_TYPE) },
+                            modifier = Modifier.width(136.dp),
+                        )
+                        SortableHeaderCell(
+                            title = "Details",
+                            isActive = sortColumn == EventSortColumn.DETAILS,
+                            isDescending = sortDescending,
+                            onClick = { toggleSort(EventSortColumn.DETAILS) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        items(sortedEvents, key = { it.event_id }) { event ->
+                            val formattedTimestamp = formatEventTimestamp(event)
+
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = Dimens.spacingSmall),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                    .padding(horizontal = Dimens.paddingSmall, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Row(
-                                    modifier = Modifier.weight(1f),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
+                                Text(
+                                    text = formattedTimestamp,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.width(148.dp),
+                                )
+
+                                Box(modifier = Modifier.width(136.dp)) {
                                     StatusBadge(status = event.event_type)
-                                    Spacer(modifier = Modifier.width(Dimens.spacingMedium))
-                                    Column {
-                                        Text(
-                                            text = event.summary,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Medium,
-                                        )
-                                        if (!event.inventory_item_id.isNullOrBlank()) {
-                                            Text(
-                                                text = "Item ID: ${event.inventory_item_id}",
-                                                fontSize = 11.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                    }
                                 }
 
-                                Text(
-                                    text = event.timestamp.take(19).replace('T', ' '),
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = event.summary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    if (!event.inventory_item_id.isNullOrBlank()) {
+                                        val desc = state.itemDescriptions[event.inventory_item_id]
+                                            ?: "Item ID: ${event.inventory_item_id}"
+                                        Text(
+                                            text = desc,
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
                             }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         }
@@ -283,5 +408,32 @@ fun DashboardScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SortableHeaderCell(
+    title: String,
+    isActive: Boolean,
+    isDescending: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val arrow = if (isActive) {
+        if (isDescending) " ↓" else " ↑"
+    } else {
+        " ↕"
+    }
+    Box(
+        modifier = modifier
+            .clickable { onClick() }
+            .padding(vertical = 2.dp),
+    ) {
+        Text(
+            text = "$title$arrow",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (isActive) OmnixNavy else OmnixNavy.copy(alpha = 0.65f),
+        )
     }
 }

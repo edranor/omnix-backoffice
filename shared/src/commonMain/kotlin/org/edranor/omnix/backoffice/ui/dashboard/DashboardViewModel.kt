@@ -23,10 +23,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.database.Sync_event_log
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
+import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 
 data class DashboardUiState(
@@ -46,6 +48,7 @@ data class DashboardUiState(
     val recentSalesCount: Int = 0,
     val recentSalesRevenue: Double = 0.0,
     val recentEvents: List<Sync_event_log> = emptyList(),
+    val itemDescriptions: Map<String, String> = emptyMap(),
     val statusMessage: String? = null,
 )
 
@@ -56,6 +59,7 @@ class DashboardViewModel(
     private val orchestrator: StorefrontSyncOrchestrator,
 ) : ViewModel() {
 
+    private val json = Json { ignoreUnknownKeys = true }
     private val _uiState = MutableStateFlow(DashboardUiState())
     val uiState: StateFlow<DashboardUiState> = _uiState.asStateFlow()
 
@@ -63,11 +67,51 @@ class DashboardViewModel(
         refresh()
     }
 
-    fun refresh() {
+    fun refreshLocalStatus() {
+        val daemonPaused = repository.getSetting("sync_daemon_paused")?.trim()?.toBooleanStrictOrNull() ?: false
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true)
-
             try {
+                val configuredPath = repository.getSetting("warehouse_db_path")
+                if (!configuredPath.isNullOrBlank()) {
+                    warehouseGateway.setDatabasePath(configuredPath.trim())
+                }
+                val warehouseAvailable = warehouseGateway.isAvailable()
+                val dbNames = warehouseGateway.getResolvedDatabaseNames()
+                val effectiveDbName = when {
+                    dbNames.isEmpty() -> {
+                        val fallback = configuredPath?.takeIf { it.isNotBlank() } ?: warehouseGateway.getResolvedDatabasePath()
+                        fallback?.replace('\\', '/')
+                            ?.substringAfterLast('/')
+                            ?.takeIf { it.isNotBlank() }
+                            ?: "omnix.db"
+                    }
+                    dbNames.size == 1 -> dbNames.first()
+                    dbNames.size == 2 -> "${dbNames[0]}, ${dbNames[1]}"
+                    else -> "${dbNames.size} databases (${dbNames.take(2).joinToString(", ")}, +${dbNames.size - 2} more)"
+                }
+                _uiState.value = _uiState.value.copy(
+                    isDaemonRunning = !daemonPaused,
+                    isWarehouseConnected = warehouseAvailable,
+                    databaseName = effectiveDbName,
+                )
+            } catch (_: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    isDaemonRunning = !daemonPaused,
+                    isWarehouseConnected = false,
+                )
+            }
+        }
+    }
+
+    fun refresh() {
+        val initialDaemonPaused = repository.getSetting("sync_daemon_paused")?.trim()?.toBooleanStrictOrNull() ?: false
+        _uiState.value = _uiState.value.copy(
+            isLoading = true,
+            isDaemonRunning = !initialDaemonPaused,
+        )
+        viewModelScope.launch {
+            try {
+                val daemonPaused = repository.getSetting("sync_daemon_paused")?.trim()?.toBooleanStrictOrNull() ?: false
                 val configuredPath = repository.getSetting("warehouse_db_path")
                 if (!configuredPath.isNullOrBlank()) {
                     warehouseGateway.setDatabasePath(configuredPath.trim())
@@ -94,17 +138,44 @@ class DashboardViewModel(
                     apiClient.getHealth(sfUrl, sfToken?.ifBlank { null }).isSuccess
                 } else false
 
+                val localEbayEnabled = repository.getSetting("ebay_enabled")?.toBooleanStrictOrNull() ?: false
+                val localEbayClientId = repository.getSetting("ebay_client_id") ?: ""
+                val localEbayRefresh = repository.getSetting("ebay_refresh_token") ?: ""
+                val localEbayConfigured = localEbayEnabled && localEbayClientId.isNotBlank() && localEbayRefresh.isNotBlank()
+
+                val ebayConfigured = if (!localEbayConfigured) {
+                    false
+                } else if (sfOnline && !sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank()) {
+                    val capsRes = apiClient.getCapabilities(sfUrl, sfToken)
+                    if (capsRes.isSuccess) {
+                        capsRes.getOrThrow().any {
+                            it.adapterId.equals("ebay", ignoreCase = true) && it.isConfigured
+                        }
+                    } else {
+                        true
+                    }
+                } else {
+                    true
+                }
+
                 // Query BackOffice listings
                 val allListings = repository.getAllListings()
                 val activeListings = allListings.filter { it.listing_status == "ACTIVE" }
                 val activeCount = activeListings.size
-                val activeVal = activeListings.sumOf { it.asking_price ?: 0.0 }
+                val activeVal = activeListings.sumOf { listing ->
+                    val p = listing.asking_price
+                    if (p != null && p > 0.0) p else {
+                        if (warehouseAvailable) {
+                            try { warehouseGateway.getItemById(listing.inventory_item_id)?.askingPrice ?: 0.0 } catch (_: Exception) { 0.0 }
+                        } else 0.0
+                    }
+                }
 
                 val activeIds = activeListings.map { it.inventory_item_id }.toSet()
                 val exceptionsInWarehouse = if (warehouseAvailable) {
                     try {
                         warehouseGateway.getItemsForSale().count {
-                            it.status == "FOR_SALE_VALIDATION" &&
+                            it.status == "FOR_SALE_INVALID" &&
                                 !activeIds.contains(it.inventoryItemId) &&
                                 it.storefrontStatus != "ACTIVE"
                         }
@@ -115,19 +186,42 @@ class DashboardViewModel(
 
                 // Inquiries & Reservations
                 val unreadInquiries = repository.getUnreadInquiriesCount().toInt()
-                val pendingReservations = repository.getPendingReservations()
+                val pendingReservations = repository.getActiveReservations()
 
                 // Events & Sales
                 val events = repository.getRecentSyncEvents(30L)
-                val soldEvents = events.filter { it.event_type == "ITEM_SOLD" }
-                val soldCount = soldEvents.size
-                val soldRevenue = allListings.filter { it.listing_status == "SOLD" }.sumOf { it.asking_price ?: 0.0 }
+                val soldListings = allListings.filter { it.listing_status == "SOLD" }
+                val soldCount = soldListings.size
+                val soldRevenue = soldListings.sumOf { listing ->
+                    val p = listing.asking_price
+                    if (p != null && p > 0.0) p else {
+                        if (warehouseAvailable) {
+                            try { warehouseGateway.getItemById(listing.inventory_item_id)?.askingPrice ?: 0.0 } catch (_: Exception) { 0.0 }
+                        } else 0.0
+                    }
+                }
+
+                val eventItemIds = events.mapNotNull { it.inventory_item_id?.takeIf { id -> id.isNotBlank() } }.distinct()
+                val listingsById = allListings.associateBy { it.inventory_item_id }
+                val descriptions = mutableMapOf<String, String>()
+                for (itemId in eventItemIds) {
+                    val whItem = if (warehouseAvailable) {
+                        try { warehouseGateway.getItemById(itemId) } catch (_: Exception) { null }
+                    } else null
+                    val desc = whItem?.toDerivedDescription()
+                        ?: listingsById[itemId]?.toDerivedDescription(json)
+                    if (desc != null) {
+                        descriptions[itemId] = desc
+                    }
+                }
 
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
+                    isDaemonRunning = !daemonPaused,
                     databaseName = effectiveDbName,
                     isWarehouseConnected = warehouseAvailable,
                     isStorefrontConnected = sfOnline,
+                    isEbayConfigured = ebayConfigured,
                     exceptionsCount = exceptionsInWarehouse,
                     activeCount = activeCount,
                     activeTotalValue = activeVal,
@@ -137,12 +231,19 @@ class DashboardViewModel(
                     recentSalesCount = soldCount,
                     recentSalesRevenue = soldRevenue,
                     recentEvents = events,
+                    itemDescriptions = descriptions,
                 )
             } catch (e: Exception) {
+                val daemonPaused = try {
+                    repository.getSetting("sync_daemon_paused")?.trim()?.toBooleanStrictOrNull() ?: false
+                } catch (_: Exception) {
+                    false
+                }
                 val dbAvail = try { warehouseGateway.isAvailable() } catch (_: Exception) { false }
                 val dbNames = try { warehouseGateway.getResolvedDatabaseNames() } catch (_: Exception) { emptyList() }
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
+                    isDaemonRunning = !daemonPaused,
                     isWarehouseConnected = dbAvail,
                     databaseName = dbNames.firstOrNull() ?: "omnix.db",
                     statusMessage = "Refresh error: ${e.message}",
@@ -167,7 +268,7 @@ class DashboardViewModel(
                 val msg = buildString {
                     append("Sync completed: ")
                     if (syncResult.revisionsCount > 0) {
-                        append("${syncResult.revisionsCount} warehouse updates pushed, ")
+                        append("${syncResult.revisionsCount} item updates pushed, ")
                     }
                     if (syncResult.drainedCount > 0) {
                         append("${syncResult.drainedCount} queued items activated, ")

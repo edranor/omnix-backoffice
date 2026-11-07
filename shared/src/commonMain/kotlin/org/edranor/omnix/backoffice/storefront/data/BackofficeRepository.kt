@@ -17,16 +17,21 @@
 
 package org.edranor.omnix.backoffice.storefront.data
 
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.database.BackofficeDatabase
 import org.edranor.omnix.backoffice.database.Storefront_inquiry
 import org.edranor.omnix.backoffice.database.Storefront_listing
 import org.edranor.omnix.backoffice.database.Storefront_reservation
 import org.edranor.omnix.backoffice.database.Sync_event_log
+import org.edranor.omnix.backoffice.storefront.domain.ShippingRateConfig
+import org.edranor.omnix.backoffice.storefront.domain.ShippingRateOption
 
 class BackofficeRepository(
     private val db: BackofficeDatabase,
 ) {
     private val queries = db.backofficeDatabaseQueries
+    private val json = Json { ignoreUnknownKeys = true }
 
     fun transaction(block: () -> Unit) {
         db.transaction {
@@ -117,11 +122,13 @@ class BackofficeRepository(
     fun updateListingStatus(
         inventoryItemId: String,
         listingStatus: String,
+        askingPrice: Double? = null,
         lastErrorMessage: String? = null,
         lastSyncedAt: String? = null,
     ) {
         queries.updateListingStatus(
             listing_status = listingStatus,
+            asking_price = askingPrice,
             last_error_message = lastErrorMessage,
             last_synced_at = lastSyncedAt,
             inventory_item_id = inventoryItemId,
@@ -150,6 +157,16 @@ class BackofficeRepository(
 
     fun deleteListing(inventoryItemId: String) {
         queries.deleteListing(inventoryItemId)
+    }
+
+    fun clearAllStorefrontRecords() {
+        db.transaction {
+            queries.deleteAllReservations()
+            queries.deleteAllInquiries()
+            queries.deleteAllListings()
+            queries.deleteAllSyncEvents()
+            queries.setSetting("storefront_sync_cursor", "")
+        }
     }
 
     // Inquiries
@@ -234,6 +251,10 @@ class BackofficeRepository(
         return queries.getPendingReservations().executeAsList()
     }
 
+    fun getActiveReservations(): List<Storefront_reservation> {
+        return queries.getAllReservations().executeAsList().filter { it.status in listOf("PENDING_PAYMENT", "PAID_SOLD") }
+    }
+
     fun saveReservation(
         reservationId: String,
         inventoryItemId: String,
@@ -302,19 +323,34 @@ class BackofficeRepository(
         )
     }
 
+    fun updateReservationPostage(
+        reservationId: String,
+        postageAmount: Double,
+    ) {
+        queries.updateReservationPostage(
+            postage_amount = postageAmount,
+            reservation_id = reservationId,
+        )
+    }
+
     // Sync Log
     fun logSyncEvent(
         eventId: String,
-        timestamp: String,
+        timestamp: String = currentIsoTimestamp(),
         eventType: String,
         inventoryItemId: String?,
         channel: String?,
         summary: String,
-        rawPayloadJson: String,
+        rawPayloadJson: String = "{}",
     ) {
+        val resolvedTimestamp = if (timestamp.isBlank() || timestamp.equals("CURRENT_TIMESTAMP", ignoreCase = true)) {
+            currentIsoTimestamp()
+        } else {
+            timestamp
+        }
         queries.insertSyncEvent(
             event_id = eventId,
-            timestamp = timestamp,
+            timestamp = resolvedTimestamp,
             event_type = eventType,
             inventory_item_id = inventoryItemId,
             channel = channel,
@@ -323,11 +359,20 @@ class BackofficeRepository(
         )
     }
 
+    companion object {
+        fun currentIsoTimestamp(): String {
+            return java.time.LocalDateTime.now()
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
+        }
+    }
+
     fun getRecentSyncEvents(limit: Long = 50L): List<Sync_event_log> {
+        queries.repairSyncEventTimestamps()
         return queries.getRecentSyncEvents(limit).executeAsList()
     }
 
     fun getAllSyncEvents(): List<Sync_event_log> {
+        queries.repairSyncEventTimestamps()
         return queries.getAllSyncEvents().executeAsList()
     }
 
@@ -338,5 +383,22 @@ class BackofficeRepository(
 
     fun setSetting(key: String, value: String) {
         queries.setSetting(key, value)
+    }
+
+    fun getShippingRateOptions(): List<ShippingRateOption> {
+        val raw = getSetting("shipping_rate_options_json")
+        if (!raw.isNullOrBlank()) {
+            try {
+                val parsed = json.decodeFromString(ListSerializer(ShippingRateOption.serializer()), raw)
+                if (parsed.isNotEmpty()) return parsed
+            } catch (_: Exception) {
+            }
+        }
+        return ShippingRateConfig.defaultShippingRateOptions()
+    }
+
+    fun setShippingRateOptions(options: List<ShippingRateOption>) {
+        val encoded = json.encodeToString(ListSerializer(ShippingRateOption.serializer()), options)
+        setSetting("shipping_rate_options_json", encoded)
     }
 }

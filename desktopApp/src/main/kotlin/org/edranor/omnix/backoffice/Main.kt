@@ -67,10 +67,13 @@ fun main(args: Array<String>) {
         repository = repository,
         warehouseGateway = warehouseGateway,
     )
-    orchestrator.startSyncLoop(
-        baseUrlProvider = { repository.getSetting("storefront_url") },
-        tokenProvider = { repository.getSetting("storefront_token") },
-    )
+    val isDaemonPaused = repository.getSetting("sync_daemon_paused")?.toBooleanStrictOrNull() ?: false
+    if (!isDaemonPaused) {
+        orchestrator.startSyncLoop(
+            baseUrlProvider = { repository.getSetting("storefront_url") },
+            tokenProvider = { repository.getSetting("storefront_token") },
+        )
+    }
 
     // 4. Start Local API Daemon Server
     val localServer = BackofficeLocalApiServer(

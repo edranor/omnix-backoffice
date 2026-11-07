@@ -20,6 +20,13 @@ package org.edranor.omnix.backoffice.storefront.domain
 import kotlinx.serialization.Serializable
 
 @Serializable
+data class OrderSlipLineItem(
+    val sku: String,
+    val title: String,
+    val price: Double,
+)
+
+@Serializable
 data class OrderSlipData(
     val storeName: String = "Omnix Collectibles",
     val storeTagline: String? = "Curated Rare Collectibles & Ephemera",
@@ -38,8 +45,15 @@ data class OrderSlipData(
     val paymentMethod: String = "CHEQUE",
     val paymentReference: String? = null,
     val holdExpiresAt: String,
+    val lineItems: List<OrderSlipLineItem> = emptyList(),
 ) {
-    val totalAmount: Double get() = agreedPrice + postageAmount
+    val effectiveLineItems: List<OrderSlipLineItem>
+        get() = lineItems.ifEmpty {
+            listOf(OrderSlipLineItem(sku = sku, title = specimenTitle, price = agreedPrice))
+        }
+    val effectiveItemsTotal: Double
+        get() = if (lineItems.isNotEmpty()) lineItems.sumOf { it.price } else agreedPrice
+    val totalAmount: Double get() = effectiveItemsTotal + postageAmount
     val currencySymbol: String get() = if (currency == "GBP") "£" else if (currency == "EUR") "€" else "$"
 }
 
@@ -47,9 +61,19 @@ object OrderSlipGenerator {
 
     fun generateOrderSlipHtml(data: OrderSlipData): String {
         val totalFormatted = "%.2f".format(data.totalAmount)
-        val priceFormatted = "%.2f".format(data.agreedPrice)
+        val priceFormatted = "%.2f".format(data.effectiveItemsTotal)
         val postageFormatted = "%.2f".format(data.postageAmount)
         val sym = data.currencySymbol
+        val rowsHtml = data.effectiveLineItems.joinToString("\n") { li ->
+            val liPrice = "%.2f".format(li.price)
+            """
+                <tr>
+                    <td><strong>${li.sku}</strong></td>
+                    <td>${li.title}</td>
+                    <td class="amount-col">$sym$liPrice</td>
+                </tr>
+            """.trimIndent()
+        }
 
         val paymentMethodName = when (data.paymentMethod.uppercase()) {
             "CHEQUE" -> "Cheque"
@@ -200,7 +224,7 @@ object OrderSlipGenerator {
                             ${if (!data.storeTagline.isNullOrBlank()) "<p>${data.storeTagline}</p>" else ""}
                         </div>
                         <div class="order-meta">
-                            <h2>SPECIMEN ORDER / HOLD</h2>
+                            <h2>ORDER / HOLD SLIP</h2>
                             <p><strong>Hold Reference:</strong> ${data.reservationId}</p>
                             <p><strong>Date:</strong> ${data.date}</p>
                             <p><strong>Hold Expires:</strong> ${data.holdExpiresAt}</p>
@@ -227,22 +251,18 @@ object OrderSlipGenerator {
                         <thead>
                             <tr>
                                 <th>SKU</th>
-                                <th>Specimen Title / Description</th>
+                                <th>Item Description</th>
                                 <th class="amount-col">Price</th>
                             </tr>
                         </thead>
                         <tbody>
-                            <tr>
-                                <td><strong>${data.sku}</strong></td>
-                                <td>${data.specimenTitle}</td>
-                                <td class="amount-col">$sym$priceFormatted</td>
-                            </tr>
+                            $rowsHtml
                         </tbody>
                     </table>
 
                     <div class="totals">
                         <div class="totals-row">
-                            <span>Specimen Agreed Price:</span>
+                            <span>${if (data.effectiveLineItems.size > 1) "Items Subtotal (${data.effectiveLineItems.size}):" else "Item Agreed Price:"}</span>
                             <span>$sym$priceFormatted</span>
                         </div>
                         <div class="totals-row">
@@ -257,7 +277,7 @@ object OrderSlipGenerator {
 
                     <div class="instructions">
                         <h3>Payment & Fulfillment Instructions:</h3>
-                        <p>${data.sellerPaymentInstructions ?: "Please send payment with the reference <strong>${data.reservationId}</strong>. Once payment clears, the specimen will be dispatched via insured post."}</p>
+                        <p>${data.sellerPaymentInstructions ?: "Please send payment with the reference <strong>${data.reservationId}</strong>. Once payment clears, the item will be dispatched via insured post."}</p>
                     </div>
 
                     <div class="remittance-slip">

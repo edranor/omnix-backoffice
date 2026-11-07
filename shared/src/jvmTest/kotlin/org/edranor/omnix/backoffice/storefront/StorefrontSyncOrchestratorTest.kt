@@ -48,6 +48,7 @@ class StorefrontSyncOrchestratorTest {
 
     private var lastAckedCursor: String? = null
     private var lastUpdatedListingPayload: String? = null
+    private var syncUpdatesResponseOverride: String? = null
 
     @Before
     fun setUp() {
@@ -165,7 +166,7 @@ class StorefrontSyncOrchestratorTest {
         }
 
         server.createContext("/api/v1/sync/updates") { exchange ->
-            val resp = """
+            val resp = syncUpdatesResponseOverride ?: """
                 {
                     "cursor": "cursor_12345",
                     "hasMore": false,
@@ -462,8 +463,8 @@ class StorefrontSyncOrchestratorTest {
         assertNotNull(updated)
         assertEquals("ENDED", updated.listing_status)
 
-        // Warehouse status must be set to FOR_SALE_VALIDATION
-        assertEquals("FOR_SALE_VALIDATION", fakeWarehouse.itemStatuses["inv_active_01"])
+        // Warehouse status must be set to FOR_SALE_INVALID
+        assertEquals("FOR_SALE_INVALID", fakeWarehouse.itemStatuses["inv_active_01"])
         assertTrue(fakeWarehouse.provenanceNotes.any { it.contains("Asking price reduced to £0.00") })
     }
 
@@ -504,10 +505,10 @@ class StorefrontSyncOrchestratorTest {
         assertEquals(420.0, savedValid.asking_price)
         assertEquals("FOR_SALE", fakeWarehouse.itemStatuses["inv_staged_valid"])
 
-        // Unpriced item must NOT be published and must be flagged FOR_SALE_VALIDATION
+        // Unpriced item must NOT be published and must be flagged FOR_SALE_INVALID
         val savedUnpriced = repository.getListing("inv_staged_unpriced")
         assertEquals(null, savedUnpriced)
-        assertEquals("FOR_SALE_VALIDATION", fakeWarehouse.itemStatuses["inv_staged_unpriced"])
+        assertEquals("FOR_SALE_INVALID", fakeWarehouse.itemStatuses["inv_staged_unpriced"])
         assertTrue(fakeWarehouse.provenanceNotes.any { it.contains("Auto-publish validation failed") })
     }
 
@@ -528,8 +529,8 @@ class StorefrontSyncOrchestratorTest {
         val published = orchestrator.publishStagedWarehouseItems(baseUrl, token).getOrThrow()
         assertEquals(0, published)
         assertEquals(null, repository.getListing("inv_no_img"))
-        assertEquals("FOR_SALE_VALIDATION", fakeWarehouse.itemStatuses["inv_no_img"])
-        assertTrue(fakeWarehouse.provenanceNotes.any { it.contains("Specimen has no images attached") })
+        assertEquals("FOR_SALE_INVALID", fakeWarehouse.itemStatuses["inv_no_img"])
+        assertTrue(fakeWarehouse.provenanceNotes.any { it.contains("Item has no images attached") })
     }
 
     @Test
@@ -563,8 +564,106 @@ class StorefrontSyncOrchestratorTest {
         val updated = repository.getListing("inv_active_no_img")
         assertNotNull(updated)
         assertEquals("ENDED", updated.listing_status)
-        assertEquals("FOR_SALE_VALIDATION", fakeWarehouse.itemStatuses["inv_active_no_img"])
-        assertTrue(fakeWarehouse.provenanceNotes.any { it.contains("Specimen has no images attached") })
+        assertEquals("FOR_SALE_INVALID", fakeWarehouse.itemStatuses["inv_active_no_img"])
+        assertTrue(fakeWarehouse.provenanceNotes.any { it.contains("Item has no images attached") })
+        val loggedEvent = repository.getRecentSyncEvents().firstOrNull()
+        assertNotNull(loggedEvent)
+        assertTrue(loggedEvent.timestamp.matches(Regex("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}.*")))
+    }
+
+    @Test
+    fun testMultiItemBasketReservationCreatesLinkedReservationsAndReservesAllItems() = runTest {
+        val baseUrl = "http://127.0.0.1:$port"
+        val token = "test_token"
+
+        repository.saveListing("inv_basket_1", "lst_b1", "COIN-30001", listingStatus = "ACTIVE", askingPrice = 3.0, payloadJson = "{}")
+        repository.saveListing("inv_basket_2", "lst_b2", "COIN-30002", listingStatus = "ACTIVE", askingPrice = 2.5, payloadJson = "{}")
+
+        syncUpdatesResponseOverride = """
+            {
+                "cursor": "cursor_basket_99",
+                "hasMore": false,
+                "events": [
+                    {
+                        "eventId": "evt_basket_1",
+                        "timestamp": "2026-11-05T10:00:00Z",
+                        "type": "ITEM_RESERVED",
+                        "inventoryItemId": "inv_basket_1",
+                        "channel": "showcase",
+                        "inquiryDetails": {
+                            "senderName": "Jane Collector",
+                            "senderEmail": "jane@example.com",
+                            "postalAddress": "10 Downing St, London",
+                            "paymentMethod": "BANK_TRANSFER",
+                            "postageAmount": 1.25,
+                            "shippingDestination": "UK",
+                            "bundleItems": [
+                                {
+                                    "inventoryItemId": "inv_basket_1",
+                                    "storefrontListingId": "lst_b1",
+                                    "sku": "COIN-30001",
+                                    "title": "1940 Sixpence",
+                                    "askingPrice": 3.0,
+                                    "currency": "GBP"
+                                },
+                                {
+                                    "inventoryItemId": "inv_basket_2",
+                                    "storefrontListingId": "lst_b2",
+                                    "sku": "COIN-30002",
+                                    "title": "1942 Threepence",
+                                    "askingPrice": 2.5,
+                                    "currency": "GBP"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        """.trimIndent()
+
+        val count = orchestrator.pollSyncUpdates(baseUrl, token).getOrThrow()
+        assertEquals(1, count)
+
+        val res1 = repository.getReservation("res_basket_1")
+        val res2 = repository.getReservation("res_basket_1_2")
+        assertNotNull(res1)
+        assertNotNull(res2)
+        assertEquals("REF-res_basket_1", res1.payment_reference)
+        assertEquals("REF-res_basket_1", res2.payment_reference)
+        assertEquals("BACS", res1.payment_method)
+        assertEquals(3.0, res1.agreed_price)
+        assertEquals(1.25, res1.postage_amount)
+        assertEquals(2.5, res2.agreed_price)
+        assertEquals(0.0, res2.postage_amount)
+
+        assertEquals("RESERVED", repository.getListing("inv_basket_1")?.listing_status)
+        assertEquals("RESERVED", repository.getListing("inv_basket_2")?.listing_status)
+        assertTrue(fakeWarehouse.reservedItems.contains("inv_basket_1"))
+        assertTrue(fakeWarehouse.reservedItems.contains("inv_basket_2"))
+    }
+
+    @Test
+    fun testPublishStagedWarehouseItemsRoutesLowValueEbayItemToDirect() = runTest {
+        val baseUrl = "http://127.0.0.1:$port"
+        val token = "test_token"
+        repository.setSetting("min_ebay_item_value", "2.50")
+
+        fakeWarehouse.items["inv_low_val_ebay"] = WarehouseItemSummary(
+            inventoryItemId = "inv_low_val_ebay",
+            title = "1965 Churchill Crown",
+            categoryCode = "COIN",
+            status = "FOR_SALE",
+            targetChannel = "EBAY",
+            askingPrice = 1.50,
+            images = listOf(WarehouseImageInfo(hash = "hash_churchill", isPrimary = true)),
+        )
+
+        val published = orchestrator.publishStagedWarehouseItems(baseUrl, token).getOrThrow()
+        assertEquals(1, published)
+
+        val saved = repository.getListing("inv_low_val_ebay")
+        assertNotNull(saved)
+        assertEquals("DIRECT", saved.target_channel)
     }
 
     private class FakeWarehouseGateway : WarehouseGateway {

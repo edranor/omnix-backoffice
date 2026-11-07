@@ -34,9 +34,36 @@ import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails
 import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
 import org.edranor.omnix.backoffice.storefront.domain.ListingPricing
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipData
+import org.edranor.omnix.backoffice.storefront.domain.OrderSlipLineItem
+import org.edranor.omnix.backoffice.storefront.domain.ShippingRateConfig
+import org.edranor.omnix.backoffice.storefront.domain.ShippingRateOption
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
+import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontOrderRequest
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 import kotlin.random.Random
+
+data class ReservationOrderGroup(
+    val groupKey: String,
+    val orderRef: String,
+    val primaryReservation: Storefront_reservation,
+    val items: List<Storefront_reservation>,
+) {
+    val isBasketOrder: Boolean get() = items.size > 1
+    val itemCount: Int get() = items.size
+    val itemsSubtotal: Double get() = items.sumOf { it.agreed_price }
+    val postageAmount: Double get() = items.sumOf { it.postage_amount }
+    val totalAmount: Double get() = itemsSubtotal + postageAmount
+    val currency: String get() = primaryReservation.currency
+    val buyerName: String get() = primaryReservation.buyer_name
+    val buyerEmail: String? get() = primaryReservation.buyer_email
+    val buyerPostalAddress: String? get() = primaryReservation.buyer_postal_address
+    val paymentMethod: String get() = primaryReservation.payment_method
+    val status: String get() = primaryReservation.status
+    val reservedAt: String get() = primaryReservation.reserved_at
+    val holdExpiresAt: String get() = primaryReservation.hold_expires_at
+    val notes: String? get() = primaryReservation.notes
+}
 
 data class FulfillmentUiState(
     val selectedTab: Int = 0, // 0 = Inquiries Inbox, 1 = Specimen Holds
@@ -44,10 +71,14 @@ data class FulfillmentUiState(
     val filteredInquiries: List<Storefront_inquiry> = emptyList(),
     val selectedInquiry: Storefront_inquiry? = null,
     val selectedInquiryItem: WarehouseItemSummary? = null,
+    val isSelectedInquiryReserved: Boolean = false,
     val inquiryFilter: String = "ALL",
     val reservations: List<Storefront_reservation> = emptyList(),
     val filteredReservations: List<Storefront_reservation> = emptyList(),
-    val reservationFilter: String = "ALL",
+    val reservationGroups: List<ReservationOrderGroup> = emptyList(),
+    val filteredReservationGroups: List<ReservationOrderGroup> = emptyList(),
+    val reservationFilter: String = "ACTIVE",
+    val shippingRateOptions: List<ShippingRateOption> = ShippingRateConfig.defaultShippingRateOptions(),
     val searchQuery: String = "",
     val isLoading: Boolean = false,
     val feedbackMessage: String? = null,
@@ -61,6 +92,7 @@ class FulfillmentViewModel(
     private val warehouseGateway: WarehouseGateway,
     private val apiClient: StorefrontApiClient,
     private val documentPrinter: DocumentPrinter? = null,
+    private val orchestrator: StorefrontSyncOrchestrator? = null,
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.Default),
 ) {
     private val json = Json { ignoreUnknownKeys = true }
@@ -77,10 +109,12 @@ class FulfillmentViewModel(
 
     fun setSearchQuery(query: String) {
         _uiState.update { current ->
+            val filteredRes = applyReservationFilter(current.reservations, current.reservationFilter, query)
             current.copy(
                 searchQuery = query,
                 filteredInquiries = applyInquiryFilter(current.inquiries, current.inquiryFilter, query),
-                filteredReservations = applyReservationFilter(current.reservations, current.reservationFilter, query),
+                filteredReservations = filteredRes,
+                filteredReservationGroups = applyReservationGroupFilter(current.reservationGroups, current.reservationFilter, query),
             )
         }
     }
@@ -99,7 +133,23 @@ class FulfillmentViewModel(
             current.copy(
                 reservationFilter = filter,
                 filteredReservations = applyReservationFilter(current.reservations, filter, current.searchQuery),
+                filteredReservationGroups = applyReservationGroupFilter(current.reservationGroups, filter, current.searchQuery),
             )
+        }
+    }
+
+    fun syncAndLoad() {
+        loadData()
+        val syncOrchestrator = orchestrator ?: return
+        scope.launch {
+            val sfUrl = repository.getSetting("storefront_url")
+            val sfToken = repository.getSetting("storefront_token")
+            if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank()) {
+                val polled = syncOrchestrator.pollSyncUpdates(sfUrl, sfToken).getOrDefault(0)
+                if (polled > 0) {
+                    loadData()
+                }
+            }
         }
     }
 
@@ -108,6 +158,8 @@ class FulfillmentViewModel(
             _uiState.update { it.copy(isLoading = true) }
             val inquiries = repository.getAllInquiries()
             val reservations = repository.getAllReservations()
+            val reservationGroups = buildReservationGroups(reservations)
+            val shippingOptions = repository.getShippingRateOptions()
 
             _uiState.update { current ->
                 val currentSelInquiry = current.selectedInquiry
@@ -119,10 +171,14 @@ class FulfillmentViewModel(
 
                 current.copy(
                     inquiries = inquiries,
-                    filteredInquiries = applyInquiryFilter(inquiries, current.inquiryFilter, current.searchQuery),
+                    filteredInquiries = applyInquiryFilter(inquiries, current.inquiryFilter, current.searchQuery, reservations),
                     reservations = reservations,
                     filteredReservations = applyReservationFilter(reservations, current.reservationFilter, current.searchQuery),
+                    reservationGroups = reservationGroups,
+                    filteredReservationGroups = applyReservationGroupFilter(reservationGroups, current.reservationFilter, current.searchQuery),
+                    shippingRateOptions = shippingOptions,
                     selectedInquiry = selectedInquiry,
+                    isSelectedInquiryReserved = checkIsItemReserved(selectedInquiry, current.selectedInquiryItem, reservations),
                     isLoading = false,
                 )
             }
@@ -132,20 +188,85 @@ class FulfillmentViewModel(
     }
 
     fun selectInquiry(inquiry: Storefront_inquiry) {
-        _uiState.update { it.copy(selectedInquiry = inquiry) }
+        val initialReserved = checkIsItemReserved(inquiry, null)
+        _uiState.update {
+            it.copy(
+                selectedInquiry = inquiry,
+                isSelectedInquiryReserved = initialReserved,
+            )
+        }
         loadItemDetailsForInquiry(inquiry)
     }
 
     private fun loadItemDetailsForInquiry(inquiry: Storefront_inquiry) {
-        val itemId = inquiry.inventory_item_id
-        if (itemId.isNullOrBlank()) {
-            _uiState.update { it.copy(selectedInquiryItem = null) }
-            return
-        }
         scope.launch {
-            val itemSummary = warehouseGateway.getItemById(itemId)
-            _uiState.update { it.copy(selectedInquiryItem = itemSummary) }
+            val itemId = inquiry.inventory_item_id
+            val sku = inquiry.sku
+            val itemSummary = if (!itemId.isNullOrBlank()) {
+                warehouseGateway.getItemById(itemId)
+            } else if (!sku.isNullOrBlank()) {
+                val listing = repository.getListingBySku(sku)
+                if (listing != null) warehouseGateway.getItemById(listing.inventory_item_id) else null
+            } else null
+
+            val isReserved = checkIsItemReserved(inquiry, itemSummary)
+            _uiState.update {
+                it.copy(
+                    selectedInquiryItem = itemSummary,
+                    isSelectedInquiryReserved = isReserved,
+                )
+            }
         }
+    }
+
+    fun checkIsItemReserved(
+        inquiry: Storefront_inquiry?,
+        itemSummary: WarehouseItemSummary? = _uiState.value.selectedInquiryItem,
+        reservations: List<Storefront_reservation> = _uiState.value.reservations,
+    ): Boolean {
+        if (inquiry == null && itemSummary == null) return false
+
+        // 1. Inquiry status
+        if (inquiry != null && inquiry.status.uppercase() in listOf("CONVERTED_TO_HOLD", "RESERVED", "CONVERTED")) {
+            return true
+        }
+
+        val itemId = inquiry?.inventory_item_id?.takeIf { it.isNotBlank() }
+            ?: itemSummary?.inventoryItemId?.takeIf { it.isNotBlank() }
+        val sku = inquiry?.sku?.takeIf { it.isNotBlank() }
+            ?: itemSummary?.sku?.takeIf { it.isNotBlank() }
+
+        // 2. Active reservations in BackOffice
+        val hasActiveReservation = reservations.any { res ->
+            res.status.uppercase() in listOf("PENDING_PAYMENT", "PAID_SOLD") && (
+                (inquiry != null && res.source_inquiry_id == inquiry.inquiry_id) ||
+                (itemId != null && res.inventory_item_id == itemId) ||
+                (sku != null && res.sku.equals(sku, ignoreCase = true))
+            )
+        }
+        if (hasActiveReservation) return true
+
+        // 3. Warehouse status
+        if (itemSummary != null) {
+            if (itemSummary.status.uppercase() in listOf("RESERVED", "SOLD") ||
+                itemSummary.storefrontStatus?.uppercase() in listOf("RESERVED", "SOLD")
+            ) {
+                return true
+            }
+        }
+
+        // 4. BackOffice listing status
+        val listing = if (itemId != null) {
+            repository.getListing(itemId)
+        } else if (sku != null) {
+            repository.getListingBySku(sku)
+        } else null
+
+        if (listing != null && listing.listing_status.uppercase() in listOf("RESERVED", "SOLD")) {
+            return true
+        }
+
+        return false
     }
 
     fun saveInquiryNotes(inquiryId: String, notes: String) {
@@ -175,10 +296,29 @@ class FulfillmentViewModel(
     }
 
     fun openReservationDialogForInquiry(inquiry: Storefront_inquiry) {
+        if (checkIsItemReserved(inquiry)) {
+            _uiState.update { it.copy(feedbackMessage = "Item ${inquiry.sku ?: inquiry.inventory_item_id ?: "item"} is already on hold.") }
+            return
+        }
         scope.launch {
-            val itemSummary = if (!inquiry.inventory_item_id.isNullOrBlank()) {
-                warehouseGateway.getItemById(inquiry.inventory_item_id)
+            val itemId = inquiry.inventory_item_id
+            val sku = inquiry.sku
+            val itemSummary = if (!itemId.isNullOrBlank()) {
+                warehouseGateway.getItemById(itemId)
+            } else if (!sku.isNullOrBlank()) {
+                val listing = repository.getListingBySku(sku)
+                if (listing != null) warehouseGateway.getItemById(listing.inventory_item_id) else null
             } else null
+
+            if (checkIsItemReserved(inquiry, itemSummary)) {
+                _uiState.update {
+                    it.copy(
+                        isSelectedInquiryReserved = true,
+                        feedbackMessage = "Item ${sku ?: itemId} is already on hold.",
+                    )
+                }
+                return@launch
+            }
 
             _uiState.update {
                 it.copy(
@@ -216,8 +356,10 @@ class FulfillmentViewModel(
     ) {
         scope.launch {
             val resId = "res_${Random.nextInt(100000, 999999)}"
-            val nowStr = "2026-11-04T12:00:00Z" // Current working timestamp standard
-            val expireStr = "2026-11-${(4 + holdDurationDays).toString().padStart(2, '0')}T12:00:00Z"
+            val nowStr = BackofficeRepository.currentIsoTimestamp()
+            val expireStr = java.time.LocalDateTime.now()
+                .plusDays(holdDurationDays.toLong())
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
 
             val listing = repository.getListing(inventoryItemId)
             val effectiveSourceInquiryId = if (!sourceInquiryId.isNullOrBlank() && repository.getInquiry(sourceInquiryId) != null) {
@@ -287,105 +429,310 @@ class FulfillmentViewModel(
                 )
             }
 
+            val resolvedSku = sku.ifBlank { listing?.sku ?: "SKU-PENDING" }
+            repository.logSyncEvent(
+                eventId = "evt_hold_$resId",
+                timestamp = nowStr,
+                eventType = "ITEM_RESERVED",
+                inventoryItemId = inventoryItemId,
+                channel = listing?.target_channel ?: "DIRECT",
+                summary = "Placed $resolvedSku on hold ($resId) for $buyerName (£%.2f).".format(agreedPrice),
+            )
+
             closeReservationDialog()
             loadData()
-            _uiState.update { it.copy(feedbackMessage = "Reservation $resId confirmed. Specimen placed on hold.") }
+            _uiState.update { it.copy(feedbackMessage = "Hold $resId confirmed. Item placed on hold.") }
+        }
+    }
+
+    private fun resolveOrderReference(res: Storefront_reservation): String {
+        val ref = res.payment_reference?.trim()
+        if (!ref.isNullOrBlank()) return ref
+        val id = res.reservation_id
+        val match = Regex("^(res_[^_]+(?:_[^_]+)*)_\\d+$").matchEntire(id)
+        return match?.groupValues?.get(1) ?: id
+    }
+
+    private fun reservationItemSequenceIndex(reservationId: String): Int {
+        val match = Regex("^.+_(\\d+)$").matchEntire(reservationId)
+        return match?.groupValues?.get(1)?.toIntOrNull() ?: 1
+    }
+
+    private fun getRelatedOrderReservations(reservation: Storefront_reservation): List<Storefront_reservation> {
+        val targetRef = resolveOrderReference(reservation)
+        val targetStatus = reservation.status.uppercase()
+        val matching = repository.getAllReservations().filter {
+            resolveOrderReference(it).equals(targetRef, ignoreCase = true) &&
+                it.status.uppercase() == targetStatus
+        }
+        return if (matching.isNotEmpty()) {
+            matching.sortedWith(
+                compareBy<Storefront_reservation> { reservationItemSequenceIndex(it.reservation_id) }
+                    .thenBy { it.reservation_id },
+            )
+        } else {
+            listOf(reservation)
         }
     }
 
     fun markReservationSold(reservation: Storefront_reservation) {
         scope.launch {
-            val nowStr = "2026-11-04T12:00:00Z"
-
-            // 1. Mark sold in warehouse gateway
-            warehouseGateway.markItemSold(
-                inventoryItemId = reservation.inventory_item_id,
-                soldPrice = reservation.agreed_price,
-                soldDate = nowStr,
-                soldTo = reservation.buyer_name,
-            )
-
-            // 2. Mark sold in repository reservation
-            repository.updateReservationStatus(
-                reservationId = reservation.reservation_id,
-                status = "PAID_SOLD",
-                completedAt = nowStr,
-                notes = (reservation.notes ?: "") + " [Payment Cleared - Specimen Sold]",
-            )
-
-            // 3. Mark listing sold
-            repository.updateListingStatus(reservation.inventory_item_id, "SOLD", lastSyncedAt = nowStr)
-
-            // 4. Update remote Storefront listing to SOLD
-            val listing = repository.getListing(reservation.inventory_item_id)
-            val remoteId = listing?.storefront_listing_id?.takeIf { it.isNotBlank() } ?: reservation.inventory_item_id
+            val nowStr = BackofficeRepository.currentIsoTimestamp()
+            val groupItems = getRelatedOrderReservations(reservation)
             val sfUrl = repository.getSetting("storefront_url")
             val sfToken = repository.getSetting("storefront_token")
-            if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank()) {
-                try {
-                    val existingPayload = listing?.payload_json?.let { raw ->
-                        try {
-                            json.decodeFromString(ListingPayload.serializer(), raw)
-                        } catch (_: Exception) {
-                            null
+
+            for (item in groupItems) {
+                // 1. Mark sold in warehouse gateway
+                warehouseGateway.markItemSold(
+                    inventoryItemId = item.inventory_item_id,
+                    soldPrice = item.agreed_price,
+                    soldDate = nowStr,
+                    soldTo = item.buyer_name,
+                )
+
+                // 2. Mark sold in repository reservation
+                repository.updateReservationStatus(
+                    reservationId = item.reservation_id,
+                    status = "PAID_SOLD",
+                    completedAt = nowStr,
+                    notes = (item.notes ?: "") + " [Payment Cleared - Item Sold]",
+                )
+
+                // 3. Mark listing sold
+                repository.updateListingStatus(item.inventory_item_id, "SOLD", lastSyncedAt = nowStr)
+
+                // 4. Update remote Storefront listing to SOLD
+                val listing = repository.getListing(item.inventory_item_id)
+                val remoteId = listing?.storefront_listing_id?.takeIf { it.isNotBlank() } ?: item.inventory_item_id
+                if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank()) {
+                    try {
+                        val existingPayload = listing?.payload_json?.let { raw ->
+                            try {
+                                json.decodeFromString(ListingPayload.serializer(), raw)
+                            } catch (_: Exception) {
+                                null
+                            }
                         }
+                        val payload = (existingPayload ?: ListingPayload(
+                            inventoryItemId = item.inventory_item_id,
+                            targetChannel = listing?.target_channel ?: "DIRECT",
+                            pricing = ListingPricing(askingPrice = item.agreed_price, currency = item.currency),
+                            item = ListingItemDetails(title = item.item_title, sku = item.sku),
+                            sku = item.sku,
+                            storefrontListingId = remoteId,
+                            status = "SOLD",
+                        )).copy(status = "SOLD")
+                        apiClient.updateListing(sfUrl, sfToken, remoteId, payload)
+                    } catch (_: Exception) {
                     }
-                    val payload = (existingPayload ?: ListingPayload(
-                        inventoryItemId = reservation.inventory_item_id,
-                        targetChannel = listing?.target_channel ?: "DIRECT",
-                        pricing = ListingPricing(askingPrice = reservation.agreed_price, currency = reservation.currency),
-                        item = ListingItemDetails(title = reservation.item_title, sku = reservation.sku),
-                        sku = reservation.sku,
-                        storefrontListingId = remoteId,
-                        status = "SOLD",
-                    )).copy(status = "SOLD")
-                    apiClient.updateListing(sfUrl, sfToken, remoteId, payload)
+                }
+
+                repository.logSyncEvent(
+                    eventId = "evt_sold_${item.reservation_id}",
+                    timestamp = nowStr,
+                    eventType = "ITEM_SOLD",
+                    inventoryItemId = item.inventory_item_id,
+                    channel = listing?.target_channel ?: "DIRECT",
+                    summary = "Payment cleared for hold ${item.reservation_id} (${item.sku}): sold to ${item.buyer_name} for £%.2f.".format(item.agreed_price),
+                )
+            }
+
+            // 5. Sync PAID status back to Storefront order if linked to an ORD- number
+            val orderRef = resolveOrderReference(reservation).removePrefix("REF-")
+            if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && orderRef.startsWith("ORD-", ignoreCase = true)) {
+                try {
+                    apiClient.updateOrder(
+                        baseUrl = sfUrl,
+                        token = sfToken,
+                        request = UpdateStorefrontOrderRequest(
+                            orderNumber = orderRef,
+                            status = "PAID",
+                        ),
+                    )
                 } catch (_: Exception) {
                 }
             }
 
             loadData()
-            _uiState.update { it.copy(feedbackMessage = "Payment cleared! Specimen marked as SOLD.") }
+            val msg = if (groupItems.size > 1) {
+                "Payment cleared! All ${groupItems.size} items in order marked as SOLD."
+            } else {
+                "Payment cleared! Item marked as SOLD."
+            }
+            _uiState.update { it.copy(feedbackMessage = msg) }
+        }
+    }
+
+    fun markOrderDispatched(
+        reservation: Storefront_reservation,
+        trackingNumber: String? = null,
+        trackingCarrier: String? = null,
+    ) {
+        scope.launch {
+            val nowStr = BackofficeRepository.currentIsoTimestamp()
+            val groupItems = getRelatedOrderReservations(reservation)
+            val sfUrl = repository.getSetting("storefront_url")
+            val sfToken = repository.getSetting("storefront_token")
+            val trackingSuffix = if (!trackingNumber.isNullOrBlank()) {
+                val carrier = trackingCarrier?.takeIf { it.isNotBlank() }?.let { "$it: " } ?: ""
+                " [Dispatched - $carrier$trackingNumber]"
+            } else {
+                " [Dispatched]"
+            }
+
+            for (item in groupItems) {
+                val updatedNotes = ((item.notes ?: "") + trackingSuffix).trim()
+                repository.updateReservationStatus(
+                    reservationId = item.reservation_id,
+                    status = "PAID_SOLD",
+                    completedAt = item.completed_at ?: nowStr,
+                    notes = updatedNotes,
+                )
+            }
+
+            val orderRef = resolveOrderReference(reservation).removePrefix("REF-")
+            if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && orderRef.startsWith("ORD-", ignoreCase = true)) {
+                try {
+                    apiClient.updateOrder(
+                        baseUrl = sfUrl,
+                        token = sfToken,
+                        request = UpdateStorefrontOrderRequest(
+                            orderNumber = orderRef,
+                            status = "DISPATCHED",
+                            trackingNumber = trackingNumber?.trim()?.takeIf { it.isNotBlank() },
+                            trackingCarrier = trackingCarrier?.trim()?.takeIf { it.isNotBlank() },
+                        ),
+                    )
+                } catch (_: Exception) {
+                }
+            }
+
+            loadData()
+            _uiState.update {
+                it.copy(
+                    feedbackMessage = "Order $orderRef marked as Dispatched${if (!trackingNumber.isNullOrBlank()) " ($trackingNumber)" else ""}.",
+                )
+            }
         }
     }
 
     fun extendHold(reservation: Storefront_reservation, daysToAdd: Int = 7) {
         scope.launch {
+            val groupItems = getRelatedOrderReservations(reservation)
             val currentExp = reservation.hold_expires_at
             val extendedExp = try {
-                val dayPart = currentExp.substring(8, 10).toInt()
-                currentExp.substring(0, 8) + (dayPart + daysToAdd).toString().padStart(2, '0') + currentExp.substring(10)
+                val baseDate = java.time.LocalDate.parse(currentExp.take(10))
+                val suffix = currentExp.drop(10).ifBlank { "T12:00:00" }
+                baseDate.plusDays(daysToAdd.toLong()).toString() + suffix
             } catch (_: Exception) {
-                "2026-11-25T12:00:00Z"
+                java.time.LocalDate.now().plusDays(daysToAdd.toLong()).toString() + "T12:00:00"
             }
 
-            repository.extendReservationHold(reservation.reservation_id, extendedExp)
+            for (item in groupItems) {
+                repository.extendReservationHold(item.reservation_id, extendedExp)
+            }
             loadData()
-            _uiState.update { it.copy(feedbackMessage = "Hold for ${reservation.sku} extended by $daysToAdd days.") }
+            val label = if (groupItems.size > 1) "order (${groupItems.size} items)" else reservation.sku
+            _uiState.update { it.copy(feedbackMessage = "Hold for $label extended by $daysToAdd days.") }
+        }
+    }
+
+    fun updateReservationPostage(reservation: Storefront_reservation, postageAmount: Double) {
+        scope.launch {
+            val groupItems = getRelatedOrderReservations(reservation)
+            groupItems.forEachIndexed { idx, item ->
+                val itemPostage = if (idx == 0) postageAmount else 0.0
+                repository.updateReservationPostage(item.reservation_id, itemPostage)
+            }
+            val subtotal = groupItems.sumOf { it.agreed_price }
+            val label = if (groupItems.size > 1) "order (${groupItems.size} items)" else reservation.sku
+            loadData()
+            _uiState.update {
+                it.copy(
+                    feedbackMessage = "Postage updated to £%.2f for $label (Total: £%.2f).".format(
+                        postageAmount,
+                        subtotal + postageAmount,
+                    ),
+                )
+            }
         }
     }
 
     fun releaseHold(reservation: Storefront_reservation) {
         scope.launch {
-            val nowStr = "2026-11-04T12:00:00Z"
+            val groupItems = getRelatedOrderReservations(reservation)
+            releaseReservationsInternal(groupItems)
+            val orderRef = resolveOrderReference(reservation).removePrefix("REF-")
+            val sfUrl = repository.getSetting("storefront_url")
+            val sfToken = repository.getSetting("storefront_token")
+            if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && orderRef.startsWith("ORD-", ignoreCase = true)) {
+                try {
+                    apiClient.updateOrder(
+                        baseUrl = sfUrl,
+                        token = sfToken,
+                        request = UpdateStorefrontOrderRequest(
+                            orderNumber = orderRef,
+                            status = "CANCELLED",
+                        ),
+                    )
+                } catch (_: Exception) {
+                }
+            }
+            loadData()
+            val msg = if (groupItems.size > 1) {
+                "Order hold released. All ${groupItems.size} items restored to AVAILABLE status."
+            } else {
+                "Hold released. Item restored to AVAILABLE status."
+            }
+            _uiState.update { it.copy(feedbackMessage = msg) }
+        }
+    }
 
+    fun releaseSingleItemHold(reservation: Storefront_reservation) {
+        scope.launch {
+            val groupItems = getRelatedOrderReservations(reservation)
+            val remaining = groupItems.filter { it.reservation_id != reservation.reservation_id }
+            if (reservation.postage_amount > 0.0 && remaining.isNotEmpty()) {
+                val nextPrimary = remaining.first()
+                repository.updateReservationPostage(
+                    reservationId = nextPrimary.reservation_id,
+                    postageAmount = nextPrimary.postage_amount + reservation.postage_amount,
+                )
+                repository.updateReservationPostage(
+                    reservationId = reservation.reservation_id,
+                    postageAmount = 0.0,
+                )
+            }
+            releaseReservationsInternal(listOf(reservation))
+            loadData()
+            _uiState.update {
+                it.copy(feedbackMessage = "Released ${reservation.sku} from order. Item restored to AVAILABLE status.")
+            }
+        }
+    }
+
+    private suspend fun releaseReservationsInternal(itemsToRelease: List<Storefront_reservation>) {
+        val nowStr = BackofficeRepository.currentIsoTimestamp()
+        val sfUrl = repository.getSetting("storefront_url")
+        val sfToken = repository.getSetting("storefront_token")
+
+        for (item in itemsToRelease) {
             // 1. Mark reservation expired/released
             repository.updateReservationStatus(
-                reservationId = reservation.reservation_id,
+                reservationId = item.reservation_id,
                 status = "EXPIRED_RELEASED",
                 completedAt = nowStr,
-                notes = (reservation.notes ?: "") + " [Hold Released / Item Restored]",
+                notes = (item.notes ?: "") + " [Hold Released / Item Restored]",
             )
 
             // 2. Re-activate listing and warehouse item
-            repository.updateListingStatus(reservation.inventory_item_id, "ACTIVE", lastSyncedAt = nowStr)
-            warehouseGateway.markItemActive(reservation.inventory_item_id)
+            repository.updateListingStatus(item.inventory_item_id, "ACTIVE", lastSyncedAt = nowStr)
+            warehouseGateway.markItemActive(item.inventory_item_id)
 
             // 3. Update remote Storefront listing back to ACTIVE
-            val listing = repository.getListing(reservation.inventory_item_id)
-            val remoteId = listing?.storefront_listing_id?.takeIf { it.isNotBlank() } ?: reservation.inventory_item_id
-            val sfUrl = repository.getSetting("storefront_url")
-            val sfToken = repository.getSetting("storefront_token")
+            val listing = repository.getListing(item.inventory_item_id)
+            val remoteId = listing?.storefront_listing_id?.takeIf { it.isNotBlank() } ?: item.inventory_item_id
             if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank()) {
                 try {
                     val existingPayload = listing?.payload_json?.let { raw ->
@@ -396,11 +743,11 @@ class FulfillmentViewModel(
                         }
                     }
                     val payload = (existingPayload ?: ListingPayload(
-                        inventoryItemId = reservation.inventory_item_id,
+                        inventoryItemId = item.inventory_item_id,
                         targetChannel = listing?.target_channel ?: "DIRECT",
-                        pricing = ListingPricing(askingPrice = reservation.agreed_price, currency = reservation.currency),
-                        item = ListingItemDetails(title = reservation.item_title, sku = reservation.sku),
-                        sku = reservation.sku,
+                        pricing = ListingPricing(askingPrice = item.agreed_price, currency = item.currency),
+                        item = ListingItemDetails(title = item.item_title, sku = item.sku),
+                        sku = item.sku,
                         storefrontListingId = remoteId,
                         status = "ACTIVE",
                     )).copy(status = "ACTIVE")
@@ -409,13 +756,29 @@ class FulfillmentViewModel(
                 }
             }
 
-            loadData()
-            _uiState.update { it.copy(feedbackMessage = "Hold released. Specimen restored to AVAILABLE status.") }
+            repository.logSyncEvent(
+                eventId = "evt_rel_${item.reservation_id}",
+                timestamp = nowStr,
+                eventType = "HOLD_RELEASED",
+                inventoryItemId = item.inventory_item_id,
+                channel = listing?.target_channel ?: "DIRECT",
+                summary = "Released hold ${item.reservation_id} (${item.sku}); restored to Active listing.",
+            )
         }
     }
 
     fun printOrderSlip(reservation: Storefront_reservation) {
         scope.launch {
+            val relatedReservations = getRelatedOrderReservations(reservation)
+            val lineItems = relatedReservations.map { r ->
+                OrderSlipLineItem(
+                    sku = r.sku,
+                    title = r.item_title,
+                    price = r.agreed_price,
+                )
+            }
+            val totalPostage = relatedReservations.sumOf { it.postage_amount }
+
             val orderData = OrderSlipData(
                 storeName = repository.getSetting("storefront_name") ?: "Omnix Collectibles",
                 storeTagline = repository.getSetting("storefront_tagline") ?: "Curated Rare Collectibles & Ephemera",
@@ -426,8 +789,8 @@ class FulfillmentViewModel(
                 date = reservation.reserved_at.take(10),
                 sku = reservation.sku,
                 specimenTitle = reservation.item_title,
-                agreedPrice = reservation.agreed_price,
-                postageAmount = reservation.postage_amount,
+                agreedPrice = lineItems.sumOf { it.price },
+                postageAmount = totalPostage,
                 currency = reservation.currency,
                 buyerName = reservation.buyer_name,
                 buyerEmail = reservation.buyer_email,
@@ -435,6 +798,7 @@ class FulfillmentViewModel(
                 paymentMethod = reservation.payment_method,
                 paymentReference = reservation.payment_reference,
                 holdExpiresAt = reservation.hold_expires_at.take(10),
+                lineItems = lineItems,
             )
 
             if (documentPrinter != null) {
@@ -454,15 +818,75 @@ class FulfillmentViewModel(
         _uiState.update { it.copy(feedbackMessage = null) }
     }
 
+    private fun buildReservationGroups(reservations: List<Storefront_reservation>): List<ReservationOrderGroup> {
+        if (reservations.isEmpty()) return emptyList()
+        val grouped = LinkedHashMap<String, MutableList<Storefront_reservation>>()
+        for (res in reservations) {
+            val orderRef = resolveOrderReference(res)
+            val key = "${orderRef.uppercase()}|${res.status.uppercase()}"
+            grouped.getOrPut(key) { mutableListOf() }.add(res)
+        }
+        return grouped.map { (key, list) ->
+            val sortedItems = list.sortedWith(
+                compareBy<Storefront_reservation> { reservationItemSequenceIndex(it.reservation_id) }
+                    .thenBy { it.reservation_id },
+            )
+            val primary = sortedItems.first()
+            val displayRef = primary.payment_reference?.takeIf { it.isNotBlank() }?.removePrefix("REF-")
+                ?: resolveOrderReference(primary)
+            ReservationOrderGroup(
+                groupKey = key,
+                orderRef = displayRef,
+                primaryReservation = primary,
+                items = sortedItems,
+            )
+        }
+    }
+
+    private fun applyReservationGroupFilter(
+        groups: List<ReservationOrderGroup>,
+        filter: String,
+        searchQuery: String,
+    ): List<ReservationOrderGroup> {
+        return groups.filter { grp ->
+            val matchesFilter = when (filter.uppercase()) {
+                "ALL" -> true
+                "ACTIVE" -> grp.status.uppercase() in listOf("PENDING_PAYMENT", "PAID_SOLD")
+                else -> grp.status.uppercase() == filter.uppercase()
+            }
+            val matchesSearch = if (searchQuery.isBlank()) true else {
+                grp.buyerName.contains(searchQuery, ignoreCase = true) ||
+                    grp.orderRef.contains(searchQuery, ignoreCase = true) ||
+                    (grp.primaryReservation.payment_reference?.contains(searchQuery, ignoreCase = true) == true) ||
+                    grp.items.any { item ->
+                        item.item_title.contains(searchQuery, ignoreCase = true) ||
+                            item.sku.contains(searchQuery, ignoreCase = true) ||
+                            item.reservation_id.contains(searchQuery, ignoreCase = true)
+                    }
+            }
+            matchesFilter && matchesSearch
+        }
+    }
+
     private fun applyInquiryFilter(
         items: List<Storefront_inquiry>,
         filter: String,
         searchQuery: String,
+        reservations: List<Storefront_reservation> = _uiState.value.reservations,
     ): List<Storefront_inquiry> {
         return items.filter { inq ->
             val matchesFilter = when (filter.uppercase()) {
                 "ALL" -> true
-                "RESERVED", "CONVERTED" -> inq.status.uppercase() in listOf("CONVERTED", "CONVERTED_TO_HOLD", "RESERVED")
+                "RESERVED", "CONVERTED" -> {
+                    inq.status.uppercase() in listOf("CONVERTED", "CONVERTED_TO_HOLD", "RESERVED") ||
+                    reservations.any { res ->
+                        res.status.uppercase() in listOf("PENDING_PAYMENT", "PAID_SOLD") && (
+                            res.source_inquiry_id == inq.inquiry_id ||
+                            (!inq.inventory_item_id.isNullOrBlank() && res.inventory_item_id == inq.inventory_item_id) ||
+                            (!inq.sku.isNullOrBlank() && res.sku.equals(inq.sku, ignoreCase = true))
+                        )
+                    }
+                }
                 else -> inq.status.uppercase() == filter.uppercase()
             }
             val matchesSearch = if (searchQuery.isBlank()) true else {
@@ -483,6 +907,7 @@ class FulfillmentViewModel(
         return items.filter { res ->
             val matchesFilter = when (filter.uppercase()) {
                 "ALL" -> true
+                "ACTIVE" -> res.status.uppercase() in listOf("PENDING_PAYMENT", "PAID_SOLD")
                 else -> res.status.uppercase() == filter.uppercase()
             }
             val matchesSearch = if (searchQuery.isBlank()) true else {

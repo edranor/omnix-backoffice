@@ -23,29 +23,36 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Email
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.HourglassBottom
 import androidx.compose.material.icons.outlined.HourglassTop
-import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Paid
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Refresh
@@ -62,8 +69,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -75,21 +80,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.edranor.omnix.backoffice.database.Storefront_inquiry
 import org.edranor.omnix.backoffice.database.Storefront_reservation
+import org.edranor.omnix.backoffice.storefront.domain.ShippingRateOption
+import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
 import org.edranor.omnix.backoffice.theme.Dimens
+import org.edranor.omnix.backoffice.theme.OmnixBlue
 import org.edranor.omnix.backoffice.theme.OmnixNavy
 import org.edranor.omnix.backoffice.ui.components.StatusBadge
+import org.edranor.omnix.backoffice.ui.listings.InventoryDetailsDialog
+import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
+import java.net.URLEncoder
 
 @Composable
 fun FulfillmentScreen(
     viewModel: FulfillmentViewModel,
 ) {
     val state by viewModel.uiState.collectAsState()
+    var inspectingItem by remember { mutableStateOf<WarehouseItemSummary?>(null) }
 
     Column(
         modifier = Modifier
@@ -97,7 +110,7 @@ fun FulfillmentScreen(
             .background(MaterialTheme.colorScheme.background)
             .padding(Dimens.paddingLarge),
     ) {
-        // Header
+        // Header with Tab Switcher
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -111,15 +124,47 @@ fun FulfillmentScreen(
                     color = OmnixNavy,
                 )
                 Text(
-                    text = "Buyer enquiries, payment reservations, and dispatch slips.",
+                    text = "Buyer enquiries, customer holds, and dispatch slips.",
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { viewModel.loadData() }) {
-                    Icon(Icons.Outlined.Refresh, contentDescription = "Refresh", tint = OmnixNavy)
+                // Compact Header Tabs
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(4.dp),
+                ) {
+                    TabButton(
+                        title = "Buyer Enquiries",
+                        count = state.inquiries.size,
+                        isSelected = state.selectedTab == 0,
+                        onClick = { viewModel.selectTab(0) },
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    TabButton(
+                        title = "Orders & Holds",
+                        count = state.reservationGroups.count { it.status.uppercase() in listOf("PENDING_PAYMENT", "PAID_SOLD") },
+                        isSelected = state.selectedTab == 1,
+                        onClick = { viewModel.selectTab(1) },
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(Dimens.spacingSmall))
+
+                IconButton(
+                    onClick = { viewModel.syncAndLoad() },
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        Icons.Outlined.Refresh,
+                        contentDescription = "Refresh",
+                        tint = OmnixNavy,
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
             }
         }
@@ -133,7 +178,7 @@ fun FulfillmentScreen(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
                     .background(OmnixNavy.copy(alpha = 0.1f))
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -157,38 +202,6 @@ fun FulfillmentScreen(
             Spacer(modifier = Modifier.height(Dimens.spacingMedium))
         }
 
-        // Tabs
-        TabRow(
-            selectedTabIndex = state.selectedTab,
-            containerColor = MaterialTheme.colorScheme.surface,
-            contentColor = OmnixNavy,
-        ) {
-            Tab(
-                selected = state.selectedTab == 0,
-                onClick = { viewModel.selectTab(0) },
-                text = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Inbox, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Buyer Enquiries Inbox (${state.inquiries.size})", fontWeight = FontWeight.SemiBold)
-                    }
-                },
-            )
-            Tab(
-                selected = state.selectedTab == 1,
-                onClick = { viewModel.selectTab(1) },
-                text = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.HourglassTop, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Specimen Holds & Reservations (${state.reservations.size})", fontWeight = FontWeight.SemiBold)
-                    }
-                },
-            )
-        }
-
-        Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-
         // Tab Content
         if (state.isLoading) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -198,6 +211,7 @@ fun FulfillmentScreen(
             InquiriesInboxTab(
                 state = state,
                 viewModel = viewModel,
+                onInspectItem = { inspectingItem = it },
             )
         } else {
             ReservationsTab(
@@ -207,21 +221,33 @@ fun FulfillmentScreen(
         }
     }
 
-    // Reservation Modal
+    // Item Inspection Modal
+    inspectingItem?.let { item ->
+        InventoryDetailsDialog(
+            item = item,
+            onPublish = null,
+            onDismiss = { inspectingItem = null },
+        )
+    }
+
+    // Place Item on Hold Modal
     if (state.showHoldDialog) {
         val inquiry = state.holdDialogInquiry
         val item = state.holdDialogItemSummary
         val itemId = inquiry?.inventory_item_id ?: item?.inventoryItemId ?: "UNKNOWN"
-        val itemTitle = inquiry?.item_title ?: item?.title ?: "Specimen Hold"
+        val itemTitle = inquiry?.item_title ?: item?.title ?: "Item Hold"
         val sku = inquiry?.sku ?: item?.sku ?: ""
         val price = item?.askingPrice ?: 0.0
+        val derivedDesc = item?.toDerivedDescription()
 
         ReservationHoldDialog(
             inventoryItemId = itemId,
             itemTitle = itemTitle,
             sku = sku,
             initialPrice = price,
+            itemDescription = derivedDesc,
             sourceInquiry = inquiry,
+            shippingRateOptions = state.shippingRateOptions,
             onConfirmReservation = { days, agreedPrice, postage, method, name, email, addr, notes ->
                 viewModel.createReservation(
                     inventoryItemId = itemId,
@@ -243,10 +269,25 @@ fun FulfillmentScreen(
     }
 }
 
+private fun isInquiryOnHold(
+    inquiry: Storefront_inquiry,
+    reservations: List<Storefront_reservation>,
+): Boolean {
+    return inquiry.status.uppercase() in listOf("CONVERTED", "CONVERTED_TO_HOLD", "RESERVED") ||
+        reservations.any { res ->
+            res.status.uppercase() in listOf("PENDING_PAYMENT", "PAID_SOLD") && (
+                res.source_inquiry_id == inquiry.inquiry_id ||
+                    (!inquiry.inventory_item_id.isNullOrBlank() && res.inventory_item_id == inquiry.inventory_item_id) ||
+                    (!inquiry.sku.isNullOrBlank() && res.sku.equals(inquiry.sku, ignoreCase = true))
+                )
+        }
+}
+
 @Composable
 private fun InquiriesInboxTab(
     state: FulfillmentUiState,
     viewModel: FulfillmentViewModel,
+    onInspectItem: (WarehouseItemSummary) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         // Filters & Search Row
@@ -258,29 +299,26 @@ private fun InquiriesInboxTab(
             OutlinedTextField(
                 value = state.searchQuery,
                 onValueChange = { viewModel.setSearchQuery(it) },
-                placeholder = { Text("Search buyer, specimen, or message...") },
-                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                modifier = Modifier.width(360.dp).height(50.dp),
+                placeholder = { Text("Search buyer, item, or message...", fontSize = 13.sp) },
+                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                modifier = Modifier.width(320.dp),
                 singleLine = true,
+                shape = RoundedCornerShape(8.dp),
             )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("ALL", "UNREAD", "REPLIED", "RESERVED", "CLOSED").forEach { filter ->
-                    val isSelected = state.inquiryFilter.equals(filter, ignoreCase = true)
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (isSelected) OmnixNavy else MaterialTheme.colorScheme.surfaceVariant)
-                            .clickable { viewModel.setInquiryFilter(filter) }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                    ) {
-                        Text(
-                            text = filter,
-                            fontSize = 11.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                            color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
-                        )
+                    val count = when (filter) {
+                        "ALL" -> state.inquiries.size
+                        "RESERVED" -> state.inquiries.count { isInquiryOnHold(it, state.reservations) }
+                        else -> state.inquiries.count { it.status.equals(filter, ignoreCase = true) }
                     }
+                    val displayLabel = if (filter == "RESERVED") "ON HOLD" else filter
+                    FilterChip(
+                        label = "$displayLabel ($count)",
+                        isSelected = state.inquiryFilter.equals(filter, ignoreCase = true),
+                        onClick = { viewModel.setInquiryFilter(filter) },
+                    )
                 }
             }
         }
@@ -289,9 +327,9 @@ private fun InquiriesInboxTab(
 
         // Split Master-Detail Layout
         Row(modifier = Modifier.fillMaxSize()) {
-            // Left Master List
+            // Left Master List (High Density)
             Card(
-                modifier = Modifier.width(380.dp).fillMaxHeight(),
+                modifier = Modifier.width(340.dp).fillMaxHeight(),
                 shape = RoundedCornerShape(12.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
@@ -308,48 +346,93 @@ private fun InquiriesInboxTab(
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
                         items(state.filteredInquiries) { inquiry ->
                             val isSelected = state.selectedInquiry?.inquiry_id == inquiry.inquiry_id
-                            Column(
+                            val isThisInqReserved = isInquiryOnHold(inquiry, state.reservations)
+                            val isUnread = inquiry.status.equals("UNREAD", ignoreCase = true) && !isThisInqReserved
+
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .height(IntrinsicSize.Min)
                                     .clickable { viewModel.selectInquiry(inquiry) }
-                                    .background(if (isSelected) OmnixNavy.copy(alpha = 0.08f) else Color.Transparent)
-                                    .padding(Dimens.paddingMedium),
+                                    .background(
+                                        when {
+                                            isSelected -> OmnixNavy.copy(alpha = 0.08f)
+                                            isUnread -> OmnixBlue.copy(alpha = 0.04f)
+                                            else -> Color.Transparent
+                                        },
+                                    ),
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
+                                // Unread / Selected Left Accent Bar
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.dp)
+                                        .fillMaxHeight()
+                                        .background(
+                                            when {
+                                                isSelected -> OmnixNavy
+                                                isUnread -> OmnixBlue
+                                                else -> Color.Transparent
+                                            },
+                                        ),
+                                )
+
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
                                 ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = inquiry.sender_name,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp,
+                                            color = OmnixNavy,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        StatusBadge(
+                                            if (isThisInqReserved && inquiry.status.uppercase() in listOf("UNREAD", "READ")) {
+                                                "RESERVED"
+                                            } else {
+                                                inquiry.status
+                                            },
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = inquiry.item_title ?: inquiry.sku ?: "General Enquiry",
+                                            fontSize = 12.sp,
+                                            fontWeight = if (isUnread) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = inquiry.received_at.take(10),
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.outline,
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(2.dp))
                                     Text(
-                                        text = inquiry.sender_name,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp,
-                                        color = OmnixNavy,
+                                        text = inquiry.message,
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
-                                    StatusBadge(inquiry.status)
                                 }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = inquiry.item_title ?: inquiry.sku ?: "General Enquiry",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = inquiry.message,
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = inquiry.received_at.take(19).replace('T', ' '),
-                                    fontSize = 10.sp,
-                                    color = MaterialTheme.colorScheme.outline,
-                                )
                             }
                             HorizontalDivider()
                         }
@@ -372,16 +455,34 @@ private fun InquiriesInboxTab(
                         Text(
                             text = "Select an enquiry from the list to review details.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 14.sp,
+                            fontSize = 13.sp,
                         )
                     }
                 } else {
+                    val activeHold = state.reservations.firstOrNull { res ->
+                        res.status.uppercase() in listOf("PENDING_PAYMENT", "PAID_SOLD") && (
+                            res.source_inquiry_id == selected.inquiry_id ||
+                                (!selected.inventory_item_id.isNullOrBlank() && res.inventory_item_id == selected.inventory_item_id) ||
+                                (!selected.sku.isNullOrBlank() && res.sku.equals(selected.sku, ignoreCase = true))
+                            )
+                    }
+
                     InquiryDetailPanel(
                         inquiry = selected,
                         itemSummary = state.selectedInquiryItem,
+                        isReserved = state.isSelectedInquiryReserved,
+                        activeHold = activeHold,
                         onSaveNotes = { notes -> viewModel.saveInquiryNotes(selected.inquiry_id, notes) },
                         onUpdateStatus = { status -> viewModel.updateInquiryStatus(selected.inquiry_id, status) },
                         onConvertToReservation = { viewModel.openReservationDialogForInquiry(selected) },
+                        onInspectItem = { state.selectedInquiryItem?.let(onInspectItem) },
+                        onViewHoldInTab = {
+                            val searchKey = activeHold?.reservation_id ?: selected.sku ?: selected.inventory_item_id ?: ""
+                            viewModel.setReservationFilter("ALL")
+                            viewModel.setSearchQuery(searchKey)
+                            viewModel.selectTab(1)
+                        },
+                        onReleaseHold = { activeHold?.let { viewModel.releaseHold(it) } },
                     )
                 }
             }
@@ -392,27 +493,35 @@ private fun InquiriesInboxTab(
 @Composable
 private fun InquiryDetailPanel(
     inquiry: Storefront_inquiry,
-    itemSummary: org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary?,
+    itemSummary: WarehouseItemSummary?,
+    isReserved: Boolean = false,
+    activeHold: Storefront_reservation? = null,
     onSaveNotes: (String) -> Unit,
     onUpdateStatus: (String) -> Unit,
     onConvertToReservation: () -> Unit,
+    onInspectItem: () -> Unit = {},
+    onViewHoldInTab: () -> Unit = {},
+    onReleaseHold: () -> Unit = {},
 ) {
     var notesText by remember(inquiry.inquiry_id) { mutableStateOf(inquiry.seller_reply_notes ?: "") }
+    val uriHandler = LocalUriHandler.current
+    val derivedDescription = remember(itemSummary) { itemSummary?.toDerivedDescription() }
+    val primaryTitle = inquiry.item_title ?: itemSummary?.title ?: derivedDescription ?: "Item Enquiry"
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(Dimens.paddingLarge)
-            .verticalScroll(rememberScrollState()),
+            .padding(Dimens.paddingMedium),
     ) {
-        // Specimen Info Header Card
+        // 1. Pinned Top Item Info Header
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(8.dp))
                 .background(OmnixNavy.copy(alpha = 0.05f))
                 .border(1.dp, OmnixNavy.copy(alpha = 0.15f), RoundedCornerShape(8.dp))
-                .padding(Dimens.paddingMedium),
+                .let { mod -> if (itemSummary != null) mod.clickable { onInspectItem() } else mod }
+                .padding(horizontal = 12.dp, vertical = 10.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -420,146 +529,291 @@ private fun InquiryDetailPanel(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(54.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(6.dp))
                         .background(OmnixNavy),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Outlined.Sell, contentDescription = null, tint = Color.White)
+                    Icon(Icons.Outlined.Sell, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                 }
-                Spacer(modifier = Modifier.width(Dimens.spacingMedium))
+                Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = inquiry.sku ?: itemSummary?.sku ?: "SKU PENDING",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = OmnixNavy,
-                        )
-                        if (itemSummary?.askingPrice != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = "Price: £%.2f".format(itemSummary.askingPrice),
+                                text = inquiry.sku ?: itemSummary?.sku ?: "SKU PENDING",
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = OmnixNavy,
-                                fontSize = 14.sp,
                             )
+                            if (isReserved) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                StatusBadge("RESERVED")
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (itemSummary?.askingPrice != null) {
+                                Text(
+                                    text = "Price: £%.2f".format(itemSummary.askingPrice),
+                                    fontWeight = FontWeight.Bold,
+                                    color = OmnixNavy,
+                                    fontSize = 13.sp,
+                                )
+                            }
+                            if (itemSummary != null) {
+                                OutlinedButton(
+                                    onClick = onInspectItem,
+                                    shape = RoundedCornerShape(6.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.height(24.dp),
+                                ) {
+                                    Icon(Icons.Outlined.Info, contentDescription = "Inspect Item", modifier = Modifier.size(12.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Inspect", fontSize = 10.sp)
+                                }
+                            }
                         }
                     }
                     Text(
-                        text = inquiry.item_title ?: itemSummary?.title ?: "Specimen Enquiry",
-                        fontSize = 15.sp,
+                        text = primaryTitle,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    // Storage Location Indicator
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Outlined.LocationOn,
-                            contentDescription = null,
-                            tint = OmnixNavy,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
+                    if (!derivedDescription.isNullOrBlank() && derivedDescription != primaryTitle) {
                         Text(
-                            text = "Storage Location: ${itemSummary?.storageLocation?.takeIf { it.isNotBlank() } ?: "Not Specified"}",
-                            fontSize = 12.sp,
-                            color = OmnixNavy,
-                            fontWeight = FontWeight.Medium,
+                            text = derivedDescription,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Outlined.LocationOn,
+                                contentDescription = null,
+                                tint = OmnixNavy,
+                                modifier = Modifier.size(12.dp),
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = "Storage: ${itemSummary?.storageLocation?.takeIf { it.isNotBlank() } ?: "Not Specified"}",
+                                fontSize = 11.sp,
+                                color = OmnixNavy,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                        if (activeHold != null) {
+                            Text(
+                                text = "Held for ${activeHold.buyer_name} (Expires ${activeHold.hold_expires_at.take(10)})",
+                                fontSize = 11.sp,
+                                color = Color(0xFFE65100),
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
                     }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+        Spacer(modifier = Modifier.height(10.dp))
 
-        // Sender & Message
+        // 2. Flex Buyer & Message Card (Fills available height and scrolls internally)
         Card(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
             shape = RoundedCornerShape(8.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
         ) {
-            Column(modifier = Modifier.padding(Dimens.paddingMedium)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(12.dp),
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column {
-                        Text(text = inquiry.sender_name, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        if (!inquiry.sender_email.isNullOrBlank()) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Outlined.Email, contentDescription = null, modifier = Modifier.size(13.dp), tint = MaterialTheme.colorScheme.outline)
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(text = inquiry.sender_email, fontSize = 12.sp, color = MaterialTheme.colorScheme.outline)
+                    SelectionContainer(modifier = Modifier.weight(1f, fill = false)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(text = inquiry.sender_name, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            if (!inquiry.sender_email.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "<${inquiry.sender_email}>",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.outline,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
                     }
-                    StatusBadge(inquiry.status)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (!inquiry.sender_email.isNullOrBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    val skuPart = inquiry.sku ?: itemSummary?.sku ?: ""
+                                    val rawSubject = "Re: ${if (skuPart.isNotBlank()) "[$skuPart] " else ""}$primaryTitle"
+                                    val encodedSubject = try {
+                                        URLEncoder.encode(rawSubject, "UTF-8").replace("+", "%20")
+                                    } catch (_: Exception) {
+                                        "Enquiry"
+                                    }
+                                    runCatching {
+                                        uriHandler.openUri("mailto:${inquiry.sender_email}?subject=$encodedSubject")
+                                    }
+                                },
+                                shape = RoundedCornerShape(6.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.height(24.dp),
+                            ) {
+                                Icon(Icons.Outlined.Email, contentDescription = "Reply via Email", modifier = Modifier.size(12.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Reply via Email", fontSize = 10.sp)
+                            }
+                        }
+                        Text(
+                            text = inquiry.received_at.take(19).replace('T', ' '),
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.outline,
+                        )
+                        StatusBadge(inquiry.status)
+                    }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 HorizontalDivider()
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-                Text(
-                    text = inquiry.message,
-                    fontSize = 13.sp,
-                    lineHeight = 20.sp,
-                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    SelectionContainer {
+                        Text(
+                            text = inquiry.message,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                        )
+                    }
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+        Spacer(modifier = Modifier.height(10.dp))
 
-        // Internal Notes
-        Text(text = "Internal Notes & Dispatch Directives", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-        Spacer(modifier = Modifier.height(6.dp))
-        OutlinedTextField(
-            value = notesText,
-            onValueChange = { notesText = it },
-            placeholder = { Text("Write private seller notes or buyer agreements here...") },
-            modifier = Modifier.fillMaxWidth(),
-            maxLines = 4,
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            OutlinedButton(onClick = { onSaveNotes(notesText) }) {
-                Text("Save Notes")
-            }
-        }
-
-        Spacer(modifier = Modifier.height(Dimens.spacingLarge))
-        HorizontalDivider()
-        Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-
-        // Action Buttons Row
+        // 3. Pinned Bottom Internal Notes + Action Bar
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { onUpdateStatus("REPLIED") }) {
-                    Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Mark Replied")
+            Text(text = "Internal Notes & Dispatch Directives", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+            OutlinedButton(
+                onClick = { onSaveNotes(notesText) },
+                shape = RoundedCornerShape(6.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                modifier = Modifier.height(26.dp),
+            ) {
+                Text("Save Notes", fontSize = 11.sp)
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        OutlinedTextField(
+            value = notesText,
+            onValueChange = { notesText = it },
+            placeholder = { Text("Private seller notes or buyer agreements...", fontSize = 12.sp) },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp, max = 72.dp),
+            maxLines = 2,
+            shape = RoundedCornerShape(6.dp),
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+        HorizontalDivider()
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Action Buttons Row (Pinned at Bottom)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(
+                    onClick = { onUpdateStatus("REPLIED") },
+                    shape = RoundedCornerShape(6.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Mark Replied", fontSize = 11.sp)
                 }
-                OutlinedButton(onClick = { onUpdateStatus("CLOSED") }) {
-                    Icon(Icons.Outlined.Archive, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Close")
+                OutlinedButton(
+                    onClick = { onUpdateStatus("CLOSED") },
+                    shape = RoundedCornerShape(6.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Icon(Icons.Outlined.Archive, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Close", fontSize = 11.sp)
                 }
             }
 
-            Button(
-                onClick = onConvertToReservation,
-                colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
-            ) {
-                Icon(Icons.Outlined.HourglassTop, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Reserve")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (isReserved) {
+                    if (activeHold != null && activeHold.status == "PENDING_PAYMENT") {
+                        OutlinedButton(
+                            onClick = onReleaseHold,
+                            shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Release Hold", fontSize = 11.sp)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onViewHoldInTab,
+                        shape = RoundedCornerShape(6.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(13.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("View Hold", fontSize = 11.sp)
+                    }
+                }
+
+                Button(
+                    onClick = onConvertToReservation,
+                    enabled = !isReserved,
+                    shape = RoundedCornerShape(6.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = OmnixNavy,
+                        disabledContainerColor = Color(0xFFE65100).copy(alpha = 0.15f),
+                        disabledContentColor = Color(0xFFE65100),
+                    ),
+                ) {
+                    Icon(
+                        if (isReserved) Icons.Outlined.HourglassBottom else Icons.Outlined.HourglassTop,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (isReserved) "On Hold" else "Hold", fontSize = 11.sp)
+                }
             }
         }
     }
@@ -580,201 +834,594 @@ private fun ReservationsTab(
             OutlinedTextField(
                 value = state.searchQuery,
                 onValueChange = { viewModel.setSearchQuery(it) },
-                placeholder = { Text("Search reservation ref, buyer, or SKU...") },
-                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                modifier = Modifier.width(360.dp).height(50.dp),
+                placeholder = { Text("Search hold ref, buyer, or SKU...", fontSize = 13.sp) },
+                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                modifier = Modifier.width(320.dp),
                 singleLine = true,
+                shape = RoundedCornerShape(8.dp),
             )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("ALL", "PENDING_PAYMENT", "PAID_SOLD", "EXPIRED_RELEASED").forEach { filter ->
-                    val isSelected = state.reservationFilter.equals(filter, ignoreCase = true)
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (isSelected) OmnixNavy else MaterialTheme.colorScheme.surfaceVariant)
-                            .clickable { viewModel.setReservationFilter(filter) }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                    ) {
-                        Text(
-                            text = filter.replace('_', ' '),
-                            fontSize = 11.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                            color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
-                        )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("ACTIVE", "PAID_SOLD", "PENDING_PAYMENT", "EXPIRED_RELEASED", "ALL").forEach { filter ->
+                    val count = when (filter) {
+                        "ALL" -> state.reservationGroups.size
+                        "ACTIVE" -> state.reservationGroups.count { it.status.uppercase() in listOf("PENDING_PAYMENT", "PAID_SOLD") }
+                        else -> state.reservationGroups.count { it.status.equals(filter, ignoreCase = true) }
                     }
+                    val chipLabel = when (filter) {
+                        "ACTIVE" -> "ACTIVE"
+                        "PENDING_PAYMENT" -> "ON HOLD"
+                        "PAID_SOLD" -> "PAID / SOLD"
+                        "EXPIRED_RELEASED" -> "RELEASED"
+                        "ALL" -> "ALL"
+                        else -> filter
+                    }
+                    FilterChip(
+                        label = "$chipLabel ($count)",
+                        isSelected = state.reservationFilter.equals(filter, ignoreCase = true),
+                        onClick = { viewModel.setReservationFilter(filter) },
+                    )
                 }
             }
         }
 
         Spacer(modifier = Modifier.height(Dimens.spacingMedium))
 
-        // Reservations List
+        // Reservations Table Card
         Card(
             modifier = Modifier.fillMaxSize(),
             shape = RoundedCornerShape(12.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         ) {
-            if (state.filteredReservations.isEmpty()) {
+            if (state.filteredReservationGroups.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        text = "No active specimen reservations.",
+                        text = if (state.reservationFilter.equals("ACTIVE", ignoreCase = true) || state.reservationFilter.equals("PENDING_PAYMENT", ignoreCase = true)) {
+                            "No active orders or holds."
+                        } else {
+                            "No orders or holds match filter."
+                        },
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 14.sp,
+                        fontSize = 13.sp,
                     )
                 }
             } else {
-                LazyColumn(modifier = Modifier.fillMaxSize().padding(Dimens.paddingMedium)) {
-                    items(state.filteredReservations) { res ->
-                        ReservationCard(
-                            reservation = res,
-                            onMarkSold = { viewModel.markReservationSold(res) },
-                            onExtendHold = { viewModel.extendHold(res, 7) },
-                            onReleaseHold = { viewModel.releaseHold(res) },
-                            onPrintOrderSlip = { viewModel.printOrderSlip(res) },
-                        )
-                        Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-                    }
-                }
+                ReservationsTable(
+                    reservationGroups = state.filteredReservationGroups,
+                    shippingRateOptions = state.shippingRateOptions,
+                    onMarkSold = { viewModel.markReservationSold(it) },
+                    onMarkDispatched = { res, tracking, carrier -> viewModel.markOrderDispatched(res, tracking, carrier) },
+                    onExtendHold = { viewModel.extendHold(it, 7) },
+                    onReleaseHold = { viewModel.releaseHold(it) },
+                    onReleaseSingleItem = { viewModel.releaseSingleItemHold(it) },
+                    onPrintOrderSlip = { viewModel.printOrderSlip(it) },
+                    onUpdatePostage = { res, rate -> viewModel.updateReservationPostage(res, rate) },
+                )
             }
         }
     }
 }
 
 @Composable
-private fun ReservationCard(
-    reservation: Storefront_reservation,
-    onMarkSold: () -> Unit,
-    onExtendHold: () -> Unit,
-    onReleaseHold: () -> Unit,
-    onPrintOrderSlip: () -> Unit,
+private fun ReservationsTable(
+    reservationGroups: List<ReservationOrderGroup>,
+    shippingRateOptions: List<ShippingRateOption>,
+    onMarkSold: (Storefront_reservation) -> Unit,
+    onMarkDispatched: (Storefront_reservation, String?, String?) -> Unit,
+    onExtendHold: (Storefront_reservation) -> Unit,
+    onReleaseHold: (Storefront_reservation) -> Unit,
+    onReleaseSingleItem: (Storefront_reservation) -> Unit,
+    onPrintOrderSlip: (Storefront_reservation) -> Unit,
+    onUpdatePostage: (Storefront_reservation, Double) -> Unit,
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(10.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
-    ) {
-        Column(modifier = Modifier.padding(Dimens.paddingMedium)) {
+    var expandedGroupKey by remember { mutableStateOf<String?>(null) }
+
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                    .padding(horizontal = Dimens.paddingMedium, vertical = Dimens.paddingSmall),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = reservation.sku,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
-                        color = OmnixNavy,
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "• Ref: ${reservation.reservation_id}",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.outline,
-                    )
-                }
-                StatusBadge(reservation.status)
+                Text("Ref / SKU", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.1f))
+                Text("Order / Item(s)", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.8f))
+                Text("Buyer & Contact", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.8f))
+                Text("Amount", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.9f))
+                Text("Hold Expires", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.9f))
+                Text("Status", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.9f))
+                Text("Actions", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(2.6f))
             }
+            HorizontalDivider()
+        }
 
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = reservation.item_title,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
+        items(reservationGroups) { group ->
+            val res = group.primaryReservation
+            val isExpanded = expandedGroupKey == group.groupKey
+            val sym = if (group.currency == "GBP") "£" else if (group.currency == "EUR") "€" else "$"
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Details Row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expandedGroupKey = if (isExpanded) null else group.groupKey }
+                    .background(if (isExpanded) OmnixNavy.copy(alpha = 0.04f) else Color.Transparent),
             ) {
-                Column {
-                    Text(text = "Buyer: ${reservation.buyer_name}", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    if (!reservation.buyer_email.isNullOrBlank()) {
-                        Text(text = "Email: ${reservation.buyer_email}", fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = Dimens.paddingMedium, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    // Ref / SKU
+                    Column(modifier = Modifier.weight(1.1f)) {
+                        if (group.isBasketOrder) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(OmnixNavy)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    text = "BASKET (${group.itemCount} ITEMS)",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "Ref: ${group.orderRef}",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.outline,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        } else {
+                            Text(
+                                text = res.sku,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = OmnixNavy,
+                            )
+                            Text(
+                                text = "Ref: ${group.orderRef}",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.outline,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
-                    if (!reservation.buyer_postal_address.isNullOrBlank()) {
+
+                    // Order / Specimen
+                    Column(modifier = Modifier.weight(1.8f)) {
+                        if (group.isBasketOrder) {
+                            Text(
+                                text = "Direct Basket Order — ${group.itemCount} Items",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = OmnixNavy,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val previewSkus = group.items.take(3).joinToString(", ") { it.sku }
+                            val moreLabel = if (group.itemCount > 3) " +${group.itemCount - 3} more" else ""
+                            Text(
+                                text = "$previewSkus$moreLabel (click to view all)",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        } else {
+                            Text(
+                                text = res.item_title,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (!res.notes.isNullOrBlank()) {
+                                Text(
+                                    text = "Notes: ${res.notes}",
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+
+                    // Buyer & Contact
+                    Column(modifier = Modifier.weight(1.8f)) {
                         Text(
-                            text = "Address: ${reservation.buyer_postal_address.replace("\n", ", ")}",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.outline,
+                            text = group.buyerName,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                        )
+                        val contactSub = group.buyerEmail?.takeIf { it.isNotBlank() }
+                            ?: group.buyerPostalAddress?.replace('\n', ' ')?.takeIf { it.isNotBlank() }
+                        if (contactSub != null) {
+                            Text(
+                                text = contactSub,
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.outline,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    // Amount
+                    Column(modifier = Modifier.weight(0.9f)) {
+                        Text(
+                            text = "$sym%.2f".format(group.totalAmount),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = OmnixNavy,
+                        )
+                        Text(
+                            text = "$sym%.2f + $sym%.2f P&P".format(group.itemsSubtotal, group.postageAmount),
+                            fontSize = 9.sp,
+                            color = MaterialTheme.colorScheme.outline,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = group.paymentMethod.replace('_', ' '),
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.outline,
+                            maxLines = 1,
+                        )
+                    }
+
+                    // Hold Expires
+                    Text(
+                        text = group.holdExpiresAt.take(10),
+                        fontSize = 11.sp,
+                        fontWeight = if (group.status == "PENDING_PAYMENT") FontWeight.Bold else FontWeight.Normal,
+                        color = if (group.status == "PENDING_PAYMENT") Color(0xFFC62828) else MaterialTheme.colorScheme.outline,
+                        modifier = Modifier.weight(0.9f),
+                    )
+
+                    // Status
+                    Box(modifier = Modifier.weight(0.9f)) {
+                        StatusBadge(group.status)
+                    }
+
+                    // Actions
+                    Row(
+                        modifier = Modifier.weight(2.6f),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedButton(
+                            onClick = { onPrintOrderSlip(res) },
+                            shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("Slip", fontSize = 11.sp)
+                        }
+
+                        if (group.status == "PENDING_PAYMENT") {
+                            Button(
+                                onClick = { onMarkSold(res) },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
+                                shape = RoundedCornerShape(6.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            ) {
+                                Icon(Icons.Outlined.Paid, contentDescription = null, modifier = Modifier.size(13.dp))
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text("Sold", fontSize = 11.sp)
+                            }
+
+                            OutlinedButton(
+                                onClick = { onExtendHold(res) },
+                                shape = RoundedCornerShape(6.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                            ) {
+                                Text("+7d", fontSize = 11.sp)
+                            }
+
+                            OutlinedButton(
+                                onClick = { onReleaseHold(res) },
+                                shape = RoundedCornerShape(6.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                            ) {
+                                Text("Release", fontSize = 11.sp)
+                            }
+                        } else if (group.status == "PAID_SOLD" && !(group.notes?.contains("[Dispatched") == true)) {
+                            Button(
+                                onClick = { onMarkDispatched(res, null, null) },
+                                colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                                shape = RoundedCornerShape(6.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            ) {
+                                Text("Mark Dispatched", fontSize = 11.sp)
+                            }
+                        } else if (group.status == "PAID_SOLD" && group.notes?.contains("[Dispatched") == true) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color(0xFF1565C0).copy(alpha = 0.14f))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    text = "DISPATCHED",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF1565C0),
+                                )
+                            }
+                        }
+
+                        Icon(
+                            imageVector = if (isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                            contentDescription = if (isExpanded) "Collapse" else "Expand",
+                            tint = MaterialTheme.colorScheme.outline,
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                 }
 
-                Column(horizontalAlignment = Alignment.End) {
-                    val sym = if (reservation.currency == "GBP") "£" else if (reservation.currency == "EUR") "€" else "$"
-                    Text(
-                        text = "$sym%.2f".format(reservation.agreed_price + reservation.postage_amount),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
-                        color = OmnixNavy,
-                    )
-                    Text(
-                        text = "Method: ${reservation.payment_method.replace('_', ' ')}",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.outline,
-                    )
-                    Text(
-                        text = "Hold Expires: ${reservation.hold_expires_at.take(10)}",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = if (reservation.status == "PENDING_PAYMENT") Color(0xFFC62828) else MaterialTheme.colorScheme.outline,
-                    )
-                }
-            }
+                // Expanded Drawer with detailed address, notes, postage zone selector, basket items, and timestamps
+                if (isExpanded) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                            .padding(horizontal = Dimens.paddingMedium, vertical = 8.dp),
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            SelectionContainer {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        if (!group.buyerPostalAddress.isNullOrBlank()) {
+                                            Text(
+                                                text = "Postal Address: ${group.buyerPostalAddress!!.replace("\n", ", ")}",
+                                                fontSize = 11.sp,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                        }
+                                        if (!group.buyerEmail.isNullOrBlank()) {
+                                            Text(
+                                                text = "Email: ${group.buyerEmail}",
+                                                fontSize = 11.sp,
+                                                color = MaterialTheme.colorScheme.outline,
+                                            )
+                                        }
+                                        if (!group.notes.isNullOrBlank()) {
+                                            Text(
+                                                text = "Order Notes: ${group.notes}",
+                                                fontSize = 11.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            text = "Hold Placed: ${group.reservedAt.take(19).replace('T', ' ')}",
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.outline,
+                                        )
+                                        Text(
+                                            text = "Hold Expires: ${group.holdExpiresAt.take(19).replace('T', ' ')}",
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.outline,
+                                        )
+                                    }
+                                }
+                            }
+                            if (group.status == "PENDING_PAYMENT") {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Text(
+                                        text = "Postage Rate:",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = OmnixNavy,
+                                    )
+                                    val rateChoices = shippingRateOptions.map {
+                                        "${it.label} (£%.2f)".format(it.amount) to it.amount
+                                    } + ("Free (£0.00)" to 0.0)
+                                    rateChoices.forEach { (label, rate) ->
+                                        val isCurrentRate = kotlin.math.abs(group.postageAmount - rate) < 0.005
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(if (isCurrentRate) OmnixNavy else MaterialTheme.colorScheme.surface)
+                                                .clickable { onUpdatePostage(res, rate) }
+                                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                fontSize = 10.sp,
+                                                fontWeight = if (isCurrentRate) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (isCurrentRate) Color.White else MaterialTheme.colorScheme.onSurface,
+                                            )
+                                        }
+                                    }
+                                }
+                            } else if (group.status == "PAID_SOLD") {
+                                var trackingInput by remember(group.groupKey) { mutableStateOf("") }
+                                var carrierInput by remember(group.groupKey) { mutableStateOf("Royal Mail") }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = "Dispatch & Tracking:",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = OmnixNavy,
+                                    )
+                                    OutlinedTextField(
+                                        value = carrierInput,
+                                        onValueChange = { carrierInput = it },
+                                        placeholder = { Text("Carrier", fontSize = 11.sp) },
+                                        singleLine = true,
+                                        modifier = Modifier.width(130.dp),
+                                        shape = RoundedCornerShape(6.dp),
+                                    )
+                                    OutlinedTextField(
+                                        value = trackingInput,
+                                        onValueChange = { trackingInput = it },
+                                        placeholder = { Text("Tracking Number (optional)", fontSize = 11.sp) },
+                                        singleLine = true,
+                                        modifier = Modifier.width(220.dp),
+                                        shape = RoundedCornerShape(6.dp),
+                                    )
+                                    Button(
+                                        onClick = { onMarkDispatched(res, trackingInput, carrierInput) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                                        shape = RoundedCornerShape(6.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    ) {
+                                        Text("Confirm Dispatch", fontSize = 11.sp)
+                                    }
+                                }
+                            }
 
-            if (!reservation.notes.isNullOrBlank()) {
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "Notes: ${reservation.notes}",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-            HorizontalDivider()
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Actions Row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // Print Slip Button
-                OutlinedButton(onClick = onPrintOrderSlip) {
-                    Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Print Order Slip / Invoice")
-                }
-
-                if (reservation.status == "PENDING_PAYMENT") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onExtendHold) {
-                            Text("Extend Hold (+7d)")
-                        }
-                        OutlinedButton(onClick = onReleaseHold) {
-                            Text("Release Hold")
-                        }
-                        Button(
-                            onClick = onMarkSold,
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
-                        ) {
-                            Icon(Icons.Outlined.Paid, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Payment Cleared -> Mark SOLD")
+                            if (group.isBasketOrder) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "Basket Line Items (${group.itemCount} items — Subtotal $sym%.2f):".format(group.itemsSubtotal),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = OmnixNavy,
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    group.items.forEachIndexed { idx, lineItem ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(MaterialTheme.colorScheme.surface)
+                                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.weight(1f),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    text = "${idx + 1}.",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.outline,
+                                                    modifier = Modifier.width(24.dp),
+                                                )
+                                                Text(
+                                                    text = lineItem.sku,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = OmnixNavy,
+                                                    modifier = Modifier.width(96.dp),
+                                                )
+                                                Text(
+                                                    text = lineItem.item_title,
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                            }
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                Text(
+                                                    text = "$sym%.2f".format(lineItem.agreed_price),
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = OmnixNavy,
+                                                )
+                                                if (lineItem.status == "PENDING_PAYMENT") {
+                                                    OutlinedButton(
+                                                        onClick = { onReleaseSingleItem(lineItem) },
+                                                        shape = RoundedCornerShape(4.dp),
+                                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                                        modifier = Modifier.height(22.dp),
+                                                    ) {
+                                                        Text("Remove Item", fontSize = 9.sp)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
+
+                HorizontalDivider()
             }
         }
+    }
+}
+
+@Composable
+private fun TabButton(
+    title: String,
+    count: Int,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (isSelected) OmnixNavy else Color.Transparent)
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "$title ($count)",
+                fontSize = 12.sp,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FilterChip(
+    label: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (isSelected) OmnixNavy else MaterialTheme.colorScheme.surfaceVariant)
+            .clickable { onClick() }
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+            color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+        )
     }
 }

@@ -23,30 +23,45 @@ import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
+import io.ktor.client.request.patch
 import io.ktor.client.request.post
+import io.ktor.client.request.prepareGet
 import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import io.ktor.utils.io.readUTF8Line
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.storefront.domain.BatchListingRequest
 import org.edranor.omnix.backoffice.storefront.domain.BatchListingResponse
+import org.edranor.omnix.backoffice.storefront.domain.CapabilitiesListResponse
+import org.edranor.omnix.backoffice.storefront.domain.DrupalMigrationResponse
+import org.edranor.omnix.backoffice.storefront.domain.EbayAdapterConfig
+import org.edranor.omnix.backoffice.storefront.domain.EbayVerifyResponse
 import org.edranor.omnix.backoffice.storefront.domain.HealthResponse
 import org.edranor.omnix.backoffice.storefront.domain.ImagesCheckRequest
 import org.edranor.omnix.backoffice.storefront.domain.ImagesCheckResponse
 import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
 import org.edranor.omnix.backoffice.storefront.domain.ListingResponse
+import org.edranor.omnix.backoffice.storefront.domain.PurgeListingsResponse
 import org.edranor.omnix.backoffice.storefront.domain.StoreCapabilities
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontConfigPayload
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontCustomerDto
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontCustomersResponse
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrdersResponse
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontRemoteListing
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontRemoteListingsResponse
 import org.edranor.omnix.backoffice.storefront.domain.SyncAckRequest
 import org.edranor.omnix.backoffice.storefront.domain.SyncUpdatesResponse
+import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontCustomerRequest
+import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontOrderRequest
 
 class StorefrontApiClient(
     private val client: HttpClient = HttpClient(),
@@ -84,11 +99,85 @@ class StorefrontApiClient(
                 header(HttpHeaders.Authorization, "Bearer $token")
             }
             if (response.status == HttpStatusCode.OK) {
-                val bodyText = response.bodyAsText()
-                val list = json.decodeFromString(ListSerializer(StoreCapabilities.serializer()), bodyText)
+                val bodyText = response.bodyAsText().trim()
+                val list = if (bodyText.startsWith("[")) {
+                    json.decodeFromString(ListSerializer(StoreCapabilities.serializer()), bodyText)
+                } else {
+                    val wrapped = json.decodeFromString(CapabilitiesListResponse.serializer(), bodyText)
+                    wrapped.adapters.ifEmpty { wrapped.capabilities }
+                }
                 Result.success(list)
             } else {
                 Result.failure(IllegalStateException("Get capabilities failed with HTTP ${response.status.value}"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun getEbayConfig(baseUrl: String, token: String): Result<EbayAdapterConfig> {
+        return try {
+            val url = "${normalizeBaseUrl(baseUrl)}/api/v1/adapters/ebay/config"
+            val response: HttpResponse = client.get(url) {
+                header(HttpHeaders.Authorization, "Bearer $token")
+            }
+            if (response.status == HttpStatusCode.OK) {
+                val bodyText = response.bodyAsText()
+                Result.success(json.decodeFromString(EbayAdapterConfig.serializer(), bodyText))
+            } else {
+                Result.failure(IllegalStateException("Get eBay config failed with HTTP ${response.status.value}"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateEbayConfig(
+        baseUrl: String,
+        token: String,
+        config: EbayAdapterConfig,
+    ): Result<EbayAdapterConfig> {
+        return try {
+            val url = "${normalizeBaseUrl(baseUrl)}/api/v1/adapters/ebay/config"
+            val bodyPayload = json.encodeToString(EbayAdapterConfig.serializer(), config)
+            val response: HttpResponse = client.put(url) {
+                header(HttpHeaders.Authorization, "Bearer $token")
+                contentType(ContentType.Application.Json)
+                setBody(bodyPayload)
+            }
+            if (response.status == HttpStatusCode.OK || response.status == HttpStatusCode.NoContent) {
+                val bodyText = response.bodyAsText()
+                if (bodyText.isNotBlank()) {
+                    Result.success(json.decodeFromString(EbayAdapterConfig.serializer(), bodyText))
+                } else {
+                    Result.success(config)
+                }
+            } else {
+                Result.failure(IllegalStateException("Update eBay config failed with HTTP ${response.status.value}: ${response.bodyAsText()}"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun verifyEbayConfig(
+        baseUrl: String,
+        token: String,
+        config: EbayAdapterConfig,
+    ): Result<EbayVerifyResponse> {
+        return try {
+            val url = "${normalizeBaseUrl(baseUrl)}/api/v1/adapters/ebay/verify"
+            val bodyPayload = json.encodeToString(EbayAdapterConfig.serializer(), config)
+            val response: HttpResponse = client.post(url) {
+                header(HttpHeaders.Authorization, "Bearer $token")
+                contentType(ContentType.Application.Json)
+                setBody(bodyPayload)
+            }
+            if (response.status == HttpStatusCode.OK) {
+                val bodyText = response.bodyAsText()
+                Result.success(json.decodeFromString(EbayVerifyResponse.serializer(), bodyText))
+            } else {
+                Result.failure(IllegalStateException("Verify eBay config failed with HTTP ${response.status.value}: ${response.bodyAsText()}"))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -293,6 +382,35 @@ class StorefrontApiClient(
         }
     }
 
+    suspend fun purgeAllListings(
+        baseUrl: String,
+        token: String,
+        purge: Boolean = true,
+    ): Result<Int> {
+        return try {
+            val url = "${normalizeBaseUrl(baseUrl)}/api/v1/listings"
+            val response: HttpResponse = client.delete(url) {
+                header(HttpHeaders.Authorization, "Bearer $token")
+                if (purge) {
+                    parameter("purge", "true")
+                }
+            }
+            if (response.status == HttpStatusCode.OK || response.status == HttpStatusCode.NoContent) {
+                val bodyText = response.bodyAsText()
+                if (bodyText.isNotBlank()) {
+                    val decoded = json.decodeFromString(PurgeListingsResponse.serializer(), bodyText)
+                    Result.success(decoded.clearedCount)
+                } else {
+                    Result.success(0)
+                }
+            } else {
+                Result.failure(IllegalStateException("Purge listings failed with HTTP ${response.status.value}"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun publishListingsBatch(
         baseUrl: String,
         token: String,
@@ -365,6 +483,139 @@ class StorefrontApiClient(
             }
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    suspend fun getCustomers(
+        baseUrl: String,
+        token: String,
+    ): Result<List<StorefrontCustomerDto>> {
+        return try {
+            val url = "${normalizeBaseUrl(baseUrl)}/api/v1/customers"
+            val response: HttpResponse = client.get(url) {
+                header(HttpHeaders.Authorization, "Bearer $token")
+            }
+            if (response.status == HttpStatusCode.OK) {
+                val bodyText = response.bodyAsText()
+                val resp = json.decodeFromString(StorefrontCustomersResponse.serializer(), bodyText)
+                Result.success(resp.customers)
+            } else {
+                Result.failure(IllegalStateException("Get customers failed with HTTP ${response.status.value}"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateCustomer(
+        baseUrl: String,
+        token: String,
+        request: UpdateStorefrontCustomerRequest,
+    ): Result<Unit> {
+        return try {
+            val url = "${normalizeBaseUrl(baseUrl)}/api/v1/customers"
+            val bodyStr = json.encodeToString(UpdateStorefrontCustomerRequest.serializer(), request)
+            val response: HttpResponse = client.patch(url) {
+                header(HttpHeaders.Authorization, "Bearer $token")
+                contentType(ContentType.Application.Json)
+                setBody(bodyStr)
+            }
+            if (response.status == HttpStatusCode.OK || response.status == HttpStatusCode.NoContent) {
+                Result.success(Unit)
+            } else {
+                Result.failure(IllegalStateException("Update customer failed with HTTP ${response.status.value}: ${response.bodyAsText()}"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun getOrders(
+        baseUrl: String,
+        token: String,
+    ): Result<List<StorefrontOrderDto>> {
+        return try {
+            val url = "${normalizeBaseUrl(baseUrl)}/api/v1/orders"
+            val response: HttpResponse = client.get(url) {
+                header(HttpHeaders.Authorization, "Bearer $token")
+            }
+            if (response.status == HttpStatusCode.OK) {
+                val bodyText = response.bodyAsText()
+                val resp = json.decodeFromString(StorefrontOrdersResponse.serializer(), bodyText)
+                Result.success(resp.orders)
+            } else {
+                Result.failure(IllegalStateException("Get orders failed with HTTP ${response.status.value}"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateOrder(
+        baseUrl: String,
+        token: String,
+        request: UpdateStorefrontOrderRequest,
+    ): Result<Unit> {
+        return try {
+            val url = "${normalizeBaseUrl(baseUrl)}/api/v1/orders"
+            val bodyStr = json.encodeToString(UpdateStorefrontOrderRequest.serializer(), request)
+            val response: HttpResponse = client.patch(url) {
+                header(HttpHeaders.Authorization, "Bearer $token")
+                contentType(ContentType.Application.Json)
+                setBody(bodyStr)
+            }
+            if (response.status == HttpStatusCode.OK || response.status == HttpStatusCode.NoContent) {
+                Result.success(Unit)
+            } else {
+                Result.failure(IllegalStateException("Update order failed with HTTP ${response.status.value}: ${response.bodyAsText()}"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun importDrupalArchive(
+        baseUrl: String,
+        token: String,
+        rawJson: String,
+    ): Result<DrupalMigrationResponse> {
+        return try {
+            val url = "${normalizeBaseUrl(baseUrl)}/api/v1/migration/drupal"
+            val response: HttpResponse = client.post(url) {
+                header(HttpHeaders.Authorization, "Bearer $token")
+                contentType(ContentType.Application.Json)
+                setBody(rawJson)
+            }
+            if (response.status == HttpStatusCode.OK || response.status == HttpStatusCode.Created) {
+                val bodyText = response.bodyAsText()
+                Result.success(json.decodeFromString(DrupalMigrationResponse.serializer(), bodyText))
+            } else {
+                Result.failure(IllegalStateException("Drupal archive import failed with HTTP ${response.status.value}: ${response.bodyAsText()}"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun listenToSyncStream(
+        baseUrl: String,
+        token: String,
+        onSyncSignal: suspend () -> Unit,
+    ) {
+        val url = "${normalizeBaseUrl(baseUrl)}/api/v1/sync/stream"
+        client.prepareGet(url) {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            header(HttpHeaders.Accept, "text/event-stream")
+        }.execute { response ->
+            if (response.status == HttpStatusCode.OK) {
+                val channel = response.bodyAsChannel()
+                while (!channel.isClosedForRead) {
+                    val line = channel.readUTF8Line() ?: break
+                    if (line.startsWith("data:") && !line.contains("\"PING\"")) {
+                        onSyncSignal()
+                    }
+                }
+            }
         }
     }
 }
