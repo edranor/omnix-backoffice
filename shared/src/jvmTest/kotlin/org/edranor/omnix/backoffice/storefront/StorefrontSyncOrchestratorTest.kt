@@ -48,6 +48,7 @@ class StorefrontSyncOrchestratorTest {
 
     private var lastAckedCursor: String? = null
     private var lastUpdatedListingPayload: String? = null
+    private val publishedListingPayloads = mutableListOf<String>()
     private var syncUpdatesResponseOverride: String? = null
 
     @Before
@@ -117,6 +118,8 @@ class StorefrontSyncOrchestratorTest {
                 exchange.sendResponseHeaders(200, b.size.toLong())
                 exchange.responseBody.write(b)
             } else if (exchange.requestMethod == "POST") {
+                val reqBody = exchange.requestBody.reader().readText()
+                publishedListingPayloads.add(reqBody)
                 val resp = """
                     {
                         "storefrontListingId": "lst_autopub_01",
@@ -149,6 +152,8 @@ class StorefrontSyncOrchestratorTest {
                 exchange.sendResponseHeaders(200, b.size.toLong())
                 exchange.responseBody.write(b)
             } else if (exchange.requestMethod == "POST") {
+                val reqBody = exchange.requestBody.reader().readText()
+                publishedListingPayloads.add(reqBody)
                 val resp = """
                     {
                         "storefrontListingId": "lst_autopub_01",
@@ -664,6 +669,45 @@ class StorefrontSyncOrchestratorTest {
         val saved = repository.getListing("inv_low_val_ebay")
         assertNotNull(saved)
         assertEquals("DIRECT", saved.target_channel)
+    }
+
+    @Test
+    fun testReconcileCatalogPushesMissingLocalActiveListingsWhenUrlChanges() = runTest {
+        val baseUrl = "http://127.0.0.1:$port"
+        val token = "test_token"
+
+        // Simulate a local ACTIVE listing that was previously synced to a different Storefront URL
+        repository.setSetting("last_synced_storefront_url", "http://old-storefront.example.com")
+        repository.setSetting("storefront_sync_cursor", "old_cursor_999")
+        repository.saveListing(
+            inventoryItemId = "inv_local_only_1",
+            storefrontListingId = "lst_local_only_1",
+            sku = "COIN-10099",
+            targetChannel = "DIRECT",
+            listingStatus = "ACTIVE",
+            askingPrice = 65.0,
+            currency = "GBP",
+            listingTitleOverride = "1889 Victoria Crown",
+            payloadJson = "{}",
+        )
+        fakeWarehouse.items["inv_local_only_1"] = WarehouseItemSummary(
+            inventoryItemId = "inv_local_only_1",
+            title = "1889 Victoria Crown",
+            categoryCode = "COIN",
+            status = "FOR_SALE",
+            askingPrice = 65.0,
+            images = listOf(WarehouseImageInfo(hash = "hash_vic_crown", isPrimary = true)),
+        )
+
+        syncUpdatesResponseOverride = """{"cursor": "new_cursor_1", "hasMore": false, "events": []}"""
+
+        // Running a normal sync cycle with the new URL must detect the URL change,
+        // reset the sync cursor, reconcile catalog, and push the missing local ACTIVE listing!
+        val cycleRes = orchestrator.runSyncCycle(baseUrl, token, reconcileCatalog = false).getOrThrow()
+        assertTrue(cycleRes.reconciledCount >= 2)
+        assertTrue(publishedListingPayloads.any { it.contains("COIN-10099") && it.contains("inv_local_only_1") })
+        assertEquals(baseUrl, repository.getSetting("last_synced_storefront_url"))
+        assertEquals("new_cursor_1", repository.getSetting("storefront_sync_cursor"))
     }
 
     private class FakeWarehouseGateway : WarehouseGateway {

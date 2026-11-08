@@ -83,4 +83,38 @@ class JvmPlatformFilePicker : PlatformFilePicker {
             null
         }
     }
+
+    override fun pickImageFile(title: String, initialPath: String?): String? {
+        val dialog = FileDialog(null as Frame?, title, FileDialog.LOAD)
+        if (!initialPath.isNullOrBlank()) {
+            val userHome = System.getProperty("user.home") ?: ""
+            val expanded = if (initialPath.startsWith("~/")) {
+                userHome + initialPath.removePrefix("~")
+            } else if (initialPath == "~") {
+                userHome
+            } else {
+                initialPath
+            }
+            try {
+                val f = File(expanded)
+                if (f.exists()) {
+                    dialog.directory = if (f.isDirectory) f.absolutePath else f.parent
+                    if (!f.isDirectory) dialog.file = f.name
+                }
+            } catch (_: Exception) {}
+        }
+        dialog.setFilenameFilter { _, name ->
+            val lower = name.lowercase()
+            lower.endsWith(".jpg") ||
+                lower.endsWith(".jpeg") ||
+                lower.endsWith(".png") ||
+                lower.endsWith(".webp") ||
+                lower.endsWith(".gif")
+        }
+        dialog.isVisible = true
+
+        val file = dialog.file ?: return null
+        val dir = dialog.directory ?: return null
+        return File(dir, file).absolutePath
+    }
 }

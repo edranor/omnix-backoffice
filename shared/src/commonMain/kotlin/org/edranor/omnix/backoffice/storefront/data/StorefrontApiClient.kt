@@ -41,6 +41,7 @@ import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.storefront.domain.BatchListingRequest
 import org.edranor.omnix.backoffice.storefront.domain.BatchListingResponse
 import org.edranor.omnix.backoffice.storefront.domain.CapabilitiesListResponse
+import org.edranor.omnix.backoffice.storefront.domain.DrupalArchivePayload
 import org.edranor.omnix.backoffice.storefront.domain.DrupalMigrationResponse
 import org.edranor.omnix.backoffice.storefront.domain.EbayAdapterConfig
 import org.edranor.omnix.backoffice.storefront.domain.EbayVerifyResponse
@@ -69,16 +70,47 @@ class StorefrontApiClient(
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
+        coerceInputValues = true
     }
 
-    private fun normalizeBaseUrl(url: String): String = url.trim().removeSuffix("/")
+    private val upgradedBaseUrls = mutableMapOf<String, String>()
+
+    fun resolveBaseUrl(url: String): String {
+        val raw = url.trim().removeSuffix("/")
+        return upgradedBaseUrls[raw] ?: raw
+    }
+
+    private fun normalizeBaseUrl(url: String): String = resolveBaseUrl(url)
+
+    private suspend inline fun executeWithRedirectRetry(
+        baseUrl: String,
+        crossinline requestBlock: suspend (resolvedBaseUrl: String) -> HttpResponse,
+    ): HttpResponse {
+        val raw = baseUrl.trim().removeSuffix("/")
+        val initialBase = normalizeBaseUrl(raw)
+        val response = requestBlock(initialBase)
+        if (raw.startsWith("http://", ignoreCase = true)) {
+            val httpsBase = "https://" + raw.substring(7)
+            if (response.call.request.url.protocol.name.equals("https", ignoreCase = true)) {
+                upgradedBaseUrls[raw] = httpsBase
+            } else if (response.status.value in listOf(301, 302, 307, 308)) {
+                val loc = response.headers[HttpHeaders.Location]?.trim() ?: ""
+                if (loc.startsWith("https://", ignoreCase = true) || initialBase.startsWith("http://", ignoreCase = true)) {
+                    upgradedBaseUrls[raw] = httpsBase
+                    return requestBlock(httpsBase)
+                }
+            }
+        }
+        return response
+    }
 
     suspend fun getHealth(baseUrl: String, token: String? = null): Result<HealthResponse> {
         return try {
-            val url = "${normalizeBaseUrl(baseUrl)}/api/v1/health"
-            val response: HttpResponse = client.get(url) {
-                if (!token.isNullOrBlank()) {
-                    header(HttpHeaders.Authorization, "Bearer $token")
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.get("$resolvedBase/api/v1/health") {
+                    if (!token.isNullOrBlank()) {
+                        header(HttpHeaders.Authorization, "Bearer $token")
+                    }
                 }
             }
             if (response.status == HttpStatusCode.OK) {
@@ -94,9 +126,10 @@ class StorefrontApiClient(
 
     suspend fun getCapabilities(baseUrl: String, token: String): Result<List<StoreCapabilities>> {
         return try {
-            val url = "${normalizeBaseUrl(baseUrl)}/api/v1/adapters/capabilities"
-            val response: HttpResponse = client.get(url) {
-                header(HttpHeaders.Authorization, "Bearer $token")
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.get("$resolvedBase/api/v1/adapters/capabilities") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                }
             }
             if (response.status == HttpStatusCode.OK) {
                 val bodyText = response.bodyAsText().trim()
@@ -117,9 +150,10 @@ class StorefrontApiClient(
 
     suspend fun getEbayConfig(baseUrl: String, token: String): Result<EbayAdapterConfig> {
         return try {
-            val url = "${normalizeBaseUrl(baseUrl)}/api/v1/adapters/ebay/config"
-            val response: HttpResponse = client.get(url) {
-                header(HttpHeaders.Authorization, "Bearer $token")
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.get("$resolvedBase/api/v1/adapters/ebay/config") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                }
             }
             if (response.status == HttpStatusCode.OK) {
                 val bodyText = response.bodyAsText()
@@ -138,12 +172,13 @@ class StorefrontApiClient(
         config: EbayAdapterConfig,
     ): Result<EbayAdapterConfig> {
         return try {
-            val url = "${normalizeBaseUrl(baseUrl)}/api/v1/adapters/ebay/config"
             val bodyPayload = json.encodeToString(EbayAdapterConfig.serializer(), config)
-            val response: HttpResponse = client.put(url) {
-                header(HttpHeaders.Authorization, "Bearer $token")
-                contentType(ContentType.Application.Json)
-                setBody(bodyPayload)
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.put("$resolvedBase/api/v1/adapters/ebay/config") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody(bodyPayload)
+                }
             }
             if (response.status == HttpStatusCode.OK || response.status == HttpStatusCode.NoContent) {
                 val bodyText = response.bodyAsText()
@@ -166,12 +201,13 @@ class StorefrontApiClient(
         config: EbayAdapterConfig,
     ): Result<EbayVerifyResponse> {
         return try {
-            val url = "${normalizeBaseUrl(baseUrl)}/api/v1/adapters/ebay/verify"
             val bodyPayload = json.encodeToString(EbayAdapterConfig.serializer(), config)
-            val response: HttpResponse = client.post(url) {
-                header(HttpHeaders.Authorization, "Bearer $token")
-                contentType(ContentType.Application.Json)
-                setBody(bodyPayload)
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.post("$resolvedBase/api/v1/adapters/ebay/verify") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody(bodyPayload)
+                }
             }
             if (response.status == HttpStatusCode.OK) {
                 val bodyText = response.bodyAsText()
@@ -186,9 +222,10 @@ class StorefrontApiClient(
 
     suspend fun getStorefrontConfig(baseUrl: String, token: String): Result<StorefrontConfigPayload> {
         return try {
-            val url = "${normalizeBaseUrl(baseUrl)}/api/v1/storefront"
-            val response: HttpResponse = client.get(url) {
-                header(HttpHeaders.Authorization, "Bearer $token")
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.get("$resolvedBase/api/v1/storefront") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                }
             }
             if (response.status == HttpStatusCode.OK) {
                 val bodyText = response.bodyAsText()
@@ -207,12 +244,13 @@ class StorefrontApiClient(
         config: StorefrontConfigPayload,
     ): Result<StorefrontConfigPayload> {
         return try {
-            val url = "${normalizeBaseUrl(baseUrl)}/api/v1/storefront"
             val bodyPayload = json.encodeToString(StorefrontConfigPayload.serializer(), config)
-            val response: HttpResponse = client.put(url) {
-                header(HttpHeaders.Authorization, "Bearer $token")
-                contentType(ContentType.Application.Json)
-                setBody(bodyPayload)
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.put("$resolvedBase/api/v1/storefront") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody(bodyPayload)
+                }
             }
             if (response.status == HttpStatusCode.OK || response.status == HttpStatusCode.NoContent) {
                 val bodyText = response.bodyAsText()
@@ -232,12 +270,13 @@ class StorefrontApiClient(
     suspend fun checkImages(baseUrl: String, token: String, hashes: List<String>): Result<List<String>> {
         if (hashes.isEmpty()) return Result.success(emptyList())
         return try {
-            val url = "${normalizeBaseUrl(baseUrl)}/api/v1/images/check"
             val reqPayload = json.encodeToString(ImagesCheckRequest.serializer(), ImagesCheckRequest(hashes))
-            val response: HttpResponse = client.post(url) {
-                header(HttpHeaders.Authorization, "Bearer $token")
-                contentType(ContentType.Application.Json)
-                setBody(reqPayload)
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.post("$resolvedBase/api/v1/images/check") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody(reqPayload)
+                }
             }
             if (response.status == HttpStatusCode.OK) {
                 val bodyText = response.bodyAsText()
@@ -259,23 +298,49 @@ class StorefrontApiClient(
         mimeType: String = "image/jpeg",
     ): Result<Unit> {
         return try {
-            val url = "${normalizeBaseUrl(baseUrl)}/api/v1/images"
-            val response: HttpResponse = client.post(url) {
-                header(HttpHeaders.Authorization, "Bearer $token")
-                header("X-Image-Hash", hash)
-                contentType(
-                    try {
-                        ContentType.parse(mimeType)
-                    } catch (_: Exception) {
-                        ContentType.Application.OctetStream
-                    }
-                )
-                setBody(bytes)
+            val parsedMime = try {
+                ContentType.parse(mimeType)
+            } catch (_: Exception) {
+                ContentType.Application.OctetStream
+            }
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.post("$resolvedBase/api/v1/images") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                    header("X-Image-Hash", hash)
+                    header("X-Image-Sha256", hash)
+                    contentType(parsedMime)
+                    setBody(bytes)
+                }
             }
             if (response.status == HttpStatusCode.OK || response.status == HttpStatusCode.Created) {
                 Result.success(Unit)
             } else {
                 Result.failure(IllegalStateException("Upload image failed with HTTP ${response.status.value}"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchImageBytes(
+        baseUrl: String,
+        pathOrUrl: String,
+    ): Result<ByteArray> {
+        return try {
+            val trimmed = pathOrUrl.trim()
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                val fullUrl = when {
+                    trimmed.startsWith("http://", ignoreCase = true) ||
+                        trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+                    trimmed.startsWith("/") -> "$resolvedBase$trimmed"
+                    else -> "$resolvedBase/api/v1/images/$trimmed"
+                }
+                client.get(fullUrl)
+            }
+            if (response.status == HttpStatusCode.OK) {
+                Result.success(response.body<ByteArray>())
+            } else {
+                Result.failure(IllegalStateException("Fetch image failed with HTTP ${response.status.value}"))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -290,12 +355,13 @@ class StorefrontApiClient(
     ): Result<ListingResponse> {
         return try {
             val endpoint = if (queueMode) "/api/v1/listings?mode=queue" else "/api/v1/listings"
-            val url = "${normalizeBaseUrl(baseUrl)}$endpoint"
             val bodyPayload = json.encodeToString(ListingPayload.serializer(), payload)
-            val response: HttpResponse = client.post(url) {
-                header(HttpHeaders.Authorization, "Bearer $token")
-                contentType(ContentType.Application.Json)
-                setBody(bodyPayload)
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.post("$resolvedBase$endpoint") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody(bodyPayload)
+                }
             }
             if (response.status == HttpStatusCode.OK || response.status == HttpStatusCode.Created) {
                 val bodyText = response.bodyAsText()
@@ -315,12 +381,13 @@ class StorefrontApiClient(
         payload: ListingPayload,
     ): Result<ListingResponse> {
         return try {
-            val url = "${normalizeBaseUrl(baseUrl)}/api/v1/listings/$listingId"
             val bodyPayload = json.encodeToString(ListingPayload.serializer(), payload)
-            val response: HttpResponse = client.put(url) {
-                header(HttpHeaders.Authorization, "Bearer $token")
-                contentType(ContentType.Application.Json)
-                setBody(bodyPayload)
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.put("$resolvedBase/api/v1/listings/$listingId") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody(bodyPayload)
+                }
             }
             if (response.status == HttpStatusCode.OK) {
                 val bodyText = response.bodyAsText()
@@ -339,11 +406,12 @@ class StorefrontApiClient(
         status: String? = null,
     ): Result<List<StorefrontRemoteListing>> {
         return try {
-            val url = "${normalizeBaseUrl(baseUrl)}/api/v1/listings"
-            val response: HttpResponse = client.get(url) {
-                header(HttpHeaders.Authorization, "Bearer $token")
-                if (!status.isNullOrBlank() && !status.equals("all", ignoreCase = true)) {
-                    parameter("status", status)
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.get("$resolvedBase/api/v1/listings") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                    if (!status.isNullOrBlank() && !status.equals("all", ignoreCase = true)) {
+                        parameter("status", status)
+                    }
                 }
             }
             if (response.status == HttpStatusCode.OK) {
@@ -365,11 +433,13 @@ class StorefrontApiClient(
         purge: Boolean = false,
     ): Result<Unit> {
         return try {
-            val url = "${normalizeBaseUrl(baseUrl)}/api/v1/listings/$listingId"
-            val response: HttpResponse = client.delete(url) {
-                header(HttpHeaders.Authorization, "Bearer $token")
-                if (purge) {
-                    parameter("purge", "true")
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.delete("$resolvedBase/api/v1/listings/$listingId") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    if (purge) {
+                        parameter("purge", "true")
+                    }
                 }
             }
             if (response.status == HttpStatusCode.OK || response.status == HttpStatusCode.NoContent) {
@@ -388,11 +458,13 @@ class StorefrontApiClient(
         purge: Boolean = true,
     ): Result<Int> {
         return try {
-            val url = "${normalizeBaseUrl(baseUrl)}/api/v1/listings"
-            val response: HttpResponse = client.delete(url) {
-                header(HttpHeaders.Authorization, "Bearer $token")
-                if (purge) {
-                    parameter("purge", "true")
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.delete("$resolvedBase/api/v1/listings") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    if (purge) {
+                        parameter("purge", "true")
+                    }
                 }
             }
             if (response.status == HttpStatusCode.OK || response.status == HttpStatusCode.NoContent) {
@@ -420,13 +492,14 @@ class StorefrontApiClient(
             return Result.success(BatchListingResponse(total = 0, successful = 0, failed = 0))
         }
         return try {
-            val url = "${normalizeBaseUrl(baseUrl)}/api/v1/listings/batch"
             val req = BatchListingRequest(listings = payloads)
             val bodyPayload = json.encodeToString(BatchListingRequest.serializer(), req)
-            val response: HttpResponse = client.post(url) {
-                header(HttpHeaders.Authorization, "Bearer $token")
-                contentType(ContentType.Application.Json)
-                setBody(bodyPayload)
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.post("$resolvedBase/api/v1/listings/batch") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody(bodyPayload)
+                }
             }
             if (response.status == HttpStatusCode.OK || response.status == HttpStatusCode.Created) {
                 val bodyText = response.bodyAsText()
@@ -445,11 +518,12 @@ class StorefrontApiClient(
         sinceCursor: String? = null,
     ): Result<SyncUpdatesResponse> {
         return try {
-            val url = "${normalizeBaseUrl(baseUrl)}/api/v1/sync/updates"
-            val response: HttpResponse = client.get(url) {
-                header(HttpHeaders.Authorization, "Bearer $token")
-                if (!sinceCursor.isNullOrBlank()) {
-                    parameter("since", sinceCursor)
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.get("$resolvedBase/api/v1/sync/updates") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                    if (!sinceCursor.isNullOrBlank()) {
+                        parameter("since", sinceCursor)
+                    }
                 }
             }
             if (response.status == HttpStatusCode.OK) {
@@ -469,12 +543,13 @@ class StorefrontApiClient(
         cursor: String,
     ): Result<Unit> {
         return try {
-            val url = "${normalizeBaseUrl(baseUrl)}/api/v1/sync/ack"
             val reqPayload = json.encodeToString(SyncAckRequest.serializer(), SyncAckRequest(cursor))
-            val response: HttpResponse = client.post(url) {
-                header(HttpHeaders.Authorization, "Bearer $token")
-                contentType(ContentType.Application.Json)
-                setBody(reqPayload)
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.post("$resolvedBase/api/v1/sync/ack") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody(reqPayload)
+                }
             }
             if (response.status == HttpStatusCode.OK || response.status == HttpStatusCode.NoContent) {
                 Result.success(Unit)
@@ -491,9 +566,10 @@ class StorefrontApiClient(
         token: String,
     ): Result<List<StorefrontCustomerDto>> {
         return try {
-            val url = "${normalizeBaseUrl(baseUrl)}/api/v1/customers"
-            val response: HttpResponse = client.get(url) {
-                header(HttpHeaders.Authorization, "Bearer $token")
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.get("$resolvedBase/api/v1/customers") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                }
             }
             if (response.status == HttpStatusCode.OK) {
                 val bodyText = response.bodyAsText()
@@ -513,12 +589,13 @@ class StorefrontApiClient(
         request: UpdateStorefrontCustomerRequest,
     ): Result<Unit> {
         return try {
-            val url = "${normalizeBaseUrl(baseUrl)}/api/v1/customers"
             val bodyStr = json.encodeToString(UpdateStorefrontCustomerRequest.serializer(), request)
-            val response: HttpResponse = client.patch(url) {
-                header(HttpHeaders.Authorization, "Bearer $token")
-                contentType(ContentType.Application.Json)
-                setBody(bodyStr)
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.patch("$resolvedBase/api/v1/customers") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody(bodyStr)
+                }
             }
             if (response.status == HttpStatusCode.OK || response.status == HttpStatusCode.NoContent) {
                 Result.success(Unit)
@@ -535,9 +612,10 @@ class StorefrontApiClient(
         token: String,
     ): Result<List<StorefrontOrderDto>> {
         return try {
-            val url = "${normalizeBaseUrl(baseUrl)}/api/v1/orders"
-            val response: HttpResponse = client.get(url) {
-                header(HttpHeaders.Authorization, "Bearer $token")
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.get("$resolvedBase/api/v1/orders") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                }
             }
             if (response.status == HttpStatusCode.OK) {
                 val bodyText = response.bodyAsText()
@@ -557,12 +635,13 @@ class StorefrontApiClient(
         request: UpdateStorefrontOrderRequest,
     ): Result<Unit> {
         return try {
-            val url = "${normalizeBaseUrl(baseUrl)}/api/v1/orders"
             val bodyStr = json.encodeToString(UpdateStorefrontOrderRequest.serializer(), request)
-            val response: HttpResponse = client.patch(url) {
-                header(HttpHeaders.Authorization, "Bearer $token")
-                contentType(ContentType.Application.Json)
-                setBody(bodyStr)
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.patch("$resolvedBase/api/v1/orders") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody(bodyStr)
+                }
             }
             if (response.status == HttpStatusCode.OK || response.status == HttpStatusCode.NoContent) {
                 Result.success(Unit)
@@ -580,11 +659,60 @@ class StorefrontApiClient(
         rawJson: String,
     ): Result<DrupalMigrationResponse> {
         return try {
-            val url = "${normalizeBaseUrl(baseUrl)}/api/v1/migration/drupal"
-            val response: HttpResponse = client.post(url) {
-                header(HttpHeaders.Authorization, "Bearer $token")
-                contentType(ContentType.Application.Json)
-                setBody(rawJson)
+            val parsed = try {
+                if (rawJson.length > 200_000) {
+                    json.decodeFromString(DrupalArchivePayload.serializer(), rawJson)
+                } else null
+            } catch (_: Exception) {
+                null
+            }
+            val validOrders = parsed?.orders?.filter { it.customerEmail.isNotBlank() }.orEmpty()
+            if (parsed != null && validOrders.size > 15) {
+                var totalCust = 0
+                var totalOrd = 0
+                var totalItems = 0
+                val chunks = validOrders.chunked(15)
+                for ((idx, chunk) in chunks.withIndex()) {
+                    val chunkPayload = DrupalArchivePayload(
+                        source = parsed.source,
+                        version = parsed.version,
+                        customers = if (idx == 0) parsed.customers.filter { it.email.isNotBlank() } else emptyList(),
+                        orders = chunk,
+                    )
+                    val chunkBody = json.encodeToString(DrupalArchivePayload.serializer(), chunkPayload)
+                    val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                        client.post("$resolvedBase/api/v1/migration/drupal") {
+                            header(HttpHeaders.Authorization, "Bearer $token")
+                            contentType(ContentType.Application.Json)
+                            setBody(chunkBody)
+                        }
+                    }
+                    if (response.status != HttpStatusCode.OK && response.status != HttpStatusCode.Created) {
+                        return Result.failure(
+                            IllegalStateException("Drupal archive import failed with HTTP ${response.status.value}: ${response.bodyAsText()}"),
+                        )
+                    }
+                    val resObj = json.decodeFromString(DrupalMigrationResponse.serializer(), response.bodyAsText())
+                    totalCust += resObj.importedCustomers
+                    totalOrd += resObj.importedOrders
+                    totalItems += resObj.importedItems
+                }
+                return Result.success(
+                    DrupalMigrationResponse(
+                        status = "IMPORTED",
+                        importedCustomers = totalCust,
+                        importedOrders = totalOrd,
+                        importedItems = totalItems,
+                    ),
+                )
+            }
+
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.post("$resolvedBase/api/v1/migration/drupal") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody(rawJson)
+                }
             }
             if (response.status == HttpStatusCode.OK || response.status == HttpStatusCode.Created) {
                 val bodyText = response.bodyAsText()

@@ -411,6 +411,7 @@ data class UpdateStorefrontCustomerRequest(
     val invoiceRequested: Boolean? = null,
     val status: String? = null,
     val notes: String? = null,
+    val newPassword: String? = null,
 )
 
 @Serializable

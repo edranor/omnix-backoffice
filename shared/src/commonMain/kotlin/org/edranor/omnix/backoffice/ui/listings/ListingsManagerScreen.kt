@@ -40,6 +40,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.HourglassBottom
 import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Publish
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
@@ -87,6 +88,7 @@ import org.edranor.omnix.backoffice.warehouse.validationIssues
 @Composable
 fun ListingsManagerScreen(
     viewModel: ListingsViewModel,
+    onNavigateToOrder: (orderRef: String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -318,7 +320,8 @@ fun ListingsManagerScreen(
                             (it.listing_title_override ?: "").contains(state.searchQuery, ignoreCase = true) ||
                                 it.sku.contains(state.searchQuery, ignoreCase = true) ||
                                 it.inventory_item_id.contains(state.searchQuery, ignoreCase = true) ||
-                                (state.itemDescriptions[it.inventory_item_id] ?: "").contains(state.searchQuery, ignoreCase = true)
+                                (state.itemDescriptions[it.inventory_item_id] ?: "").contains(state.searchQuery, ignoreCase = true) ||
+                                (state.orderRefByItemId[it.inventory_item_id] ?: "").contains(state.searchQuery, ignoreCase = true)
                         }
                         val matchesStatus = when (state.statusFilter) {
                             "ALL" -> true
@@ -329,6 +332,7 @@ fun ListingsManagerScreen(
                     },
                     itemDescriptions = state.itemDescriptions,
                     itemPrices = state.itemPrices,
+                    orderRefByItemId = state.orderRefByItemId,
                     thresholdDriftByItemId = state.thresholdDriftByItemId,
                     onMarkSold = { listing ->
                         val p = listing.asking_price?.takeIf { it > 0.0 }
@@ -345,6 +349,7 @@ fun ListingsManagerScreen(
                     onEndListing = { id -> viewModel.endListing(id) },
                     onMigrateChannel = { id, ch -> viewModel.migrateListingChannel(id, ch) },
                     onKeepChannel = { id -> viewModel.keepListingCurrentChannel(id) },
+                    onNavigateToOrder = onNavigateToOrder,
                 )
             }
         }
@@ -530,9 +535,7 @@ private fun ExceptionsTable(
                         .clickable { onInspect(item) },
                     verticalAlignment = Alignment.Top,
                 ) {
-                    val gradeCode = item.conditionCode?.takeIf { it.isNotBlank() } ?: item.details["Grade"]?.takeIf { it.isNotBlank() }
-                    val addText = item.additionalText?.takeIf { it.isNotBlank() } ?: item.section?.takeIf { it.isNotBlank() }
-                    val itemDescription = formatItemDescription(item.title, addText, item.issueYear, gradeCode)
+                    val itemDescription = item.toDerivedDescription()
 
                     Text(
                         text = itemDescription,
@@ -667,6 +670,7 @@ private fun HistoricalTable(
     listings: List<org.edranor.omnix.backoffice.database.Storefront_listing>,
     itemDescriptions: Map<String, String> = emptyMap(),
     itemPrices: Map<String, Double> = emptyMap(),
+    orderRefByItemId: Map<String, String> = emptyMap(),
     thresholdDriftByItemId: Map<String, ThresholdDriftEvaluation> = emptyMap(),
     onMarkSold: (org.edranor.omnix.backoffice.database.Storefront_listing) -> Unit,
     onMarkReserved: (String) -> Unit,
@@ -675,6 +679,7 @@ private fun HistoricalTable(
     onEndListing: (String) -> Unit,
     onMigrateChannel: (String, String) -> Unit = { _, _ -> },
     onKeepChannel: (String) -> Unit = {},
+    onNavigateToOrder: (String) -> Unit = {},
 ) {
     if (listings.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -704,6 +709,7 @@ private fun HistoricalTable(
 
         items(listings) { listing ->
             val drift = thresholdDriftByItemId[listing.inventory_item_id]
+            val orderRef = orderRefByItemId[listing.inventory_item_id]
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -720,22 +726,18 @@ private fun HistoricalTable(
 
                 Column(modifier = Modifier.weight(2f)) {
                     val derivedDesc = itemDescriptions[listing.inventory_item_id]
-                    val overrideTitle = listing.listing_title_override?.takeIf { it.isNotBlank() }
-                    val title = overrideTitle ?: derivedDesc ?: "Item Listing"
+                    val overrideTitle = listing.listing_title_override?.takeIf { it.isNotBlank() }?.let {
+                        org.edranor.omnix.backoffice.storefront.domain.formatNumismaticTitle(it)
+                    }
+                    val title = derivedDesc ?: overrideTitle ?: "Item Listing"
                     Text(
                         text = title,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    val subText = if (overrideTitle != null && derivedDesc != null && overrideTitle != derivedDesc) {
-                        derivedDesc
-                    } else if (overrideTitle == null && derivedDesc == null) {
-                        "Item ID: ${listing.inventory_item_id}"
-                    } else null
-
-                    if (subText != null) {
+                    if (overrideTitle == null && derivedDesc == null) {
                         Text(
-                            text = subText,
+                            text = "Item ID: ${listing.inventory_item_id}",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -834,6 +836,17 @@ private fun HistoricalTable(
                             Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color.Red)
                         }
                     } else if (listing.listing_status == "RESERVED") {
+                        if (orderRef != null) {
+                            OutlinedButton(
+                                onClick = { onNavigateToOrder(orderRef) },
+                                shape = RoundedCornerShape(6.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            ) {
+                                Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(13.dp), tint = OmnixNavy)
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(orderRef, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = OmnixNavy)
+                            }
+                        }
                         Button(
                             onClick = { onMarkSold(listing) },
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
@@ -855,6 +868,21 @@ private fun HistoricalTable(
                             Text("Release", fontSize = 11.sp)
                         }
                     } else if (listing.listing_status == "SOLD") {
+                        val targetOrderRef = orderRef ?: listing.sku
+                        OutlinedButton(
+                            onClick = { onNavigateToOrder(targetOrderRef) },
+                            shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(13.dp), tint = OmnixNavy)
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = if (orderRef != null) "Order: $orderRef" else "View Order",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = OmnixNavy,
+                            )
+                        }
                         OutlinedButton(
                             onClick = { onRelist(listing) },
                             shape = RoundedCornerShape(6.dp),

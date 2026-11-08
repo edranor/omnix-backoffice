@@ -503,6 +503,10 @@ class FulfillmentViewModelTest {
 
         val reservation = repository.getReservation("res_paid_test")!!
         assertEquals(false, reservation.notes?.contains("[Dispatched") == true)
+        assertEquals(1, viewModel.uiState.value.needsDispatchCount)
+        assertEquals(1, viewModel.uiState.value.actionableOrdersCount)
+        assertEquals(1, viewModel.uiState.value.unreadInquiriesCount)
+        assertEquals(2, viewModel.uiState.value.totalActionableCount)
 
         // 1. Mark as dispatched
         viewModel.markOrderDispatched(reservation, trackingNumber = "RM123456789GB", trackingCarrier = "Royal Mail")
@@ -511,6 +515,9 @@ class FulfillmentViewModelTest {
         val dispatched = repository.getReservation("res_paid_test")!!
         assertEquals(true, dispatched.notes?.contains("[Dispatched - Royal Mail: RM123456789GB]") == true)
         assertEquals(true, viewModel.uiState.value.feedbackMessage?.contains("Dispatched") == true)
+        assertEquals(0, viewModel.uiState.value.needsDispatchCount)
+        assertEquals(0, viewModel.uiState.value.actionableOrdersCount)
+        assertEquals(1, viewModel.uiState.value.totalActionableCount)
 
         // 2. Undo dispatch
         viewModel.undoOrderDispatched(dispatched)
@@ -520,6 +527,8 @@ class FulfillmentViewModelTest {
         assertEquals(false, undone.notes?.contains("[Dispatched") == true)
         assertEquals("Paid via PayPal", undone.notes)
         assertEquals(true, viewModel.uiState.value.feedbackMessage?.contains("Dispatch status undone") == true)
+        assertEquals(1, viewModel.uiState.value.needsDispatchCount)
+        assertEquals(1, viewModel.uiState.value.actionableOrdersCount)
     }
 
     private class FakeWarehouseGateway : WarehouseGateway {

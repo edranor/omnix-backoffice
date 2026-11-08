@@ -26,6 +26,8 @@ fun formatItemDescription(
     additionalText: String? = null,
     issueYear: Long? = null,
     gradeCode: String? = null,
+    countryName: String? = null,
+    faceValue: String? = null,
 ): String {
     val cleanAddText = additionalText?.trim()?.takeIf { it.isNotBlank() }
     val formattedAddText = if (cleanAddText != null) "[$cleanAddText]" else null
@@ -47,28 +49,50 @@ fun formatItemDescription(
 
     if (issueYear != null) {
         val yStr = issueYear.toString()
-        if (baseTitle.contains(yStr)) {
+        val titleWithYear = if (baseTitle.contains(yStr)) baseTitle else "$baseTitle $yStr"
+        val reordered = formatNumismaticTitle(titleWithYear, countryName = countryName, faceValue = faceValue)
+        if (reordered != titleWithYear) {
             return if (extraStr != null) {
-                baseTitle.replaceFirst(yStr, "$yStr $extraStr")
+                val suffixMatch = TITLE_YEAR_MATCH_REGEX.find(titleWithYear)
+                val suffix = suffixMatch?.groupValues?.get(3).orEmpty()
+                if (suffix.isNotEmpty() && reordered.endsWith(suffix)) {
+                    val core = reordered.removeSuffix(suffix).trimEnd()
+                    "$core $extraStr$suffix"
+                } else {
+                    "$reordered $extraStr"
+                }
             } else {
-                baseTitle
+                reordered
             }
         } else {
+            val alreadyCountryYearDenom = isCountryYearFaceValue(titleWithYear, yStr, countryName, faceValue)
             return if (extraStr != null) {
-                "$baseTitle $yStr $extraStr"
+                if (alreadyCountryYearDenom) {
+                    "$titleWithYear $extraStr"
+                } else {
+                    titleWithYear.replaceFirst(yStr, "$yStr $extraStr")
+                }
             } else {
-                "$baseTitle $yStr"
+                titleWithYear
             }
         }
     }
 
-    return if (extraStr != null) "$baseTitle $extraStr" else baseTitle
+    val reorderedNoYear = formatNumismaticTitle(baseTitle, countryName = countryName, faceValue = faceValue)
+    return if (extraStr != null) "$reorderedNoYear $extraStr" else reorderedNoYear
 }
 
 fun WarehouseItemSummary.toDerivedDescription(): String {
     val gradeCode = conditionCode?.takeIf { it.isNotBlank() } ?: details["Grade"]?.takeIf { it.isNotBlank() }
     val addText = additionalText?.takeIf { it.isNotBlank() } ?: section?.takeIf { it.isNotBlank() }
-    return formatItemDescription(title, addText, issueYear, gradeCode)
+    return formatItemDescription(
+        title = title,
+        additionalText = addText,
+        issueYear = issueYear,
+        gradeCode = gradeCode,
+        countryName = countryName,
+        faceValue = faceValue,
+    )
 }
 
 fun Storefront_listing.toDerivedDescription(json: Json = Json { ignoreUnknownKeys = true }): String? {
@@ -79,30 +103,95 @@ fun Storefront_listing.toDerivedDescription(json: Json = Json { ignoreUnknownKey
                 ?: payload.item.attributes["Grade"]?.takeIf { it.isNotBlank() }
             val addText = payload.item.additionalText?.takeIf { it.isNotBlank() }
                 ?: payload.item.section?.takeIf { it.isNotBlank() }
-            return formatItemDescription(payload.item.title, addText, payload.item.issueYear, gradeCode)
+            return formatItemDescription(
+                title = payload.item.title,
+                additionalText = addText,
+                issueYear = payload.item.issueYear,
+                gradeCode = gradeCode,
+                countryName = payload.item.countryName,
+                faceValue = payload.item.faceValue,
+            )
         } catch (_: Exception) {
         }
     }
-    return listing_title_override?.takeIf { it.isNotBlank() }
+    return listing_title_override?.takeIf { it.isNotBlank() }?.let { formatNumismaticTitle(it) }
 }
 
 private val KNOWN_MULTIWORD_COUNTRIES = listOf(
     "great britain", "united kingdom", "united states", "south africa",
+    "south korea", "north korea", "czech slovak fed rep", "czech republic",
     "new zealand", "isle of man", "east africa", "central africa",
-    "west africa", "hong kong", "czech republic", "saudi arabia",
-    "sri lanka", "costa rica", "puerto rico", "sierra leone",
-    "papua new guinea", "trinidad & tobago", "dominican republic",
-    "falkland islands", "cayman islands", "cook islands", "solomon islands",
+    "west africa", "hong kong", "saudi arabia", "sri lanka", "costa rica",
+    "puerto rico", "sierra leone", "papua new guinea", "trinidad & tobago",
+    "trinidad and tobago", "dominican republic", "falkland islands",
+    "cayman islands", "cook islands", "solomon islands",
     "british virgin islands", "british west africa", "british caribbean",
+    "british north borneo", "british honduras", "british guiana",
     "east caribbean", "french indo-china", "french west africa",
-    "french polynesia", "german east africa", "saint helena", "st helena",
-    "st. helena", "channel islands"
+    "french equatorial africa", "french polynesia", "german east africa",
+    "saint helena", "st helena", "st. helena", "channel islands",
+    "bosnia and herzegovina", "bosnia & herzegovina", "netherlands antilles",
+    "netherlands east indies", "belgian congo", "portuguese india",
+    "straits settlements", "southern rhodesia", "northern rhodesia",
+    "rhodesia and nyasaland", "el salvador", "san marino", "vatican city",
+    "ivory coast", "cape verde", "equatorial guinea", "burkina faso",
+    "central african republic", "united arab emirates", "soviet union",
 )
 
-private val YEAR_REGEX = Regex("""\b(1[6-9]\d\d|20\d\d)\b""")
-private val TITLE_YEAR_MATCH_REGEX = Regex("""^(.*?)\s+\b(1[6-9]\d\d|20\d\d)\b(\s*(?:\([^)]+\)|[-—].*))?$""")
+private val DENOMINATION_WORDS = setOf(
+    "half", "quarter", "one", "two", "three", "four", "five", "six",
+    "seven", "eight", "nine", "ten", "twenty", "twenty-five", "fifty",
+    "hundred", "farthing", "halfpenny", "penny", "pennies", "pence",
+    "threepence", "fourpence", "sixpence", "shilling", "shillings",
+    "florin", "crown", "double", "sovereign", "half-sovereign", "guinea",
+    "groat", "cent", "cents", "centime", "centimes", "centavo", "centavos",
+    "centesimo", "centesimi", "centimo", "centimos", "pfennig", "pfennige",
+    "mark", "marks", "reichsmark", "franc", "francs", "lira", "lire",
+    "peseta", "pesetas", "real", "reales", "reis", "escudo", "escudos",
+    "gulden", "guilder", "ducat", "thaler", "taler", "kopek", "kopeks",
+    "kopeck", "rouble", "roubles", "ruble", "rubles", "yen", "won",
+    "dollar", "dollars", "peso", "pesos", "fils", "sen", "halierov",
+    "haleru", "heller", "filler", "groschen", "kreuzer", "krona", "kroner",
+    "kronor", "ore", "øre", "penni", "markka", "zloty", "grosz", "groszy",
+    "leu", "lei", "bani", "lev", "leva", "stotinki", "dinar", "dinars",
+    "dirham", "dirhams", "riyal", "riyals", "rupee", "rupees", "anna",
+    "annas", "pice", "paisa", "paise", "baht", "satang", "cash", "mace",
+    "drachma", "drachmai", "lepta", "para", "kurus", "piastre", "piastres",
+    "bolivar", "boliviano", "sucre", "sol", "cruzeiro", "token", "medal", "jeton",
+)
 
-fun formatNumismaticTitle(title: String): String {
+private fun isDenominationStartToken(token: String): Boolean {
+    val clean = token.trim()
+    if (clean.isEmpty()) return false
+    val firstChar = clean[0]
+    if (firstChar.isDigit() || firstChar in "½¼¾⅓⅔⅛⅜⅝⅞") return true
+    val wordLower = clean.trim(',', '.', ';', ':', '(', ')').lowercase()
+    return wordLower in DENOMINATION_WORDS
+}
+
+private fun isCountryYearFaceValue(
+    title: String,
+    yearStr: String,
+    countryName: String?,
+    faceValue: String?,
+): Boolean {
+    if (!countryName.isNullOrBlank() && !faceValue.isNullOrBlank()) {
+        val expected = "${countryName.trim()} $yearStr ${faceValue.trim()}"
+        if (title.startsWith(expected, ignoreCase = true)) return true
+    }
+    val match = Regex("""^(.+?)\s+\b$yearStr\b\s+(.+)$""").find(title.trim()) ?: return false
+    val afterYearFirstWord = match.groupValues[2].trim().split(Regex("\\s+")).firstOrNull().orEmpty()
+    return isDenominationStartToken(afterYearFirstWord)
+}
+
+private val YEAR_REGEX = Regex("""\b(1[6-9]\d\d|20\d\d)\b""")
+private val TITLE_YEAR_MATCH_REGEX = Regex("""^(.*?)\s+\b(1[6-9]\d\d|20\d\d)\b(\s*(?:\([^)]+\)|[-—#].*))?$""")
+
+fun formatNumismaticTitle(
+    title: String,
+    countryName: String? = null,
+    faceValue: String? = null,
+): String {
     val trimmed = title.trim()
     if (trimmed.isEmpty()) return ""
 
@@ -130,24 +219,32 @@ fun formatNumismaticTitle(title: String): String {
     val lower = beforeYear.lowercase()
     var matchedCountry: String? = null
 
-    for (c in KNOWN_MULTIWORD_COUNTRIES) {
-        if (lower == c || lower.startsWith("$c ")) {
-            matchedCountry = beforeYear.substring(0, c.length)
-            break
+    val cleanCountry = countryName?.trim()?.takeIf { it.isNotBlank() }
+    if (cleanCountry != null && lower.startsWith("${cleanCountry.lowercase()} ")) {
+        matchedCountry = beforeYear.substring(0, cleanCountry.length)
+    }
+
+    if (matchedCountry == null) {
+        for (c in KNOWN_MULTIWORD_COUNTRIES) {
+            if (lower == c || lower.startsWith("$c ")) {
+                matchedCountry = beforeYear.substring(0, c.length)
+                break
+            }
         }
     }
 
     if (matchedCountry == null) {
-        val firstSpace = beforeYear.indexOf(' ')
-        if (firstSpace > 0) {
-            matchedCountry = beforeYear.substring(0, firstSpace)
+        val words = beforeYear.split(Regex("\\s+"))
+        val denomIdx = (1 until words.size).firstOrNull { isDenominationStartToken(words[it]) }
+        if (denomIdx != null) {
+            matchedCountry = words.subList(0, denomIdx).joinToString(" ")
         }
     }
 
     if (matchedCountry == null) return trimmed
 
-    val faceValue = beforeYear.substring(matchedCountry.length).trim()
-    if (faceValue.isEmpty()) return trimmed
+    val resolvedFaceValue = beforeYear.substring(matchedCountry.length).trim()
+    if (resolvedFaceValue.isEmpty()) return trimmed
 
-    return "$matchedCountry $year $faceValue$suffix"
+    return "$matchedCountry $year $resolvedFaceValue$suffix"
 }

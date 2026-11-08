@@ -17,15 +17,27 @@
 
 package org.edranor.omnix.backoffice
 
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.ColorPainter
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPlacement
+import androidx.compose.ui.window.WindowPosition
+import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberWindowState
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.debounce
 import org.edranor.omnix.backoffice.database.BackofficeDatabaseFactory
 import org.edranor.omnix.backoffice.platform.AutostartManager
 import org.edranor.omnix.backoffice.platform.JvmPlatformFilePicker
@@ -35,6 +47,8 @@ import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.warehouse.SqliteWarehouseGateway
+import java.awt.Dimension
+import java.awt.GraphicsEnvironment
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URI
@@ -90,8 +104,26 @@ fun main(args: Array<String>) {
     localServer.start(wait = false)
 
     // 5. Compose Desktop Shell & Tray
+    val initialWindowBounds = resolveInitialWindowBounds(repository)
+
     application {
         var isWindowVisible by remember { mutableStateOf(!isDaemon) }
+        val windowState = rememberWindowState(
+            placement = initialWindowBounds.placement,
+            position = initialWindowBounds.position,
+            size = initialWindowBounds.size,
+        )
+
+        @OptIn(FlowPreview::class)
+        LaunchedEffect(windowState) {
+            snapshotFlow {
+                Triple(windowState.placement, windowState.size, windowState.position)
+            }
+                .debounce(300L)
+                .collectLatest {
+                    persistWindowBounds(repository, windowState)
+                }
+        }
 
         localServer.onShowWindowRequest = {
             isWindowVisible = true
@@ -107,6 +139,7 @@ fun main(args: Array<String>) {
                 Item("Open Omnix BackOffice", onClick = { isWindowVisible = true })
                 Separator()
                 Item("Exit", onClick = {
+                    persistWindowBounds(repository, windowState)
                     orchestrator.stopSyncLoop()
                     localServer.stop()
                     exitApplication()
@@ -117,11 +150,16 @@ fun main(args: Array<String>) {
         if (isWindowVisible) {
             Window(
                 onCloseRequest = {
-                    // Minimize to tray on close
+                    // Save window size/position and minimize to tray on close
+                    persistWindowBounds(repository, windowState)
                     isWindowVisible = false
                 },
+                state = windowState,
                 title = "Omnix BackOffice",
             ) {
+                LaunchedEffect(Unit) {
+                    window.minimumSize = Dimension(1080, 700)
+                }
                 App(
                     repository = repository,
                     warehouseGateway = warehouseGateway,
@@ -133,6 +171,80 @@ fun main(args: Array<String>) {
                 )
             }
         }
+    }
+}
+
+private data class InitialWindowBounds(
+    val placement: WindowPlacement,
+    val size: DpSize,
+    val position: WindowPosition,
+)
+
+private fun resolveInitialWindowBounds(repository: BackofficeRepository): InitialWindowBounds {
+    val maxBounds = try {
+        GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds
+    } catch (_: Exception) {
+        null
+    }
+    val screenW = maxBounds?.width ?: 1600
+    val screenH = maxBounds?.height ?: 960
+
+    // Default to ~90% of available desktop work area (up to 1600x980, at least 1280x820 if screen fits)
+    val defaultWidth = (screenW * 0.90).toInt().coerceIn(minOf(1100, screenW), minOf(1680, screenW))
+    val defaultHeight = (screenH * 0.90).toInt().coerceIn(minOf(740, screenH), minOf(1020, screenH))
+
+    val savedW = repository.getSetting("window_width_dp")?.toFloatOrNull()?.toInt()
+    val savedH = repository.getSetting("window_height_dp")?.toFloatOrNull()?.toInt()
+    val savedX = repository.getSetting("window_x_dp")?.toFloatOrNull()
+    val savedY = repository.getSetting("window_y_dp")?.toFloatOrNull()
+    val savedPlacement = repository.getSetting("window_placement")
+
+    val width = (savedW ?: defaultWidth).coerceIn(minOf(1080, screenW), screenW)
+    val height = (savedH ?: defaultHeight).coerceIn(minOf(700, screenH), screenH)
+
+    val placement = if (savedPlacement.equals("Maximized", ignoreCase = true)) {
+        WindowPlacement.Maximized
+    } else {
+        WindowPlacement.Floating
+    }
+
+    val position = if (
+        savedX != null &&
+        savedY != null &&
+        savedX >= -20f &&
+        savedY >= -20f &&
+        savedX < (screenW - 100) &&
+        savedY < (screenH - 100)
+    ) {
+        WindowPosition(savedX.dp, savedY.dp)
+    } else {
+        WindowPosition.Aligned(Alignment.Center)
+    }
+
+    return InitialWindowBounds(
+        placement = placement,
+        size = DpSize(width.dp, height.dp),
+        position = position,
+    )
+}
+
+private fun persistWindowBounds(repository: BackofficeRepository, windowState: WindowState) {
+    try {
+        repository.setSetting("window_placement", windowState.placement.name)
+        if (windowState.placement == WindowPlacement.Floating) {
+            val w = windowState.size.width.value
+            val h = windowState.size.height.value
+            if (w.isFinite() && h.isFinite() && w >= 600f && h >= 400f) {
+                repository.setSetting("window_width_dp", w.toInt().toString())
+                repository.setSetting("window_height_dp", h.toInt().toString())
+            }
+            val pos = windowState.position
+            if (pos is WindowPosition.Absolute && pos.x.value.isFinite() && pos.y.value.isFinite()) {
+                repository.setSetting("window_x_dp", pos.x.value.toInt().toString())
+                repository.setSetting("window_y_dp", pos.y.value.toInt().toString())
+            }
+        }
+    } catch (_: Exception) {
     }
 }
 

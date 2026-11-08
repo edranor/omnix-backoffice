@@ -28,7 +28,10 @@ import org.edranor.omnix.backoffice.database.Sync_event_log
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
+import org.edranor.omnix.backoffice.storefront.domain.SyncProgressState
 import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
+import org.edranor.omnix.backoffice.ui.fulfillment.buildReservationGroups
+import org.edranor.omnix.backoffice.ui.fulfillment.isInquiryActionableUnread
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 
 data class DashboardUiState(
@@ -43,6 +46,8 @@ data class DashboardUiState(
     val activeCount: Int = 0,
     val activeTotalValue: Double = 0.0,
     val pendingReservationsCount: Int = 0,
+    val pendingHoldsCount: Int = 0,
+    val needsDispatchCount: Int = 0,
     val expiringReservationsCount: Int = 0,
     val unreadInquiriesCount: Int = 0,
     val recentSalesCount: Int = 0,
@@ -62,6 +67,7 @@ class DashboardViewModel(
     private val json = Json { ignoreUnknownKeys = true }
     private val _uiState = MutableStateFlow(DashboardUiState())
     val uiState: StateFlow<DashboardUiState> = _uiState.asStateFlow()
+    val syncProgress: StateFlow<SyncProgressState> = orchestrator.syncProgress
 
     init {
         refresh()
@@ -185,8 +191,13 @@ class DashboardViewModel(
                 } else 0
 
                 // Inquiries & Reservations
-                val unreadInquiries = repository.getUnreadInquiriesCount().toInt()
-                val pendingReservations = repository.getActiveReservations()
+                val allInquiries = repository.getAllInquiries()
+                val allReservations = repository.getAllReservations()
+                val unreadInquiries = allInquiries.count { isInquiryActionableUnread(it, allReservations) }
+                val orderGroups = buildReservationGroups(allReservations)
+                val pendingHolds = orderGroups.count { it.status.equals("PENDING_PAYMENT", ignoreCase = true) }
+                val needsDispatch = orderGroups.count { it.status.equals("PAID_SOLD", ignoreCase = true) && !it.isDispatched }
+                val activeOrdersCount = pendingHolds + needsDispatch
 
                 // Events & Sales
                 val events = repository.getRecentSyncEvents(30L)
@@ -225,7 +236,9 @@ class DashboardViewModel(
                     exceptionsCount = exceptionsInWarehouse,
                     activeCount = activeCount,
                     activeTotalValue = activeVal,
-                    pendingReservationsCount = pendingReservations.size,
+                    pendingReservationsCount = activeOrdersCount,
+                    pendingHoldsCount = pendingHolds,
+                    needsDispatchCount = needsDispatch,
                     expiringReservationsCount = 0,
                     unreadInquiriesCount = unreadInquiries,
                     recentSalesCount = soldCount,
@@ -262,11 +275,14 @@ class DashboardViewModel(
             }
 
             _uiState.value = _uiState.value.copy(isLoading = true, statusMessage = "Sync in progress...")
-            val result = orchestrator.runSyncCycle(sfUrl, sfToken, reconcileCatalog = false)
+            val result = orchestrator.runSyncCycle(sfUrl, sfToken, reconcileCatalog = true)
             if (result.isSuccess) {
                 val syncResult = result.getOrThrow()
                 val msg = buildString {
                     append("Sync completed: ")
+                    if (syncResult.reconciledCount > 0) {
+                        append("${syncResult.reconciledCount} listings reconciled, ")
+                    }
                     if (syncResult.revisionsCount > 0) {
                         append("${syncResult.revisionsCount} item updates pushed, ")
                     }

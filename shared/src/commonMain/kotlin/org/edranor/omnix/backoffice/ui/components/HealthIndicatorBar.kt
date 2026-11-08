@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -40,9 +41,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.edranor.omnix.backoffice.storefront.domain.SyncProgressState
 import org.edranor.omnix.backoffice.theme.Dimens
+import org.edranor.omnix.backoffice.theme.OmnixNavy
 
 @Composable
 fun HealthIndicatorBar(
@@ -52,6 +56,7 @@ fun HealthIndicatorBar(
     isStorefrontConnected: Boolean,
     isEbayConfigured: Boolean,
     databaseName: String = "omnix.db",
+    syncProgress: SyncProgressState? = null,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -86,6 +91,44 @@ fun HealthIndicatorBar(
                         text = "Storefront Cloud: ${if (isStorefrontConnected) "Online" else "Offline"}",
                         active = isStorefrontConnected,
                     )
+
+                    if (syncProgress != null) {
+                        if (syncProgress.isSyncing) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(OmnixNavy.copy(alpha = 0.1f))
+                                    .border(1.dp, OmnixNavy.copy(alpha = 0.3f), RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 10.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(10.dp),
+                                    strokeWidth = 1.5.dp,
+                                    color = OmnixNavy,
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                val statusText = if (syncProgress.totalItems > 0) {
+                                    "Syncing (${syncProgress.currentItem}/${syncProgress.totalItems})"
+                                } else {
+                                    "Syncing..."
+                                }
+                                Text(
+                                    text = statusText,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = OmnixNavy,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        } else if (syncProgress.lastSyncedAt != null) {
+                            StatusPill(
+                                text = "Sync ${syncProgress.lastSyncedAt}: ${syncProgress.lastSummary ?: "Up to date"}",
+                                active = !syncProgress.isError,
+                            )
+                        }
+                    }
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {

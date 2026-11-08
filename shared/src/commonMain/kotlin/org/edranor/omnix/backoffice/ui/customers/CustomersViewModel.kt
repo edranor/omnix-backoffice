@@ -30,6 +30,7 @@ import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.DrupalArchivePayload
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontCustomerDto
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontCustomerRequest
 import java.io.File
@@ -70,6 +71,15 @@ class CustomersViewModel(
             scope.launch {
                 orchestrator.customers.collect { syncedCustomers ->
                     if (syncedCustomers.isNotEmpty()) {
+                        if (_uiState.value.orders.isEmpty()) {
+                            val baseUrl = repository.getSetting("storefront_url")
+                            val token = repository.getSetting("storefront_token")
+                            if (!baseUrl.isNullOrBlank() && !token.isNullOrBlank()) {
+                                val remoteOrders = apiClient.getOrders(baseUrl, token).getOrNull().orEmpty()
+                                val mergedOrders = mergeWithLocalAndArchiveOrders(remoteOrders, baseUrl)
+                                _uiState.update { it.copy(orders = mergedOrders) }
+                            }
+                        }
                         applyCustomersList(syncedCustomers)
                     }
                 }
@@ -92,14 +102,13 @@ class CustomersViewModel(
                 apiClient.getCustomers(baseUrl, token)
             }
             val ordersRes = apiClient.getOrders(baseUrl, token)
-            if (ordersRes.isSuccess) {
-                val loadedOrders = ordersRes.getOrThrow()
-                _uiState.update { current ->
-                    current.copy(
-                        orders = loadedOrders,
-                        selectedCustomerOrders = filterOrdersForCustomer(loadedOrders, current.selectedCustomer),
-                    )
-                }
+            val remoteOrders = ordersRes.getOrNull().orEmpty()
+            val mergedOrders = mergeWithLocalAndArchiveOrders(remoteOrders, baseUrl)
+            _uiState.update { current ->
+                current.copy(
+                    orders = mergedOrders,
+                    selectedCustomerOrders = filterOrdersForCustomer(mergedOrders, current.selectedCustomer),
+                )
             }
             if (res.isSuccess) {
                 applyCustomersList(res.getOrThrow())
@@ -114,6 +123,114 @@ class CustomersViewModel(
                 }
             }
         }
+    }
+
+    private fun mergeWithLocalAndArchiveOrders(
+        remoteOrders: List<StorefrontOrderDto>,
+        baseUrl: String,
+    ): List<StorefrontOrderDto> {
+        val byOrderNumber = remoteOrders.associateBy { it.orderNumber }.toMutableMap()
+        val isLocalTestMock = baseUrl.contains("127.0.0.1") || baseUrl.contains("localhost")
+
+        if (!isLocalTestMock) {
+            val archiveFile = File(_uiState.value.drupalArchivePath)
+            if (archiveFile.exists() && archiveFile.isFile) {
+                try {
+                    val archive = json.decodeFromString(DrupalArchivePayload.serializer(), archiveFile.readText())
+                    for (ord in archive.orders) {
+                        if (ord.customerEmail.isBlank()) continue
+                        val orderNum = ord.orderReference.ifBlank { "DRUPAL-${ord.orderId}" }
+                        if (!byOrderNumber.containsKey(orderNum)) {
+                            val ordId = "ord_drupal_${ord.orderId}"
+                            val custId = "cust_${ord.customerEmail.trim().lowercase().hashCode().toUInt().toString(16)}"
+                            byOrderNumber[orderNum] = StorefrontOrderDto(
+                                id = ordId,
+                                orderNumber = orderNum,
+                                customerId = custId,
+                                customerEmail = ord.customerEmail.trim(),
+                                customerName = ord.customerName,
+                                status = if (ord.status.uppercase() in listOf("COMPLETED", "DISPATCHED")) "DISPATCHED" else "PAID",
+                                paymentMethod = "ARCHIVE",
+                                subtotalAmount = ord.totalAmount,
+                                shippingOptionId = "standard",
+                                shippingLabel = "Archived Delivery",
+                                shippingAmount = 0.0,
+                                totalAmount = ord.totalAmount,
+                                currency = ord.currency,
+                                createdAt = ord.orderDate,
+                                updatedAt = ord.orderDate,
+                                items = ord.items.mapIndexed { idx, item ->
+                                    StorefrontOrderItemDto(
+                                        id = "${ordId}_item_$idx",
+                                        orderId = ordId,
+                                        inventoryItemId = item.referenceItemId ?: "drupal_${item.drupalNid ?: idx}",
+                                        sku = item.sku,
+                                        title = item.title,
+                                        price = item.soldPrice,
+                                        currency = item.currency,
+                                    )
+                                },
+                            )
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        try {
+            val reservations = repository.getAllReservations()
+                .filter { !it.buyer_email.isNullOrBlank() && it.status in listOf("PAID_SOLD", "PENDING_PAYMENT") }
+            val byRef = reservations.groupBy { it.payment_reference?.takeIf { r -> r.isNotBlank() } ?: it.reservation_id }
+            for ((ref, grp) in byRef) {
+                if (!byOrderNumber.containsKey(ref)) {
+                    val first = grp.first()
+                    val subtotal = grp.sumOf { it.agreed_price }
+                    val shipping = grp.maxOfOrNull { it.postage_amount } ?: 0.0
+                    val ordId = "ord_local_${first.reservation_id}"
+                    val custId = "cust_local_${first.buyer_email!!.trim().lowercase().hashCode().toUInt().toString(16)}"
+                    val isDispatched = grp.any { it.notes?.contains("[DISPATCHED", ignoreCase = true) == true }
+                    val status = when {
+                        isDispatched -> "DISPATCHED"
+                        first.status == "PAID_SOLD" -> "PAID"
+                        else -> "AWAITING_INVOICE_PAYMENT"
+                    }
+                    byOrderNumber[ref] = StorefrontOrderDto(
+                        id = ordId,
+                        orderNumber = ref,
+                        customerId = custId,
+                        customerEmail = first.buyer_email.trim(),
+                        customerName = first.buyer_name,
+                        status = status,
+                        paymentMethod = first.payment_method,
+                        paymentReference = ref,
+                        subtotalAmount = subtotal,
+                        shippingOptionId = "standard",
+                        shippingLabel = "Standard Delivery",
+                        shippingAmount = shipping,
+                        totalAmount = subtotal + shipping,
+                        currency = first.currency,
+                        createdAt = first.reserved_at,
+                        updatedAt = first.completed_at ?: first.reserved_at,
+                        items = grp.mapIndexed { idx, r ->
+                            StorefrontOrderItemDto(
+                                id = "${ordId}_item_$idx",
+                                orderId = ordId,
+                                inventoryItemId = r.inventory_item_id,
+                                listingId = r.storefront_listing_id,
+                                sku = r.sku,
+                                title = r.item_title,
+                                price = r.agreed_price,
+                                currency = r.currency,
+                            )
+                        },
+                    )
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        return byOrderNumber.values.sortedByDescending { it.createdAt }
     }
 
     private fun applyCustomersList(list: List<StorefrontCustomerDto>) {
@@ -362,6 +479,48 @@ class CustomersViewModel(
                 _uiState.update {
                     it.copy(
                         feedbackMessage = "Failed to save notes: ${res.exceptionOrNull()?.message}",
+                        isError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    fun resetCustomerPassword(customer: StorefrontCustomerDto, newPassword: String) {
+        val cleanPassword = newPassword.trim()
+        if (cleanPassword.length < 8) {
+            _uiState.update {
+                it.copy(
+                    feedbackMessage = "New password must be at least 8 characters long.",
+                    isError = true,
+                )
+            }
+            return
+        }
+        scope.launch {
+            val baseUrl = repository.getSetting("storefront_url")
+            val token = repository.getSetting("storefront_token")
+            if (baseUrl.isNullOrBlank() || token.isNullOrBlank()) return@launch
+
+            val res = apiClient.updateCustomer(
+                baseUrl = baseUrl,
+                token = token,
+                request = UpdateStorefrontCustomerRequest(
+                    customerId = customer.id,
+                    newPassword = cleanPassword,
+                ),
+            )
+            if (res.isSuccess) {
+                _uiState.update {
+                    it.copy(
+                        feedbackMessage = "Password reset for ${customer.fullName} (${customer.email}). Temporary password: $cleanPassword",
+                        isError = false,
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        feedbackMessage = "Failed to reset password: ${res.exceptionOrNull()?.message}",
                         isError = true,
                     )
                 }

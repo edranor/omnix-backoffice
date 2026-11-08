@@ -18,6 +18,7 @@
 package org.edranor.omnix.backoffice.ui.dashboard
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +34,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.HourglassEmpty
@@ -50,6 +52,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -61,8 +64,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.edranor.omnix.backoffice.database.Sync_event_log
@@ -101,6 +106,7 @@ fun DashboardScreen(
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsState()
+    val syncProgress by viewModel.syncProgress.collectAsState()
     var sortColumn by remember { mutableStateOf(EventSortColumn.TIMESTAMP) }
     var sortDescending by remember { mutableStateOf(true) }
     val listState = rememberLazyListState()
@@ -177,8 +183,8 @@ fun DashboardScreen(
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (state.isLoading) {
-                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                if (state.isLoading && !syncProgress.isSyncing) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                     Spacer(modifier = Modifier.width(Dimens.spacingMedium))
                 }
 
@@ -195,24 +201,23 @@ fun DashboardScreen(
 
                 Button(
                     onClick = { viewModel.triggerSyncNow() },
+                    enabled = !syncProgress.isSyncing,
                     colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
                     shape = RoundedCornerShape(8.dp),
                 ) {
-                    Icon(Icons.Outlined.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                    if (syncProgress.isSyncing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = Color.White,
+                        )
+                    } else {
+                        Icon(Icons.Outlined.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Sync Now")
+                    Text(if (syncProgress.isSyncing) "Syncing..." else "Sync Now")
                 }
             }
-        }
-
-        if (!state.statusMessage.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(Dimens.spacingSmall))
-            Text(
-                text = state.statusMessage!!,
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.Medium,
-            )
         }
 
         Spacer(modifier = Modifier.height(Dimens.spacingLarge))
@@ -243,13 +248,25 @@ fun DashboardScreen(
                 onClick = onNavigateToListings,
             )
 
+            val ordersWarning = when {
+                state.needsDispatchCount > 0 && state.pendingHoldsCount > 0 ->
+                    "${state.needsDispatchCount} to dispatch · ${state.pendingHoldsCount} on hold"
+                state.needsDispatchCount > 0 ->
+                    "${state.needsDispatchCount} need dispatch"
+                state.pendingHoldsCount > 0 ->
+                    "${state.pendingHoldsCount} awaiting payment"
+                state.expiringReservationsCount > 0 ->
+                    "${state.expiringReservationsCount} expiring soon"
+                else -> null
+            }
+
             KpiCard(
                 title = "Orders & Holds",
                 value = "${state.pendingReservationsCount}",
                 subtitle = "Active holds / orders",
                 icon = Icons.Outlined.HourglassEmpty,
                 iconTint = Color(0xFFF57C00),
-                warning = if (state.expiringReservationsCount > 0) "${state.expiringReservationsCount} expiring soon" else null,
+                warning = ordersWarning,
                 modifier = Modifier.weight(1f),
                 onClick = onNavigateToFulfillment,
             )
@@ -260,6 +277,7 @@ fun DashboardScreen(
                 subtitle = "Unread messages",
                 icon = Icons.Outlined.Mail,
                 iconTint = Color(0xFF7B1FA2),
+                warning = if (state.unreadInquiriesCount > 0) "${state.unreadInquiriesCount} unread" else null,
                 modifier = Modifier.weight(1f),
                 onClick = onNavigateToInquiries,
             )

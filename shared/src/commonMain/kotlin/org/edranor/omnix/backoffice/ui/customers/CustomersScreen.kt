@@ -48,6 +48,7 @@ import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LockReset
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.ReceiptLong
@@ -301,6 +302,7 @@ fun CustomersScreen(
                         onSetInvoiceApproval = { approved -> viewModel.setInvoiceApproval(selected, approved) },
                         onSetBlocked = { blocked -> viewModel.setCustomerBlocked(selected, blocked) },
                         onSaveNotes = { notes -> viewModel.saveCustomerNotes(selected, notes) },
+                        onResetPassword = { newPassword -> viewModel.resetCustomerPassword(selected, newPassword) },
                     )
                 }
             }
@@ -379,9 +381,12 @@ private fun CustomerDetailPane(
     onSetInvoiceApproval: (Boolean) -> Unit,
     onSetBlocked: (Boolean) -> Unit,
     onSaveNotes: (String) -> Unit,
+    onResetPassword: (String) -> Unit = {},
 ) {
     val isBlocked = customer.status.equals("BLOCKED", ignoreCase = true)
     var notesInput by remember(customer.id, customer.notes) { mutableStateOf(customer.notes ?: "") }
+    var showPasswordReset by remember(customer.id) { mutableStateOf(false) }
+    var newPasswordInput by remember(customer.id) { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -420,19 +425,110 @@ private fun CustomerDetailPane(
                 }
             }
 
-            OutlinedButton(
-                onClick = { onSetBlocked(!isBlocked) },
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = if (isBlocked) Color(0xFF2E7D32) else Color(0xFFC62828),
-                ),
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(
+                    onClick = {
+                        showPasswordReset = !showPasswordReset
+                        if (showPasswordReset && newPasswordInput.isBlank()) {
+                            val rand = (1000..9999).random()
+                            newPasswordInput = "Coins-$rand!"
+                        }
+                    },
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.LockReset,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Reset Password", fontSize = 12.sp)
+                }
+
+                OutlinedButton(
+                    onClick = { onSetBlocked(!isBlocked) },
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = if (isBlocked) Color(0xFF2E7D32) else Color(0xFFC62828),
+                    ),
+                ) {
+                    Icon(
+                        imageVector = if (isBlocked) Icons.Outlined.CheckCircle else Icons.Outlined.Block,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (isBlocked) "Unblock Account" else "Block Account", fontSize = 12.sp)
+                }
+            }
+        }
+
+        if (showPasswordReset) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, OmnixNavy.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
+                shape = RoundedCornerShape(10.dp),
+                colors = CardDefaults.cardColors(containerColor = OmnixNavy.copy(alpha = 0.05f)),
             ) {
-                Icon(
-                    imageVector = if (isBlocked) Icons.Outlined.CheckCircle else Icons.Outlined.Block,
-                    contentDescription = null,
-                    modifier = Modifier.size(15.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(if (isBlocked) "Unblock Account" else "Block Account", fontSize = 12.sp)
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Outlined.LockReset, contentDescription = null, tint = OmnixNavy, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "Reset Storefront Password for ${customer.fullName}",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = OmnixNavy,
+                            )
+                        }
+                        IconButton(onClick = { showPasswordReset = false }, modifier = Modifier.size(22.dp)) {
+                            Icon(Icons.Outlined.Close, contentDescription = "Close", modifier = Modifier.size(15.dp))
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Set a temporary password (minimum 8 characters) to share with ${customer.email}.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = newPasswordInput,
+                            onValueChange = { newPasswordInput = it },
+                            label = { Text("New / Temporary Password", fontSize = 12.sp) },
+                            singleLine = true,
+                            textStyle = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                val rand = (1000..9999).random()
+                                newPasswordInput = "Coins-$rand!"
+                            },
+                        ) {
+                            Text("Generate", fontSize = 12.sp)
+                        }
+                        Button(
+                            onClick = {
+                                onResetPassword(newPasswordInput)
+                                showPasswordReset = false
+                            },
+                            enabled = newPasswordInput.trim().length >= 8,
+                            colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                        ) {
+                            Text("Set Password", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
             }
         }
 

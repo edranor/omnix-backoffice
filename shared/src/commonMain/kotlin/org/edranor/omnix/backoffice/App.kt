@@ -241,18 +241,23 @@ fun App(
                     )
 
                     val fulfillmentState = fulfillmentViewModel?.uiState?.collectAsState()
-                    val unreadInquiriesCount = fulfillmentState?.value?.inquiries?.count {
-                        it.status.equals("UNREAD", ignoreCase = true)
-                    } ?: 0
-                    val actionableOrdersCount = fulfillmentState?.value?.reservationGroups?.count { grp ->
-                        grp.status.equals("PENDING_PAYMENT", ignoreCase = true) ||
-                            (grp.status.equals("PAID_SOLD", ignoreCase = true) && !(grp.notes?.contains("[Dispatched") == true))
-                    } ?: 0
-                    val totalOrdersBadgeCount = unreadInquiriesCount + actionableOrdersCount
+                    val unreadInquiriesCount = fulfillmentState?.value?.unreadInquiriesCount ?: 0
+                    val actionableOrdersCount = fulfillmentState?.value?.actionableOrdersCount ?: 0
+                    val totalOrdersBadgeCount = fulfillmentState?.value?.totalActionableCount ?: 0
 
                     NavigationRailItem(
                         selected = currentDestination == AppNavigationDestination.FULFILLMENT,
                         onClick = {
+                            if (unreadInquiriesCount > 0 && actionableOrdersCount == 0) {
+                                fulfillmentViewModel?.selectTab(0)
+                            } else {
+                                fulfillmentViewModel?.selectTab(1)
+                                if (actionableOrdersCount > 0) {
+                                    fulfillmentViewModel?.setReservationFilter("ACTIVE")
+                                } else {
+                                    fulfillmentViewModel?.setReservationFilter("ALL")
+                                }
+                            }
                             fulfillmentViewModel?.syncAndLoad()
                             dashboardViewModel?.refreshLocalStatus()
                             currentDestination = AppNavigationDestination.FULFILLMENT
@@ -372,6 +377,9 @@ fun App(
                                     },
                                     onNavigateToFulfillment = {
                                         fulfillmentViewModel?.selectTab(1)
+                                        if ((fulfillmentViewModel?.uiState?.value?.actionableOrdersCount ?: 0) == 0) {
+                                            fulfillmentViewModel?.setReservationFilter("ALL")
+                                        }
                                         fulfillmentViewModel?.syncAndLoad()
                                         currentDestination = AppNavigationDestination.FULFILLMENT
                                     },
@@ -387,7 +395,16 @@ fun App(
                         }
                         AppNavigationDestination.LISTINGS -> {
                             if (listingsViewModel != null) {
-                                ListingsManagerScreen(viewModel = listingsViewModel)
+                                ListingsManagerScreen(
+                                    viewModel = listingsViewModel,
+                                    onNavigateToOrder = { orderRef ->
+                                        fulfillmentViewModel?.selectTab(1)
+                                        fulfillmentViewModel?.setReservationFilter("ALL")
+                                        fulfillmentViewModel?.setSearchQuery(orderRef)
+                                        fulfillmentViewModel?.loadData()
+                                        currentDestination = AppNavigationDestination.FULFILLMENT
+                                    },
+                                )
                             } else {
                                 ListingsManagerPlaceholder()
                             }
@@ -414,7 +431,10 @@ fun App(
                         }
                         AppNavigationDestination.STOREFRONT_CMS -> {
                             if (cmsViewModel != null) {
-                                StorefrontCmsScreen(viewModel = cmsViewModel)
+                                StorefrontCmsScreen(
+                                    viewModel = cmsViewModel,
+                                    filePicker = filePicker,
+                                )
                             } else {
                                 PlaceholderWorkspaceScreen(
                                     title = "Storefront & Branding",
@@ -448,6 +468,7 @@ fun App(
             // Docked Bottom Health & Status Bar across all screens
             if (dashboardViewModel != null) {
                 val dashState by dashboardViewModel.uiState.collectAsState()
+                val syncProgress by dashboardViewModel.syncProgress.collectAsState()
                 val settingsState = settingsViewModel?.uiState?.collectAsState()
                 val isSettingsActive = currentDestination == AppNavigationDestination.SETTINGS && settingsState != null
                 HealthIndicatorBar(
@@ -457,6 +478,7 @@ fun App(
                     isStorefrontConnected = dashState.isStorefrontConnected,
                     isEbayConfigured = dashState.isEbayConfigured,
                     databaseName = dashState.databaseName,
+                    syncProgress = syncProgress,
                 )
             }
         }

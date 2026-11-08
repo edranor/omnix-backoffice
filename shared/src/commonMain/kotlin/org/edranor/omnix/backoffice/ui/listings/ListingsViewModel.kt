@@ -29,6 +29,7 @@ import org.edranor.omnix.backoffice.database.Storefront_listing
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.ChannelPolicy
+import org.edranor.omnix.backoffice.storefront.domain.DrupalArchivePayload
 import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails
 import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
 import org.edranor.omnix.backoffice.storefront.domain.ListingPricing
@@ -57,6 +58,7 @@ data class ListingsUiState(
     val historicalListings: List<Storefront_listing> = emptyList(),
     val itemDescriptions: Map<String, String> = emptyMap(),
     val itemPrices: Map<String, Double> = emptyMap(),
+    val orderRefByItemId: Map<String, String> = emptyMap(),
     val thresholdDriftByItemId: Map<String, ThresholdDriftEvaluation> = emptyMap(),
     val availableCountries: List<String> = listOf("Various"),
     val selectedItemIds: Set<String> = emptySet(),
@@ -72,7 +74,10 @@ class ListingsViewModel(
     private val apiClient: StorefrontApiClient,
 ) : ViewModel() {
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+    }
     private val _uiState = MutableStateFlow(ListingsUiState())
     val uiState: StateFlow<ListingsUiState> = _uiState.asStateFlow()
 
@@ -157,9 +162,61 @@ class ListingsViewModel(
             for (item in warehouseItems) {
                 descriptions[item.inventoryItemId] = item.toDerivedDescription()
             }
+
+            val reservations = try {
+                repository.getAllReservations()
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val rawRefByItemId = mutableMapOf<String, String>()
+            val rawRefBySku = mutableMapOf<String, String>()
+            val sortedReservations = reservations.sortedByDescending {
+                when (it.status.uppercase()) {
+                    "PAID_SOLD" -> 2
+                    "PENDING_PAYMENT" -> 1
+                    else -> 0
+                }
+            }
+            for (res in sortedReservations) {
+                if (res.status.uppercase() == "EXPIRED_RELEASED") continue
+                val ref = res.payment_reference?.takeIf { it.isNotBlank() }?.removePrefix("REF-") ?: res.reservation_id
+                if (res.inventory_item_id.isNotBlank() && !rawRefByItemId.containsKey(res.inventory_item_id)) {
+                    rawRefByItemId[res.inventory_item_id] = ref
+                }
+                if (res.sku.isNotBlank() && !rawRefBySku.containsKey(res.sku.uppercase())) {
+                    rawRefBySku[res.sku.uppercase()] = ref
+                }
+            }
+            val archiveFile = java.io.File("/home/example/PhpstormProjects/coins/export/coinsonabudget_backoffice_orders.json")
+            if (archiveFile.exists() && archiveFile.isFile) {
+                try {
+                    val archive = json.decodeFromString(DrupalArchivePayload.serializer(), archiveFile.readText())
+                    for (ord in archive.orders) {
+                        val ref = ord.orderReference.ifBlank { "DRUPAL-${ord.orderId}" }
+                        for (item in ord.items) {
+                            val refItemId = item.referenceItemId?.takeIf { it.isNotBlank() }
+                            if (refItemId != null && !rawRefByItemId.containsKey(refItemId)) {
+                                rawRefByItemId[refItemId] = ref
+                            }
+                            val itemSku = item.sku?.takeIf { it.isNotBlank() }
+                            if (itemSku != null && !rawRefBySku.containsKey(itemSku.uppercase())) {
+                                rawRefBySku[itemSku.uppercase()] = ref
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+
             val driftMap = mutableMapOf<String, ThresholdDriftEvaluation>()
             val prices = mutableMapOf<String, Double>()
+            val orderRefs = mutableMapOf<String, String>()
             for (listing in boListings) {
+                val resolvedOrderRef = rawRefByItemId[listing.inventory_item_id]
+                    ?: rawRefBySku[listing.sku.uppercase()]
+                if (resolvedOrderRef != null) {
+                    orderRefs[listing.inventory_item_id] = resolvedOrderRef
+                }
                 var whItem = whById[listing.inventory_item_id]
                 if (whItem == null && warehouseGateway.isAvailable()) {
                     whItem = try { warehouseGateway.getItemById(listing.inventory_item_id) } catch (_: Exception) { null }
@@ -202,6 +259,7 @@ class ListingsViewModel(
                 historicalListings = boListings,
                 itemDescriptions = descriptions,
                 itemPrices = prices,
+                orderRefByItemId = orderRefs,
                 thresholdDriftByItemId = driftMap,
                 availableCountries = availableCountries,
             )

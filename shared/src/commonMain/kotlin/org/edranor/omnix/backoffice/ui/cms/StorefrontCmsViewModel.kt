@@ -35,6 +35,9 @@ import org.edranor.omnix.backoffice.storefront.domain.StorefrontBranding
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontConfigPayload
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontContactPage
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontTermsPage
+import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 data class StorefrontCmsUiState(
     val selectedTab: Int = 0, // 0 = Branding, 1 = Pages (Markdown), 2 = Price Bands
@@ -122,6 +125,7 @@ London, WC2N 5DU, United Kingdom
 
     val isLoading: Boolean = false,
     val isSaving: Boolean = false,
+    val isUploadingImage: Boolean = false,
     val feedbackMessage: String? = null,
     val isError: Boolean = false,
 )
@@ -133,6 +137,7 @@ class StorefrontCmsViewModel(
 ) {
     private val _uiState = MutableStateFlow(StorefrontCmsUiState())
     val uiState: StateFlow<StorefrontCmsUiState> = _uiState.asStateFlow()
+    private val imageCache = ConcurrentHashMap<String, ByteArray>()
 
     init {
         loadConfig()
@@ -470,6 +475,242 @@ class StorefrontCmsViewModel(
                         isSaving = false,
                         feedbackMessage = "Saved locally. (Storefront URL or token not configured in Settings).",
                         isError = false,
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun loadPreviewImageBytes(pathOrUrl: String): ByteArray? {
+        val key = pathOrUrl.trim()
+        if (key.isEmpty()) return null
+        imageCache[key]?.let { return it }
+
+        val baseUrl = repository.getSetting("storefront_url")?.takeIf { it.isNotBlank() } ?: "http://localhost:5173"
+        val fetched = apiClient.fetchImageBytes(baseUrl, key).getOrNull()
+        if (fetched != null && fetched.isNotEmpty()) {
+            imageCache[key] = fetched
+            return fetched
+        }
+
+        // Local static fallback if path starts with "/"
+        if (key.startsWith("/")) {
+            val localCandidates = listOf(
+                File("/home/example/IdeaProjects/omnix-storefront/static$key"),
+                File("../omnix-storefront/static$key"),
+            )
+            for (candidate in localCandidates) {
+                if (candidate.exists() && candidate.isFile) {
+                    return try {
+                        val bytes = candidate.readBytes()
+                        imageCache[key] = bytes
+                        bytes
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun computeSha256Hex(bytes: ByteArray): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun detectMimeType(fileName: String): String {
+        val lower = fileName.lowercase()
+        return when {
+            lower.endsWith(".png") -> "image/png"
+            lower.endsWith(".webp") -> "image/webp"
+            lower.endsWith(".gif") -> "image/gif"
+            else -> "image/jpeg"
+        }
+    }
+
+    fun uploadAndInsertMarkdownImage(
+        filePath: String,
+        caption: String = "",
+        floatRight: Boolean = true,
+    ) {
+        scope.launch {
+            val file = File(filePath.trim())
+            if (!file.exists() || !file.isFile) {
+                _uiState.update {
+                    it.copy(
+                        feedbackMessage = "Selected image file not found: $filePath",
+                        isError = true,
+                    )
+                }
+                return@launch
+            }
+
+            _uiState.update {
+                it.copy(
+                    isUploadingImage = true,
+                    feedbackMessage = "Uploading image to Storefront...",
+                    isError = false,
+                )
+            }
+
+            try {
+                val bytes = file.readBytes()
+                val hash = computeSha256Hex(bytes)
+                val mimeType = detectMimeType(file.name)
+                val imagePath = "/api/v1/images/$hash"
+
+                // Cache immediately for instant live preview
+                imageCache[imagePath] = bytes
+                imageCache[hash] = bytes
+
+                val baseUrl = repository.getSetting("storefront_url")
+                val token = repository.getSetting("storefront_token")
+                if (!baseUrl.isNullOrBlank() && !token.isNullOrBlank()) {
+                    val uploadRes = apiClient.uploadImage(baseUrl, token, hash, bytes, mimeType)
+                    if (uploadRes.isFailure) {
+                        _uiState.update {
+                            it.copy(
+                                isUploadingImage = false,
+                                feedbackMessage = "Failed to upload image to Storefront: ${uploadRes.exceptionOrNull()?.message}",
+                                isError = true,
+                            )
+                        }
+                        return@launch
+                    }
+                }
+
+                val cleanCaption = caption.trim().ifBlank {
+                    file.nameWithoutExtension.replace('-', ' ').replace('_', ' ')
+                }
+                val altSpec = if (floatRight) "$cleanCaption|float" else cleanCaption
+                val markdownTag = "![$altSpec]($imagePath)"
+
+                _uiState.update { current ->
+                    when (current.selectedPageTab) {
+                        0 -> {
+                            val updatedMd = if (current.aboutMarkdown.isBlank()) {
+                                markdownTag
+                            } else {
+                                "$markdownTag\n\n${current.aboutMarkdown.trimStart()}"
+                            }
+                            current.copy(
+                                aboutMarkdown = updatedMd,
+                                isUploadingImage = false,
+                                feedbackMessage = "Image uploaded and inserted into About Us page. Click 'Save & Publish' to publish.",
+                                isError = false,
+                            )
+                        }
+                        1 -> {
+                            val updatedMd = if (current.termsMarkdown.isBlank()) {
+                                markdownTag
+                            } else {
+                                "${current.termsMarkdown.trimEnd()}\n\n$markdownTag"
+                            }
+                            current.copy(
+                                termsMarkdown = updatedMd,
+                                isUploadingImage = false,
+                                feedbackMessage = "Image uploaded and inserted into Terms page. Click 'Save & Publish' to publish.",
+                                isError = false,
+                            )
+                        }
+                        else -> {
+                            val updatedMd = if (current.contactMarkdown.isBlank()) {
+                                markdownTag
+                            } else {
+                                "${current.contactMarkdown.trimEnd()}\n\n$markdownTag"
+                            }
+                            current.copy(
+                                contactMarkdown = updatedMd,
+                                isUploadingImage = false,
+                                feedbackMessage = "Image uploaded and inserted into Contact page. Click 'Save & Publish' to publish.",
+                                isError = false,
+                            )
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isUploadingImage = false,
+                        feedbackMessage = "Error reading or uploading image: ${e.message}",
+                        isError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    fun uploadBrandingImage(
+        filePath: String,
+        isHeroBanner: Boolean,
+    ) {
+        scope.launch {
+            val file = File(filePath.trim())
+            if (!file.exists() || !file.isFile) {
+                _uiState.update {
+                    it.copy(
+                        feedbackMessage = "Selected image file not found: $filePath",
+                        isError = true,
+                    )
+                }
+                return@launch
+            }
+
+            _uiState.update {
+                it.copy(
+                    isUploadingImage = true,
+                    feedbackMessage = "Uploading ${if (isHeroBanner) "hero banner" else "logo"} image to Storefront...",
+                    isError = false,
+                )
+            }
+
+            try {
+                val bytes = file.readBytes()
+                val hash = computeSha256Hex(bytes)
+                val mimeType = detectMimeType(file.name)
+                imageCache[hash] = bytes
+                imageCache["/api/v1/images/$hash"] = bytes
+
+                val baseUrl = repository.getSetting("storefront_url")
+                val token = repository.getSetting("storefront_token")
+                if (!baseUrl.isNullOrBlank() && !token.isNullOrBlank()) {
+                    val uploadRes = apiClient.uploadImage(baseUrl, token, hash, bytes, mimeType)
+                    if (uploadRes.isFailure) {
+                        _uiState.update {
+                            it.copy(
+                                isUploadingImage = false,
+                                feedbackMessage = "Failed to upload image to Storefront: ${uploadRes.exceptionOrNull()?.message}",
+                                isError = true,
+                            )
+                        }
+                        return@launch
+                    }
+                }
+
+                _uiState.update { current ->
+                    if (isHeroBanner) {
+                        current.copy(
+                            heroBannerImageHash = hash,
+                            isUploadingImage = false,
+                            feedbackMessage = "Hero Banner uploaded (Hash: ${hash.take(12)}...). Click 'Save & Publish' to apply.",
+                            isError = false,
+                        )
+                    } else {
+                        current.copy(
+                            logoImageHash = hash,
+                            isUploadingImage = false,
+                            feedbackMessage = "Logo uploaded (Hash: ${hash.take(12)}...). Click 'Save & Publish' to apply.",
+                            isError = false,
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isUploadingImage = false,
+                        feedbackMessage = "Error reading or uploading image: ${e.message}",
+                        isError = true,
                     )
                 }
             }

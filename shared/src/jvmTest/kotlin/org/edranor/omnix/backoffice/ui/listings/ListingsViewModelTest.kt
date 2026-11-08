@@ -339,21 +339,21 @@ class ListingsViewModelTest {
 
     @Test
     fun testFormatItemDescriptionPlacesGradeAfterYear() {
-        // Coin with year present in title, additional text, and grade
+        // Coin with year present in title, additional text, and grade -> <country> <year> <face value>
         val coinDesc = formatItemDescription("Great Britain 1/- 1817", "George III", 1817L, "EF")
-        assertEquals("Great Britain 1/- 1817 [George III] Grade:EF", coinDesc)
+        assertEquals("Great Britain 1817 1/- [George III] Grade:EF", coinDesc)
 
         // Coin where title already had suffix " - George III"
         val coinDescSuffix = formatItemDescription("Great Britain 1/- 1817 - George III", "George III", 1817L, "EF")
-        assertEquals("Great Britain 1/- 1817 [George III] Grade:EF", coinDescSuffix)
+        assertEquals("Great Britain 1817 1/- [George III] Grade:EF", coinDescSuffix)
 
         // Without additional text, only grade
         val noAddTextDesc = formatItemDescription("South Korea 500 Won 1996", null, 1996L, "BU")
-        assertEquals("South Korea 500 Won 1996 Grade:BU", noAddTextDesc)
+        assertEquals("South Korea 1996 500 Won Grade:BU", noAddTextDesc)
 
         // Stamp with year, additional text, and grade
         val stampDesc = formatItemDescription("Great Britain 1d 1840 Penny Black", "Penny Black", 1840L, "MNH")
-        assertEquals("Great Britain 1d 1840 [Penny Black] Grade:MNH", stampDesc)
+        assertEquals("Great Britain 1840 1d [Penny Black] Grade:MNH", stampDesc)
 
         // Card with year, additional text, and grade
         val cardDesc = formatItemDescription("John Player Film Stars 1938 #12 Clark Gable", "Clark Gable", 1938L, "VG")
@@ -365,11 +365,11 @@ class ListingsViewModelTest {
 
         // Without grade
         val noGradeDesc = formatItemDescription("France 5 Francs 1873", "Napoleon III", 1873L, null)
-        assertEquals("France 5 Francs 1873 [Napoleon III]", noGradeDesc)
+        assertEquals("France 1873 5 Francs [Napoleon III]", noGradeDesc)
 
         // Without grade and without additional text
         val plainDesc = formatItemDescription("France 5 Francs 1873", null, 1873L, null)
-        assertEquals("France 5 Francs 1873", plainDesc)
+        assertEquals("France 1873 5 Francs", plainDesc)
     }
 
     @Test
@@ -396,7 +396,7 @@ class ListingsViewModelTest {
         advanceUntilIdle()
 
         val state = viewModel.uiState.value
-        assertEquals("Great Britain 1/- 1817 [George III] Grade:EF", state.itemDescriptions["item_coin_desc"])
+        assertEquals("Great Britain 1817 1/- [George III] Grade:EF", state.itemDescriptions["item_coin_desc"])
     }
 
     @Test

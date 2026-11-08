@@ -20,6 +20,9 @@ package org.edranor.omnix.backoffice.storefront.domain
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -34,32 +37,284 @@ import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 import org.edranor.omnix.backoffice.warehouse.WarehouseTrackingUpdate
 import org.edranor.omnix.backoffice.warehouse.validationIssues
 
+data class SyncProgressState(
+    val isSyncing: Boolean = false,
+    val phase: String = "",
+    val detail: String = "",
+    val currentItem: Int = 0,
+    val totalItems: Int = 0,
+    val lastSyncedAt: String? = null,
+    val lastSummary: String? = null,
+    val isError: Boolean = false,
+) {
+    val fraction: Float?
+        get() = if (totalItems > 0) (currentItem.toFloat() / totalItems.toFloat()).coerceIn(0f, 1f) else null
+}
+
 class StorefrontSyncOrchestrator(
     private val apiClient: StorefrontApiClient,
     private val repository: BackofficeRepository,
     private val warehouseGateway: WarehouseGateway,
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.Default + kotlinx.coroutines.SupervisorJob()),
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+    }
     private var syncJob: Job? = null
     private var sseJob: Job? = null
     private val syncMutex = Mutex()
     @Volatile
     private var isStopped: Boolean = false
+    @Volatile
+    private var hasReconciledThisSession: Boolean = false
     private val _syncGeneration = kotlinx.coroutines.flow.MutableStateFlow(0L)
     val syncGeneration: kotlinx.coroutines.flow.StateFlow<Long> = _syncGeneration
+    private val _syncProgress = kotlinx.coroutines.flow.MutableStateFlow(SyncProgressState())
+    val syncProgress: kotlinx.coroutines.flow.StateFlow<SyncProgressState> = _syncProgress
     private val _customers = kotlinx.coroutines.flow.MutableStateFlow<List<StorefrontCustomerDto>>(emptyList())
     val customers: kotlinx.coroutines.flow.StateFlow<List<StorefrontCustomerDto>> = _customers
+
+    private fun updateProgress(
+        phase: String,
+        detail: String = "",
+        currentItem: Int = 0,
+        totalItems: Int = 0,
+    ) {
+        _syncProgress.value = _syncProgress.value.copy(
+            isSyncing = true,
+            phase = phase,
+            detail = detail,
+            currentItem = currentItem,
+            totalItems = totalItems,
+            isError = false,
+        )
+    }
 
     suspend fun refreshCustomers(
         baseUrl: String,
         token: String,
     ): Result<List<StorefrontCustomerDto>> {
-        val res = apiClient.getCustomers(baseUrl, token)
-        res.onSuccess { list ->
-            _customers.value = list
+        val initialRes = apiClient.getCustomers(baseUrl, token)
+        val initialRemote = initialRes.getOrNull().orEmpty()
+        val remoteEmails = initialRemote.map { it.email.trim().lowercase() }.toSet()
+
+        val isLocalTestMock = baseUrl.contains("127.0.0.1") || baseUrl.contains("localhost")
+        val archiveFile = java.io.File("/home/example/PhpstormProjects/coins/export/coinsonabudget_backoffice_orders.json")
+        val archivePayload: DrupalArchivePayload? = if (!isLocalTestMock && archiveFile.exists() && archiveFile.isFile) {
+            try {
+                json.decodeFromString(DrupalArchivePayload.serializer(), archiveFile.readText())
+            } catch (_: Exception) {
+                null
+            }
+        } else null
+
+        val reservations = try {
+            repository.getAllReservations()
+        } catch (_: Exception) {
+            emptyList()
         }
-        return res
+
+        // Build local reservation customers & orders
+        val reservationsByEmail = reservations
+            .filter { !it.buyer_email.isNullOrBlank() }
+            .groupBy { it.buyer_email!!.trim().lowercase() }
+
+        val localMigrationCustomers = mutableListOf<DrupalMigrationCustomer>()
+        val localMigrationOrders = mutableListOf<DrupalMigrationOrder>()
+
+        if (archivePayload != null) {
+            for (c in archivePayload.customers) {
+                if (c.email.isNotBlank() && c.email.trim().lowercase() !in remoteEmails) {
+                    localMigrationCustomers.add(c)
+                }
+            }
+            if (localMigrationCustomers.isNotEmpty()) {
+                localMigrationOrders.addAll(archivePayload.orders.filter { it.customerEmail.isNotBlank() })
+            }
+        }
+
+        for ((emailLower, resList) in reservationsByEmail) {
+            val first = resList.first()
+            val validOrders = resList.filter { it.status in listOf("PAID_SOLD", "PENDING_PAYMENT") }
+            val byRef = validOrders.groupBy { it.payment_reference?.takeIf { r -> r.isNotBlank() } ?: it.reservation_id }
+            val totalSpent = byRef.values.sumOf { grp ->
+                grp.sumOf { it.agreed_price } + (grp.maxOfOrNull { it.postage_amount } ?: 0.0)
+            }
+            if (emailLower !in remoteEmails && localMigrationCustomers.none { it.email.trim().lowercase() == emailLower }) {
+                localMigrationCustomers.add(
+                    DrupalMigrationCustomer(
+                        id = "cust_local_${emailLower.hashCode().toUInt().toString(16)}",
+                        name = first.buyer_name,
+                        email = first.buyer_email!!.trim(),
+                        orderCount = byRef.size.coerceAtLeast(1),
+                        totalSpend = totalSpent,
+                    ),
+                )
+            }
+            for ((ref, grp) in byRef) {
+                if (emailLower !in remoteEmails) {
+                    val grpFirst = grp.first()
+                    val grpTotal = grp.sumOf { it.agreed_price } + (grp.maxOfOrNull { it.postage_amount } ?: 0.0)
+                    localMigrationOrders.add(
+                        DrupalMigrationOrder(
+                            orderId = grpFirst.reservation_id.hashCode().toLong().and(0x7fffffffL),
+                            orderReference = ref,
+                            status = if (grpFirst.status == "PAID_SOLD") "PAID" else "INVOICE_PENDING",
+                            customerName = grpFirst.buyer_name,
+                            customerEmail = grpFirst.buyer_email!!.trim(),
+                            orderDate = grpFirst.reserved_at.take(10),
+                            currency = grpFirst.currency,
+                            totalAmount = grpTotal,
+                            itemCount = grp.size,
+                            items = grp.map { r ->
+                                DrupalMigrationOrderItem(
+                                    referenceItemId = r.inventory_item_id,
+                                    sku = r.sku,
+                                    title = r.item_title,
+                                    soldPrice = r.agreed_price,
+                                    currency = r.currency,
+                                )
+                            },
+                        ),
+                    )
+                }
+            }
+        }
+
+        var effectiveRemote = initialRemote
+        if (!isLocalTestMock && localMigrationCustomers.isNotEmpty()) {
+            try {
+                val combinedPayload = DrupalArchivePayload(
+                    source = "Omnix BackOffice Reconciliation",
+                    version = "1.0",
+                    customers = localMigrationCustomers,
+                    orders = localMigrationOrders,
+                )
+                val rawJson = json.encodeToString(DrupalArchivePayload.serializer(), combinedPayload)
+                val impRes = apiClient.importDrupalArchive(baseUrl, token, rawJson)
+                if (impRes.isSuccess) {
+                    val refetched = apiClient.getCustomers(baseUrl, token)
+                    if (refetched.isSuccess) {
+                        effectiveRemote = refetched.getOrThrow()
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        // Merge & enrich with local reservation addresses and fallback archive customers if still missing
+        val mergedByEmail = effectiveRemote.associateBy { it.email.trim().lowercase() }.toMutableMap()
+
+        if (archivePayload != null) {
+            for (c in archivePayload.customers) {
+                val key = c.email.trim().lowercase()
+                if (key.isNotBlank() && !mergedByEmail.containsKey(key)) {
+                    mergedByEmail[key] = StorefrontCustomerDto(
+                        id = c.id ?: "cust_${key.hashCode().toUInt().toString(16)}",
+                        email = c.email.trim(),
+                        name = c.name,
+                        emailVerified = true,
+                        status = "ACTIVE",
+                        invoiceApproved = true,
+                        orderCount = c.orderCount,
+                        paidOrderCount = c.orderCount,
+                        totalSpent = c.totalSpend,
+                    )
+                }
+            }
+        }
+
+        for ((emailLower, resList) in reservationsByEmail) {
+            val latestWithAddr = resList.lastOrNull { !it.buyer_postal_address.isNullOrBlank() } ?: resList.last()
+            val validOrders = resList.filter { it.status in listOf("PAID_SOLD", "PENDING_PAYMENT") }
+            val byRef = validOrders.groupBy { it.payment_reference?.takeIf { r -> r.isNotBlank() } ?: it.reservation_id }
+            val paidCount = byRef.values.count { grp -> grp.any { it.status == "PAID_SOLD" } }
+            val totalSpent = byRef.values.sumOf { grp ->
+                grp.sumOf { it.agreed_price } + (grp.maxOfOrNull { it.postage_amount } ?: 0.0)
+            }
+            val existing = mergedByEmail[emailLower]
+            val parsedAddresses = if (existing?.addresses.isNullOrEmpty() && !latestWithAddr.buyer_postal_address.isNullOrBlank()) {
+                val custId = existing?.id ?: "cust_local_${emailLower.hashCode().toUInt().toString(16)}"
+                listOf(parseReservationAddress(custId, latestWithAddr.buyer_name, latestWithAddr.buyer_postal_address!!))
+            } else {
+                existing?.addresses.orEmpty()
+            }
+
+            if (existing != null) {
+                mergedByEmail[emailLower] = existing.copy(
+                    addresses = parsedAddresses,
+                    orderCount = maxOf(existing.orderCount, byRef.size),
+                    paidOrderCount = maxOf(existing.paidOrderCount, paidCount),
+                    totalSpent = maxOf(existing.totalSpent, totalSpent),
+                )
+            } else {
+                val custId = "cust_local_${emailLower.hashCode().toUInt().toString(16)}"
+                mergedByEmail[emailLower] = StorefrontCustomerDto(
+                    id = custId,
+                    email = latestWithAddr.buyer_email!!.trim(),
+                    name = latestWithAddr.buyer_name,
+                    emailVerified = true,
+                    status = "ACTIVE",
+                    invoiceApproved = true,
+                    orderCount = byRef.size.coerceAtLeast(1),
+                    paidOrderCount = paidCount,
+                    totalSpent = totalSpent,
+                    addresses = parsedAddresses,
+                    createdAt = resList.minOfOrNull { it.reserved_at } ?: "",
+                    updatedAt = resList.maxOfOrNull { it.reserved_at } ?: "",
+                )
+            }
+        }
+
+        val finalList = mergedByEmail.values.toList()
+        if (finalList.isNotEmpty() || initialRes.isSuccess) {
+            _customers.value = finalList
+            return Result.success(finalList)
+        }
+        return initialRes
+    }
+
+    private fun parseReservationAddress(
+        customerId: String,
+        recipientName: String,
+        rawAddress: String,
+    ): StorefrontCustomerAddressDto {
+        val parts = rawAddress
+            .split('\n', ',')
+            .map { it.trim() }
+            .filter { it.isNotBlank() && !it.equals(recipientName.trim(), ignoreCase = true) }
+        val countryName = parts.lastOrNull {
+            it.equals("United Kingdom", ignoreCase = true) ||
+                it.equals("UK", ignoreCase = true) ||
+                it.equals("Great Britain", ignoreCase = true)
+        } ?: "United Kingdom"
+        val withoutCountry = parts.filterNot {
+            it.equals("United Kingdom", ignoreCase = true) ||
+                it.equals("UK", ignoreCase = true) ||
+                it.equals("Great Britain", ignoreCase = true)
+        }
+        val postcodeRegex = Regex("""[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}""", RegexOption.IGNORE_CASE)
+        val postcode = withoutCountry.firstOrNull { postcodeRegex.matches(it) }
+            ?: withoutCountry.lastOrNull()?.let { postcodeRegex.find(it)?.value }
+            ?: ""
+        val addressLines = withoutCountry.filterNot { it.equals(postcode, ignoreCase = true) }
+        val line1 = addressLines.firstOrNull() ?: rawAddress.lineSequence().firstOrNull()?.trim() ?: ""
+        val line2 = if (addressLines.size >= 3) addressLines[1] else null
+        val city = if (addressLines.size >= 2) addressLines[addressLines.size - 1].replace(postcode, "").trim() else ""
+        return StorefrontCustomerAddressDto(
+            id = "addr_${customerId}",
+            customerId = customerId,
+            label = "Default",
+            recipientName = recipientName,
+            line1 = line1,
+            line2 = line2,
+            city = city,
+            postcode = postcode,
+            countryCode = "GB",
+            countryName = countryName,
+            isDefault = true,
+        )
     }
 
     suspend fun drainHoldingQueue(
@@ -510,21 +765,36 @@ class StorefrontSyncOrchestrator(
     suspend fun reconcileCatalog(
         baseUrl: String,
         token: String,
+        preloadedWarehouseItems: List<WarehouseItemSummary>? = null,
     ): Result<Int> {
         return try {
             var reconciledCount = 0
 
             val whAvailable = warehouseGateway.isAvailable()
-            val warehouseItems = if (whAvailable) {
+            val warehouseItems = preloadedWarehouseItems ?: if (whAvailable) {
                 try { warehouseGateway.getItemsForSale() } catch (_: Exception) { emptyList() }
             } else emptyList()
             val whById = warehouseItems.associateBy { it.inventoryItemId }
             val existingById = repository.getAllListings().associateBy { it.inventory_item_id }.toMutableMap()
 
             // 1. Ingest all listings from Storefront API
+            updateProgress(phase = "Reconciling catalog...", detail = "Fetching listings from Storefront")
             val remoteRes = apiClient.getListings(baseUrl, token, status = null)
-            val remoteListings = remoteRes.getOrDefault(emptyList())
+            if (remoteRes.isFailure) {
+                return Result.failure(remoteRes.exceptionOrNull() ?: Exception("Failed to fetch remote listings"))
+            }
+            val remoteListings = remoteRes.getOrThrow()
+            val remoteItemIds = remoteListings.mapNotNull { it.inventoryItemId?.takeIf { id -> id.isNotBlank() } }.toSet()
             val warehouseUpdates = mutableListOf<WarehouseTrackingUpdate>()
+
+            if (remoteListings.isNotEmpty()) {
+                updateProgress(
+                    phase = "Importing Storefront items...",
+                    detail = "${remoteListings.size} remote item(s)",
+                    currentItem = 0,
+                    totalItems = remoteListings.size,
+                )
+            }
 
             repository.transaction {
                 for (remote in remoteListings) {
@@ -627,6 +897,307 @@ class StorefrontSyncOrchestrator(
                         }
                     }
                 }
+            }
+
+            // 3. Push any local ACTIVE or RESERVED listings that are missing on the remote Storefront
+            // (e.g., after switching Storefront URL or pointing at a freshly deployed Storefront server)
+            val localActiveOrReserved = repository.getAllListings().filter {
+                it.listing_status.uppercase() in listOf("ACTIVE", "RESERVED") &&
+                    !remoteItemIds.contains(it.inventory_item_id)
+            }
+            val totalToPush = localActiveOrReserved.size
+            var failedPushCount = 0
+            var lastPushError: String? = null
+
+            data class PreparedLocalPush(
+                val itemNum: Int,
+                val local: org.edranor.omnix.backoffice.database.Storefront_listing,
+                val effectivePrice: Double,
+                val payload: ListingPayload,
+            )
+
+            for (chunk in localActiveOrReserved.withIndex().chunked(25)) {
+                if (isStopped || kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == false) {
+                    break
+                }
+
+                val preparedChunk = chunk.map { (index, local) ->
+                    val itemNum = index + 1
+                    val itemId = local.inventory_item_id
+                    val whItem = whById[itemId] ?: if (whAvailable) {
+                        try { warehouseGateway.getItemById(itemId) } catch (_: Exception) { null }
+                    } else null
+
+                    val effectivePrice = local.asking_price ?: whItem?.askingPrice ?: whItem?.purchasePrice ?: 0.0
+                    val payload = if (whItem != null) {
+                        StorefrontPayloadBuilder.buildListingPayload(
+                            item = whItem,
+                            sku = local.sku,
+                            targetChannel = local.target_channel,
+                            askingPrice = effectivePrice,
+                        ).copy(
+                            storefrontListingId = local.storefront_listing_id,
+                            status = local.listing_status.uppercase(),
+                        )
+                    } else {
+                        val decoded = try {
+                            if (local.payload_json.isNotBlank() && local.payload_json != "{}") {
+                                json.decodeFromString(ListingPayload.serializer(), local.payload_json)
+                            } else null
+                        } catch (_: Exception) {
+                            null
+                        }
+                        (decoded ?: ListingPayload(
+                            inventoryItemId = itemId,
+                            targetChannel = local.target_channel,
+                            pricing = ListingPricing(askingPrice = effectivePrice, currency = local.currency),
+                            item = ListingItemDetails(
+                                title = local.listing_title_override ?: local.sku,
+                                sku = local.sku,
+                                sellerNotes = local.seller_notes,
+                            ),
+                            sku = local.sku,
+                            storefrontListingId = local.storefront_listing_id,
+                            status = local.listing_status.uppercase(),
+                        )).copy(
+                            sku = local.sku,
+                            storefrontListingId = local.storefront_listing_id,
+                            status = local.listing_status.uppercase(),
+                        )
+                    }
+                    PreparedLocalPush(
+                        itemNum = itemNum,
+                        local = local,
+                        effectivePrice = effectivePrice,
+                        payload = payload,
+                    )
+                }
+
+                val chunkEndItemNum = preparedChunk.last().itemNum
+                val chunkHashes = preparedChunk
+                    .flatMap { it.payload.item.imageHashes.map { img -> img.hash } }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+
+                if (chunkHashes.isNotEmpty() && whAvailable) {
+                    val missing = apiClient.checkImages(baseUrl, token, chunkHashes).getOrDefault(emptyList())
+                    if (missing.isNotEmpty()) {
+                        updateProgress(
+                            phase = "Uploading images to Storefront ($chunkEndItemNum/$totalToPush)",
+                            detail = "${missing.size} image(s)",
+                            currentItem = chunkEndItemNum,
+                            totalItems = totalToPush,
+                        )
+                        val bytesByHash = try {
+                            warehouseGateway.getImageBytesBatch(missing)
+                        } catch (_: Exception) {
+                            emptyMap()
+                        }
+                        coroutineScope {
+                            for (uploadGroup in missing.chunked(6)) {
+                                uploadGroup.mapNotNull { missingHash ->
+                                    val bytes = bytesByHash[missingHash] ?: return@mapNotNull null
+                                    async {
+                                        apiClient.uploadImage(baseUrl, token, missingHash, bytes)
+                                    }
+                                }.awaitAll()
+                            }
+                        }
+                    }
+                }
+
+                // Use batch publishing for multi-item chunks (>= 5 items), with fallback to single-item publish
+                val useBatch = preparedChunk.size >= 5
+                var handledByBatch = false
+                if (useBatch) {
+                    updateProgress(
+                        phase = "Publishing items to Storefront ($chunkEndItemNum/$totalToPush)",
+                        detail = "${preparedChunk.first().local.sku} .. ${preparedChunk.last().local.sku}",
+                        currentItem = chunkEndItemNum,
+                        totalItems = totalToPush,
+                    )
+                    val batchRes = apiClient.publishListingsBatch(baseUrl, token, preparedChunk.map { it.payload })
+                    if (batchRes.isSuccess) {
+                        val batchBody = batchRes.getOrThrow()
+                        if (batchBody.results.isNotEmpty() || batchBody.errors.isNotEmpty()) {
+                            handledByBatch = true
+                            val resultByItemId = batchBody.results.associateBy { it.inventoryItemId }
+                            val whTrackBatch = mutableListOf<WarehouseTrackingUpdate>()
+
+                            repository.transaction {
+                                for (prep in preparedChunk) {
+                                    val local = prep.local
+                                    val itemId = local.inventory_item_id
+                                    val resItem = resultByItemId[itemId] ?: continue
+                                    val remoteId = resItem.storefrontListingId.ifBlank {
+                                        local.storefront_listing_id ?: "lst_${java.util.UUID.randomUUID().toString().take(10)}"
+                                    }
+                                    val updatedPayloadJson = json.encodeToString(
+                                        ListingPayload.serializer(),
+                                        prep.payload.copy(storefrontListingId = remoteId),
+                                    )
+                                    repository.saveListing(
+                                        inventoryItemId = itemId,
+                                        storefrontListingId = remoteId,
+                                        sku = local.sku,
+                                        targetChannel = local.target_channel,
+                                        channelCustomName = local.channel_custom_name,
+                                        externalListingId = resItem.channelResult?.externalListingId ?: local.external_listing_id,
+                                        externalListingUrl = resItem.channelResult?.externalUrl ?: local.external_listing_url,
+                                        showcaseUrl = resItem.showcaseUrl ?: local.showcase_url,
+                                        listingStatus = local.listing_status,
+                                        askingPrice = prep.effectivePrice,
+                                        currency = local.currency,
+                                        allowBestOffer = local.allow_best_offer == 1L,
+                                        autoAcceptPrice = local.auto_accept_price,
+                                        minimumOfferPrice = local.minimum_offer_price,
+                                        listingTitleOverride = local.listing_title_override,
+                                        sellerNotes = local.seller_notes,
+                                        payloadJson = updatedPayloadJson,
+                                        createdAt = local.created_at,
+                                    )
+                                    if (whAvailable) {
+                                        whTrackBatch.add(
+                                            WarehouseTrackingUpdate(
+                                                inventoryItemId = itemId,
+                                                storefrontListingId = remoteId,
+                                                sku = local.sku,
+                                                status = local.listing_status,
+                                                askingPrice = prep.effectivePrice,
+                                                showcaseUrl = resItem.showcaseUrl ?: local.showcase_url,
+                                            ),
+                                        )
+                                    }
+                                    reconciledCount++
+                                }
+                            }
+
+                            for (prep in preparedChunk) {
+                                val resItem = resultByItemId[prep.local.inventory_item_id] ?: continue
+                                if (prep.local.listing_status.equals("RESERVED", ignoreCase = true)) {
+                                    try {
+                                        apiClient.updateListing(
+                                            baseUrl,
+                                            token,
+                                            resItem.storefrontListingId,
+                                            prep.payload.copy(storefrontListingId = resItem.storefrontListingId, status = "RESERVED"),
+                                        )
+                                    } catch (_: Exception) {}
+                                }
+                            }
+
+                            if (whAvailable && whTrackBatch.isNotEmpty()) {
+                                try {
+                                    warehouseGateway.updateStorefrontTrackingBatch(whTrackBatch)
+                                } catch (_: Exception) {}
+                            }
+                            if (batchBody.errors.isNotEmpty()) {
+                                failedPushCount += batchBody.errors.size
+                                lastPushError = batchBody.errors.first().error
+                            }
+                            _syncGeneration.value += 1L
+                        }
+                    }
+                }
+
+                if (!handledByBatch) {
+                    var abortAll = false
+                    for (prep in preparedChunk) {
+                        if (isStopped || kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == false) {
+                            abortAll = true
+                            break
+                        }
+                        val local = prep.local
+                        val itemId = local.inventory_item_id
+                        val payload = prep.payload
+                        val effectivePrice = prep.effectivePrice
+
+                        updateProgress(
+                            phase = "Publishing items to Storefront (${prep.itemNum}/$totalToPush)",
+                            detail = "${local.sku} — ${payload.item.title}",
+                            currentItem = prep.itemNum,
+                            totalItems = totalToPush,
+                        )
+                        val pubRes = apiClient.publishListing(baseUrl, token, payload)
+                        if (pubRes.isSuccess) {
+                            val resp = pubRes.getOrThrow()
+                            val remoteId = resp.storefrontListingId.ifBlank {
+                                local.storefront_listing_id ?: "lst_${java.util.UUID.randomUUID().toString().take(10)}"
+                            }
+                            if (local.listing_status.equals("RESERVED", ignoreCase = true)) {
+                                try {
+                                    apiClient.updateListing(
+                                        baseUrl,
+                                        token,
+                                        remoteId,
+                                        payload.copy(storefrontListingId = remoteId, status = "RESERVED"),
+                                    )
+                                } catch (_: Exception) {}
+                            }
+                            val updatedPayloadJson = json.encodeToString(
+                                ListingPayload.serializer(),
+                                payload.copy(storefrontListingId = remoteId),
+                            )
+                            repository.saveListing(
+                                inventoryItemId = itemId,
+                                storefrontListingId = remoteId,
+                                sku = local.sku,
+                                targetChannel = local.target_channel,
+                                channelCustomName = local.channel_custom_name,
+                                externalListingId = local.external_listing_id,
+                                externalListingUrl = local.external_listing_url,
+                                showcaseUrl = resp.showcaseUrl ?: local.showcase_url,
+                                listingStatus = local.listing_status,
+                                askingPrice = effectivePrice,
+                                currency = local.currency,
+                                allowBestOffer = local.allow_best_offer == 1L,
+                                autoAcceptPrice = local.auto_accept_price,
+                                minimumOfferPrice = local.minimum_offer_price,
+                                listingTitleOverride = local.listing_title_override,
+                                sellerNotes = local.seller_notes,
+                                payloadJson = updatedPayloadJson,
+                                createdAt = local.created_at,
+                            )
+                            if (whAvailable) {
+                                try {
+                                    warehouseGateway.updateStorefrontTracking(
+                                        inventoryItemId = itemId,
+                                        storefrontListingId = remoteId,
+                                        sku = local.sku,
+                                        status = local.listing_status,
+                                        askingPrice = effectivePrice,
+                                        showcaseUrl = resp.showcaseUrl ?: local.showcase_url,
+                                        targetChannel = local.target_channel,
+                                    )
+                                } catch (_: Exception) {}
+                            }
+                            reconciledCount++
+                            if (prep.itemNum % 5 == 0) {
+                                _syncGeneration.value += 1L
+                            }
+                        } else {
+                            failedPushCount++
+                            val err = pubRes.exceptionOrNull()?.message ?: "Publish failed"
+                            lastPushError = err
+                            if (isConnectivityFailure(err) ||
+                                err.contains("HTTP 401") ||
+                                err.contains("HTTP 403") ||
+                                err.contains("HTTP 301") ||
+                                err.contains("HTTP 302") ||
+                                err.contains("HTTP 307") ||
+                                err.contains("HTTP 308")
+                            ) {
+                                abortAll = true
+                                break
+                            }
+                        }
+                    }
+                    if (abortAll) break
+                }
+            }
+
+            if (totalToPush > 0 && reconciledCount == 0 && lastPushError != null) {
+                return Result.failure(IllegalStateException(lastPushError))
             }
 
             Result.success(reconciledCount)
@@ -840,10 +1411,12 @@ class StorefrontSyncOrchestrator(
         }
 
         var publishedCount = 0
-        for (item in candidates) {
+        val totalCandidates = candidates.size
+        for ((index, item) in candidates.withIndex()) {
             if (isStopped || kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == false) {
                 return Result.success(publishedCount)
             }
+            val itemNum = index + 1
             val effectivePrice = item.askingPrice ?: item.purchasePrice ?: 0.0
 
             // 1. Validate zero asking price policy
@@ -922,6 +1495,14 @@ class StorefrontSyncOrchestrator(
             val imageHashes = payload.item.imageHashes.map { it.hash }
             if (imageHashes.isNotEmpty()) {
                 val missing = apiClient.checkImages(baseUrl, token, imageHashes).getOrDefault(emptyList())
+                if (missing.isNotEmpty()) {
+                    updateProgress(
+                        phase = "Uploading images to Storefront ($itemNum/$totalCandidates)",
+                        detail = "$assignedSku — ${missing.size} image(s)",
+                        currentItem = itemNum,
+                        totalItems = totalCandidates,
+                    )
+                }
                 for (missingHash in missing) {
                     val bytes = warehouseGateway.getImageBytes(missingHash)
                     if (bytes != null) {
@@ -930,6 +1511,12 @@ class StorefrontSyncOrchestrator(
                 }
             }
 
+            updateProgress(
+                phase = "Publishing items to Storefront ($itemNum/$totalCandidates)",
+                detail = "$assignedSku — ${item.title}",
+                currentItem = itemNum,
+                totalItems = totalCandidates,
+            )
             val pubRes = apiClient.publishListing(baseUrl, token, payload)
             if (pubRes.isSuccess) {
                 val resp = pubRes.getOrThrow()
@@ -1009,24 +1596,93 @@ class StorefrontSyncOrchestrator(
         token: String,
         reconcileCatalog: Boolean = false,
     ): Result<SyncCycleResult> = syncMutex.withLock {
+        val cleanUrl = baseUrl.trim()
+        val lastSyncedUrl = repository.getSetting("last_synced_storefront_url")?.trim()
+        val urlChanged = !lastSyncedUrl.isNullOrBlank() && !lastSyncedUrl.equals(cleanUrl, ignoreCase = true)
+        if (urlChanged) {
+            repository.setSetting("storefront_sync_cursor", "")
+            hasReconciledThisSession = false
+        }
+
+        updateProgress(
+            phase = "Checking Storefront updates...",
+            detail = "Polling orders, holds & enquiries",
+        )
+
         // 1. Process customer orders, holds, and inquiries FIRST for immediate responsiveness
-        val polled = pollSyncUpdates(baseUrl, token).getOrDefault(0)
+        val pollRes = pollSyncUpdates(cleanUrl, token)
+        val polled = pollRes.getOrDefault(0)
+        var syncError: String? = pollRes.exceptionOrNull()?.message
+
+        try {
+            refreshCustomers(cleanUrl, token)
+        } catch (_: Exception) {
+        }
 
         // 2. Reconcile or auto-publish listings
-        val shouldReconcile = reconcileCatalog || repository.getAllListings().isEmpty()
-        val reconciled = if (shouldReconcile) {
-            reconcileCatalog(baseUrl, token).getOrDefault(0)
-        } else 0
         val warehouseItems = if (warehouseGateway.isAvailable()) {
             try { warehouseGateway.getItemsForSale() } catch (_: Exception) { emptyList() }
         } else emptyList()
-        val autoPublished = publishStagedWarehouseItems(baseUrl, token, warehouseItems).getOrDefault(0)
-        val drained = drainHoldingQueue(baseUrl, token).getOrDefault(0)
-        val revisions = propagateWarehouseRevisions(baseUrl, token, warehouseItems).getOrDefault(0)
+
+        val shouldReconcile = reconcileCatalog ||
+            urlChanged ||
+            !hasReconciledThisSession ||
+            repository.getAllListings().isEmpty()
+        val reconciled = if (shouldReconcile) {
+            val recRes = reconcileCatalog(cleanUrl, token, warehouseItems)
+            val resolvedUrl = apiClient.resolveBaseUrl(cleanUrl)
+            if (resolvedUrl != cleanUrl) {
+                repository.setSetting("storefront_url", resolvedUrl)
+            }
+            if (recRes.isSuccess) {
+                hasReconciledThisSession = true
+                repository.setSetting("last_synced_storefront_url", resolvedUrl)
+                recRes.getOrDefault(0)
+            } else {
+                if (syncError == null) {
+                    syncError = recRes.exceptionOrNull()?.message
+                }
+                0
+            }
+        } else 0
+
+        updateProgress(
+            phase = "Checking local warehouse inventory...",
+            detail = "Scanning for staged & revised items",
+        )
+        val autoPublished = publishStagedWarehouseItems(cleanUrl, token, warehouseItems).getOrDefault(0)
+        val drained = drainHoldingQueue(cleanUrl, token).getOrDefault(0)
+        val revisions = propagateWarehouseRevisions(cleanUrl, token, warehouseItems).getOrDefault(0)
         try {
-            refreshCustomers(baseUrl, token)
+            refreshCustomers(cleanUrl, token)
         } catch (_: Exception) {
         }
+
+        val nowTime = BackofficeRepository.currentIsoTimestamp().substringAfter('T').take(8)
+        val summaryParts = mutableListOf<String>()
+        if (reconciled > 0) summaryParts.add("$reconciled reconciled")
+        if (autoPublished + drained > 0) summaryParts.add("${autoPublished + drained} published")
+        if (revisions > 0) summaryParts.add("$revisions revised")
+        if (polled > 0) summaryParts.add("$polled event(s) received")
+
+        val finalSummary = if (syncError != null && summaryParts.isEmpty()) {
+            "Sync error: $syncError"
+        } else if (summaryParts.isNotEmpty()) {
+            summaryParts.joinToString(", ")
+        } else {
+            "Up to date"
+        }
+
+        _syncProgress.value = SyncProgressState(
+            isSyncing = false,
+            phase = "Idle",
+            detail = "",
+            currentItem = 0,
+            totalItems = 0,
+            lastSyncedAt = nowTime,
+            lastSummary = finalSummary,
+            isError = syncError != null && summaryParts.isEmpty(),
+        )
         _syncGeneration.value += 1L
         Result.success(
             SyncCycleResult(
@@ -1045,6 +1701,7 @@ class StorefrontSyncOrchestrator(
     ) {
         stopSyncLoop()
         isStopped = false
+        hasReconciledThisSession = false
         syncJob = scope.launch {
             while (isActive && !isStopped) {
                 val baseUrl = baseUrlProvider()

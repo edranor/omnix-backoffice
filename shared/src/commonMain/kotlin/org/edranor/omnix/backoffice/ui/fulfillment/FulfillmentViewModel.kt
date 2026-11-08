@@ -30,6 +30,7 @@ import org.edranor.omnix.backoffice.database.Storefront_reservation
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.storefront.domain.DrupalArchivePayload
 import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails
 import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
 import org.edranor.omnix.backoffice.storefront.domain.ListingPricing
@@ -41,6 +42,7 @@ import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontOrderRequest
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
+import java.io.File
 import kotlin.random.Random
 
 data class ReservationOrderGroup(
@@ -64,6 +66,69 @@ data class ReservationOrderGroup(
     val holdExpiresAt: String get() = primaryReservation.hold_expires_at
     val notes: String? get() = primaryReservation.notes
     val isDispatched: Boolean get() = notes?.contains("[Dispatched") == true
+    val isActionable: Boolean
+        get() = status.equals("PENDING_PAYMENT", ignoreCase = true) ||
+            (status.equals("PAID_SOLD", ignoreCase = true) && !isDispatched)
+}
+
+fun isInquiryOnHoldOrReserved(
+    inquiry: Storefront_inquiry,
+    reservations: List<Storefront_reservation>,
+): Boolean {
+    return inquiry.status.uppercase() in listOf("CONVERTED", "CONVERTED_TO_HOLD", "RESERVED") ||
+        reservations.any { res ->
+            res.status.uppercase() in listOf("PENDING_PAYMENT", "PAID_SOLD") && (
+                res.source_inquiry_id == inquiry.inquiry_id ||
+                    (!inquiry.inventory_item_id.isNullOrBlank() && res.inventory_item_id == inquiry.inventory_item_id) ||
+                    (!inquiry.sku.isNullOrBlank() && res.sku.equals(inquiry.sku, ignoreCase = true))
+                )
+        }
+}
+
+fun isInquiryActionableUnread(
+    inquiry: Storefront_inquiry,
+    reservations: List<Storefront_reservation>,
+): Boolean {
+    return inquiry.status.equals("UNREAD", ignoreCase = true) && !isInquiryOnHoldOrReserved(inquiry, reservations)
+}
+
+fun buildReservationGroups(reservations: List<Storefront_reservation>): List<ReservationOrderGroup> {
+    if (reservations.isEmpty()) return emptyList()
+    val grouped = LinkedHashMap<String, MutableList<Storefront_reservation>>()
+    for (res in reservations) {
+        val ref = res.payment_reference?.trim()
+        val orderRef = if (!ref.isNullOrBlank()) {
+            ref
+        } else {
+            val id = res.reservation_id
+            Regex("^(res_[^_]+(?:_[^_]+)*)_\\d+$").matchEntire(id)?.groupValues?.get(1) ?: id
+        }
+        val key = "${orderRef.uppercase()}|${res.status.uppercase()}"
+        grouped.getOrPut(key) { mutableListOf() }.add(res)
+    }
+    return grouped.map { (key, list) ->
+        val sortedItems = list.sortedWith(
+            compareBy<Storefront_reservation> {
+                Regex("^.+_(\\d+)$").matchEntire(it.reservation_id)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+            }.thenBy { it.reservation_id },
+        )
+        val primary = sortedItems.first()
+        val rawRef = primary.payment_reference?.trim()
+        val fallbackRef = if (!rawRef.isNullOrBlank()) {
+            rawRef
+        } else {
+            val id = primary.reservation_id
+            Regex("^(res_[^_]+(?:_[^_]+)*)_\\d+$").matchEntire(id)?.groupValues?.get(1) ?: id
+        }
+        val displayRef = primary.payment_reference?.takeIf { it.isNotBlank() }?.removePrefix("REF-")
+            ?: fallbackRef
+        ReservationOrderGroup(
+            groupKey = key,
+            orderRef = displayRef,
+            primaryReservation = primary,
+            items = sortedItems,
+        )
+    }
 }
 
 data class FulfillmentUiState(
@@ -87,7 +152,22 @@ data class FulfillmentUiState(
     val showHoldDialog: Boolean = false,
     val holdDialogInquiry: Storefront_inquiry? = null,
     val holdDialogItemSummary: WarehouseItemSummary? = null,
-)
+) {
+    val unreadInquiriesCount: Int
+        get() = inquiries.count { isInquiryActionableUnread(it, reservations) }
+
+    val pendingHoldsCount: Int
+        get() = reservationGroups.count { it.status.equals("PENDING_PAYMENT", ignoreCase = true) }
+
+    val needsDispatchCount: Int
+        get() = reservationGroups.count { it.status.equals("PAID_SOLD", ignoreCase = true) && !it.isDispatched }
+
+    val actionableOrdersCount: Int
+        get() = pendingHoldsCount + needsDispatchCount
+
+    val totalActionableCount: Int
+        get() = unreadInquiriesCount + actionableOrdersCount
+}
 
 class FulfillmentViewModel(
     private val repository: BackofficeRepository,
@@ -97,7 +177,10 @@ class FulfillmentViewModel(
     private val orchestrator: StorefrontSyncOrchestrator? = null,
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.Default),
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+    }
     private val _uiState = MutableStateFlow(FulfillmentUiState())
     val uiState: StateFlow<FulfillmentUiState> = _uiState.asStateFlow()
 
@@ -168,8 +251,9 @@ class FulfillmentViewModel(
         scope.launch {
             _uiState.update { it.copy(isLoading = true) }
             val inquiries = repository.getAllInquiries()
-            val reservations = repository.getAllReservations()
-            val reservationGroups = buildReservationGroups(reservations)
+            val localReservations = repository.getAllReservations()
+            val mergedReservations = mergeRemoteAndArchiveReservations(localReservations)
+            val reservationGroups = buildReservationGroups(mergedReservations)
             val shippingOptions = repository.getShippingRateOptions()
 
             _uiState.update { current ->
@@ -179,23 +263,143 @@ class FulfillmentViewModel(
                 } else {
                     inquiries.firstOrNull()
                 }
+                val hasActionable = reservationGroups.any { it.isActionable }
+                val effectiveFilter = if (
+                    !hasActionable &&
+                    reservationGroups.any { it.isDispatched } &&
+                    current.reservationFilter.equals("ACTIVE", ignoreCase = true)
+                ) {
+                    "ALL"
+                } else {
+                    current.reservationFilter
+                }
 
                 current.copy(
                     inquiries = inquiries,
-                    filteredInquiries = applyInquiryFilter(inquiries, current.inquiryFilter, current.searchQuery, reservations),
-                    reservations = reservations,
-                    filteredReservations = applyReservationFilter(reservations, current.reservationFilter, current.searchQuery),
+                    filteredInquiries = applyInquiryFilter(inquiries, current.inquiryFilter, current.searchQuery, mergedReservations),
+                    reservations = mergedReservations,
+                    reservationFilter = effectiveFilter,
+                    filteredReservations = applyReservationFilter(mergedReservations, effectiveFilter, current.searchQuery),
                     reservationGroups = reservationGroups,
-                    filteredReservationGroups = applyReservationGroupFilter(reservationGroups, current.reservationFilter, current.searchQuery),
+                    filteredReservationGroups = applyReservationGroupFilter(reservationGroups, effectiveFilter, current.searchQuery),
                     shippingRateOptions = shippingOptions,
                     selectedInquiry = selectedInquiry,
-                    isSelectedInquiryReserved = checkIsItemReserved(selectedInquiry, current.selectedInquiryItem, reservations),
+                    isSelectedInquiryReserved = checkIsItemReserved(selectedInquiry, current.selectedInquiryItem, mergedReservations),
                     isLoading = false,
                 )
             }
 
             _uiState.value.selectedInquiry?.let { loadItemDetailsForInquiry(it) }
         }
+    }
+
+    private suspend fun mergeRemoteAndArchiveReservations(
+        localReservations: List<Storefront_reservation>,
+    ): List<Storefront_reservation> {
+        val sfUrl = repository.getSetting("storefront_url")
+        if (sfUrl.isNullOrBlank() || sfUrl.contains("127.0.0.1") || sfUrl.contains("localhost")) {
+            return localReservations
+        }
+        val existingRefs = localReservations.mapNotNull {
+            it.payment_reference?.trim()?.removePrefix("REF-")?.uppercase()?.takeIf { r -> r.isNotBlank() }
+        }.toMutableSet()
+
+        val result = localReservations.toMutableList()
+        val sfToken = repository.getSetting("storefront_token")
+        if (!sfToken.isNullOrBlank()) {
+            try {
+                val remoteOrders = apiClient.getOrders(sfUrl, sfToken).getOrNull().orEmpty()
+                for (ord in remoteOrders) {
+                    val normRef = ord.orderNumber.trim().removePrefix("REF-").uppercase()
+                    if (normRef.isBlank() || normRef in existingRefs) continue
+                    existingRefs.add(normRef)
+                    val isDispatched = ord.status.uppercase() in listOf("DISPATCHED", "COMPLETED")
+                    val mappedStatus = when {
+                        isDispatched || ord.status.uppercase() == "PAID" -> "PAID_SOLD"
+                        ord.status.uppercase() in listOf("CANCELLED", "EXPIRED", "RELEASED") -> "EXPIRED_RELEASED"
+                        else -> "PENDING_PAYMENT"
+                    }
+                    val baseNotes = ord.customerNote?.takeIf { it.isNotBlank() } ?: "Order ${ord.orderNumber}"
+                    val notes = if (isDispatched && !baseNotes.contains("[Dispatched")) {
+                        "$baseNotes [Dispatched]"
+                    } else {
+                        baseNotes
+                    }
+                    val items = ord.items
+                    if (items.isNotEmpty()) {
+                        items.forEachIndexed { idx, item ->
+                            result.add(
+                                Storefront_reservation(
+                                    reservation_id = if (idx == 0) "res_${ord.id}" else "res_${ord.id}_${idx + 1}",
+                                    inventory_item_id = item.inventoryItemId,
+                                    storefront_listing_id = item.listingId,
+                                    sku = item.sku?.takeIf { it.isNotBlank() } ?: "ITEM-${idx + 1}",
+                                    item_title = item.title,
+                                    buyer_name = ord.customerName.ifBlank { ord.customerEmail },
+                                    buyer_email = ord.customerEmail,
+                                    buyer_postal_address = null,
+                                    payment_method = ord.paymentMethod.ifBlank { "INVOICE" },
+                                    agreed_price = item.price,
+                                    postage_amount = if (idx == 0) ord.shippingAmount else 0.0,
+                                    currency = item.currency.ifBlank { ord.currency },
+                                    payment_reference = ord.orderNumber,
+                                    status = mappedStatus,
+                                    reserved_at = ord.createdAt,
+                                    hold_expires_at = ord.expiresAt ?: ord.createdAt,
+                                    completed_at = ord.dispatchedAt ?: ord.paidAt ?: ord.updatedAt,
+                                    notes = notes,
+                                    source_inquiry_id = null,
+                                ),
+                            )
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        val archiveFile = File("/home/example/PhpstormProjects/coins/export/coinsonabudget_backoffice_orders.json")
+        if (archiveFile.exists() && archiveFile.isFile) {
+            try {
+                val archive = json.decodeFromString(DrupalArchivePayload.serializer(), archiveFile.readText())
+                for (ord in archive.orders) {
+                    if (ord.customerEmail.isBlank()) continue
+                    val orderRef = ord.orderReference.ifBlank { "DRUPAL-${ord.orderId}" }
+                    val normRef = orderRef.trim().removePrefix("REF-").uppercase()
+                    if (normRef in existingRefs) continue
+                    existingRefs.add(normRef)
+                    val items = ord.items
+                    items.forEachIndexed { idx, item ->
+                        result.add(
+                            Storefront_reservation(
+                                reservation_id = if (idx == 0) "res_drupal_${ord.orderId}" else "res_drupal_${ord.orderId}_${idx + 1}",
+                                inventory_item_id = item.referenceItemId ?: "drupal_${item.drupalNid ?: idx}",
+                                storefront_listing_id = null,
+                                sku = item.sku?.takeIf { it.isNotBlank() } ?: "ARCHIVE-${idx + 1}",
+                                item_title = item.title,
+                                buyer_name = ord.customerName.ifBlank { ord.customerEmail },
+                                buyer_email = ord.customerEmail.trim(),
+                                buyer_postal_address = null,
+                                payment_method = "ARCHIVE",
+                                agreed_price = item.soldPrice,
+                                postage_amount = 0.0,
+                                currency = item.currency.ifBlank { ord.currency },
+                                payment_reference = orderRef,
+                                status = "PAID_SOLD",
+                                reserved_at = ord.orderDate,
+                                hold_expires_at = ord.orderDate,
+                                completed_at = ord.orderDate,
+                                notes = "Drupal Historical Order $orderRef [Dispatched]",
+                                source_inquiry_id = null,
+                            ),
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        return result
     }
 
     fun selectInquiry(inquiry: Storefront_inquiry) {
@@ -944,31 +1148,6 @@ class FulfillmentViewModel(
         _uiState.update { it.copy(feedbackMessage = null) }
     }
 
-    private fun buildReservationGroups(reservations: List<Storefront_reservation>): List<ReservationOrderGroup> {
-        if (reservations.isEmpty()) return emptyList()
-        val grouped = LinkedHashMap<String, MutableList<Storefront_reservation>>()
-        for (res in reservations) {
-            val orderRef = resolveOrderReference(res)
-            val key = "${orderRef.uppercase()}|${res.status.uppercase()}"
-            grouped.getOrPut(key) { mutableListOf() }.add(res)
-        }
-        return grouped.map { (key, list) ->
-            val sortedItems = list.sortedWith(
-                compareBy<Storefront_reservation> { reservationItemSequenceIndex(it.reservation_id) }
-                    .thenBy { it.reservation_id },
-            )
-            val primary = sortedItems.first()
-            val displayRef = primary.payment_reference?.takeIf { it.isNotBlank() }?.removePrefix("REF-")
-                ?: resolveOrderReference(primary)
-            ReservationOrderGroup(
-                groupKey = key,
-                orderRef = displayRef,
-                primaryReservation = primary,
-                items = sortedItems,
-            )
-        }
-    }
-
     private fun applyReservationGroupFilter(
         groups: List<ReservationOrderGroup>,
         filter: String,
@@ -977,7 +1156,7 @@ class FulfillmentViewModel(
         return groups.filter { grp ->
             val matchesFilter = when (filter.uppercase()) {
                 "ALL" -> true
-                "ACTIVE" -> grp.status.uppercase() in listOf("PENDING_PAYMENT", "PAID_SOLD")
+                "ACTIVE" -> grp.isActionable
                 "NEEDS_DISPATCH" -> grp.status.uppercase() == "PAID_SOLD" && !grp.isDispatched
                 "DISPATCHED" -> grp.status.uppercase() == "PAID_SOLD" && grp.isDispatched
                 else -> grp.status.uppercase() == filter.uppercase()
@@ -1006,16 +1185,8 @@ class FulfillmentViewModel(
         return items.filter { inq ->
             val matchesFilter = when (filter.uppercase()) {
                 "ALL" -> true
-                "RESERVED", "CONVERTED" -> {
-                    inq.status.uppercase() in listOf("CONVERTED", "CONVERTED_TO_HOLD", "RESERVED") ||
-                    reservations.any { res ->
-                        res.status.uppercase() in listOf("PENDING_PAYMENT", "PAID_SOLD") && (
-                            res.source_inquiry_id == inq.inquiry_id ||
-                            (!inq.inventory_item_id.isNullOrBlank() && res.inventory_item_id == inq.inventory_item_id) ||
-                            (!inq.sku.isNullOrBlank() && res.sku.equals(inq.sku, ignoreCase = true))
-                        )
-                    }
-                }
+                "UNREAD" -> isInquiryActionableUnread(inq, reservations)
+                "RESERVED", "CONVERTED" -> isInquiryOnHoldOrReserved(inq, reservations)
                 else -> inq.status.uppercase() == filter.uppercase()
             }
             val matchesSearch = if (searchQuery.isBlank()) true else {
@@ -1037,7 +1208,7 @@ class FulfillmentViewModel(
             val isDispatched = res.notes?.contains("[Dispatched") == true
             val matchesFilter = when (filter.uppercase()) {
                 "ALL" -> true
-                "ACTIVE" -> res.status.uppercase() in listOf("PENDING_PAYMENT", "PAID_SOLD")
+                "ACTIVE" -> res.status.uppercase() == "PENDING_PAYMENT" || (res.status.uppercase() == "PAID_SOLD" && !isDispatched)
                 "NEEDS_DISPATCH" -> res.status.uppercase() == "PAID_SOLD" && !isDispatched
                 "DISPATCHED" -> res.status.uppercase() == "PAID_SOLD" && isDispatched
                 else -> res.status.uppercase() == filter.uppercase()

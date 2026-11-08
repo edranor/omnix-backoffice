@@ -815,6 +815,64 @@ class SqliteWarehouseGateway(
         null
     }
 
+    override suspend fun getImageBytesBatch(hashes: List<String>): Map<String, ByteArray> = withContext(Dispatchers.IO) {
+        val uniqueHashes = hashes.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (uniqueHashes.isEmpty()) return@withContext emptyMap()
+        val result = mutableMapOf<String, ByteArray>()
+        val files = resolveDatabaseFiles()
+        for (file in files) {
+            val remaining = uniqueHashes.filterNot { result.containsKey(it) }
+            if (remaining.isEmpty()) break
+            val conn = getConnection(file) ?: continue
+            conn.use { c ->
+                for (chunk in remaining.chunked(50)) {
+                    val placeholders = chunk.joinToString(",") { "?" }
+                    try {
+                        c.prepareStatement("SELECT hash, image_data FROM images WHERE hash IN ($placeholders)").use { stmt ->
+                            chunk.forEachIndexed { idx, h -> stmt.setString(idx + 1, h) }
+                            val rs = stmt.executeQuery()
+                            while (rs.next()) {
+                                val h = rs.getString("hash") ?: continue
+                                val blob = rs.getBytes("image_data")
+                                if (blob != null && blob.isNotEmpty()) {
+                                    result[h] = blob
+                                }
+                            }
+                        }
+                    } catch (_: Exception) {
+                        try {
+                            c.prepareStatement("SELECT hash, path, data FROM images WHERE hash IN ($placeholders)").use { stmt ->
+                                chunk.forEachIndexed { idx, h -> stmt.setString(idx + 1, h) }
+                                val rs = stmt.executeQuery()
+                                while (rs.next()) {
+                                    val h = rs.getString("hash") ?: continue
+                                    val path = rs.getString("path")
+                                    var found: ByteArray? = null
+                                    if (!path.isNullOrBlank()) {
+                                        val f = File(path)
+                                        if (f.exists() && f.canRead()) {
+                                            found = f.readBytes()
+                                        }
+                                    }
+                                    if (found == null) {
+                                        val blob = rs.getBytes("data")
+                                        if (blob != null && blob.isNotEmpty()) {
+                                            found = blob
+                                        }
+                                    }
+                                    if (found != null) {
+                                        result[h] = found
+                                    }
+                                }
+                            }
+                        } catch (_: Exception) {}
+                    }
+                }
+            }
+        }
+        result
+    }
+
     override suspend fun markItemSold(
         inventoryItemId: String,
         soldPrice: Double?,

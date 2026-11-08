@@ -59,6 +59,7 @@ import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Sell
+import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -143,15 +144,22 @@ fun FulfillmentScreen(
                     TabButton(
                         title = "Buyer Enquiries",
                         count = state.inquiries.size,
+                        alertCount = state.unreadInquiriesCount,
                         isSelected = state.selectedTab == 0,
                         onClick = { viewModel.selectTab(0) },
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     TabButton(
                         title = "Orders & Holds",
-                        count = state.reservationGroups.count { it.status.uppercase() in listOf("PENDING_PAYMENT", "PAID_SOLD") },
+                        count = state.reservationGroups.size,
+                        alertCount = state.actionableOrdersCount,
                         isSelected = state.selectedTab == 1,
-                        onClick = { viewModel.selectTab(1) },
+                        onClick = {
+                            viewModel.selectTab(1)
+                            if (state.actionableOrdersCount == 0 && state.reservationFilter.equals("ACTIVE", ignoreCase = true)) {
+                                viewModel.setReservationFilter("ALL")
+                            }
+                        },
                     )
                 }
 
@@ -172,6 +180,94 @@ fun FulfillmentScreen(
         }
 
         Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+        // Action Required Alert Banner (explains the Orders nav badge count clearly)
+        if (state.totalActionableCount > 0) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFFE65100).copy(alpha = 0.08f))
+                    .border(1.dp, Color(0xFFE65100).copy(alpha = 0.28f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            Icons.Outlined.Warning,
+                            contentDescription = "Action Required",
+                            tint = Color(0xFFE65100),
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "Action Required (${state.totalActionableCount}):",
+                            color = Color(0xFFE65100),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (state.unreadInquiriesCount > 0) {
+                            val label = if (state.unreadInquiriesCount == 1) {
+                                "1 Unread Enquiry"
+                            } else {
+                                "${state.unreadInquiriesCount} Unread Enquiries"
+                            }
+                            ActionAlertPill(
+                                label = label,
+                                isActive = state.selectedTab == 0 && state.inquiryFilter.equals("UNREAD", ignoreCase = true),
+                                onClick = {
+                                    viewModel.selectTab(0)
+                                    viewModel.setInquiryFilter("UNREAD")
+                                },
+                            )
+                        }
+                        if (state.needsDispatchCount > 0) {
+                            val label = if (state.needsDispatchCount == 1) {
+                                "1 Order Needs Dispatch"
+                            } else {
+                                "${state.needsDispatchCount} Orders Need Dispatch"
+                            }
+                            ActionAlertPill(
+                                label = label,
+                                isActive = state.selectedTab == 1 && state.reservationFilter.equals("NEEDS_DISPATCH", ignoreCase = true),
+                                onClick = {
+                                    viewModel.selectTab(1)
+                                    viewModel.setReservationFilter("NEEDS_DISPATCH")
+                                },
+                            )
+                        }
+                        if (state.pendingHoldsCount > 0) {
+                            val label = if (state.pendingHoldsCount == 1) {
+                                "1 Customer Hold Awaiting Payment"
+                            } else {
+                                "${state.pendingHoldsCount} Customer Holds Awaiting Payment"
+                            }
+                            ActionAlertPill(
+                                label = label,
+                                isActive = state.selectedTab == 1 && state.reservationFilter.equals("PENDING_PAYMENT", ignoreCase = true),
+                                onClick = {
+                                    viewModel.selectTab(1)
+                                    viewModel.setReservationFilter("PENDING_PAYMENT")
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+        }
 
         // Feedback Banner
         if (state.feedbackMessage != null) {
@@ -313,6 +409,7 @@ private fun InquiriesInboxTab(
                 listOf("ALL", "UNREAD", "REPLIED", "RESERVED", "CLOSED").forEach { filter ->
                     val count = when (filter) {
                         "ALL" -> state.inquiries.size
+                        "UNREAD" -> state.unreadInquiriesCount
                         "RESERVED" -> state.inquiries.count { isInquiryOnHold(it, state.reservations) }
                         else -> state.inquiries.count { it.status.equals(filter, ignoreCase = true) }
                     }
@@ -320,6 +417,7 @@ private fun InquiriesInboxTab(
                     FilterChip(
                         label = "$displayLabel ($count)",
                         isSelected = state.inquiryFilter.equals(filter, ignoreCase = true),
+                        hasAlert = filter == "UNREAD" && count > 0,
                         onClick = { viewModel.setInquiryFilter(filter) },
                     )
                 }
@@ -872,8 +970,9 @@ private fun ReservationsTab(
                 listOf("ACTIVE", "NEEDS_DISPATCH", "PENDING_PAYMENT", "DISPATCHED", "EXPIRED_RELEASED", "ALL").forEach { filter ->
                     val count = when (filter) {
                         "ALL" -> state.reservationGroups.size
-                        "ACTIVE" -> state.reservationGroups.count { it.status.uppercase() in listOf("PENDING_PAYMENT", "PAID_SOLD") }
-                        "NEEDS_DISPATCH" -> state.reservationGroups.count { it.status.uppercase() == "PAID_SOLD" && !it.isDispatched }
+                        "ACTIVE" -> state.actionableOrdersCount
+                        "NEEDS_DISPATCH" -> state.needsDispatchCount
+                        "PENDING_PAYMENT" -> state.pendingHoldsCount
                         "DISPATCHED" -> state.reservationGroups.count { it.status.uppercase() == "PAID_SOLD" && it.isDispatched }
                         else -> state.reservationGroups.count { it.status.equals(filter, ignoreCase = true) }
                     }
@@ -889,6 +988,7 @@ private fun ReservationsTab(
                     FilterChip(
                         label = "$chipLabel ($count)",
                         isSelected = state.reservationFilter.equals(filter, ignoreCase = true),
+                        hasAlert = filter in listOf("NEEDS_DISPATCH", "PENDING_PAYMENT") && count > 0,
                         onClick = { viewModel.setReservationFilter(filter) },
                     )
                 }
@@ -962,13 +1062,13 @@ private fun ReservationsTable(
                     .padding(horizontal = Dimens.paddingMedium, vertical = Dimens.paddingSmall),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Ref / SKU", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.1f))
-                Text("Order / Item(s)", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.7f))
-                Text("Buyer & Contact", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.7f))
-                Text("Amount", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.8f))
-                Text("Hold Expires", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.8f))
-                Text("Status", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.8f))
-                Text("Actions", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(3.1f))
+                Text("Ref / SKU", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.05f).padding(end = 8.dp))
+                Text("Order / Item(s)", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(2.15f).padding(end = 24.dp))
+                Text("Buyer & Contact", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.6f).padding(end = 12.dp))
+                Text("Amount", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.85f).padding(end = 8.dp))
+                Text("Order Date", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.85f).padding(end = 8.dp))
+                Text("Status", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.8f).padding(end = 8.dp))
+                Text("Actions", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(2.7f))
             }
             HorizontalDivider()
         }
@@ -991,7 +1091,7 @@ private fun ReservationsTable(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     // Ref / SKU
-                    Column(modifier = Modifier.weight(1.1f)) {
+                    Column(modifier = Modifier.weight(1.05f).padding(end = 8.dp)) {
                         if (group.isBasketOrder) {
                             Box(
                                 modifier = Modifier
@@ -1032,7 +1132,7 @@ private fun ReservationsTable(
                     }
 
                     // Order / Item(s)
-                    Column(modifier = Modifier.weight(1.7f)) {
+                    Column(modifier = Modifier.weight(2.15f).padding(end = 24.dp)) {
                         if (group.isBasketOrder) {
                             Text(
                                 text = "Direct Basket Order — ${group.itemCount} Items",
@@ -1072,7 +1172,7 @@ private fun ReservationsTable(
                     }
 
                     // Buyer & Contact
-                    Column(modifier = Modifier.weight(1.7f)) {
+                    Column(modifier = Modifier.weight(1.6f).padding(end = 12.dp)) {
                         Text(
                             text = group.buyerName,
                             fontSize = 12.sp,
@@ -1094,7 +1194,7 @@ private fun ReservationsTable(
                     }
 
                     // Amount
-                    Column(modifier = Modifier.weight(0.8f)) {
+                    Column(modifier = Modifier.weight(0.85f).padding(end = 8.dp)) {
                         Text(
                             text = "$sym%.2f".format(group.totalAmount),
                             fontSize = 12.sp,
@@ -1115,24 +1215,34 @@ private fun ReservationsTable(
                         )
                     }
 
-                    // Hold Expires
+                    // Order Date (and Hold Expires if pending payment)
                     val isPendingPayment = group.status.uppercase() == "PENDING_PAYMENT"
-                    Text(
-                        text = if (isPendingPayment) group.holdExpiresAt.take(10) else "—",
-                        fontSize = 11.sp,
-                        fontWeight = if (isPendingPayment) FontWeight.Bold else FontWeight.Normal,
-                        color = if (isPendingPayment) Color(0xFFC62828) else MaterialTheme.colorScheme.outline,
-                        modifier = Modifier.weight(0.8f),
-                    )
+                    val orderDateText = group.reservedAt.take(10).ifBlank { "—" }
+                    Column(modifier = Modifier.weight(0.85f).padding(end = 8.dp)) {
+                        Text(
+                            text = orderDateText,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        if (isPendingPayment && group.holdExpiresAt.isNotBlank()) {
+                            Text(
+                                text = "Exp: ${group.holdExpiresAt.take(10)}",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFC62828),
+                            )
+                        }
+                    }
 
                     // Status
-                    Box(modifier = Modifier.weight(0.8f)) {
+                    Box(modifier = Modifier.weight(0.8f).padding(end = 8.dp)) {
                         StatusBadge(group.status)
                     }
 
                     // Actions
                     Row(
-                        modifier = Modifier.weight(3.1f),
+                        modifier = Modifier.weight(2.7f),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -1282,8 +1392,9 @@ private fun ReservationsTable(
                                         }
                                     }
                                     Column(horizontalAlignment = Alignment.End) {
+                                        val dateLabel = if (group.status.uppercase() == "PENDING_PAYMENT") "Hold Placed" else "Order Date"
                                         Text(
-                                            text = "Hold Placed: ${group.reservedAt.take(19).replace('T', ' ')}",
+                                            text = "$dateLabel: ${group.reservedAt.take(19).replace('T', ' ')}",
                                             fontSize = 10.sp,
                                             color = MaterialTheme.colorScheme.outline,
                                         )
@@ -1465,6 +1576,7 @@ private fun ReservationsTable(
 private fun TabButton(
     title: String,
     count: Int,
+    alertCount: Int = 0,
     isSelected: Boolean,
     onClick: () -> Unit,
 ) {
@@ -1477,12 +1589,51 @@ private fun TabButton(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = "$title ($count)",
+                text = if (alertCount > 0) title else "$title ($count)",
                 fontSize = 12.sp,
                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                 color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (alertCount > 0) {
+                Spacer(modifier = Modifier.width(6.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFFE65100))
+                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                ) {
+                    Text(
+                        text = "$alertCount",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                    )
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun ActionAlertPill(
+    label: String,
+    isActive: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (isActive) Color(0xFFE65100) else Color(0xFFE65100).copy(alpha = 0.14f))
+            .border(1.dp, Color(0xFFE65100).copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (isActive) Color.White else Color(0xFFE65100),
+        )
     }
 }
 
@@ -1490,20 +1641,38 @@ private fun TabButton(
 private fun FilterChip(
     label: String,
     isSelected: Boolean,
+    hasAlert: Boolean = false,
     onClick: () -> Unit,
 ) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(16.dp))
-            .background(if (isSelected) OmnixNavy else MaterialTheme.colorScheme.surfaceVariant)
+            .background(
+                when {
+                    isSelected -> OmnixNavy
+                    hasAlert -> Color(0xFFE65100).copy(alpha = 0.12f)
+                    else -> MaterialTheme.colorScheme.surfaceVariant
+                },
+            )
+            .let { mod ->
+                if (hasAlert && !isSelected) {
+                    mod.border(1.dp, Color(0xFFE65100).copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                } else {
+                    mod
+                }
+            }
             .clickable { onClick() }
             .padding(horizontal = 10.dp, vertical = 5.dp),
     ) {
         Text(
             text = label,
             fontSize = 11.sp,
-            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-            color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+            fontWeight = if (isSelected || hasAlert) FontWeight.Bold else FontWeight.Normal,
+            color = when {
+                isSelected -> Color.White
+                hasAlert -> Color(0xFFE65100)
+                else -> MaterialTheme.colorScheme.onSurface
+            },
         )
     }
 }

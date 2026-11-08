@@ -811,39 +811,51 @@ class SettingsViewModel(
         onSaved: (() -> Unit)? = null,
     ) {
         scope.launch {
+            val cleanUrl = url.trim()
+            val cleanToken = token.trim()
+            val previousUrl = repository.getSetting("storefront_url")?.trim()
             val cleanEbay = minEbayItemValue.coerceAtLeast(0.0)
             val cleanBundle = minimumBundleValue.coerceAtLeast(0.0)
-            repository.setSetting("storefront_url", url.trim())
-            repository.setSetting("storefront_token", token.trim())
+            repository.setSetting("storefront_url", cleanUrl)
+            repository.setSetting("storefront_token", cleanToken)
             repository.setSetting("storefront_sync_interval", intervalSeconds.toString())
             repository.setSetting("warehouse_db_path", dbPath.trim())
             repository.setSetting("min_ebay_item_value", cleanEbay.toString())
             repository.setSetting("minimum_bundle_value", cleanBundle.toString())
+
+            if (!previousUrl.isNullOrBlank() && !previousUrl.equals(cleanUrl, ignoreCase = true)) {
+                repository.setSetting("storefront_sync_cursor", "")
+                repository.setSetting("last_synced_storefront_url", "")
+            }
 
             warehouseGateway.setDatabasePath(dbPath.trim())
             val isWhAvailable = warehouseGateway.isAvailable()
             val dbNames = if (isWhAvailable) warehouseGateway.getResolvedDatabaseNames() else emptyList()
 
             // Push minimumBundleValue to Storefront shippingRates if connected
-            if (url.isNotBlank() && token.isNotBlank()) {
-                val sfConfigRes = apiClient.getStorefrontConfig(url.trim(), token.trim())
+            if (cleanUrl.isNotBlank() && cleanToken.isNotBlank()) {
+                val sfConfigRes = apiClient.getStorefrontConfig(cleanUrl, cleanToken)
                 if (sfConfigRes.isSuccess) {
                     val existingConfig = sfConfigRes.getOrThrow()
                     val currentShipping = existingConfig.shippingRates ?: ShippingRateConfig()
                     val updatedConfig = existingConfig.copy(
                         shippingRates = currentShipping.copy(minimumBundleValue = cleanBundle),
                     )
-                    apiClient.updateStorefrontConfig(url.trim(), token.trim(), updatedConfig)
+                    apiClient.updateStorefrontConfig(cleanUrl, cleanToken, updatedConfig)
                 }
             }
 
-            // Restart orchestrator loop if daemon running
+            // Restart orchestrator loop if daemon running (or run immediate reconcile if URL changed)
             if (_uiState.value.isDaemonRunning) {
                 orchestrator?.startSyncLoop(
-                    baseUrlProvider = { url.trim() },
-                    tokenProvider = { token.trim() },
+                    baseUrlProvider = { cleanUrl },
+                    tokenProvider = { cleanToken },
                     intervalMs = (intervalSeconds * 1000L),
                 )
+            } else if (cleanUrl.isNotBlank() && cleanToken.isNotBlank()) {
+                try {
+                    orchestrator?.runSyncCycle(cleanUrl, cleanToken, reconcileCatalog = true)
+                } catch (_: Exception) {}
             }
 
             _uiState.update {

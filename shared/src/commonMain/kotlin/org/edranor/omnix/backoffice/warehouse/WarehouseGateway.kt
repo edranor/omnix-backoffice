@@ -34,6 +34,17 @@ interface WarehouseGateway {
 
     suspend fun getImageBytes(hash: String): ByteArray?
 
+    suspend fun getImageBytesBatch(hashes: List<String>): Map<String, ByteArray> {
+        val result = mutableMapOf<String, ByteArray>()
+        for (hash in hashes.distinct()) {
+            val bytes = getImageBytes(hash)
+            if (bytes != null) {
+                result[hash] = bytes
+            }
+        }
+        return result
+    }
+
     suspend fun markItemSold(
         inventoryItemId: String,
         soldPrice: Double?,

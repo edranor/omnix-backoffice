@@ -42,7 +42,7 @@ fun ChannelBadge(
     val (label, borderColor, textColor) = when (norm) {
         "EBAY" -> Triple("eBay", Color(0xFF0064D2), Color(0xFF0064D2))
         "COLNECT" -> Triple("Colnect", Color(0xFFF57C00), Color(0xFFF57C00))
-        "DIRECT", "SHOWCASE" -> Triple("Showcase (Direct)", OmnixNavy, OmnixNavy)
+        "DIRECT", "SHOWCASE" -> Triple("Direct", OmnixNavy, OmnixNavy)
         else -> Triple(channel, Color.Gray, Color.Gray)
     }
 
