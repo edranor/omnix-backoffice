@@ -138,6 +138,12 @@ fun StorefrontCmsScreen(
 
         // Feedback Banner
         if (state.feedbackMessage != null) {
+            if (!state.isError) {
+                androidx.compose.runtime.LaunchedEffect(state.feedbackMessage) {
+                    kotlinx.coroutines.delay(4500L)
+                    viewModel.dismissFeedback()
+                }
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()

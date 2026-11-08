@@ -38,7 +38,7 @@ class StorefrontSyncOrchestrator(
     private val apiClient: StorefrontApiClient,
     private val repository: BackofficeRepository,
     private val warehouseGateway: WarehouseGateway,
-    private val scope: CoroutineScope = CoroutineScope(Dispatchers.Default),
+    private val scope: CoroutineScope = CoroutineScope(Dispatchers.Default + kotlinx.coroutines.SupervisorJob()),
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private var syncJob: Job? = null
@@ -1009,6 +1009,10 @@ class StorefrontSyncOrchestrator(
         token: String,
         reconcileCatalog: Boolean = false,
     ): Result<SyncCycleResult> = syncMutex.withLock {
+        // 1. Process customer orders, holds, and inquiries FIRST for immediate responsiveness
+        val polled = pollSyncUpdates(baseUrl, token).getOrDefault(0)
+
+        // 2. Reconcile or auto-publish listings
         val shouldReconcile = reconcileCatalog || repository.getAllListings().isEmpty()
         val reconciled = if (shouldReconcile) {
             reconcileCatalog(baseUrl, token).getOrDefault(0)
@@ -1018,7 +1022,6 @@ class StorefrontSyncOrchestrator(
         } else emptyList()
         val autoPublished = publishStagedWarehouseItems(baseUrl, token, warehouseItems).getOrDefault(0)
         val drained = drainHoldingQueue(baseUrl, token).getOrDefault(0)
-        val polled = pollSyncUpdates(baseUrl, token).getOrDefault(0)
         val revisions = propagateWarehouseRevisions(baseUrl, token, warehouseItems).getOrDefault(0)
         try {
             refreshCustomers(baseUrl, token)
@@ -1049,7 +1052,8 @@ class StorefrontSyncOrchestrator(
                 if (!baseUrl.isNullOrBlank() && !token.isNullOrBlank() && !isStopped) {
                     try {
                         runSyncCycle(baseUrl, token)
-                    } catch (_: Exception) {
+                    } catch (t: Throwable) {
+                        if (t is kotlinx.coroutines.CancellationException) throw t
                         // Resilient polling continues on next tick
                     }
                 }
@@ -1067,12 +1071,14 @@ class StorefrontSyncOrchestrator(
                                 scope.launch {
                                     try {
                                         runSyncCycle(baseUrl, token)
-                                    } catch (_: Exception) {
+                                    } catch (t: Throwable) {
+                                        if (t is kotlinx.coroutines.CancellationException) throw t
                                     }
                                 }
                             }
                         }
-                    } catch (_: Exception) {
+                    } catch (t: Throwable) {
+                        if (t is kotlinx.coroutines.CancellationException) throw t
                     }
                 }
                 delay(intervalMs.coerceAtLeast(3_000L))

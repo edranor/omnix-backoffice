@@ -106,6 +106,12 @@ fun formatNumismaticTitle(title: String): String {
     val trimmed = title.trim()
     if (trimmed.isEmpty()) return ""
 
+    // If it's a lot, set, or contains a date range (e.g. 1887-1901 or 1920/1921), preserve as is
+    if (trimmed.contains(Regex("""\b(lot|set|collection|accumulation|mixed)\b""", RegexOption.IGNORE_CASE)) ||
+        trimmed.contains(Regex("""\b(1[6-9]\d\d|20\d\d)\s*[-–/]\s*(1[6-9]\d\d|20\d\d|\d{2})\b"""))) {
+        return trimmed
+    }
+
     // If starts with year (e.g. "1902 Great Britain..."), already has year first
     if (Regex("""^\b(1[6-9]\d\d|20\d\d)\b""").containsMatchIn(trimmed)) {
         return trimmed

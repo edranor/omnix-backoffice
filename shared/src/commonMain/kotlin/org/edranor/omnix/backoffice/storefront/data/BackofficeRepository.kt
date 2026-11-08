@@ -378,7 +378,12 @@ class BackofficeRepository(
 
     // Settings
     fun getSetting(key: String): String? {
-        return queries.getSetting(key).executeAsOneOrNull()
+        val raw = queries.getSetting(key).executeAsOneOrNull()?.trim() ?: return null
+        return if (raw.length >= 2 && ((raw.startsWith("'") && raw.endsWith("'")) || (raw.startsWith("\"") && raw.endsWith("\"")))) {
+            raw.substring(1, raw.length - 1).trim()
+        } else {
+            raw
+        }
     }
 
     fun setSetting(key: String, value: String) {

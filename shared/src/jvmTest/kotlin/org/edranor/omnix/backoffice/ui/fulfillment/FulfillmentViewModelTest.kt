@@ -475,6 +475,53 @@ class FulfillmentViewModelTest {
         assertEquals("res_hold_1", viewModel.uiState.value.filteredReservationGroups.first().primaryReservation.reservation_id)
     }
 
+    @Test
+    fun testMarkOrderDispatchedAndUndo() = runTest {
+        repository.saveReservation(
+            reservationId = "res_paid_test",
+            inventoryItemId = "item_paid_test",
+            storefrontListingId = "store_paid_test",
+            sku = "COIN-TEST-1",
+            itemTitle = "Victoria Crown",
+            buyerName = "Arthur Pendelton",
+            buyerEmail = "arthur@example.com",
+            buyerPostalAddress = "10 Down St, London",
+            paymentMethod = "PAYPAL_INVOICE",
+            agreedPrice = 100.0,
+            postageAmount = 4.5,
+            currency = "GBP",
+            paymentReference = "ORD-2026-1111",
+            status = "PAID_SOLD",
+            reservedAt = "2026-11-08T10:00:00Z",
+            holdExpiresAt = "2026-11-22T23:59:59",
+            notes = "Paid via PayPal",
+            sourceInquiryId = null,
+        )
+
+        viewModel.loadData()
+        advanceUntilIdle()
+
+        val reservation = repository.getReservation("res_paid_test")!!
+        assertEquals(false, reservation.notes?.contains("[Dispatched") == true)
+
+        // 1. Mark as dispatched
+        viewModel.markOrderDispatched(reservation, trackingNumber = "RM123456789GB", trackingCarrier = "Royal Mail")
+        advanceUntilIdle()
+
+        val dispatched = repository.getReservation("res_paid_test")!!
+        assertEquals(true, dispatched.notes?.contains("[Dispatched - Royal Mail: RM123456789GB]") == true)
+        assertEquals(true, viewModel.uiState.value.feedbackMessage?.contains("Dispatched") == true)
+
+        // 2. Undo dispatch
+        viewModel.undoOrderDispatched(dispatched)
+        advanceUntilIdle()
+
+        val undone = repository.getReservation("res_paid_test")!!
+        assertEquals(false, undone.notes?.contains("[Dispatched") == true)
+        assertEquals("Paid via PayPal", undone.notes)
+        assertEquals(true, viewModel.uiState.value.feedbackMessage?.contains("Dispatch status undone") == true)
+    }
+
     private class FakeWarehouseGateway : WarehouseGateway {
         val reservedItems = mutableSetOf<String>()
         val soldItems = mutableSetOf<String>()

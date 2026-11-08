@@ -96,6 +96,8 @@ fun DashboardScreen(
     onNavigateToListings: () -> Unit = {},
     onNavigateToExceptions: () -> Unit = onNavigateToListings,
     onNavigateToFulfillment: () -> Unit = {},
+    onNavigateToInquiries: () -> Unit = onNavigateToFulfillment,
+    onNavigateToRecentSales: () -> Unit = onNavigateToListings,
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -259,7 +261,7 @@ fun DashboardScreen(
                 icon = Icons.Outlined.Mail,
                 iconTint = Color(0xFF7B1FA2),
                 modifier = Modifier.weight(1f),
-                onClick = onNavigateToFulfillment,
+                onClick = onNavigateToInquiries,
             )
 
             val revenueSubtitle = if (state.recentSalesRevenue == 0.0) {
@@ -277,7 +279,7 @@ fun DashboardScreen(
                 icon = Icons.Outlined.Paid,
                 iconTint = Color(0xFF00796B),
                 modifier = Modifier.weight(1f),
-                onClick = onNavigateToListings,
+                onClick = onNavigateToRecentSales,
             )
         }
 

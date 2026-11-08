@@ -69,9 +69,11 @@ fun main(args: Array<String>) {
     )
     val isDaemonPaused = repository.getSetting("sync_daemon_paused")?.toBooleanStrictOrNull() ?: false
     if (!isDaemonPaused) {
+        val intervalSec = repository.getSetting("storefront_sync_interval")?.toIntOrNull() ?: 15
         orchestrator.startSyncLoop(
             baseUrlProvider = { repository.getSetting("storefront_url") },
             tokenProvider = { repository.getSetting("storefront_token") },
+            intervalMs = (intervalSec * 1000L).coerceIn(5_000L, 120_000L),
         )
     }
 

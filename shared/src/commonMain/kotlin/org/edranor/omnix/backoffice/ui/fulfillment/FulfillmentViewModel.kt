@@ -63,10 +63,11 @@ data class ReservationOrderGroup(
     val reservedAt: String get() = primaryReservation.reserved_at
     val holdExpiresAt: String get() = primaryReservation.hold_expires_at
     val notes: String? get() = primaryReservation.notes
+    val isDispatched: Boolean get() = notes?.contains("[Dispatched") == true
 }
 
 data class FulfillmentUiState(
-    val selectedTab: Int = 0, // 0 = Inquiries Inbox, 1 = Specimen Holds
+    val selectedTab: Int = 0, // 0 = Inquiries Inbox, 1 = Orders & Holds
     val inquiries: List<Storefront_inquiry> = emptyList(),
     val filteredInquiries: List<Storefront_inquiry> = emptyList(),
     val selectedInquiry: Storefront_inquiry? = null,
@@ -81,6 +82,7 @@ data class FulfillmentUiState(
     val shippingRateOptions: List<ShippingRateOption> = ShippingRateConfig.defaultShippingRateOptions(),
     val searchQuery: String = "",
     val isLoading: Boolean = false,
+    val dispatchingReservationId: String? = null,
     val feedbackMessage: String? = null,
     val showHoldDialog: Boolean = false,
     val holdDialogInquiry: Storefront_inquiry? = null,
@@ -145,6 +147,15 @@ class FulfillmentViewModel(
             val sfUrl = repository.getSetting("storefront_url")
             val sfToken = repository.getSetting("storefront_token")
             if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank()) {
+                if (repository.getSetting("storefront_name").isNullOrBlank()) {
+                    try {
+                        val config = apiClient.getStorefrontConfig(sfUrl, sfToken).getOrNull()
+                        if (config != null) {
+                            repository.setSetting("storefront_name", config.branding.storeName)
+                            repository.setSetting("storefront_tagline", config.branding.tagline)
+                        }
+                    } catch (_: Exception) {}
+                }
                 val polled = syncOrchestrator.pollSyncUpdates(sfUrl, sfToken).getOrDefault(0)
                 if (polled > 0) {
                     loadData()
@@ -570,49 +581,115 @@ class FulfillmentViewModel(
         trackingCarrier: String? = null,
     ) {
         scope.launch {
-            val nowStr = BackofficeRepository.currentIsoTimestamp()
-            val groupItems = getRelatedOrderReservations(reservation)
-            val sfUrl = repository.getSetting("storefront_url")
-            val sfToken = repository.getSetting("storefront_token")
-            val trackingSuffix = if (!trackingNumber.isNullOrBlank()) {
-                val carrier = trackingCarrier?.takeIf { it.isNotBlank() }?.let { "$it: " } ?: ""
-                " [Dispatched - $carrier$trackingNumber]"
-            } else {
-                " [Dispatched]"
-            }
+            _uiState.update { it.copy(dispatchingReservationId = reservation.reservation_id) }
+            try {
+                val nowStr = BackofficeRepository.currentIsoTimestamp()
+                val groupItems = getRelatedOrderReservations(reservation)
+                val sfUrl = repository.getSetting("storefront_url")
+                val sfToken = repository.getSetting("storefront_token")
+                val trackingSuffix = if (!trackingNumber.isNullOrBlank()) {
+                    val carrier = trackingCarrier?.takeIf { it.isNotBlank() }?.let { "$it: " } ?: ""
+                    " [Dispatched - $carrier$trackingNumber]"
+                } else {
+                    " [Dispatched]"
+                }
 
-            for (item in groupItems) {
-                val updatedNotes = ((item.notes ?: "") + trackingSuffix).trim()
-                repository.updateReservationStatus(
-                    reservationId = item.reservation_id,
-                    status = "PAID_SOLD",
-                    completedAt = item.completed_at ?: nowStr,
-                    notes = updatedNotes,
-                )
-            }
-
-            val orderRef = resolveOrderReference(reservation).removePrefix("REF-")
-            if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && orderRef.startsWith("ORD-", ignoreCase = true)) {
-                try {
-                    apiClient.updateOrder(
-                        baseUrl = sfUrl,
-                        token = sfToken,
-                        request = UpdateStorefrontOrderRequest(
-                            orderNumber = orderRef,
-                            status = "DISPATCHED",
-                            trackingNumber = trackingNumber?.trim()?.takeIf { it.isNotBlank() },
-                            trackingCarrier = trackingCarrier?.trim()?.takeIf { it.isNotBlank() },
-                        ),
+                for (item in groupItems) {
+                    val updatedNotes = ((item.notes ?: "") + trackingSuffix).trim()
+                    repository.updateReservationStatus(
+                        reservationId = item.reservation_id,
+                        status = "PAID_SOLD",
+                        completedAt = item.completed_at ?: nowStr,
+                        notes = updatedNotes,
                     )
-                } catch (_: Exception) {
+                }
+
+                val orderRef = resolveOrderReference(reservation).removePrefix("REF-")
+                if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && orderRef.startsWith("ORD-", ignoreCase = true)) {
+                    try {
+                        apiClient.updateOrder(
+                            baseUrl = sfUrl,
+                            token = sfToken,
+                            request = UpdateStorefrontOrderRequest(
+                                orderNumber = orderRef,
+                                status = "DISPATCHED",
+                                trackingNumber = trackingNumber?.trim()?.takeIf { it.isNotBlank() },
+                                trackingCarrier = trackingCarrier?.trim()?.takeIf { it.isNotBlank() },
+                            ),
+                        )
+                    } catch (_: Exception) {
+                    }
+                }
+
+                loadData()
+                _uiState.update {
+                    it.copy(
+                        dispatchingReservationId = null,
+                        feedbackMessage = "Order $orderRef marked as Dispatched${if (!trackingNumber.isNullOrBlank()) " ($trackingNumber)" else ""}.",
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        dispatchingReservationId = null,
+                        feedbackMessage = "Failed to mark order as dispatched: ${e.message}",
+                    )
                 }
             }
+        }
+    }
 
-            loadData()
-            _uiState.update {
-                it.copy(
-                    feedbackMessage = "Order $orderRef marked as Dispatched${if (!trackingNumber.isNullOrBlank()) " ($trackingNumber)" else ""}.",
-                )
+    fun undoOrderDispatched(reservation: Storefront_reservation) {
+        scope.launch {
+            _uiState.update { it.copy(dispatchingReservationId = reservation.reservation_id) }
+            try {
+                val groupItems = getRelatedOrderReservations(reservation)
+                val sfUrl = repository.getSetting("storefront_url")
+                val sfToken = repository.getSetting("storefront_token")
+                val orderRef = resolveOrderReference(reservation).removePrefix("REF-")
+
+                for (item in groupItems) {
+                    val cleanedNotes = (item.notes ?: "")
+                        .replace(Regex("""\s*\[Dispatched[^]]*\]"""), "")
+                        .trim()
+                    repository.updateReservationStatus(
+                        reservationId = item.reservation_id,
+                        status = "PAID_SOLD",
+                        completedAt = item.completed_at,
+                        notes = cleanedNotes.ifBlank { null },
+                    )
+                }
+
+                if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && orderRef.startsWith("ORD-", ignoreCase = true)) {
+                    try {
+                        apiClient.updateOrder(
+                            baseUrl = sfUrl,
+                            token = sfToken,
+                            request = UpdateStorefrontOrderRequest(
+                                orderNumber = orderRef,
+                                status = "PAID",
+                                trackingNumber = null,
+                                trackingCarrier = null,
+                            ),
+                        )
+                    } catch (_: Exception) {
+                    }
+                }
+
+                loadData()
+                _uiState.update {
+                    it.copy(
+                        dispatchingReservationId = null,
+                        feedbackMessage = "Dispatch status undone for order $orderRef. Status restored to Paid.",
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        dispatchingReservationId = null,
+                        feedbackMessage = "Failed to undo dispatch: ${e.message}",
+                    )
+                }
             }
         }
     }
@@ -778,38 +855,87 @@ class FulfillmentViewModel(
                 )
             }
             val totalPostage = relatedReservations.sumOf { it.postage_amount }
+            val orderRef = reservation.payment_reference?.trim()?.takeIf { it.isNotBlank() }?.removePrefix("REF-")
+                ?: resolveOrderReference(reservation)
+            val isPaid = reservation.status.uppercase() in listOf("PAID_SOLD", "PAID", "DISPATCHED")
+            val deliveryMethod = Regex("""Shipping:\s*([^(\n.]+?)(?:\s*\([£$€]|\.)""").find(reservation.notes ?: "")?.groupValues?.get(1)?.trim()
 
-            val orderData = OrderSlipData(
-                storeName = repository.getSetting("storefront_name") ?: "Omnix Collectibles",
-                storeTagline = repository.getSetting("storefront_tagline") ?: "Curated Rare Collectibles & Ephemera",
-                sellerPostalAddress = repository.getSetting("seller_postal_address") ?: "PO Box 42\nLondon, UK",
-                sellerPaymentInstructions = repository.getSetting("seller_payment_instructions")
-                    ?: "Please make cheques payable to 'Omnix Ltd' quoting reservation ref.",
-                reservationId = reservation.reservation_id,
-                date = reservation.reserved_at.take(10),
-                sku = reservation.sku,
-                specimenTitle = reservation.item_title,
-                agreedPrice = lineItems.sumOf { it.price },
-                postageAmount = totalPostage,
-                currency = reservation.currency,
-                buyerName = reservation.buyer_name,
-                buyerEmail = reservation.buyer_email,
-                buyerPostalAddress = reservation.buyer_postal_address,
-                paymentMethod = reservation.payment_method,
-                paymentReference = reservation.payment_reference,
-                holdExpiresAt = reservation.hold_expires_at.take(10),
+            val orderData = buildOrderSlipData(
+                reservation = reservation,
+                relatedReservations = relatedReservations,
                 lineItems = lineItems,
+                totalPostage = totalPostage,
+                orderRef = orderRef,
+                isPaid = isPaid,
+                deliveryMethod = deliveryMethod,
             )
 
             if (documentPrinter != null) {
-                val ok = documentPrinter.generateOrderSlipPdf(orderData)
+                val docPrinterSetting = repository.getSetting("printer_document")
+                val isDirect = repository.getSetting("print_output_mode")?.uppercase() == "DIRECT"
+                val ok = documentPrinter.printDocumentPdf(orderData, docPrinterSetting, isDirect)
                 if (ok) {
-                    _uiState.update { it.copy(feedbackMessage = "Order slip PDF generated & opened successfully.") }
+                    val msg = if (isDirect && !docPrinterSetting.isNullOrBlank() && docPrinterSetting != "PDF_VIEWER") {
+                        "Order slip sent to printer '$docPrinterSetting'."
+                    } else {
+                        "Order slip PDF generated & opened successfully."
+                    }
+                    _uiState.update { it.copy(feedbackMessage = msg) }
                 } else {
-                    _uiState.update { it.copy(feedbackMessage = "Could not launch PDF viewer.") }
+                    _uiState.update { it.copy(feedbackMessage = "Could not print or open order slip PDF.") }
                 }
             } else {
                 _uiState.update { it.copy(feedbackMessage = "Document printer not configured on this platform.") }
+            }
+        }
+    }
+
+    fun printShippingLabel(reservation: Storefront_reservation) {
+        scope.launch {
+            if (reservation.buyer_postal_address.isNullOrBlank()) {
+                _uiState.update { it.copy(feedbackMessage = "No delivery address on record for this order.") }
+                return@launch
+            }
+            val relatedReservations = getRelatedOrderReservations(reservation)
+            val lineItems = relatedReservations.map { r ->
+                OrderSlipLineItem(
+                    sku = r.sku,
+                    title = r.item_title,
+                    price = r.agreed_price,
+                )
+            }
+            val totalPostage = relatedReservations.sumOf { it.postage_amount }
+            val orderRef = reservation.payment_reference?.trim()?.takeIf { it.isNotBlank() }?.removePrefix("REF-")
+                ?: resolveOrderReference(reservation)
+            val isPaid = reservation.status.uppercase() in listOf("PAID_SOLD", "PAID", "DISPATCHED")
+            val deliveryMethod = Regex("""Shipping:\s*([^(\n.]+?)(?:\s*\([£$€]|\.)""").find(reservation.notes ?: "")?.groupValues?.get(1)?.trim()
+
+            val orderData = buildOrderSlipData(
+                reservation = reservation,
+                relatedReservations = relatedReservations,
+                lineItems = lineItems,
+                totalPostage = totalPostage,
+                orderRef = orderRef,
+                isPaid = isPaid,
+                deliveryMethod = deliveryMethod,
+            )
+
+            if (documentPrinter != null) {
+                val labelPrinterSetting = repository.getSetting("printer_label")
+                val isDirect = repository.getSetting("print_output_mode")?.uppercase() == "DIRECT"
+                val ok = documentPrinter.printShippingLabel(orderData, labelPrinterSetting, isDirect)
+                if (ok) {
+                    val msg = if (isDirect && !labelPrinterSetting.isNullOrBlank() && labelPrinterSetting != "PDF_VIEWER") {
+                        "Shipping label sent to printer '$labelPrinterSetting'."
+                    } else {
+                        "Shipping label PDF generated & opened successfully."
+                    }
+                    _uiState.update { it.copy(feedbackMessage = msg) }
+                } else {
+                    _uiState.update { it.copy(feedbackMessage = "Could not print or open shipping label PDF.") }
+                }
+            } else {
+                _uiState.update { it.copy(feedbackMessage = "Label printer not configured on this platform.") }
             }
         }
     }
@@ -852,10 +978,13 @@ class FulfillmentViewModel(
             val matchesFilter = when (filter.uppercase()) {
                 "ALL" -> true
                 "ACTIVE" -> grp.status.uppercase() in listOf("PENDING_PAYMENT", "PAID_SOLD")
+                "NEEDS_DISPATCH" -> grp.status.uppercase() == "PAID_SOLD" && !grp.isDispatched
+                "DISPATCHED" -> grp.status.uppercase() == "PAID_SOLD" && grp.isDispatched
                 else -> grp.status.uppercase() == filter.uppercase()
             }
             val matchesSearch = if (searchQuery.isBlank()) true else {
                 grp.buyerName.contains(searchQuery, ignoreCase = true) ||
+                    (grp.buyerEmail?.contains(searchQuery, ignoreCase = true) == true) ||
                     grp.orderRef.contains(searchQuery, ignoreCase = true) ||
                     (grp.primaryReservation.payment_reference?.contains(searchQuery, ignoreCase = true) == true) ||
                     grp.items.any { item ->
@@ -905,18 +1034,117 @@ class FulfillmentViewModel(
         searchQuery: String,
     ): List<Storefront_reservation> {
         return items.filter { res ->
+            val isDispatched = res.notes?.contains("[Dispatched") == true
             val matchesFilter = when (filter.uppercase()) {
                 "ALL" -> true
                 "ACTIVE" -> res.status.uppercase() in listOf("PENDING_PAYMENT", "PAID_SOLD")
+                "NEEDS_DISPATCH" -> res.status.uppercase() == "PAID_SOLD" && !isDispatched
+                "DISPATCHED" -> res.status.uppercase() == "PAID_SOLD" && isDispatched
                 else -> res.status.uppercase() == filter.uppercase()
             }
             val matchesSearch = if (searchQuery.isBlank()) true else {
                 res.buyer_name.contains(searchQuery, ignoreCase = true) ||
+                    (res.buyer_email?.contains(searchQuery, ignoreCase = true) == true) ||
                     res.item_title.contains(searchQuery, ignoreCase = true) ||
                     res.sku.contains(searchQuery, ignoreCase = true) ||
                     res.reservation_id.contains(searchQuery, ignoreCase = true)
             }
             matchesFilter && matchesSearch
         }
+    }
+
+    private fun buildOrderSlipData(
+        reservation: Storefront_reservation,
+        relatedReservations: List<Storefront_reservation>,
+        lineItems: List<OrderSlipLineItem>,
+        totalPostage: Double,
+        orderRef: String,
+        isPaid: Boolean,
+        deliveryMethod: String?,
+    ): OrderSlipData {
+        val returnEnabled = repository.getSetting("shipping_label_return_enabled")?.toBooleanStrictOrNull() ?: true
+        val returnName = repository.getSetting("shipping_label_return_name")?.takeIf { it.isNotBlank() }
+            ?: repository.getSetting("storefront_name") ?: "Sample Coin Shop"
+        val returnAddress = repository.getSetting("shipping_label_return_address")?.takeIf { it.isNotBlank() }
+            ?: repository.getSetting("seller_postal_address") ?: "Sample Coin Shop\nUnited Kingdom"
+        val labelFooterNote = repository.getSetting("shipping_label_footer_note") ?: "FRAGILE — PLEASE DO NOT BEND"
+        val printOrderRef = repository.getSetting("shipping_label_print_order_ref")?.toBooleanStrictOrNull() ?: true
+
+        val slipHeader = repository.getSetting("packing_slip_header")?.takeIf { it.isNotBlank() }
+            ?: repository.getSetting("storefront_name") ?: "Sample Coin Shop"
+        val slipTagline = repository.getSetting("packing_slip_tagline")?.takeIf { it.isNotBlank() }
+            ?: repository.getSetting("storefront_tagline") ?: "Affordable Coins and More"
+        val slipInstructions = repository.getSetting("packing_slip_instructions")?.takeIf { it.isNotBlank() }
+            ?: repository.getSetting("seller_payment_instructions")
+            ?: "Cheques and postal orders payable to S. Seller. Please quote order reference."
+        val slipFooterNote = repository.getSetting("packing_slip_footer_note")
+            ?: "Thank you for collecting with us! 14-day no-quibble return privilege on original holders."
+        val remittanceHoldsOnly = repository.getSetting("packing_slip_remittance_holds_only")?.toBooleanStrictOrNull() ?: true
+
+        return OrderSlipData(
+            storeName = slipHeader,
+            storeTagline = slipTagline,
+            sellerPostalAddress = returnAddress,
+            sellerPaymentInstructions = slipInstructions,
+            packingSlipFooterNote = slipFooterNote,
+            returnAddressEnabled = returnEnabled,
+            shippingLabelFooterNote = labelFooterNote,
+            shippingLabelPrintOrderRef = printOrderRef,
+            packingSlipRemittanceForHoldsOnly = remittanceHoldsOnly,
+            reservationId = reservation.reservation_id,
+            date = reservation.reserved_at.take(10),
+            sku = reservation.sku,
+            specimenTitle = reservation.item_title,
+            agreedPrice = lineItems.sumOf { it.price },
+            postageAmount = totalPostage,
+            currency = reservation.currency,
+            buyerName = reservation.buyer_name,
+            buyerEmail = reservation.buyer_email,
+            buyerPostalAddress = reservation.buyer_postal_address,
+            paymentMethod = reservation.payment_method,
+            paymentReference = reservation.payment_reference,
+            holdExpiresAt = reservation.hold_expires_at.take(10),
+            lineItems = lineItems,
+            orderRef = orderRef,
+            isPaid = isPaid,
+            deliveryMethod = deliveryMethod,
+        )
+    }
+
+    fun buildEnquiryMailtoUrl(
+        recipientEmail: String,
+        senderName: String,
+        sku: String?,
+        itemTitle: String?,
+    ): String {
+        val storeName = repository.getSetting("storefront_name") ?: "Sample Coin Shop"
+        val rawSubjectTpl = repository.getSetting("template_email_enquiry_subject") ?: "Re: [{sku}] {itemTitle}"
+        val rawBodyTpl = repository.getSetting("template_email_enquiry_body")
+            ?: "Hello {customerName},\n\nThank you for contacting {storeName} regarding {itemTitle} ({sku}).\n\n\n\nBest regards,\n{storeName}"
+
+        val resolvedSku = sku ?: "General"
+        val resolvedTitle = itemTitle ?: "Storefront Enquiry"
+        val resolvedSubject = rawSubjectTpl
+            .replace("{sku}", resolvedSku)
+            .replace("{itemTitle}", resolvedTitle)
+            .replace("{customerName}", senderName)
+            .replace("{storeName}", storeName)
+        val resolvedBody = rawBodyTpl
+            .replace("{sku}", resolvedSku)
+            .replace("{itemTitle}", resolvedTitle)
+            .replace("{customerName}", senderName)
+            .replace("{storeName}", storeName)
+
+        val encSub = try {
+            java.net.URLEncoder.encode(resolvedSubject, "UTF-8").replace("+", "%20")
+        } catch (_: Exception) {
+            "Enquiry"
+        }
+        val encBody = try {
+            java.net.URLEncoder.encode(resolvedBody, "UTF-8").replace("+", "%20")
+        } catch (_: Exception) {
+            ""
+        }
+        return "mailto:$recipientEmail?subject=$encSub&body=$encBody"
     }
 }

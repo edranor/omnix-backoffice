@@ -111,6 +111,10 @@ class ListingsViewModel(
         _uiState.value = _uiState.value.copy(selectedItemIds = emptySet())
     }
 
+    fun dismissStatusMessage() {
+        _uiState.value = _uiState.value.copy(statusMessage = null)
+    }
+
     suspend fun getImageBytes(hash: String): ByteArray? =
         warehouseGateway.getImageBytes(hash)
 

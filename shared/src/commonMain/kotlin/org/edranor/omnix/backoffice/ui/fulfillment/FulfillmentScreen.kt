@@ -51,6 +51,7 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.HourglassBottom
 import androidx.compose.material.icons.outlined.HourglassTop
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Paid
@@ -92,6 +93,7 @@ import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixBlue
 import org.edranor.omnix.backoffice.theme.OmnixNavy
+import org.edranor.omnix.backoffice.ui.components.CompactSearchField
 import org.edranor.omnix.backoffice.ui.components.StatusBadge
 import org.edranor.omnix.backoffice.ui.listings.InventoryDetailsDialog
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
@@ -173,6 +175,10 @@ fun FulfillmentScreen(
 
         // Feedback Banner
         if (state.feedbackMessage != null) {
+            androidx.compose.runtime.LaunchedEffect(state.feedbackMessage) {
+                kotlinx.coroutines.delay(4500L)
+                viewModel.dismissFeedback()
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -296,14 +302,11 @@ private fun InquiriesInboxTab(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            OutlinedTextField(
+            CompactSearchField(
                 value = state.searchQuery,
                 onValueChange = { viewModel.setSearchQuery(it) },
-                placeholder = { Text("Search buyer, item, or message...", fontSize = 13.sp) },
-                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                placeholder = "Search buyer, item, or message...",
                 modifier = Modifier.width(320.dp),
-                singleLine = true,
-                shape = RoundedCornerShape(8.dp),
             )
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -483,6 +486,9 @@ private fun InquiriesInboxTab(
                             viewModel.selectTab(1)
                         },
                         onReleaseHold = { activeHold?.let { viewModel.releaseHold(it) } },
+                        onPrintOrderSlip = { activeHold?.let { viewModel.printOrderSlip(it) } },
+                        onPrintShippingLabel = { activeHold?.let { viewModel.printShippingLabel(it) } },
+                        onBuildMailtoUrl = { email, name, sku, title -> viewModel.buildEnquiryMailtoUrl(email, name, sku, title) },
                     )
                 }
             }
@@ -502,6 +508,9 @@ private fun InquiryDetailPanel(
     onInspectItem: () -> Unit = {},
     onViewHoldInTab: () -> Unit = {},
     onReleaseHold: () -> Unit = {},
+    onPrintOrderSlip: (() -> Unit)? = null,
+    onPrintShippingLabel: (() -> Unit)? = null,
+    onBuildMailtoUrl: ((String, String, String?, String?) -> String)? = null,
 ) {
     var notesText by remember(inquiry.inquiry_id) { mutableStateOf(inquiry.seller_reply_notes ?: "") }
     val uriHandler = LocalUriHandler.current
@@ -662,15 +671,14 @@ private fun InquiryDetailPanel(
                         if (!inquiry.sender_email.isNullOrBlank()) {
                             OutlinedButton(
                                 onClick = {
-                                    val skuPart = inquiry.sku ?: itemSummary?.sku ?: ""
-                                    val rawSubject = "Re: ${if (skuPart.isNotBlank()) "[$skuPart] " else ""}$primaryTitle"
-                                    val encodedSubject = try {
-                                        URLEncoder.encode(rawSubject, "UTF-8").replace("+", "%20")
-                                    } catch (_: Exception) {
-                                        "Enquiry"
-                                    }
+                                    val mailto = onBuildMailtoUrl?.invoke(
+                                        inquiry.sender_email,
+                                        inquiry.sender_name,
+                                        inquiry.sku ?: itemSummary?.sku,
+                                        primaryTitle,
+                                    ) ?: "mailto:${inquiry.sender_email}"
                                     runCatching {
-                                        uriHandler.openUri("mailto:${inquiry.sender_email}?subject=$encodedSubject")
+                                        uriHandler.openUri(mailto)
                                     }
                                 },
                                 shape = RoundedCornerShape(6.dp),
@@ -784,6 +792,28 @@ private fun InquiryDetailPanel(
                             Text("Release Hold", fontSize = 11.sp)
                         }
                     }
+                    if (onPrintOrderSlip != null) {
+                        OutlinedButton(
+                            onClick = onPrintOrderSlip,
+                            shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("Slip", fontSize = 11.sp)
+                        }
+                    }
+                    if (onPrintShippingLabel != null) {
+                        OutlinedButton(
+                            onClick = onPrintShippingLabel,
+                            shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Icon(Icons.Outlined.LocalShipping, contentDescription = null, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("Label", fontSize = 11.sp)
+                        }
+                    }
                     OutlinedButton(
                         onClick = onViewHoldInTab,
                         shape = RoundedCornerShape(6.dp),
@@ -831,27 +861,27 @@ private fun ReservationsTab(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            OutlinedTextField(
+            CompactSearchField(
                 value = state.searchQuery,
                 onValueChange = { viewModel.setSearchQuery(it) },
-                placeholder = { Text("Search hold ref, buyer, or SKU...", fontSize = 13.sp) },
-                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                modifier = Modifier.width(320.dp),
-                singleLine = true,
-                shape = RoundedCornerShape(8.dp),
+                placeholder = "Search order ref, buyer, or SKU...",
+                modifier = Modifier.width(300.dp),
             )
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("ACTIVE", "PAID_SOLD", "PENDING_PAYMENT", "EXPIRED_RELEASED", "ALL").forEach { filter ->
+                listOf("ACTIVE", "NEEDS_DISPATCH", "PENDING_PAYMENT", "DISPATCHED", "EXPIRED_RELEASED", "ALL").forEach { filter ->
                     val count = when (filter) {
                         "ALL" -> state.reservationGroups.size
                         "ACTIVE" -> state.reservationGroups.count { it.status.uppercase() in listOf("PENDING_PAYMENT", "PAID_SOLD") }
+                        "NEEDS_DISPATCH" -> state.reservationGroups.count { it.status.uppercase() == "PAID_SOLD" && !it.isDispatched }
+                        "DISPATCHED" -> state.reservationGroups.count { it.status.uppercase() == "PAID_SOLD" && it.isDispatched }
                         else -> state.reservationGroups.count { it.status.equals(filter, ignoreCase = true) }
                     }
                     val chipLabel = when (filter) {
                         "ACTIVE" -> "ACTIVE"
+                        "NEEDS_DISPATCH" -> "NEEDS DISPATCH"
                         "PENDING_PAYMENT" -> "ON HOLD"
-                        "PAID_SOLD" -> "PAID / SOLD"
+                        "DISPATCHED" -> "DISPATCHED"
                         "EXPIRED_RELEASED" -> "RELEASED"
                         "ALL" -> "ALL"
                         else -> filter
@@ -896,7 +926,10 @@ private fun ReservationsTab(
                     onReleaseHold = { viewModel.releaseHold(it) },
                     onReleaseSingleItem = { viewModel.releaseSingleItemHold(it) },
                     onPrintOrderSlip = { viewModel.printOrderSlip(it) },
+                    onPrintShippingLabel = { viewModel.printShippingLabel(it) },
                     onUpdatePostage = { res, rate -> viewModel.updateReservationPostage(res, rate) },
+                    dispatchingReservationId = state.dispatchingReservationId,
+                    onUndoDispatch = { viewModel.undoOrderDispatched(it) },
                 )
             }
         }
@@ -913,7 +946,10 @@ private fun ReservationsTable(
     onReleaseHold: (Storefront_reservation) -> Unit,
     onReleaseSingleItem: (Storefront_reservation) -> Unit,
     onPrintOrderSlip: (Storefront_reservation) -> Unit,
+    onPrintShippingLabel: (Storefront_reservation) -> Unit,
     onUpdatePostage: (Storefront_reservation, Double) -> Unit,
+    dispatchingReservationId: String? = null,
+    onUndoDispatch: (Storefront_reservation) -> Unit = {},
 ) {
     var expandedGroupKey by remember { mutableStateOf<String?>(null) }
 
@@ -927,12 +963,12 @@ private fun ReservationsTable(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Ref / SKU", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.1f))
-                Text("Order / Item(s)", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.8f))
-                Text("Buyer & Contact", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.8f))
-                Text("Amount", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.9f))
-                Text("Hold Expires", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.9f))
-                Text("Status", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.9f))
-                Text("Actions", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(2.6f))
+                Text("Order / Item(s)", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.7f))
+                Text("Buyer & Contact", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.7f))
+                Text("Amount", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.8f))
+                Text("Hold Expires", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.8f))
+                Text("Status", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.8f))
+                Text("Actions", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(3.1f))
             }
             HorizontalDivider()
         }
@@ -995,8 +1031,8 @@ private fun ReservationsTable(
                         }
                     }
 
-                    // Order / Specimen
-                    Column(modifier = Modifier.weight(1.8f)) {
+                    // Order / Item(s)
+                    Column(modifier = Modifier.weight(1.7f)) {
                         if (group.isBasketOrder) {
                             Text(
                                 text = "Direct Basket Order — ${group.itemCount} Items",
@@ -1036,7 +1072,7 @@ private fun ReservationsTable(
                     }
 
                     // Buyer & Contact
-                    Column(modifier = Modifier.weight(1.8f)) {
+                    Column(modifier = Modifier.weight(1.7f)) {
                         Text(
                             text = group.buyerName,
                             fontSize = 12.sp,
@@ -1058,7 +1094,7 @@ private fun ReservationsTable(
                     }
 
                     // Amount
-                    Column(modifier = Modifier.weight(0.9f)) {
+                    Column(modifier = Modifier.weight(0.8f)) {
                         Text(
                             text = "$sym%.2f".format(group.totalAmount),
                             fontSize = 12.sp,
@@ -1080,22 +1116,23 @@ private fun ReservationsTable(
                     }
 
                     // Hold Expires
+                    val isPendingPayment = group.status.uppercase() == "PENDING_PAYMENT"
                     Text(
-                        text = group.holdExpiresAt.take(10),
+                        text = if (isPendingPayment) group.holdExpiresAt.take(10) else "—",
                         fontSize = 11.sp,
-                        fontWeight = if (group.status == "PENDING_PAYMENT") FontWeight.Bold else FontWeight.Normal,
-                        color = if (group.status == "PENDING_PAYMENT") Color(0xFFC62828) else MaterialTheme.colorScheme.outline,
-                        modifier = Modifier.weight(0.9f),
+                        fontWeight = if (isPendingPayment) FontWeight.Bold else FontWeight.Normal,
+                        color = if (isPendingPayment) Color(0xFFC62828) else MaterialTheme.colorScheme.outline,
+                        modifier = Modifier.weight(0.8f),
                     )
 
                     // Status
-                    Box(modifier = Modifier.weight(0.9f)) {
+                    Box(modifier = Modifier.weight(0.8f)) {
                         StatusBadge(group.status)
                     }
 
                     // Actions
                     Row(
-                        modifier = Modifier.weight(2.6f),
+                        modifier = Modifier.weight(3.1f),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -1107,6 +1144,16 @@ private fun ReservationsTable(
                             Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(13.dp))
                             Spacer(modifier = Modifier.width(3.dp))
                             Text("Slip", fontSize = 11.sp)
+                        }
+
+                        OutlinedButton(
+                            onClick = { onPrintShippingLabel(res) },
+                            shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Icon(Icons.Outlined.LocalShipping, contentDescription = null, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("Label", fontSize = 11.sp)
                         }
 
                         if (group.status == "PENDING_PAYMENT") {
@@ -1137,27 +1184,54 @@ private fun ReservationsTable(
                                 Text("Release", fontSize = 11.sp)
                             }
                         } else if (group.status == "PAID_SOLD" && !(group.notes?.contains("[Dispatched") == true)) {
+                            val isDispatching = dispatchingReservationId == res.reservation_id
                             Button(
                                 onClick = { onMarkDispatched(res, null, null) },
+                                enabled = !isDispatching,
                                 colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
                                 shape = RoundedCornerShape(6.dp),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                             ) {
-                                Text("Mark Dispatched", fontSize = 11.sp)
+                                if (isDispatching) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(12.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color.White,
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Dispatching...", fontSize = 11.sp)
+                                } else {
+                                    Text("Mark Dispatched", fontSize = 11.sp)
+                                }
                             }
                         } else if (group.status == "PAID_SOLD" && group.notes?.contains("[Dispatched") == true) {
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Color(0xFF1565C0).copy(alpha = 0.14f))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                            ) {
-                                Text(
-                                    text = "DISPATCHED",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF1565C0),
-                                )
+                            val isUndoing = dispatchingReservationId == res.reservation_id
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(Color(0xFF1565C0).copy(alpha = 0.14f))
+                                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                                ) {
+                                    Text(
+                                        text = "DISPATCHED",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF1565C0),
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { onUndoDispatch(res) },
+                                    enabled = !isUndoing,
+                                    shape = RoundedCornerShape(6.dp),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                ) {
+                                    if (isUndoing) {
+                                        CircularProgressIndicator(modifier = Modifier.size(10.dp), strokeWidth = 1.5.dp)
+                                    } else {
+                                        Text("Undo", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
                             }
                         }
 
@@ -1213,11 +1287,19 @@ private fun ReservationsTable(
                                             fontSize = 10.sp,
                                             color = MaterialTheme.colorScheme.outline,
                                         )
-                                        Text(
-                                            text = "Hold Expires: ${group.holdExpiresAt.take(19).replace('T', ' ')}",
-                                            fontSize = 10.sp,
-                                            color = MaterialTheme.colorScheme.outline,
-                                        )
+                                        if (group.status.uppercase() == "PENDING_PAYMENT") {
+                                            Text(
+                                                text = "Hold Expires: ${group.holdExpiresAt.take(19).replace('T', ' ')}",
+                                                fontSize = 10.sp,
+                                                color = Color(0xFFC62828),
+                                            )
+                                        } else {
+                                            Text(
+                                                text = "Payment Status: Paid / Order Finalized",
+                                                fontSize = 10.sp,
+                                                color = MaterialTheme.colorScheme.outline,
+                                            )
+                                        }
                                     }
                                 }
                             }

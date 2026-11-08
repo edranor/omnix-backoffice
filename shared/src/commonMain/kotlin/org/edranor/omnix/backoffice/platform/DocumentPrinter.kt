@@ -23,4 +23,18 @@ interface DocumentPrinter {
     suspend fun printOrderSlipHtml(html: String): Boolean
 
     suspend fun generateOrderSlipPdf(orderData: OrderSlipData, outputPath: String? = null): Boolean
+
+    suspend fun getAvailablePrinters(): List<String> = emptyList()
+
+    suspend fun printDocumentPdf(orderData: OrderSlipData, printerName: String? = null, directPrint: Boolean = false): Boolean =
+        generateOrderSlipPdf(orderData)
+
+    suspend fun printShippingLabel(
+        orderData: OrderSlipData,
+        printerName: String? = null,
+        directPrint: Boolean = false,
+        outputPath: String? = null,
+    ): Boolean = false
+
+    suspend fun printTestPage(printerName: String? = null, labelMode: Boolean = false): Boolean = false
 }

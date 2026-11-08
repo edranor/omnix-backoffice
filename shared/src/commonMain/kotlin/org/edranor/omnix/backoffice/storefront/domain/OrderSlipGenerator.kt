@@ -28,14 +28,14 @@ data class OrderSlipLineItem(
 
 @Serializable
 data class OrderSlipData(
-    val storeName: String = "Omnix Collectibles",
-    val storeTagline: String? = "Curated Rare Collectibles & Ephemera",
+    val storeName: String = "Sample Coin Shop",
+    val storeTagline: String? = "Affordable Coins and More",
     val sellerPostalAddress: String? = null,
     val sellerPaymentInstructions: String? = null,
     val reservationId: String,
     val date: String,
     val sku: String,
-    val specimenTitle: String,
+    val specimenTitle: String = "",
     val agreedPrice: Double,
     val postageAmount: Double = 0.0,
     val currency: String = "GBP",
@@ -46,10 +46,19 @@ data class OrderSlipData(
     val paymentReference: String? = null,
     val holdExpiresAt: String,
     val lineItems: List<OrderSlipLineItem> = emptyList(),
+    val orderRef: String = paymentReference?.takeIf { it.isNotBlank() } ?: reservationId,
+    val isPaid: Boolean = false,
+    val deliveryMethod: String? = null,
+    val packingSlipFooterNote: String? = null,
+    val returnAddressEnabled: Boolean = true,
+    val shippingLabelFooterNote: String? = null,
+    val shippingLabelPrintOrderRef: Boolean = true,
+    val packingSlipRemittanceForHoldsOnly: Boolean = true,
 ) {
+    val itemTitle: String get() = specimenTitle
     val effectiveLineItems: List<OrderSlipLineItem>
         get() = lineItems.ifEmpty {
-            listOf(OrderSlipLineItem(sku = sku, title = specimenTitle, price = agreedPrice))
+            listOf(OrderSlipLineItem(sku = sku, title = itemTitle, price = agreedPrice))
         }
     val effectiveItemsTotal: Double
         get() = if (lineItems.isNotEmpty()) lineItems.sumOf { it.price } else agreedPrice
@@ -75,20 +84,25 @@ object OrderSlipGenerator {
             """.trimIndent()
         }
 
-        val paymentMethodName = when (data.paymentMethod.uppercase()) {
+        val paymentMethodName = when (data.paymentMethod.trim().uppercase()) {
             "CHEQUE" -> "Cheque"
             "POSTAL_ORDER" -> "Postal Order"
-            "PAYPAL_INVOICE" -> "PayPal Invoice / Request"
-            "BACS" -> "BACS Bank Transfer"
-            else -> data.paymentMethod
+            "PAYPAL_INVOICE" -> if (data.isPaid) "PayPal" else "PayPal Invoice / Request"
+            "PAYPAL" -> "PayPal"
+            "STRIPE", "CARD" -> "Credit/Debit Card (Stripe)"
+            "BACS", "BANK_TRANSFER" -> "BACS Bank Transfer"
+            "CASH" -> "Cash"
+            else -> data.paymentMethod.replace('_', ' ')
         }
+
+        val documentTitle = if (data.isPaid) "ORDER PACKING SLIP & RECEIPT" else "ORDER / HOLD SLIP"
 
         return """
             <!DOCTYPE html>
             <html lang="en">
             <head>
                 <meta charset="UTF-8">
-                <title>Order Reservation Slip - ${data.reservationId}</title>
+                <title>$documentTitle - ${data.orderRef}</title>
                 <style>
                     body {
                         font-family: 'Helvetica Neue', Arial, sans-serif;
@@ -130,6 +144,10 @@ object OrderSlipGenerator {
                         margin: 0 0 6px 0;
                         color: #041E49;
                         font-size: 18px;
+                    }
+                    .status-paid {
+                        color: #2E7D32;
+                        font-weight: bold;
                     }
                     .parties {
                         display: flex;
@@ -224,26 +242,27 @@ object OrderSlipGenerator {
                             ${if (!data.storeTagline.isNullOrBlank()) "<p>${data.storeTagline}</p>" else ""}
                         </div>
                         <div class="order-meta">
-                            <h2>ORDER / HOLD SLIP</h2>
-                            <p><strong>Hold Reference:</strong> ${data.reservationId}</p>
+                            <h2>$documentTitle</h2>
+                            <p><strong>Order Ref:</strong> ${data.orderRef}</p>
                             <p><strong>Date:</strong> ${data.date}</p>
-                            <p><strong>Hold Expires:</strong> ${data.holdExpiresAt}</p>
+                            ${if (data.isPaid) "<p class=\"status-paid\"><strong>Status:</strong> PAID IN FULL</p>" else "<p><strong>Hold Expires:</strong> ${data.holdExpiresAt}</p>"}
+                            ${if (!data.deliveryMethod.isNullOrBlank()) "<p><strong>Delivery:</strong> ${data.deliveryMethod}</p>" else ""}
                         </div>
                     </div>
 
                     <div class="parties">
                         <div class="party-block">
-                            <div class="party-title">Buyer Information</div>
+                            <div class="party-title">Buyer / Delivery Address</div>
                             <div><strong>${data.buyerName}</strong></div>
                             ${if (!data.buyerEmail.isNullOrBlank()) "<div>Email: ${data.buyerEmail}</div>" else ""}
                             ${if (!data.buyerPostalAddress.isNullOrBlank()) "<div>Address:<br>${data.buyerPostalAddress.replace("\n", "<br>")}</div>" else ""}
                         </div>
                         <div class="party-block">
-                            <div class="party-title">Seller Remittance Address</div>
+                            <div class="party-title">Seller / Remittance Details</div>
                             <div><strong>${data.storeName}</strong></div>
                             ${if (!data.sellerPostalAddress.isNullOrBlank()) "<div>${data.sellerPostalAddress.replace("\n", "<br>")}</div>" else ""}
                             <div><strong>Payment Method:</strong> $paymentMethodName</div>
-                            ${if (!data.paymentReference.isNullOrBlank()) "<div><strong>Reference:</strong> ${data.paymentReference}</div>" else ""}
+                            ${if (data.isPaid) "<div class=\"status-paid\">Payment Cleared / Paid</div>" else ""}
                         </div>
                     </div>
 
@@ -276,16 +295,23 @@ object OrderSlipGenerator {
                     </div>
 
                     <div class="instructions">
-                        <h3>Payment & Fulfillment Instructions:</h3>
-                        <p>${data.sellerPaymentInstructions ?: "Please send payment with the reference <strong>${data.reservationId}</strong>. Once payment clears, the item will be dispatched via insured post."}</p>
+                        <h3>${if (data.isPaid) "Dispatch & Fulfillment Information:" else "Payment & Fulfillment Instructions:"}</h3>
+                        <p>${
+                            if (data.isPaid) {
+                                "Payment received with thanks via <strong>$paymentMethodName</strong>. This order is prepared for dispatch to the delivery address shown above. If you have any queries, please quote order reference <strong>${data.orderRef}</strong>."
+                            } else {
+                                data.sellerPaymentInstructions ?: "Please send payment with the reference <strong>${data.orderRef}</strong>. Once payment clears, the item will be dispatched via insured post."
+                            }
+                        }</p>
                     </div>
 
+                    ${if (!data.isPaid) """
                     <div class="remittance-slip">
                         <div class="cut-notice">✂ Please detach and enclose this slip with your Cheque or Postal Order payment ✂</div>
                         <div class="parties">
                             <div class="party-block">
                                 <div><strong>Buyer:</strong> ${data.buyerName}</div>
-                                <div><strong>Hold Ref:</strong> ${data.reservationId}</div>
+                                <div><strong>Order Ref:</strong> ${data.orderRef}</div>
                                 <div><strong>Item SKU:</strong> ${data.sku}</div>
                             </div>
                             <div class="party-block order-meta">
@@ -294,6 +320,11 @@ object OrderSlipGenerator {
                             </div>
                         </div>
                     </div>
+                    """ else """
+                    <div style="border-top: 1px solid #eee; padding-top: 16px; text-align: center; font-size: 12px; color: #666;">
+                        Thank you for your order with ${data.storeName}! Returns accepted within 10 days of receipt.
+                    </div>
+                    """}
                 </div>
             </body>
             </html>

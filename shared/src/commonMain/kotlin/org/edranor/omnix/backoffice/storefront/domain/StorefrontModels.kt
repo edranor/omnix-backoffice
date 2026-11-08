@@ -166,6 +166,18 @@ data class PaymentMethodConfig(
 )
 
 @Serializable
+data class EmailTemplatesConfig(
+    val dispatchedSubject: String = "{storeName} — Order {orderNumber} Dispatched",
+    val dispatchedBody: String = "Hello {customerName},\n\nGreat news! Your order {orderNumber} has been dispatched via {shippingMethod}.{trackingInfo}\n\nThank you for collecting with {storeName}!",
+    val invoiceSubject: String = "{storeName} — Invoice Order Received ({orderNumber})",
+    val invoiceBody: String = "Hello {customerName},\n\nThank you for your order {orderNumber} ({itemCount} item(s), Total: £{totalAmount}).\n\nYour items are reserved while we prepare and send your invoice.\n\nBest regards,\n{storeName}",
+    val paymentSubject: String = "{storeName} — Payment Confirmed for Order {orderNumber}",
+    val paymentBody: String = "Hello {customerName},\n\nWe have received your {paymentMethod} payment of £{totalAmount} for Order {orderNumber}.\n\nYour items are now being prepared for dispatch to:\n{shippingAddress}\n\nBest regards,\n{storeName}",
+    val enquiryReplySubject: String = "Re: [{sku}] {itemTitle}",
+    val enquiryReplyBody: String = "Hello {customerName},\n\nThank you for contacting {storeName} regarding {itemTitle} ({sku}).\n\n\n\nBest regards,\n{storeName}",
+)
+
+@Serializable
 data class StorefrontConfigPayload(
     val branding: StorefrontBranding,
     val aboutPage: StorefrontAboutPage = StorefrontAboutPage(),
@@ -174,6 +186,7 @@ data class StorefrontConfigPayload(
     val priceBands: List<PriceBandConfig>? = null,
     val shippingRates: ShippingRateConfig? = null,
     val paymentMethods: PaymentMethodConfig? = PaymentMethodConfig(),
+    val emailTemplates: EmailTemplatesConfig? = null,
 )
 
 @Serializable

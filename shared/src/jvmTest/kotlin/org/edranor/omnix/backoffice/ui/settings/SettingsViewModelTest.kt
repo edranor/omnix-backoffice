@@ -124,6 +124,19 @@ class SettingsViewModelTest {
             exchange.close()
         }
 
+        server.createContext("/api/v1/storefront") { exchange ->
+            val reqBytes = exchange.requestBody.readBytes()
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            val resp = if (exchange.requestMethod == "PUT" && reqBytes.isNotEmpty()) {
+                String(reqBytes)
+            } else {
+                """{"storeName":"Sample Coin Shop","tagline":"Affordable Coins and More","currency":"GBP"}"""
+            }
+            exchange.sendResponseHeaders(200, resp.toByteArray().size.toLong())
+            exchange.responseBody.write(resp.toByteArray())
+            exchange.close()
+        }
+
         server.createContext("/api/v1/listings") { exchange ->
             exchange.requestBody.readBytes()
             exchange.responseHeaders.add("Content-Type", "application/json")
@@ -380,6 +393,103 @@ class SettingsViewModelTest {
         assertTrue(repository.getAllListings().isEmpty())
         assertTrue(fakeWarehouse.clearedAllTracking)
         assertTrue(viewModel.uiState.value.feedbackMessage?.contains("Storefront reset complete") == true)
+    }
+
+    @Test
+    fun testPrinterSettingsPersistence() = runTest(testDispatcher) {
+        viewModel.savePrinterSettings(
+            documentPrinter = "HP-5470DW",
+            labelPrinter = "Dymo-450",
+            outputMode = "DIRECT",
+        )
+        advanceUntilIdle()
+
+        assertEquals("HP-5470DW", repository.getSetting("printer_document"))
+        assertEquals("Dymo-450", repository.getSetting("printer_label"))
+        assertEquals("DIRECT", repository.getSetting("print_output_mode"))
+        assertEquals("HP-5470DW", viewModel.uiState.value.documentPrinter)
+        assertEquals("Dymo-450", viewModel.uiState.value.labelPrinter)
+        assertEquals("DIRECT", viewModel.uiState.value.printOutputMode)
+    }
+
+    @Test
+    fun testTemplateSettingsPersistenceAndReset() = runTest(testDispatcher) {
+        var initAttempts = 0
+        while (viewModel.uiState.value.shippingLabelReturnName.isEmpty() && initAttempts++ < 50) {
+            advanceUntilIdle()
+            Thread.sleep(20)
+        }
+
+        // Check defaults
+        assertEquals("Sample Coin Shop", viewModel.uiState.value.shippingLabelReturnName)
+        assertEquals("Sample Coin Shop", viewModel.uiState.value.packingSlipHeader)
+        assertEquals("FRAGILE — PLEASE DO NOT BEND", viewModel.uiState.value.shippingLabelFooterNote)
+        assertTrue(viewModel.uiState.value.shippingLabelReturnEnabled)
+        assertTrue(viewModel.uiState.value.packingSlipRemittanceForHoldsOnly)
+
+        var savedFired = false
+        viewModel.saveTemplateSettings(
+            shippingLabelReturnEnabled = false,
+            shippingLabelReturnName = "Custom Coin Shop",
+            shippingLabelReturnAddress = "10 High Street, London",
+            shippingLabelFooterNote = "HANDLE WITH CARE",
+            shippingLabelPrintOrderRef = false,
+            packingSlipHeader = "Custom Numismatics Ltd",
+            packingSlipTagline = "Finest Ancient Coins",
+            packingSlipInstructions = "Bank transfer to IBAN GB99...",
+            packingSlipFooterNote = "All items guaranteed authentic.",
+            packingSlipRemittanceForHoldsOnly = false,
+            emailDispatchedSubject = "[{orderNumber}] Dispatched!",
+            emailDispatchedBody = "Hi {customerName}, your items were sent.",
+            emailInvoiceSubject = "Invoice for {orderNumber}",
+            emailInvoiceBody = "Hi {customerName}, invoice attached.",
+            emailPaymentSubject = "Paid: {orderNumber}",
+            emailPaymentBody = "Hi {customerName}, received {totalAmount}.",
+            emailEnquirySubject = "Enquiry: {sku}",
+            emailEnquiryBody = "Hi {customerName}, re: {itemTitle}.",
+            onSaved = { savedFired = true },
+        )
+
+        var attempts = 0
+        while (!savedFired && attempts++ < 50) {
+            advanceUntilIdle()
+            Thread.sleep(20)
+        }
+
+        assertTrue(savedFired)
+        assertEquals("false", repository.getSetting("shipping_label_return_enabled"))
+        assertEquals("Custom Coin Shop", repository.getSetting("shipping_label_return_name"))
+        assertEquals("10 High Street, London", repository.getSetting("shipping_label_return_address"))
+        assertEquals("HANDLE WITH CARE", repository.getSetting("shipping_label_footer_note"))
+        assertEquals("false", repository.getSetting("shipping_label_print_order_ref"))
+        assertEquals("Custom Numismatics Ltd", repository.getSetting("packing_slip_header"))
+        assertEquals("Finest Ancient Coins", repository.getSetting("packing_slip_tagline"))
+        assertEquals("Bank transfer to IBAN GB99...", repository.getSetting("packing_slip_instructions"))
+        assertEquals("All items guaranteed authentic.", repository.getSetting("packing_slip_footer_note"))
+        assertEquals("false", repository.getSetting("packing_slip_remittance_holds_only"))
+        assertEquals("[{orderNumber}] Dispatched!", repository.getSetting("template_email_dispatched_subject"))
+
+        // UI state reflected
+        assertEquals("Custom Coin Shop", viewModel.uiState.value.shippingLabelReturnName)
+        assertFalse(viewModel.uiState.value.shippingLabelReturnEnabled)
+        assertEquals("Custom Numismatics Ltd", viewModel.uiState.value.packingSlipHeader)
+
+        // Reset to defaults
+        var resetFired = false
+        viewModel.resetTemplatesToDefaults(onReset = { resetFired = true })
+
+        attempts = 0
+        while (!resetFired && attempts++ < 50) {
+            advanceUntilIdle()
+            Thread.sleep(20)
+        }
+
+        assertTrue(resetFired)
+        assertEquals("Sample Coin Shop", viewModel.uiState.value.shippingLabelReturnName)
+        assertTrue(viewModel.uiState.value.shippingLabelReturnEnabled)
+        assertEquals("Sample Coin Shop", viewModel.uiState.value.packingSlipHeader)
+        assertEquals("Sample Coin Shop", repository.getSetting("shipping_label_return_name"))
+        assertEquals("true", repository.getSetting("shipping_label_return_enabled"))
     }
 
     private class FakeWarehouseGateway : WarehouseGateway {

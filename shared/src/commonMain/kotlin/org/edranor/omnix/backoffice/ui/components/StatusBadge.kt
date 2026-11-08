@@ -61,6 +61,7 @@ fun StatusBadge(
 
     val displayText = when (norm) {
         "RESERVED", "CONVERTED_TO_HOLD", "CONVERTED", "HELD", "ON_HOLD", "ON HOLD" -> "ON HOLD"
+        "PAID_SOLD" -> "PAID"
         "ITEM_RESERVED" -> "ITEM ON HOLD"
         "ITEM_RELISTED" -> "ITEM RELISTED"
         "INQUIRY_RECEIVED" -> "ENQUIRY RECEIVED"

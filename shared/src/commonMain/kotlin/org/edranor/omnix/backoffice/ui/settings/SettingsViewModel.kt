@@ -25,16 +25,21 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.edranor.omnix.backoffice.platform.BackgroundServiceController
+import org.edranor.omnix.backoffice.platform.DocumentPrinter
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.EbayAdapterConfig
 import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails
 import org.edranor.omnix.backoffice.storefront.domain.ListingPricing
 import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
+import org.edranor.omnix.backoffice.storefront.domain.EmailTemplatesConfig
+import org.edranor.omnix.backoffice.storefront.domain.OrderSlipData
+import org.edranor.omnix.backoffice.storefront.domain.OrderSlipLineItem
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateConfig
 import org.edranor.omnix.backoffice.storefront.domain.StoreCapabilities
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
+import java.io.File
 
 enum class AuditIssueType {
     ORPHAN_LISTING,
@@ -80,6 +85,34 @@ data class SettingsUiState(
     val ebayVerifyMessage: String? = null,
     val feedbackMessage: String? = null,
     val isError: Boolean = false,
+    val availablePrinters: List<String> = emptyList(),
+    val documentPrinter: String = "SYSTEM_DEFAULT",
+    val labelPrinter: String = "SYSTEM_DEFAULT",
+    val printOutputMode: String = "VIEWER", // "VIEWER" (Preview in PDF App) or "DIRECT" (Direct spooling)
+    val isTestingPrinter: Boolean = false,
+    // Shipping Label Template
+    val shippingLabelReturnEnabled: Boolean = true,
+    val shippingLabelReturnName: String = "Sample Coin Shop",
+    val shippingLabelReturnAddress: String = "14 Sample Street, Sample Lane\nExample Town, Suffolk, EX1 1AA\nUnited Kingdom",
+    val shippingLabelFooterNote: String = "FRAGILE — PLEASE DO NOT BEND",
+    val shippingLabelPrintOrderRef: Boolean = true,
+    // Packing Slip Template
+    val packingSlipHeader: String = "Sample Coin Shop",
+    val packingSlipTagline: String = "Affordable Coins and More",
+    val packingSlipInstructions: String = "Cheques and postal orders should be made payable to S. Seller. Please quote order reference on the reverse.",
+    val packingSlipFooterNote: String = "Thank you for collecting with us! 14-day no-quibble return privilege on original holders.",
+    val packingSlipRemittanceForHoldsOnly: Boolean = true,
+    // Email Templates
+    val emailDispatchedSubject: String = "{storeName} — Order {orderNumber} Dispatched",
+    val emailDispatchedBody: String = "Hello {customerName},\n\nGreat news! Your order {orderNumber} has been dispatched via {shippingMethod}.{trackingInfo}\n\nThank you for collecting with {storeName}!",
+    val emailInvoiceSubject: String = "{storeName} — Invoice Order Received ({orderNumber})",
+    val emailInvoiceBody: String = "Hello {customerName},\n\nThank you for your order {orderNumber} ({itemCount} item(s), Total: £{totalAmount}).\n\nYour items are reserved while we prepare and send your invoice.\n\nBest regards,\n{storeName}",
+    val emailPaymentSubject: String = "{storeName} — Payment Confirmed for Order {orderNumber}",
+    val emailPaymentBody: String = "Hello {customerName},\n\nWe have received your {paymentMethod} payment of £{totalAmount} for Order {orderNumber}.\n\nYour items are now being prepared for dispatch to:\n{shippingAddress}\n\nBest regards,\n{storeName}",
+    val emailEnquirySubject: String = "Re: [{sku}] {itemTitle}",
+    val emailEnquiryBody: String = "Hello {customerName},\n\nThank you for contacting {storeName} regarding {itemTitle} ({sku}).\n\n\n\nBest regards,\n{storeName}",
+    val isImportingArchive: Boolean = false,
+    val drupalArchivePath: String = "/home/example/IdeaProjects/omnix-storefront/drupal_archive.json",
 )
 
 class SettingsViewModel(
@@ -88,6 +121,7 @@ class SettingsViewModel(
     private val apiClient: StorefrontApiClient,
     private val orchestrator: StorefrontSyncOrchestrator? = null,
     private val autostartController: BackgroundServiceController? = null,
+    private val documentPrinter: DocumentPrinter? = null,
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.Default),
 ) {
     private val _uiState = MutableStateFlow(SettingsUiState())
@@ -135,6 +169,43 @@ class SettingsViewModel(
             val minBundleVal = repository.getSetting("minimum_bundle_value")?.trim('\'', '"', ' ')?.toDoubleOrNull() ?: 5.00
             val daemonPaused = repository.getSetting("sync_daemon_paused")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false
 
+            val detectedPrinters = documentPrinter?.getAvailablePrinters() ?: emptyList()
+            val savedDocPrinter = repository.getSetting("printer_document") ?: "SYSTEM_DEFAULT"
+            val savedLabelPrinter = repository.getSetting("printer_label") ?: "SYSTEM_DEFAULT"
+            val savedOutputMode = repository.getSetting("print_output_mode") ?: "VIEWER"
+
+            val returnEnabled = repository.getSetting("shipping_label_return_enabled")?.toBooleanStrictOrNull() ?: true
+            val returnName = repository.getSetting("shipping_label_return_name")?.takeIf { it.isNotBlank() }
+                ?: repository.getSetting("storefront_name") ?: "Sample Coin Shop"
+            val returnAddr = repository.getSetting("shipping_label_return_address")?.takeIf { it.isNotBlank() }
+                ?: repository.getSetting("seller_postal_address") ?: "14 Sample Street, Sample Lane\nExample Town, Suffolk, EX1 1AA\nUnited Kingdom"
+            val labelFooter = repository.getSetting("shipping_label_footer_note") ?: "FRAGILE — PLEASE DO NOT BEND"
+            val printRef = repository.getSetting("shipping_label_print_order_ref")?.toBooleanStrictOrNull() ?: true
+
+            val slipHdr = repository.getSetting("packing_slip_header")?.takeIf { it.isNotBlank() }
+                ?: repository.getSetting("storefront_name") ?: "Sample Coin Shop"
+            val slipTag = repository.getSetting("packing_slip_tagline")?.takeIf { it.isNotBlank() }
+                ?: repository.getSetting("storefront_tagline") ?: "Affordable Coins and More"
+            val slipInstr = repository.getSetting("packing_slip_instructions")?.takeIf { it.isNotBlank() }
+                ?: repository.getSetting("seller_payment_instructions")
+                ?: "Cheques and postal orders should be made payable to S. Seller. Please quote order reference on the reverse."
+            val slipFoot = repository.getSetting("packing_slip_footer_note")
+                ?: "Thank you for collecting with us! 14-day no-quibble return privilege on original holders."
+            val remitHoldsOnly = repository.getSetting("packing_slip_remittance_holds_only")?.toBooleanStrictOrNull() ?: true
+
+            val emDispSub = repository.getSetting("template_email_dispatched_subject") ?: "{storeName} — Order {orderNumber} Dispatched"
+            val emDispBody = repository.getSetting("template_email_dispatched_body")
+                ?: "Hello {customerName},\n\nGreat news! Your order {orderNumber} has been dispatched via {shippingMethod}.{trackingInfo}\n\nThank you for collecting with {storeName}!"
+            val emInvSub = repository.getSetting("template_email_invoice_subject") ?: "{storeName} — Invoice Order Received ({orderNumber})"
+            val emInvBody = repository.getSetting("template_email_invoice_body")
+                ?: "Hello {customerName},\n\nThank you for your order {orderNumber} ({itemCount} item(s), Total: £{totalAmount}).\n\nYour items are reserved while we prepare and send your invoice.\n\nBest regards,\n{storeName}"
+            val emPaySub = repository.getSetting("template_email_payment_subject") ?: "{storeName} — Payment Confirmed for Order {orderNumber}"
+            val emPayBody = repository.getSetting("template_email_payment_body")
+                ?: "Hello {customerName},\n\nWe have received your {paymentMethod} payment of £{totalAmount} for Order {orderNumber}.\n\nYour items are now being prepared for dispatch to:\n{shippingAddress}\n\nBest regards,\n{storeName}"
+            val emEnqSub = repository.getSetting("template_email_enquiry_subject") ?: "Re: [{sku}] {itemTitle}"
+            val emEnqBody = repository.getSetting("template_email_enquiry_body")
+                ?: "Hello {customerName},\n\nThank you for contacting {storeName} regarding {itemTitle} ({sku}).\n\n\n\nBest regards,\n{storeName}"
+
             val localEbayConfig = loadLocalEbayConfig()
 
             _uiState.update {
@@ -153,6 +224,28 @@ class SettingsViewModel(
                     minEbayItemValue = minEbayVal,
                     minimumBundleValue = minBundleVal,
                     ebayConfig = localEbayConfig,
+                    availablePrinters = detectedPrinters,
+                    documentPrinter = savedDocPrinter,
+                    labelPrinter = savedLabelPrinter,
+                    printOutputMode = savedOutputMode,
+                    shippingLabelReturnEnabled = returnEnabled,
+                    shippingLabelReturnName = returnName,
+                    shippingLabelReturnAddress = returnAddr,
+                    shippingLabelFooterNote = labelFooter,
+                    shippingLabelPrintOrderRef = printRef,
+                    packingSlipHeader = slipHdr,
+                    packingSlipTagline = slipTag,
+                    packingSlipInstructions = slipInstr,
+                    packingSlipFooterNote = slipFoot,
+                    packingSlipRemittanceForHoldsOnly = remitHoldsOnly,
+                    emailDispatchedSubject = emDispSub,
+                    emailDispatchedBody = emDispBody,
+                    emailInvoiceSubject = emInvSub,
+                    emailInvoiceBody = emInvBody,
+                    emailPaymentSubject = emPaySub,
+                    emailPaymentBody = emPayBody,
+                    emailEnquirySubject = emEnqSub,
+                    emailEnquiryBody = emEnqBody,
                 )
             }
 
@@ -220,6 +313,249 @@ class SettingsViewModel(
         repository.setSetting("ebay_fulfillment_policy_id", config.fulfillmentPolicyId.trim())
         repository.setSetting("ebay_payment_policy_id", config.paymentPolicyId.trim())
         repository.setSetting("ebay_return_policy_id", config.returnPolicyId.trim())
+    }
+
+    fun savePrinterSettings(
+        documentPrinter: String,
+        labelPrinter: String,
+        outputMode: String,
+    ) {
+        scope.launch {
+            repository.setSetting("printer_document", documentPrinter)
+            repository.setSetting("printer_label", labelPrinter)
+            repository.setSetting("print_output_mode", outputMode)
+            _uiState.update {
+                it.copy(
+                    documentPrinter = documentPrinter,
+                    labelPrinter = labelPrinter,
+                    printOutputMode = outputMode,
+                    feedbackMessage = "Printer configuration saved successfully.",
+                    isError = false,
+                )
+            }
+        }
+    }
+
+    fun testPrint(printerName: String, isLabel: Boolean) {
+        scope.launch {
+            _uiState.update { it.copy(isTestingPrinter = true) }
+            val ok = documentPrinter?.printTestPage(printerName = printerName, labelMode = isLabel) ?: false
+            _uiState.update {
+                it.copy(
+                    isTestingPrinter = false,
+                    feedbackMessage = if (ok) {
+                        "Test ${if (isLabel) "label" else "document"} pattern successfully generated for '$printerName'."
+                    } else {
+                        "Could not generate or send test print to '$printerName'."
+                    },
+                    isError = !ok,
+                )
+            }
+        }
+    }
+
+    fun saveTemplateSettings(
+        shippingLabelReturnEnabled: Boolean,
+        shippingLabelReturnName: String,
+        shippingLabelReturnAddress: String,
+        shippingLabelFooterNote: String,
+        shippingLabelPrintOrderRef: Boolean,
+        packingSlipHeader: String,
+        packingSlipTagline: String,
+        packingSlipInstructions: String,
+        packingSlipFooterNote: String,
+        packingSlipRemittanceForHoldsOnly: Boolean,
+        emailDispatchedSubject: String,
+        emailDispatchedBody: String,
+        emailInvoiceSubject: String,
+        emailInvoiceBody: String,
+        emailPaymentSubject: String,
+        emailPaymentBody: String,
+        emailEnquirySubject: String,
+        emailEnquiryBody: String,
+        onSaved: (() -> Unit)? = null,
+    ) {
+        scope.launch {
+            repository.setSetting("shipping_label_return_enabled", shippingLabelReturnEnabled.toString())
+            repository.setSetting("shipping_label_return_name", shippingLabelReturnName.trim())
+            repository.setSetting("shipping_label_return_address", shippingLabelReturnAddress.trim())
+            repository.setSetting("shipping_label_footer_note", shippingLabelFooterNote.trim())
+            repository.setSetting("shipping_label_print_order_ref", shippingLabelPrintOrderRef.toString())
+
+            repository.setSetting("packing_slip_header", packingSlipHeader.trim())
+            repository.setSetting("packing_slip_tagline", packingSlipTagline.trim())
+            repository.setSetting("packing_slip_instructions", packingSlipInstructions.trim())
+            repository.setSetting("packing_slip_footer_note", packingSlipFooterNote.trim())
+            repository.setSetting("packing_slip_remittance_holds_only", packingSlipRemittanceForHoldsOnly.toString())
+
+            if (shippingLabelReturnAddress.isNotBlank()) {
+                repository.setSetting("seller_postal_address", shippingLabelReturnAddress.trim())
+            }
+            if (packingSlipInstructions.isNotBlank()) {
+                repository.setSetting("seller_payment_instructions", packingSlipInstructions.trim())
+            }
+
+            repository.setSetting("template_email_dispatched_subject", emailDispatchedSubject.trim())
+            repository.setSetting("template_email_dispatched_body", emailDispatchedBody)
+            repository.setSetting("template_email_invoice_subject", emailInvoiceSubject.trim())
+            repository.setSetting("template_email_invoice_body", emailInvoiceBody)
+            repository.setSetting("template_email_payment_subject", emailPaymentSubject.trim())
+            repository.setSetting("template_email_payment_body", emailPaymentBody)
+            repository.setSetting("template_email_enquiry_subject", emailEnquirySubject.trim())
+            repository.setSetting("template_email_enquiry_body", emailEnquiryBody)
+
+            val sfUrl = _uiState.value.storefrontUrl
+            val sfToken = _uiState.value.storefrontToken
+            if (sfUrl.isNotBlank() && sfToken.isNotBlank()) {
+                try {
+                    val cfgRes = apiClient.getStorefrontConfig(sfUrl, sfToken)
+                    if (cfgRes.isSuccess) {
+                        val current = cfgRes.getOrThrow()
+                        val updated = current.copy(
+                            emailTemplates = EmailTemplatesConfig(
+                                dispatchedSubject = emailDispatchedSubject.trim(),
+                                dispatchedBody = emailDispatchedBody,
+                                invoiceSubject = emailInvoiceSubject.trim(),
+                                invoiceBody = emailInvoiceBody,
+                                paymentSubject = emailPaymentSubject.trim(),
+                                paymentBody = emailPaymentBody,
+                                enquiryReplySubject = emailEnquirySubject.trim(),
+                                enquiryReplyBody = emailEnquiryBody,
+                            ),
+                        )
+                        apiClient.updateStorefrontConfig(sfUrl, sfToken, updated)
+                    }
+                } catch (_: Exception) {}
+            }
+
+            _uiState.update {
+                it.copy(
+                    shippingLabelReturnEnabled = shippingLabelReturnEnabled,
+                    shippingLabelReturnName = shippingLabelReturnName.trim(),
+                    shippingLabelReturnAddress = shippingLabelReturnAddress.trim(),
+                    shippingLabelFooterNote = shippingLabelFooterNote.trim(),
+                    shippingLabelPrintOrderRef = shippingLabelPrintOrderRef,
+                    packingSlipHeader = packingSlipHeader.trim(),
+                    packingSlipTagline = packingSlipTagline.trim(),
+                    packingSlipInstructions = packingSlipInstructions.trim(),
+                    packingSlipFooterNote = packingSlipFooterNote.trim(),
+                    packingSlipRemittanceForHoldsOnly = packingSlipRemittanceForHoldsOnly,
+                    emailDispatchedSubject = emailDispatchedSubject.trim(),
+                    emailDispatchedBody = emailDispatchedBody,
+                    emailInvoiceSubject = emailInvoiceSubject.trim(),
+                    emailInvoiceBody = emailInvoiceBody,
+                    emailPaymentSubject = emailPaymentSubject.trim(),
+                    emailPaymentBody = emailPaymentBody,
+                    emailEnquirySubject = emailEnquirySubject.trim(),
+                    emailEnquiryBody = emailEnquiryBody,
+                    feedbackMessage = "Templates saved and updated successfully.",
+                    isError = false,
+                )
+            }
+            onSaved?.invoke()
+        }
+    }
+
+    fun resetTemplatesToDefaults(onReset: (() -> Unit)? = null) {
+        saveTemplateSettings(
+            shippingLabelReturnEnabled = true,
+            shippingLabelReturnName = "Sample Coin Shop",
+            shippingLabelReturnAddress = "14 Sample Street, Sample Lane\nExample Town, Suffolk, EX1 1AA\nUnited Kingdom",
+            shippingLabelFooterNote = "FRAGILE — PLEASE DO NOT BEND",
+            shippingLabelPrintOrderRef = true,
+            packingSlipHeader = "Sample Coin Shop",
+            packingSlipTagline = "Affordable Coins and More",
+            packingSlipInstructions = "Cheques and postal orders should be made payable to S. Seller. Please quote order reference on the reverse.",
+            packingSlipFooterNote = "Thank you for collecting with us! 14-day no-quibble return privilege on original holders.",
+            packingSlipRemittanceForHoldsOnly = true,
+            emailDispatchedSubject = "{storeName} — Order {orderNumber} Dispatched",
+            emailDispatchedBody = "Hello {customerName},\n\nGreat news! Your order {orderNumber} has been dispatched via {shippingMethod}.{trackingInfo}\n\nThank you for collecting with {storeName}!",
+            emailInvoiceSubject = "{storeName} — Invoice Order Received ({orderNumber})",
+            emailInvoiceBody = "Hello {customerName},\n\nThank you for your order {orderNumber} ({itemCount} item(s), Total: £{totalAmount}).\n\nYour items are reserved while we prepare and send your invoice.\n\nBest regards,\n{storeName}",
+            emailPaymentSubject = "{storeName} — Payment Confirmed for Order {orderNumber}",
+            emailPaymentBody = "Hello {customerName},\n\nWe have received your {paymentMethod} payment of £{totalAmount} for Order {orderNumber}.\n\nYour items are now being prepared for dispatch to:\n{shippingAddress}\n\nBest regards,\n{storeName}",
+            emailEnquirySubject = "Re: [{sku}] {itemTitle}",
+            emailEnquiryBody = "Hello {customerName},\n\nThank you for contacting {storeName} regarding {itemTitle} ({sku}).\n\n\n\nBest regards,\n{storeName}",
+            onSaved = onReset,
+        )
+    }
+
+    fun printSamplePackingSlip() {
+        scope.launch {
+            val sampleData = OrderSlipData(
+                storeName = _uiState.value.packingSlipHeader,
+                storeTagline = _uiState.value.packingSlipTagline,
+                sellerPostalAddress = _uiState.value.shippingLabelReturnAddress,
+                sellerPaymentInstructions = _uiState.value.packingSlipInstructions,
+                packingSlipFooterNote = _uiState.value.packingSlipFooterNote,
+                returnAddressEnabled = _uiState.value.shippingLabelReturnEnabled,
+                shippingLabelFooterNote = _uiState.value.shippingLabelFooterNote,
+                shippingLabelPrintOrderRef = _uiState.value.shippingLabelPrintOrderRef,
+                packingSlipRemittanceForHoldsOnly = _uiState.value.packingSlipRemittanceForHoldsOnly,
+                reservationId = "res_sample_001",
+                date = "2026-11-08",
+                sku = "COIN-1001",
+                specimenTitle = "Great Britain 1902 Edward VII Crown",
+                agreedPrice = 45.00,
+                postageAmount = 2.95,
+                currency = "GBP",
+                buyerName = "Arthur Pendelton",
+                buyerEmail = "arthur.pendelton@example.co.uk",
+                buyerPostalAddress = "Arthur Pendelton\n42 High Street\nWinchester, Hampshire\nSO23 9BL\nUnited Kingdom",
+                paymentMethod = "CHEQUE",
+                paymentReference = "ORD-2026-0001",
+                holdExpiresAt = "2026-11-22",
+                lineItems = listOf(
+                    OrderSlipLineItem("COIN-1001", "Great Britain 1902 Edward VII Crown", 45.00),
+                    OrderSlipLineItem("COIN-1045", "Canada 1967 Centennial Silver Dollar (Goose)", 18.50),
+                ),
+                orderRef = "ORD-2026-0001",
+                isPaid = false,
+                deliveryMethod = "Royal Mail Signed For (UK only)",
+            )
+            val printerSetting = _uiState.value.documentPrinter
+            val isDirect = _uiState.value.printOutputMode.uppercase() == "DIRECT"
+            documentPrinter?.printDocumentPdf(sampleData, printerSetting, isDirect)
+        }
+    }
+
+    fun printSampleShippingLabel() {
+        scope.launch {
+            val sampleData = OrderSlipData(
+                storeName = _uiState.value.shippingLabelReturnName,
+                storeTagline = _uiState.value.packingSlipTagline,
+                sellerPostalAddress = _uiState.value.shippingLabelReturnAddress,
+                sellerPaymentInstructions = _uiState.value.packingSlipInstructions,
+                packingSlipFooterNote = _uiState.value.packingSlipFooterNote,
+                returnAddressEnabled = _uiState.value.shippingLabelReturnEnabled,
+                shippingLabelFooterNote = _uiState.value.shippingLabelFooterNote,
+                shippingLabelPrintOrderRef = _uiState.value.shippingLabelPrintOrderRef,
+                packingSlipRemittanceForHoldsOnly = _uiState.value.packingSlipRemittanceForHoldsOnly,
+                reservationId = "res_sample_001",
+                date = "2026-11-08",
+                sku = "COIN-1001",
+                specimenTitle = "Great Britain 1902 Edward VII Crown",
+                agreedPrice = 45.00,
+                postageAmount = 2.95,
+                currency = "GBP",
+                buyerName = "Arthur Pendelton",
+                buyerEmail = "arthur.pendelton@example.co.uk",
+                buyerPostalAddress = "Arthur Pendelton\n42 High Street\nWinchester, Hampshire\nSO23 9BL\nUnited Kingdom",
+                paymentMethod = "PAYPAL",
+                paymentReference = "ORD-2026-0001",
+                holdExpiresAt = "2026-11-22",
+                lineItems = listOf(
+                    OrderSlipLineItem("COIN-1001", "Great Britain 1902 Edward VII Crown", 45.00),
+                    OrderSlipLineItem("COIN-1045", "Canada 1967 Centennial Silver Dollar (Goose)", 18.50),
+                ),
+                orderRef = "ORD-2026-0001",
+                isPaid = true,
+                deliveryMethod = "Royal Mail 1st Class (UK only)",
+            )
+            val printerSetting = _uiState.value.labelPrinter
+            val isDirect = _uiState.value.printOutputMode.uppercase() == "DIRECT"
+            documentPrinter?.printShippingLabel(sampleData, printerSetting, isDirect)
+        }
     }
 
     fun refreshAdapterCapabilities() {
@@ -798,6 +1134,79 @@ class SettingsViewModel(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+
+    fun updateDrupalArchivePath(path: String) {
+        _uiState.update { it.copy(drupalArchivePath = path) }
+    }
+
+    fun importDrupalArchive(customPath: String? = null, onImported: (() -> Unit)? = null) {
+        scope.launch {
+            val targetPath = (customPath ?: _uiState.value.drupalArchivePath).trim()
+            val file = File(targetPath)
+            if (!file.exists() || !file.isFile) {
+                _uiState.update {
+                    it.copy(
+                        feedbackMessage = "Drupal archive file not found at: $targetPath",
+                        isError = true,
+                    )
+                }
+                return@launch
+            }
+
+            val baseUrl = repository.getSetting("storefront_url")
+            val token = repository.getSetting("storefront_token")
+            if (baseUrl.isNullOrBlank() || token.isNullOrBlank()) {
+                _uiState.update {
+                    it.copy(
+                        feedbackMessage = "Configure Storefront URL and Bearer Token before importing.",
+                        isError = true,
+                    )
+                }
+                return@launch
+            }
+
+            _uiState.update {
+                it.copy(
+                    isImportingArchive = true,
+                    feedbackMessage = "Importing Drupal historical customers & orders...",
+                    isError = false,
+                )
+            }
+
+            try {
+                val rawJson = file.readText()
+                val remoteRes = apiClient.importDrupalArchive(baseUrl, token, rawJson)
+                if (remoteRes.isFailure) {
+                    _uiState.update {
+                        it.copy(
+                            isImportingArchive = false,
+                            feedbackMessage = "Storefront import failed: ${remoteRes.exceptionOrNull()?.message}",
+                            isError = true,
+                        )
+                    }
+                    return@launch
+                }
+
+                val summary = remoteRes.getOrThrow()
+                _uiState.update {
+                    it.copy(
+                        isImportingArchive = false,
+                        feedbackMessage = "Drupal archive imported! Storefront: +${summary.importedCustomers} customers (Pay by Invoice pre-approved), +${summary.importedOrders} orders (${summary.importedItems} items).",
+                        isError = false,
+                    )
+                }
+                onImported?.invoke()
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isImportingArchive = false,
+                        feedbackMessage = "Failed to import Drupal archive: ${e.message}",
+                        isError = true,
+                    )
                 }
             }
         }

@@ -37,6 +37,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -76,6 +77,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -85,6 +87,7 @@ import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto
 import org.edranor.omnix.backoffice.storefront.domain.formatNumismaticTitle
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixNavy
+import org.edranor.omnix.backoffice.ui.components.CompactSearchField
 
 @Composable
 fun CustomersScreen(
@@ -136,18 +139,6 @@ fun CustomersScreen(
                         )
                     }
                 }
-                OutlinedButton(
-                    onClick = { viewModel.importDrupalArchive() },
-                    enabled = !state.isImportingArchive && !state.isLoading,
-                ) {
-                    if (state.isImportingArchive) {
-                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Outlined.CloudUpload, contentDescription = "Import Drupal Archive", modifier = Modifier.size(16.dp))
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Import Drupal Archive", fontSize = 12.sp)
-                }
 
                 OutlinedButton(
                     onClick = { viewModel.loadCustomers() },
@@ -168,6 +159,12 @@ fun CustomersScreen(
 
         // Feedback Banner
         if (state.feedbackMessage != null) {
+            if (!state.isError) {
+                androidx.compose.runtime.LaunchedEffect(state.feedbackMessage) {
+                    kotlinx.coroutines.delay(4500L)
+                    viewModel.dismissFeedback()
+                }
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -203,14 +200,11 @@ fun CustomersScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            OutlinedTextField(
+            CompactSearchField(
                 value = state.searchQuery,
                 onValueChange = { viewModel.setSearchQuery(it) },
-                placeholder = { Text("Search name, email, postcode, or country...", fontSize = 13.sp) },
-                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                placeholder = "Search name, email, postcode...",
                 modifier = Modifier.width(340.dp),
-                singleLine = true,
-                shape = RoundedCornerShape(8.dp),
             )
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

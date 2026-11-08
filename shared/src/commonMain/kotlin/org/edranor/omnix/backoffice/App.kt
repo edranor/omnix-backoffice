@@ -149,9 +149,9 @@ fun App(
             } else null
         }
 
-        val settingsViewModel = remember(repository, warehouseGateway, apiClient, orchestrator, autostartController) {
+        val settingsViewModel = remember(repository, warehouseGateway, apiClient, orchestrator, autostartController, documentPrinter) {
             if (repository != null && warehouseGateway != null && apiClient != null) {
-                SettingsViewModel(repository, warehouseGateway, apiClient, orchestrator, autostartController)
+                SettingsViewModel(repository, warehouseGateway, apiClient, orchestrator, autostartController, documentPrinter)
             } else null
         }
 
@@ -209,6 +209,9 @@ fun App(
                         ),
                     )
 
+                    val listingsState = listingsViewModel?.uiState?.collectAsState()
+                    val exceptionsCount = listingsState?.value?.exceptionItems?.size ?: 0
+
                     NavigationRailItem(
                         selected = currentDestination == AppNavigationDestination.LISTINGS,
                         onClick = {
@@ -216,7 +219,19 @@ fun App(
                             dashboardViewModel?.refreshLocalStatus()
                             currentDestination = AppNavigationDestination.LISTINGS
                         },
-                        icon = { Icon(Icons.Outlined.Sell, contentDescription = "Listings") },
+                        icon = {
+                            BadgedBox(
+                                badge = {
+                                    if (exceptionsCount > 0) {
+                                        Badge(containerColor = Color(0xFFE65100), contentColor = Color.White) {
+                                            Text(exceptionsCount.toString(), fontSize = 9.sp)
+                                        }
+                                    }
+                                },
+                            ) {
+                                Icon(Icons.Outlined.Sell, contentDescription = "Listings")
+                            }
+                        },
                         label = { Text("Listings", fontSize = 10.sp) },
                         colors = NavigationRailItemDefaults.colors(
                             selectedIconColor = OmnixNavy,
@@ -225,6 +240,16 @@ fun App(
                         ),
                     )
 
+                    val fulfillmentState = fulfillmentViewModel?.uiState?.collectAsState()
+                    val unreadInquiriesCount = fulfillmentState?.value?.inquiries?.count {
+                        it.status.equals("UNREAD", ignoreCase = true)
+                    } ?: 0
+                    val actionableOrdersCount = fulfillmentState?.value?.reservationGroups?.count { grp ->
+                        grp.status.equals("PENDING_PAYMENT", ignoreCase = true) ||
+                            (grp.status.equals("PAID_SOLD", ignoreCase = true) && !(grp.notes?.contains("[Dispatched") == true))
+                    } ?: 0
+                    val totalOrdersBadgeCount = unreadInquiriesCount + actionableOrdersCount
+
                     NavigationRailItem(
                         selected = currentDestination == AppNavigationDestination.FULFILLMENT,
                         onClick = {
@@ -232,8 +257,20 @@ fun App(
                             dashboardViewModel?.refreshLocalStatus()
                             currentDestination = AppNavigationDestination.FULFILLMENT
                         },
-                        icon = { Icon(Icons.Outlined.Inbox, contentDescription = "Fulfillment") },
-                        label = { Text("Fulfillment", fontSize = 10.sp) },
+                        icon = {
+                            BadgedBox(
+                                badge = {
+                                    if (totalOrdersBadgeCount > 0) {
+                                        Badge(containerColor = Color(0xFFE65100), contentColor = Color.White) {
+                                            Text(totalOrdersBadgeCount.toString(), fontSize = 9.sp)
+                                        }
+                                    }
+                                },
+                            ) {
+                                Icon(Icons.Outlined.Inbox, contentDescription = "Orders")
+                            }
+                        },
+                        label = { Text("Orders", fontSize = 10.sp) },
                         colors = NavigationRailItemDefaults.colors(
                             selectedIconColor = OmnixNavy,
                             selectedTextColor = OmnixNavy,
@@ -278,8 +315,8 @@ fun App(
                             dashboardViewModel?.refreshLocalStatus()
                             currentDestination = AppNavigationDestination.STOREFRONT_CMS
                         },
-                        icon = { Icon(Icons.Outlined.Palette, contentDescription = "CMS") },
-                        label = { Text("CMS", fontSize = 10.sp) },
+                        icon = { Icon(Icons.Outlined.Palette, contentDescription = "Storefront") },
+                        label = { Text("Storefront", fontSize = 10.sp) },
                         colors = NavigationRailItemDefaults.colors(
                             selectedIconColor = OmnixNavy,
                             selectedTextColor = OmnixNavy,
@@ -317,6 +354,13 @@ fun App(
                                     viewModel = dashboardViewModel,
                                     onNavigateToListings = {
                                         listingsViewModel?.setTab(org.edranor.omnix.backoffice.ui.listings.ListingsTab.ACTIVE_HISTORICAL)
+                                        listingsViewModel?.setStatusFilter("ACTIVE")
+                                        listingsViewModel?.loadData()
+                                        currentDestination = AppNavigationDestination.LISTINGS
+                                    },
+                                    onNavigateToRecentSales = {
+                                        listingsViewModel?.setTab(org.edranor.omnix.backoffice.ui.listings.ListingsTab.ACTIVE_HISTORICAL)
+                                        listingsViewModel?.setStatusFilter("SOLD")
                                         listingsViewModel?.loadData()
                                         currentDestination = AppNavigationDestination.LISTINGS
                                     },
@@ -327,6 +371,12 @@ fun App(
                                         currentDestination = AppNavigationDestination.LISTINGS
                                     },
                                     onNavigateToFulfillment = {
+                                        fulfillmentViewModel?.selectTab(1)
+                                        fulfillmentViewModel?.syncAndLoad()
+                                        currentDestination = AppNavigationDestination.FULFILLMENT
+                                    },
+                                    onNavigateToInquiries = {
+                                        fulfillmentViewModel?.selectTab(0)
                                         fulfillmentViewModel?.syncAndLoad()
                                         currentDestination = AppNavigationDestination.FULFILLMENT
                                     },
@@ -347,7 +397,7 @@ fun App(
                                 FulfillmentScreen(viewModel = fulfillmentViewModel)
                             } else {
                                 PlaceholderWorkspaceScreen(
-                                    title = "Enquiries & Order Fulfillment Center",
+                                    title = "Enquiries & Orders",
                                     subtitle = "Manage buyer enquiries, Cheque/Postal Order customer holds, and print order slips.",
                                 )
                             }
@@ -367,7 +417,7 @@ fun App(
                                 StorefrontCmsScreen(viewModel = cmsViewModel)
                             } else {
                                 PlaceholderWorkspaceScreen(
-                                    title = "Storefront CMS & Branding Studio",
+                                    title = "Storefront & Branding",
                                     subtitle = "Configure Store identity, logo/banner assets, About/Terms/Contact Markdown, and price bands.",
                                 )
                             }
@@ -381,6 +431,7 @@ fun App(
                                         dashboardViewModel?.refresh()
                                         listingsViewModel?.loadData()
                                         fulfillmentViewModel?.loadData()
+                                        customersViewModel?.loadCustomers()
                                     },
                                 )
                             } else {

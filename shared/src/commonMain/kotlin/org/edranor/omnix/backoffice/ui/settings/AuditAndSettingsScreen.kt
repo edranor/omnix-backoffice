@@ -37,15 +37,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudSync
+import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Error
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.LocalShipping
+import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Storefront
@@ -59,12 +66,15 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Tab
@@ -119,7 +129,7 @@ fun AuditAndSettingsScreen(
                     color = OmnixNavy,
                 )
                 Text(
-                    text = "Configure local Omnix database connections, storefront sync, sales channel adapters, and check for price drift.",
+                    text = "Configure local Omnix database connections, storefront sync, sales channel adapters, templates, and check catalog sync.",
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -139,6 +149,12 @@ fun AuditAndSettingsScreen(
 
         // Feedback Banner
         if (state.feedbackMessage != null) {
+            if (!state.isError) {
+                androidx.compose.runtime.LaunchedEffect(state.feedbackMessage) {
+                    kotlinx.coroutines.delay(4500L)
+                    viewModel.dismissFeedback()
+                }
+            }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -181,7 +197,7 @@ fun AuditAndSettingsScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.Security, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Service & Connectivity", fontWeight = FontWeight.SemiBold)
+                        Text("Connectivity", fontWeight = FontWeight.SemiBold)
                     }
                 },
             )
@@ -192,7 +208,7 @@ fun AuditAndSettingsScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.Storefront, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Sales Channels (eBay)", fontWeight = FontWeight.SemiBold)
+                        Text("eBay & Channels", fontWeight = FontWeight.SemiBold)
                     }
                 },
             )
@@ -201,9 +217,31 @@ fun AuditAndSettingsScreen(
                 onClick = { selectedTab = 2 },
                 text = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Printers", fontWeight = FontWeight.SemiBold)
+                    }
+                },
+            )
+            Tab(
+                selected = selectedTab == 3,
+                onClick = { selectedTab = 3 },
+                text = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Description, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Templates", fontWeight = FontWeight.SemiBold)
+                    }
+                },
+            )
+            Tab(
+                selected = selectedTab == 4,
+                onClick = { selectedTab = 4 },
+                text = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.SyncProblem, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Remote Drift & Orphan Auditor (${state.auditIssues.size})", fontWeight = FontWeight.SemiBold)
+                        Text("Sync Check (${state.auditIssues.size})", fontWeight = FontWeight.SemiBold)
                     }
                 },
             )
@@ -215,6 +253,8 @@ fun AuditAndSettingsScreen(
         when (selectedTab) {
             0 -> ConnectivitySettingsTab(state, viewModel, filePicker, onEbayConfigSaved)
             1 -> SalesChannelsTab(state, viewModel, onEbayConfigSaved)
+            2 -> PrintersHardwareTab(state, viewModel)
+            3 -> TemplatesLayoutTab(state, viewModel)
             else -> DriftAuditorTab(state, viewModel)
         }
     }
@@ -579,7 +619,49 @@ private fun ConnectivitySettingsTab(
             HorizontalDivider()
             Spacer(modifier = Modifier.height(Dimens.spacingLarge))
 
-            // Section 5: Clean Reset & Delist All Storefront Listings
+            // Section 5: Legacy Data Migration (Drupal Archive)
+            Text(text = "Legacy Data Migration", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Import historical customer accounts, delivery addresses, and completed order archives from Drupal JSON export.",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = state.drupalArchivePath,
+                    onValueChange = { viewModel.updateDrupalArchivePath(it) },
+                    label = { Text("Drupal Archive JSON File Path") },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                )
+
+                OutlinedButton(
+                    onClick = { viewModel.importDrupalArchive(onImported = onResetComplete) },
+                    enabled = !state.isImportingArchive,
+                    modifier = Modifier.height(54.dp),
+                ) {
+                    if (state.isImportingArchive) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Import Drupal Archive")
+                }
+            }
+
+            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
+            HorizontalDivider()
+            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
+
+            // Section 6: Clean Reset & Delist All Storefront Listings
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1172,13 +1254,13 @@ private fun DriftAuditorTab(
             ) {
                 Column {
                     Text(
-                        text = "Remote Drift & Orphan Listing Auditor",
+                        text = "Sync Check",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color = OmnixNavy,
                     )
                     Text(
-                        text = "Cross-references live Storefront cloud listings against your Omnix database to detect price drift, orphan items, and ghost holds.",
+                        text = "Cross-references live Storefront listings against your Omnix database to detect price discrepancies, unlinked items, and reservation conflicts.",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1206,7 +1288,7 @@ private fun DriftAuditorTab(
                             Icon(Icons.Outlined.CloudDone, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(8.dp))
                         }
-                        Text("Run Audit Scan")
+                        Text("Run Sync Check")
                     }
                 }
             }
@@ -1221,7 +1303,7 @@ private fun DriftAuditorTab(
                         Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = Color(0xFF2E7D32), modifier = Modifier.size(48.dp))
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = if (state.isAuditing) "Scanning storefront cloud database..." else "No integrity or drift issues detected. Catalog is fully synchronized.",
+                            text = if (state.isAuditing) "Comparing storefront with local database..." else "No discrepancies detected. Catalog is fully synchronized.",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1340,3 +1422,921 @@ private fun AuditIssueCard(
         }
     }
 }
+
+@Composable
+private fun PrintersHardwareTab(
+    state: SettingsUiState,
+    viewModel: SettingsViewModel,
+) {
+    var docPrinter by remember(state.documentPrinter) { mutableStateOf(state.documentPrinter) }
+    var lblPrinter by remember(state.labelPrinter) { mutableStateOf(state.labelPrinter) }
+    var outputMode by remember(state.printOutputMode) { mutableStateOf(state.printOutputMode) }
+
+    Card(
+        modifier = Modifier.fillMaxSize(),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            Text(
+                text = "Printer Routing & Hardware Configuration",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = OmnixNavy,
+            )
+            Text(
+                text = "Configure dedicated printers for delivery notes, customer invoices, remittance order slips, and thermal parcel/cabinet labels.",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // Printer Options list: detected system printers + standard fallbacks
+            val printerOptions = remember(state.availablePrinters) {
+                val detected = state.availablePrinters.filter { it.isNotBlank() }
+                val defaults = listOf("SYSTEM_DEFAULT", "PDF_VIEWER")
+                defaults + detected.filterNot { it in defaults }
+            }
+
+            // 1. Output Mode Selection
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+                shape = RoundedCornerShape(8.dp),
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text("Print Output Destination", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        "Choose whether slips and delivery notes open directly in an external viewer or spool automatically to the physical printer.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.clickable { outputMode = "VIEWER" },
+                        ) {
+                            RadioButton(
+                                selected = outputMode == "VIEWER",
+                                onClick = { outputMode = "VIEWER" },
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Preview in Default PDF App (e.g. Evince / Acrobat)", fontSize = 13.sp)
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.clickable { outputMode = "DIRECT" },
+                        ) {
+                            RadioButton(
+                                selected = outputMode == "DIRECT",
+                                onClick = { outputMode = "DIRECT" },
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Direct to Physical Printer (CUPS / Spooler)", fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // 2. Document & Invoice Printer
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+                shape = RoundedCornerShape(8.dp),
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Document / Delivery Note / Invoice Printer (A4)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
+                            Text(
+                                "Used for Order Slips, Customer Invoices, Dispatch Packing Slips, and Stock Audit Reports.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.testPrint(docPrinter, isLabel = false) },
+                            shape = RoundedCornerShape(6.dp),
+                            enabled = !state.isTestingPrinter,
+                        ) {
+                            Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Test Document Print", fontSize = 12.sp)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    PrinterDropdownSelector(
+                        selected = docPrinter,
+                        options = printerOptions,
+                        onSelected = { docPrinter = it },
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // 3. Label Printer
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+                shape = RoundedCornerShape(8.dp),
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Thermal Label Printer (Shipping & Item Labels)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
+                            Text(
+                                "Used for 4x6\" Postal Mailing Labels, 2x2 Coin / Item Flip Tags, and Storage Bin Barcodes.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.testPrint(lblPrinter, isLabel = true) },
+                            shape = RoundedCornerShape(6.dp),
+                            enabled = !state.isTestingPrinter,
+                        ) {
+                            Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Test Label Print", fontSize = 12.sp)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    PrinterDropdownSelector(
+                        selected = lblPrinter,
+                        options = printerOptions,
+                        onSelected = { lblPrinter = it },
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            // Save Button
+            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = {
+                        viewModel.savePrinterSettings(
+                            documentPrinter = docPrinter,
+                            labelPrinter = lblPrinter,
+                            outputMode = outputMode,
+                        )
+                    },
+                    shape = RoundedCornerShape(6.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                ) {
+                    Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Save Printer Settings")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PrinterDropdownSelector(
+    selected: String,
+    options: List<String>,
+    onSelected: (String) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    val displayLabel = when (selected) {
+        "SYSTEM_DEFAULT" -> "System Default Printer"
+        "PDF_VIEWER" -> "None / External PDF Viewer (Evince / Acrobat)"
+        else -> selected
+    }
+
+    Box {
+        OutlinedButton(
+            onClick = { expanded = true },
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier.fillMaxWidth(0.55f),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = displayLabel,
+                    fontSize = 13.sp,
+                    color = OmnixNavy,
+                    fontWeight = FontWeight.Medium,
+                )
+                Icon(Icons.Outlined.ArrowDropDown, contentDescription = null)
+            }
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            options.forEach { option ->
+                val optLabel = when (option) {
+                    "SYSTEM_DEFAULT" -> "System Default Printer"
+                    "PDF_VIEWER" -> "None / External PDF Viewer (Evince / Acrobat)"
+                    else -> option
+                }
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = optLabel,
+                            fontWeight = if (option == selected) FontWeight.Bold else FontWeight.Normal,
+                        )
+                    },
+                    onClick = {
+                        onSelected(option)
+                        expanded = false
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TemplatesLayoutTab(
+    state: SettingsUiState,
+    viewModel: SettingsViewModel,
+) {
+    var templateSubTab by remember { mutableStateOf(0) } // 0: Shipping Label, 1: Packing Slip, 2: Emails
+    var emailTypeIndex by remember { mutableStateOf(0) } // 0: Dispatched, 1: Invoice, 2: Payment, 3: Enquiry
+
+    var returnEnabled by remember(state.shippingLabelReturnEnabled) { mutableStateOf(state.shippingLabelReturnEnabled) }
+    var returnName by remember(state.shippingLabelReturnName) { mutableStateOf(state.shippingLabelReturnName) }
+    var returnAddress by remember(state.shippingLabelReturnAddress) { mutableStateOf(state.shippingLabelReturnAddress) }
+    var labelFooterNote by remember(state.shippingLabelFooterNote) { mutableStateOf(state.shippingLabelFooterNote) }
+    var printOrderRef by remember(state.shippingLabelPrintOrderRef) { mutableStateOf(state.shippingLabelPrintOrderRef) }
+
+    var slipHeader by remember(state.packingSlipHeader) { mutableStateOf(state.packingSlipHeader) }
+    var slipTagline by remember(state.packingSlipTagline) { mutableStateOf(state.packingSlipTagline) }
+    var slipInstructions by remember(state.packingSlipInstructions) { mutableStateOf(state.packingSlipInstructions) }
+    var slipFooterNote by remember(state.packingSlipFooterNote) { mutableStateOf(state.packingSlipFooterNote) }
+    var remitHoldsOnly by remember(state.packingSlipRemittanceForHoldsOnly) { mutableStateOf(state.packingSlipRemittanceForHoldsOnly) }
+
+    var emDispSub by remember(state.emailDispatchedSubject) { mutableStateOf(state.emailDispatchedSubject) }
+    var emDispBody by remember(state.emailDispatchedBody) { mutableStateOf(state.emailDispatchedBody) }
+    var emInvSub by remember(state.emailInvoiceSubject) { mutableStateOf(state.emailInvoiceSubject) }
+    var emInvBody by remember(state.emailInvoiceBody) { mutableStateOf(state.emailInvoiceBody) }
+    var emPaySub by remember(state.emailPaymentSubject) { mutableStateOf(state.emailPaymentSubject) }
+    var emPayBody by remember(state.emailPaymentBody) { mutableStateOf(state.emailPaymentBody) }
+    var emEnqSub by remember(state.emailEnquirySubject) { mutableStateOf(state.emailEnquirySubject) }
+    var emEnqBody by remember(state.emailEnquiryBody) { mutableStateOf(state.emailEnquiryBody) }
+
+    Card(
+        modifier = Modifier.fillMaxSize(),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            // Header Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Document, Label & Email Templates",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = OmnixNavy,
+                    )
+                    Text(
+                        text = "Customise your 4\"×6\" thermal shipping labels, A4 order packing slips, and buyer transactional email notifications.",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.resetTemplatesToDefaults {
+                                returnEnabled = true
+                                returnName = "Sample Coin Shop"
+                                returnAddress = "14 Sample Street, Sample Lane\nExample Town, Suffolk, EX1 1AA\nUnited Kingdom"
+                                labelFooterNote = "FRAGILE — PLEASE DO NOT BEND"
+                                printOrderRef = true
+                                slipHeader = "Sample Coin Shop"
+                                slipTagline = "Affordable Coins and More"
+                                slipInstructions = "Cheques and postal orders should be made payable to S. Seller. Please quote order reference on the reverse."
+                                slipFooterNote = "Thank you for collecting with us! 14-day no-quibble return privilege on original holders."
+                                remitHoldsOnly = true
+                                emDispSub = "{storeName} — Order {orderNumber} Dispatched"
+                                emDispBody = "Hello {customerName},\n\nGreat news! Your order {orderNumber} has been dispatched via {shippingMethod}.{trackingInfo}\n\nThank you for collecting with {storeName}!"
+                                emInvSub = "{storeName} — Invoice Order Received ({orderNumber})"
+                                emInvBody = "Hello {customerName},\n\nThank you for your order {orderNumber} ({itemCount} item(s), Total: £{totalAmount}).\n\nYour items are reserved while we prepare and send your invoice.\n\nBest regards,\n{storeName}"
+                                emPaySub = "{storeName} — Payment Confirmed for Order {orderNumber}"
+                                emPayBody = "Hello {customerName},\n\nWe have received your {paymentMethod} payment of £{totalAmount} for Order {orderNumber}.\n\nYour items are now being prepared for dispatch to:\n{shippingAddress}\n\nBest regards,\n{storeName}"
+                                emEnqSub = "Re: [{sku}] {itemTitle}"
+                                emEnqBody = "Hello {customerName},\n\nThank you for contacting {storeName} regarding {itemTitle} ({sku}).\n\n\n\nBest regards,\n{storeName}"
+                            }
+                        },
+                    ) {
+                        Icon(Icons.Outlined.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Reset to Defaults", fontSize = 12.sp)
+                    }
+
+                    Button(
+                        onClick = {
+                            viewModel.saveTemplateSettings(
+                                shippingLabelReturnEnabled = returnEnabled,
+                                shippingLabelReturnName = returnName,
+                                shippingLabelReturnAddress = returnAddress,
+                                shippingLabelFooterNote = labelFooterNote,
+                                shippingLabelPrintOrderRef = printOrderRef,
+                                packingSlipHeader = slipHeader,
+                                packingSlipTagline = slipTagline,
+                                packingSlipInstructions = slipInstructions,
+                                packingSlipFooterNote = slipFooterNote,
+                                packingSlipRemittanceForHoldsOnly = remitHoldsOnly,
+                                emailDispatchedSubject = emDispSub,
+                                emailDispatchedBody = emDispBody,
+                                emailInvoiceSubject = emInvSub,
+                                emailInvoiceBody = emInvBody,
+                                emailPaymentSubject = emPaySub,
+                                emailPaymentBody = emPayBody,
+                                emailEnquirySubject = emEnqSub,
+                                emailEnquiryBody = emEnqBody,
+                            )
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                    ) {
+                        Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Save All Templates", fontSize = 12.sp)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(18.dp))
+
+            // Sub-Navigation Tabs
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                    .padding(4.dp),
+            ) {
+                listOf(
+                    Pair("4\" × 6\" Shipping Label", Icons.Outlined.LocalShipping),
+                    Pair("A4 Packing Slip & Receipt", Icons.Outlined.Description),
+                    Pair("Transactional & Reply Emails", Icons.Outlined.Email),
+                ).forEachIndexed { idx, pair ->
+                    val isSel = templateSubTab == idx
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (isSel) MaterialTheme.colorScheme.surface else Color.Transparent)
+                            .clickable { templateSubTab = idx }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                pair.second,
+                                contentDescription = null,
+                                tint = if (isSel) OmnixNavy else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = pair.first,
+                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                                fontSize = 13.sp,
+                                color = if (isSel) OmnixNavy else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
+            // Sub-Panel Content
+            when (templateSubTab) {
+                0 -> {
+                    // 4" x 6" Thermal Label Editor
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    ) {
+                        // Left: Form Inputs
+                        Column(modifier = Modifier.weight(1.1f)) {
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+                                shape = RoundedCornerShape(8.dp),
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column {
+                                            Text("Return Address Banner", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
+                                            Text("Prints small 'If undelivered, return to:' banner at top of label", fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
+                                        }
+                                        Switch(
+                                            checked = returnEnabled,
+                                            onCheckedChange = { returnEnabled = it },
+                                            colors = SwitchDefaults.colors(checkedThumbColor = OmnixNavy, checkedTrackColor = OmnixNavy.copy(alpha = 0.5f)),
+                                        )
+                                    }
+
+                                    if (returnEnabled) {
+                                        Spacer(modifier = Modifier.height(12.dp))
+                                        OutlinedTextField(
+                                            value = returnName,
+                                            onValueChange = { returnName = it },
+                                            label = { Text("Sender / Store Business Name") },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            singleLine = true,
+                                        )
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        OutlinedTextField(
+                                            value = returnAddress,
+                                            onValueChange = { returnAddress = it },
+                                            label = { Text("Sender Return Postal Address (Multi-line)") },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            minLines = 3,
+                                            maxLines = 4,
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(16.dp))
+
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+                                shape = RoundedCornerShape(8.dp),
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    Text("Label Footer Directives", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    OutlinedTextField(
+                                        value = labelFooterNote,
+                                        onValueChange = { labelFooterNote = it },
+                                        label = { Text("Parcel Handling Advisory Note") },
+                                        placeholder = { Text("e.g. FRAGILE — PLEASE DO NOT BEND") },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        singleLine = true,
+                                    )
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column {
+                                            Text("Order Reference & Items Bar", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                            Text("Prints ORDER REF (ORD-...) and line item count at base", fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
+                                        }
+                                        Switch(
+                                            checked = printOrderRef,
+                                            onCheckedChange = { printOrderRef = it },
+                                            colors = SwitchDefaults.colors(checkedThumbColor = OmnixNavy, checkedTrackColor = OmnixNavy.copy(alpha = 0.5f)),
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(16.dp))
+
+                            OutlinedButton(
+                                onClick = { viewModel.printSampleShippingLabel() },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Print Test Label with Current Settings")
+                            }
+                        }
+
+                        // Right: Live Visual Preview
+                        Column(modifier = Modifier.weight(0.9f)) {
+                            Text("Live 4\" × 6\" Label Preview", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(8.dp),
+                                colors = CardDefaults.cardColors(containerColor = Color.White),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    if (returnEnabled) {
+                                        Text("If undelivered, return to: ${returnName.ifBlank { "Sample Coin Shop" }}", fontSize = 9.sp, color = Color.DarkGray, fontWeight = FontWeight.Medium)
+                                        val retLines = returnAddress.lines().filter { it.isNotBlank() }
+                                        Text(retLines.joinToString(", ").take(45), fontSize = 8.sp, color = Color.Gray)
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        HorizontalDivider(color = Color.LightGray)
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                    }
+
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(Color(0xFFF0F4FA))
+                                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                                    ) {
+                                        Text("Royal Mail 1st Class (UK only)", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = OmnixNavy)
+                                    }
+
+                                    Spacer(modifier = Modifier.height(14.dp))
+                                    Text("DELIVER TO:", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.Gray)
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text("Robert Scott", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.Black)
+                                    Text("14 Sample Street, Sample Lane", fontSize = 12.sp, color = Color.Black)
+                                    Text("Example Town, Suffolk", fontSize = 12.sp, color = Color.Black)
+                                    Text("EX1 1AA", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.Black)
+                                    Text("United Kingdom", fontSize = 12.sp, color = Color.Black)
+
+                                    Spacer(modifier = Modifier.height(18.dp))
+
+                                    if (labelFooterNote.isNotBlank()) {
+                                        Text(labelFooterNote, fontWeight = FontWeight.Bold, fontSize = 10.sp, color = OmnixNavy)
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                    }
+
+                                    if (printOrderRef) {
+                                        HorizontalDivider(thickness = 1.5.dp, color = Color.Black)
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text("ORDER REF: ORD-2026-0272", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = Color.Black)
+                                        Text("Date: 2026-11-08   |   Items: 10", fontSize = 9.sp, color = Color.DarkGray)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                1 -> {
+                    // A4 Packing Slip & Receipt Editor
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    ) {
+                        // Left: Form Inputs
+                        Column(modifier = Modifier.weight(1.1f)) {
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+                                shape = RoundedCornerShape(8.dp),
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    Text("Store Branding & Header", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    OutlinedTextField(
+                                        value = slipHeader,
+                                        onValueChange = { slipHeader = it },
+                                        label = { Text("Document Header Store Name") },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        singleLine = true,
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    OutlinedTextField(
+                                        value = slipTagline,
+                                        onValueChange = { slipTagline = it },
+                                        label = { Text("Store Tagline / Subtitle") },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        singleLine = true,
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(16.dp))
+
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+                                shape = RoundedCornerShape(8.dp),
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    Text("Payment Advice & Remittance Advice", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    OutlinedTextField(
+                                        value = slipInstructions,
+                                        onValueChange = { slipInstructions = it },
+                                        label = { Text("Payment Instructions for Postal Cheques & Orders") },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        minLines = 2,
+                                        maxLines = 4,
+                                    )
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    OutlinedTextField(
+                                        value = slipFooterNote,
+                                        onValueChange = { slipFooterNote = it },
+                                        label = { Text("Returns Policy & Inspection Notice") },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        minLines = 2,
+                                        maxLines = 3,
+                                    )
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column {
+                                            Text("Tear-Off Remittance Advice Rule", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                            Text("Only print tear-off slip for unpaid postal holds (omit for paid orders)", fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
+                                        }
+                                        Switch(
+                                            checked = remitHoldsOnly,
+                                            onCheckedChange = { remitHoldsOnly = it },
+                                            colors = SwitchDefaults.colors(checkedThumbColor = OmnixNavy, checkedTrackColor = OmnixNavy.copy(alpha = 0.5f)),
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(16.dp))
+
+                            OutlinedButton(
+                                onClick = { viewModel.printSamplePackingSlip() },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Print Test Packing Slip with Current Settings")
+                            }
+                        }
+
+                        // Right: Live Visual Preview
+                        Column(modifier = Modifier.weight(0.9f)) {
+                            Text("Live A4 Packing Slip Preview", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(8.dp),
+                                colors = CardDefaults.cardColors(containerColor = Color.White),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    Text(slipHeader.ifBlank { "Sample Coin Shop" }, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = OmnixNavy)
+                                    if (slipTagline.isNotBlank()) {
+                                        Text(slipTagline, fontSize = 10.sp, color = Color.Gray)
+                                    }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    HorizontalDivider()
+                                    Spacer(modifier = Modifier.height(8.dp))
+
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Column {
+                                            Text("INVOICE / DISPATCH TO:", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.Gray)
+                                            Text("Arthur Pendelton", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                            Text("42 High Street, Winchester", fontSize = 10.sp)
+                                            Text("SO23 9BL, United Kingdom", fontSize = 10.sp)
+                                        }
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text("ORDER REF: ORD-2026-0001", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = OmnixNavy)
+                                            Text("Date: 2026-11-08", fontSize = 10.sp, color = Color.DarkGray)
+                                            Text("Status: PAID (PayPal)", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF2E7D32))
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(12.dp))
+
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(Color(0xFFF8FAFD))
+                                            .padding(8.dp),
+                                    ) {
+                                        Column {
+                                            Text("DISPATCH & FULFILLMENT INFORMATION:", fontWeight = FontWeight.Bold, fontSize = 9.sp, color = OmnixNavy)
+                                            Text("Payment received via PayPal. Dispatched via Royal Mail 1st Class.", fontSize = 9.sp, color = Color.DarkGray)
+                                            Text(slipFooterNote, fontSize = 9.sp, color = Color.DarkGray)
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Text("Thank you for your order with ${slipHeader.ifBlank { "Sample Coin Shop" }}!", fontWeight = FontWeight.Bold, fontSize = 10.sp, color = OmnixNavy)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                2 -> {
+                    // Transactional & Reply Emails Editor
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                                .padding(3.dp),
+                        ) {
+                            listOf(
+                                "Order Dispatched",
+                                "Invoice / Hold Placed",
+                                "Payment Confirmed",
+                                "Enquiry Quick Reply",
+                            ).forEachIndexed { idx, label ->
+                                val isSel = emailTypeIndex == idx
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(if (isSel) OmnixNavy else Color.Transparent)
+                                        .clickable { emailTypeIndex = idx }
+                                        .padding(vertical = 6.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (isSel) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        // Placeholder pills
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)),
+                            shape = RoundedCornerShape(8.dp),
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text("Available Dynamic Placeholders:", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = OmnixNavy)
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    listOf(
+                                        "{customerName}",
+                                        "{orderNumber}",
+                                        "{storeName}",
+                                        "{shippingMethod}",
+                                        "{trackingInfo}",
+                                        "{totalAmount}",
+                                        "{paymentMethod}",
+                                        "{shippingAddress}",
+                                        "{itemCount}",
+                                        "{sku}",
+                                        "{itemTitle}",
+                                    ).forEach { tag ->
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(MaterialTheme.colorScheme.surface)
+                                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                        ) {
+                                            Text(tag, fontSize = 10.sp, color = OmnixNavy, fontWeight = FontWeight.Medium)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        val curSubject = when (emailTypeIndex) {
+                            0 -> emDispSub
+                            1 -> emInvSub
+                            2 -> emPaySub
+                            else -> emEnqSub
+                        }
+                        val curBody = when (emailTypeIndex) {
+                            0 -> emDispBody
+                            1 -> emInvBody
+                            2 -> emPayBody
+                            else -> emEnqBody
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(24.dp),
+                        ) {
+                            // Left: Editors
+                            Column(modifier = Modifier.weight(1.1f)) {
+                                OutlinedTextField(
+                                    value = curSubject,
+                                    onValueChange = { updated ->
+                                        when (emailTypeIndex) {
+                                            0 -> emDispSub = updated
+                                            1 -> emInvSub = updated
+                                            2 -> emPaySub = updated
+                                            else -> emEnqSub = updated
+                                        }
+                                    },
+                                    label = { Text("Email Subject Line") },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                )
+
+                                Spacer(modifier = Modifier.height(12.dp))
+
+                                OutlinedTextField(
+                                    value = curBody,
+                                    onValueChange = { updated ->
+                                        when (emailTypeIndex) {
+                                            0 -> emDispBody = updated
+                                            1 -> emInvBody = updated
+                                            2 -> emPayBody = updated
+                                            else -> emEnqBody = updated
+                                        }
+                                    },
+                                    label = { Text("Email Message Body") },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    minLines = 8,
+                                    maxLines = 12,
+                                )
+                            }
+
+                            // Right: Simulated Rendered Preview
+                            Column(modifier = Modifier.weight(0.9f)) {
+                                Text("Rendered Email Preview", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
+                                Spacer(modifier = Modifier.height(8.dp))
+
+                                val sampleStore = slipHeader.ifBlank { "Sample Coin Shop" }
+                                val previewSubject = curSubject
+                                    .replace("{storeName}", sampleStore)
+                                    .replace("{orderNumber}", "ORD-2026-0272")
+                                    .replace("{customerName}", "Robert Scott")
+                                    .replace("{sku}", "COIN-17060")
+                                    .replace("{itemTitle}", "Czech 1991 Slovak Fed Rep 1 Koruna")
+
+                                val previewBody = curBody
+                                    .replace("{storeName}", sampleStore)
+                                    .replace("{orderNumber}", "ORD-2026-0272")
+                                    .replace("{customerName}", "Robert Scott")
+                                    .replace("{shippingMethod}", "Royal Mail 1st Class (UK only)")
+                                    .replace("{trackingInfo}", "\nTracking Reference: RM123456789GB\n")
+                                    .replace("{totalAmount}", "3.95")
+                                    .replace("{paymentMethod}", "PayPal")
+                                    .replace("{shippingAddress}", "Robert Scott\n14 Sample Street, Sample Lane\nExample Town, EX1 1AA")
+                                    .replace("{itemCount}", "10")
+                                    .replace("{sku}", "COIN-17060")
+                                    .replace("{itemTitle}", "Czech 1991 Slovak Fed Rep 1 Koruna")
+
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(8.dp),
+                                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                                ) {
+                                    Column(modifier = Modifier.padding(16.dp)) {
+                                        Text("Subject: $previewSubject", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = OmnixNavy)
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        HorizontalDivider()
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        Text(
+                                            text = previewBody,
+                                            fontSize = 11.sp,
+                                            lineHeight = 16.sp,
+                                            color = Color(0xFF212121),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

@@ -79,6 +79,7 @@ import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixNavy
 import org.edranor.omnix.backoffice.ui.components.ChannelBadge
+import org.edranor.omnix.backoffice.ui.components.CompactSearchField
 import org.edranor.omnix.backoffice.ui.components.StatusBadge
 import org.edranor.omnix.backoffice.warehouse.hasFixableValidationIssues
 import org.edranor.omnix.backoffice.warehouse.validationIssues
@@ -120,31 +121,42 @@ fun ListingsManagerScreen(
                 )
             }
 
-            // Tab Buttons
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .padding(4.dp),
-            ) {
-                TabButton(
-                    title = "Active Listings",
-                    count = state.historicalListings.size,
-                    isSelected = state.currentTab == ListingsTab.ACTIVE_HISTORICAL,
-                    onClick = { viewModel.setTab(ListingsTab.ACTIVE_HISTORICAL) },
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                TabButton(
-                    title = "Exceptions",
-                    count = state.exceptionItems.size,
-                    isSelected = state.currentTab == ListingsTab.EXCEPTIONS,
-                    hasAlert = state.exceptionItems.isNotEmpty(),
-                    onClick = { viewModel.setTab(ListingsTab.EXCEPTIONS) },
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { viewModel.loadData() }) {
+                    Icon(Icons.Outlined.Refresh, contentDescription = "Refresh Listings", tint = OmnixNavy)
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+
+                // Tab Buttons
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(4.dp),
+                ) {
+                    TabButton(
+                        title = "Active Listings",
+                        count = state.historicalListings.size,
+                        isSelected = state.currentTab == ListingsTab.ACTIVE_HISTORICAL,
+                        onClick = { viewModel.setTab(ListingsTab.ACTIVE_HISTORICAL) },
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    TabButton(
+                        title = "Exceptions",
+                        count = state.exceptionItems.size,
+                        isSelected = state.currentTab == ListingsTab.EXCEPTIONS,
+                        hasAlert = state.exceptionItems.isNotEmpty(),
+                        onClick = { viewModel.setTab(ListingsTab.EXCEPTIONS) },
+                    )
+                }
             }
         }
 
         if (!state.statusMessage.isNullOrBlank()) {
+            androidx.compose.runtime.LaunchedEffect(state.statusMessage) {
+                kotlinx.coroutines.delay(4500L)
+                viewModel.dismissStatusMessage()
+            }
             Spacer(modifier = Modifier.height(Dimens.spacingSmall))
             Surface(
                 color = MaterialTheme.colorScheme.primaryContainer,
@@ -152,22 +164,36 @@ fun ListingsManagerScreen(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(
-                        Icons.Outlined.CheckCircle,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = state.statusMessage!!,
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        fontWeight = FontWeight.Medium,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(
+                            Icons.Outlined.CheckCircle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = state.statusMessage!!,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                    IconButton(
+                        onClick = { viewModel.dismissStatusMessage() },
+                        modifier = Modifier.size(22.dp),
+                    ) {
+                        Icon(
+                            Icons.Outlined.Close,
+                            contentDescription = "Dismiss",
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
                 }
             }
         }
@@ -180,14 +206,11 @@ fun ListingsManagerScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            OutlinedTextField(
+            CompactSearchField(
                 value = state.searchQuery,
                 onValueChange = { viewModel.setSearchQuery(it) },
-                placeholder = { Text("Search by title, SKU, or ID...") },
-                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                singleLine = true,
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.width(360.dp),
+                placeholder = "Search by title, SKU, or ID...",
+                modifier = Modifier.width(340.dp),
             )
 
             // Status filter chips for Active & Historical tab
@@ -203,7 +226,7 @@ fun ListingsManagerScreen(
                     }
                     if (state.thresholdDriftByItemId.isNotEmpty() || state.statusFilter == "THRESHOLD_DRIFT") {
                         FilterChip(
-                            label = "THRESHOLD DRIFT (${state.thresholdDriftByItemId.size})",
+                            label = "CHANNEL MISMATCH (${state.thresholdDriftByItemId.size})",
                             isSelected = state.statusFilter == "THRESHOLD_DRIFT",
                             onClick = { viewModel.setStatusFilter("THRESHOLD_DRIFT") },
                         )
@@ -211,7 +234,7 @@ fun ListingsManagerScreen(
                 }
             } else {
                 // Batch Action controls for Exceptions tab
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (state.selectedItemIds.isNotEmpty()) {
                         Text(
                             text = "${state.selectedItemIds.size} selected",
@@ -219,7 +242,6 @@ fun ListingsManagerScreen(
                             fontWeight = FontWeight.SemiBold,
                             color = OmnixNavy,
                         )
-                        Spacer(modifier = Modifier.width(Dimens.spacingSmall))
                         Button(
                             onClick = { viewModel.dismissSelectedToOwned() },
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828)),
@@ -227,9 +249,8 @@ fun ListingsManagerScreen(
                         ) {
                             Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Dismiss to Owned (${state.selectedItemIds.size})")
+                            Text("Remove from Sale (${state.selectedItemIds.size})")
                         }
-                        Spacer(modifier = Modifier.width(Dimens.spacingSmall))
                         OutlinedButton(
                             onClick = { viewModel.clearSelection() },
                             shape = RoundedCornerShape(8.dp),
@@ -632,7 +653,7 @@ private fun ExceptionsTable(
                     ) {
                         Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(13.dp), tint = Color(0xFFC62828))
                         Spacer(modifier = Modifier.width(3.dp))
-                        Text("Dismiss", fontSize = 11.sp, color = Color(0xFFC62828))
+                        Text("Remove", fontSize = 11.sp, color = Color(0xFFC62828))
                     }
                 }
             }
