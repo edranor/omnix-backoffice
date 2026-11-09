@@ -1578,17 +1578,22 @@ class StorefrontSyncOrchestrator(
         return Result.success(publishedCount)
     }
 
-    private fun isConnectivityFailure(errorMessage: String): Boolean {
+    internal fun isConnectivityFailure(errorMessage: String): Boolean {
         val lower = errorMessage.lowercase()
         return lower.contains("failed to connect") ||
             lower.contains("connection refused") ||
             lower.contains("connectexception") ||
             lower.contains("sockettimeoutexception") ||
+            lower.contains("socket timeout") ||
+            lower.contains("connect timeout") ||
+            lower.contains("timed out") ||
+            lower.contains("timeout") ||
             lower.contains("unresolvedaddressexception") ||
             lower.contains("connection reset") ||
             lower.contains("eofexception") ||
             lower.contains("network is unreachable") ||
-            lower.contains("no route to host")
+            lower.contains("no route to host") ||
+            lower.contains("storefront offline")
     }
 
     suspend fun runSyncCycle(
@@ -1613,6 +1618,22 @@ class StorefrontSyncOrchestrator(
         val pollRes = pollSyncUpdates(cleanUrl, token)
         val polled = pollRes.getOrDefault(0)
         var syncError: String? = pollRes.exceptionOrNull()?.message
+
+        // If Storefront is offline / timed out during initial poll, gracefully report offline without error
+        if (pollRes.isFailure && syncError != null && isConnectivityFailure(syncError)) {
+            val nowTime = BackofficeRepository.currentIsoTimestamp().substringAfter('T').take(8)
+            _syncProgress.value = SyncProgressState(
+                isSyncing = false,
+                phase = "Idle",
+                detail = "",
+                currentItem = 0,
+                totalItems = 0,
+                lastSyncedAt = nowTime,
+                lastSummary = "Storefront offline",
+                isError = false,
+            )
+            return Result.success(SyncCycleResult())
+        }
 
         try {
             refreshCustomers(cleanUrl, token)
@@ -1665,7 +1686,10 @@ class StorefrontSyncOrchestrator(
         if (revisions > 0) summaryParts.add("$revisions revised")
         if (polled > 0) summaryParts.add("$polled event(s) received")
 
-        val finalSummary = if (syncError != null && summaryParts.isEmpty()) {
+        val isConnError = syncError != null && isConnectivityFailure(syncError)
+        val finalSummary = if (isConnError && summaryParts.isEmpty()) {
+            "Storefront offline"
+        } else if (syncError != null && summaryParts.isEmpty()) {
             "Sync error: $syncError"
         } else if (summaryParts.isNotEmpty()) {
             summaryParts.joinToString(", ")
@@ -1681,7 +1705,7 @@ class StorefrontSyncOrchestrator(
             totalItems = 0,
             lastSyncedAt = nowTime,
             lastSummary = finalSummary,
-            isError = syncError != null && summaryParts.isEmpty(),
+            isError = syncError != null && summaryParts.isEmpty() && !isConnError,
         )
         _syncGeneration.value += 1L
         Result.success(

@@ -649,8 +649,8 @@ enum class PaymentMethod {
 }
 
 data class SyncCycleResult(
-    val drainedCount: Int,
-    val polledCount: Int,
+    val drainedCount: Int = 0,
+    val polledCount: Int = 0,
     val reconciledCount: Int = 0,
     val revisionsCount: Int = 0,
 )

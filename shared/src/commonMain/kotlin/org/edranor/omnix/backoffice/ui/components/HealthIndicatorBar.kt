@@ -122,7 +122,7 @@ fun HealthIndicatorBar(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                        } else if (syncProgress.lastSyncedAt != null) {
+                        } else if (syncProgress.lastSyncedAt != null && isStorefrontConnected) {
                             StatusPill(
                                 text = "Sync ${syncProgress.lastSyncedAt}: ${syncProgress.lastSummary ?: "Up to date"}",
                                 active = !syncProgress.isError,

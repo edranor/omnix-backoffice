@@ -18,6 +18,8 @@
 package org.edranor.omnix.backoffice.storefront.data
 
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.timeout
 import io.ktor.client.call.body
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
@@ -69,7 +71,13 @@ import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontCustomerRe
 import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontOrderRequest
 
 class StorefrontApiClient(
-    private val client: HttpClient = HttpClient(),
+    private val client: HttpClient = HttpClient {
+        install(HttpTimeout) {
+            requestTimeoutMillis = 15_000L
+            connectTimeoutMillis = 5_000L
+            socketTimeoutMillis = 15_000L
+        }
+    },
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -112,6 +120,11 @@ class StorefrontApiClient(
         return try {
             val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
                 client.get("$resolvedBase/api/v1/health") {
+                    timeout {
+                        requestTimeoutMillis = 4_000L
+                        connectTimeoutMillis = 3_000L
+                        socketTimeoutMillis = 4_000L
+                    }
                     if (!token.isNullOrBlank()) {
                         header(HttpHeaders.Authorization, "Bearer $token")
                     }

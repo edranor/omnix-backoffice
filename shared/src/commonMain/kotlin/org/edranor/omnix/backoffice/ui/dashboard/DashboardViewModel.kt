@@ -278,18 +278,23 @@ class DashboardViewModel(
             val result = orchestrator.runSyncCycle(sfUrl, sfToken, reconcileCatalog = true)
             if (result.isSuccess) {
                 val syncResult = result.getOrThrow()
-                val msg = buildString {
-                    append("Sync completed: ")
-                    if (syncResult.reconciledCount > 0) {
-                        append("${syncResult.reconciledCount} listings reconciled, ")
+                val isOffline = orchestrator.syncProgress.value.lastSummary == "Storefront offline"
+                val msg = if (isOffline) {
+                    "Storefront is currently offline."
+                } else {
+                    buildString {
+                        append("Sync completed: ")
+                        if (syncResult.reconciledCount > 0) {
+                            append("${syncResult.reconciledCount} listings reconciled, ")
+                        }
+                        if (syncResult.revisionsCount > 0) {
+                            append("${syncResult.revisionsCount} item updates pushed, ")
+                        }
+                        if (syncResult.drainedCount > 0) {
+                            append("${syncResult.drainedCount} queued items activated, ")
+                        }
+                        append("${syncResult.polledCount} updates received.")
                     }
-                    if (syncResult.revisionsCount > 0) {
-                        append("${syncResult.revisionsCount} item updates pushed, ")
-                    }
-                    if (syncResult.drainedCount > 0) {
-                        append("${syncResult.drainedCount} queued items activated, ")
-                    }
-                    append("${syncResult.polledCount} updates received.")
                 }
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,

@@ -33,6 +33,7 @@ import org.junit.Before
 import org.junit.Test
 import java.net.InetSocketAddress
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -708,6 +709,28 @@ class StorefrontSyncOrchestratorTest {
         assertTrue(publishedListingPayloads.any { it.contains("COIN-10099") && it.contains("inv_local_only_1") })
         assertEquals(baseUrl, repository.getSetting("last_synced_storefront_url"))
         assertEquals("new_cursor_1", repository.getSetting("storefront_sync_cursor"))
+    }
+
+    @Test
+    fun testRunSyncCycleReportsStorefrontOfflineWithoutErrorOnConnectivityFailure() = runTest {
+        // Use an invalid/unreachable port where connection will be refused immediately
+        val offlineUrl = "http://127.0.0.1:59999"
+        val res = orchestrator.runSyncCycle(offlineUrl, "dummy_token")
+        assertTrue(res.isSuccess)
+        val progress = orchestrator.syncProgress.value
+        assertEquals("Storefront offline", progress.lastSummary)
+        assertFalse(progress.isError)
+    }
+
+    @Test
+    fun testIsConnectivityFailureDetection() {
+        assertTrue(orchestrator.isConnectivityFailure("Socket timeout has expired [url=http://.../api/v1/sync/updates, socket_timeout=15000 ms]"))
+        assertTrue(orchestrator.isConnectivityFailure("Connect timeout has expired"))
+        assertTrue(orchestrator.isConnectivityFailure("Connection refused"))
+        assertTrue(orchestrator.isConnectivityFailure("Failed to connect to 127.0.0.1"))
+        assertTrue(orchestrator.isConnectivityFailure("Storefront offline"))
+        assertFalse(orchestrator.isConnectivityFailure("HTTP 500 Internal Server Error: Database failure"))
+        assertFalse(orchestrator.isConnectivityFailure("JSON parsing exception: unexpected token"))
     }
 
     private class FakeWarehouseGateway : WarehouseGateway {
