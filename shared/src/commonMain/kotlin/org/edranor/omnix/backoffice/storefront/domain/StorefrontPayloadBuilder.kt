@@ -53,7 +53,7 @@ object StorefrontPayloadBuilder {
     fun buildListingPayload(
         item: WarehouseItemSummary,
         sku: String? = item.sku,
-        targetChannel: String = item.targetChannel ?: "EBAY",
+        targetChannel: String = item.targetChannel ?: "DIRECT",
         askingPrice: Double? = item.askingPrice ?: item.purchasePrice,
         currency: String = "GBP",
         allowBestOffer: Boolean = false,

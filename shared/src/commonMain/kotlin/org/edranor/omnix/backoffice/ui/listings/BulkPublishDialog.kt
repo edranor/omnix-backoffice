@@ -124,8 +124,7 @@ fun BulkPublishDialog(
                 Spacer(modifier = Modifier.height(Dimens.spacingSmall))
                 Row(horizontalArrangement = Arrangement.spacedBy(Dimens.spacingSmall)) {
                     listOf(
-                        "COUNTRY_DEFAULT" to "Country Default (Omnix)",
-                        "EBAY" to "eBay",
+                        "COUNTRY_DEFAULT" to "Country Default (Showcase)",
                         "DIRECT" to "Direct Storefront",
                     ).forEach { (code, label) ->
                         val isSelected = selectedChannel == code
@@ -167,15 +166,7 @@ fun BulkPublishDialog(
                     LazyColumn {
                         items(itemsToPublish) { item ->
                             val itemPrice = item.askingPrice ?: item.purchasePrice ?: 0.0
-                            val explicitParam = when {
-                                selectedChannel == "COUNTRY_DEFAULT" -> null
-                                selectedChannel == "EBAY" &&
-                                    routeBelowThresholdToDirect &&
-                                    minEbayItemValue > 0.0 &&
-                                    itemPrice > 0.0 &&
-                                    itemPrice + 0.0001 < minEbayItemValue -> "DIRECT"
-                                else -> selectedChannel
-                            }
+                            val explicitParam = if (selectedChannel == "COUNTRY_DEFAULT") null else selectedChannel
                             val channelRes = ChannelPolicy.resolveForItem(
                                 item = item,
                                 minEbayItemValue = minEbayItemValue,
@@ -250,45 +241,6 @@ fun BulkPublishDialog(
                                 }
                             }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
-                        }
-                    }
-                }
-
-                if (selectedChannel == "EBAY" && belowThresholdItems.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFFFFF3E0))
-                            .padding(Dimens.paddingSmall),
-                    ) {
-                        Column {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Outlined.Warning, contentDescription = null, tint = Color(0xFFE65100), modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "${belowThresholdItems.size} selected items are priced below the £%.2f eBay threshold".format(minEbayItemValue),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFE65100),
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(
-                                    checked = routeBelowThresholdToDirect,
-                                    onCheckedChange = { routeBelowThresholdToDirect = it },
-                                    modifier = Modifier.size(24.dp),
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "Route items below £%.2f to Direct Storefront (Recommended)".format(minEbayItemValue),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                            }
                         }
                     }
                 }

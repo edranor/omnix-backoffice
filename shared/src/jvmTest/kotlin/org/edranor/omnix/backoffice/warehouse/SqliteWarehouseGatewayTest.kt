@@ -701,7 +701,7 @@ class SqliteWarehouseGatewayTest {
         val before = gateway.getItemById("inv_sov_1")
         assertNotNull(before)
         assertEquals(null, before.channelOverride)
-        assertEquals("EBAY", before.countryDefaultChannel)
+        assertEquals("DIRECT", before.countryDefaultChannel)
 
         assertTrue(gateway.setItemChannelOverride("inv_sov_1", "DIRECT"))
         val afterDirect = gateway.getItemById("inv_sov_1")
@@ -713,7 +713,7 @@ class SqliteWarehouseGatewayTest {
         val afterReset = gateway.getItemById("inv_sov_1")
         assertNotNull(afterReset)
         assertEquals(null, afterReset.channelOverride)
-        assertEquals("EBAY", afterReset.targetChannel)
+        assertEquals("DIRECT", afterReset.targetChannel)
     }
 
     @Test

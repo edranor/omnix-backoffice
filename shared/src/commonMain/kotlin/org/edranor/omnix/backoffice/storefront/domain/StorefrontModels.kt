@@ -67,31 +67,6 @@ data class CapabilitiesListResponse(
 )
 
 @Serializable
-data class EbayAdapterConfig(
-    val enabled: Boolean = false,
-    val environment: String = "SANDBOX",
-    val marketplaceId: String = "EBAY_GB",
-    val clientId: String = "",
-    val devId: String = "",
-    val clientSecret: String = "",
-    val ruName: String = "",
-    val refreshToken: String = "",
-    val merchantLocationKey: String = "DEFAULT_UK",
-    val fulfillmentPolicyId: String = "",
-    val paymentPolicyId: String = "",
-    val returnPolicyId: String = "",
-)
-
-@Serializable
-data class EbayVerifyResponse(
-    val ok: Boolean = false,
-    val environment: String? = null,
-    val marketplaceId: String? = null,
-    val sellerUsername: String? = null,
-    val message: String? = null,
-)
-
-@Serializable
 data class PriceBandConfig(
     val label: String,
     val min: Double? = null,

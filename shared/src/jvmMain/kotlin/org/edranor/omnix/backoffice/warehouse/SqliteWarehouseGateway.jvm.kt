@@ -1516,7 +1516,7 @@ class SqliteWarehouseGateway(
         }
 
         val evaluatedCountryDefault = JurisdictionPolicy.evaluateChannel(
-            requestedChannel = countryDefChannel?.takeIf { it.isNotBlank() } ?: "EBAY",
+            requestedChannel = countryDefChannel?.takeIf { it.isNotBlank() } ?: "DIRECT",
             countryCode = countryCode,
             countryName = countryName,
         ).effectiveChannel
@@ -1526,7 +1526,7 @@ class SqliteWarehouseGateway(
         val rawChannel = cleanOverride
             ?: dbTargetChannel?.takeIf { it.isNotBlank() }
             ?: countryDefChannel?.takeIf { it.isNotBlank() }
-            ?: "EBAY"
+            ?: "DIRECT"
 
         val evaluatedChannel = JurisdictionPolicy.evaluateChannel(
             requestedChannel = rawChannel,
@@ -1866,7 +1866,7 @@ class SqliteWarehouseGateway(
         val slug = trimmed.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
         val newId = if (trimmed.equals("Various", ignoreCase = true)) "co_various" else "co_${slug.ifBlank { UUID.randomUUID().toString().take(8) }}"
         val code = if (trimmed.equals("Various", ignoreCase = true)) "VAR" else null
-        val defChannel = JurisdictionPolicy.evaluateChannel("EBAY", code, trimmed).effectiveChannel
+        val defChannel = JurisdictionPolicy.evaluateChannel("DIRECT", code, trimmed).effectiveChannel
 
         val insertSql = when {
             hasDisplayName && hasDefaultChannel ->

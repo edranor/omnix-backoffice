@@ -577,11 +577,6 @@ class ListingsViewModel(
                 }
                 val itemChannel = when {
                     targetChannel == "COUNTRY_DEFAULT" || targetChannel == "DEFAULT" -> null
-                    targetChannel.equals("EBAY", ignoreCase = true) &&
-                        routeBelowThresholdToDirect &&
-                        minEbayVal > 0.0 &&
-                        price > 0.0 &&
-                        price + 0.0001 < minEbayVal -> "DIRECT"
                     else -> targetChannel
                 }
                 publishItem(item, itemChannel)

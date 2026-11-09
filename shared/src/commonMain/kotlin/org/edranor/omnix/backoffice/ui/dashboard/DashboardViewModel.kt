@@ -41,7 +41,6 @@ data class DashboardUiState(
     val databaseName: String = "omnix.db",
     val isWarehouseConnected: Boolean = false,
     val isStorefrontConnected: Boolean = false,
-    val isEbayConfigured: Boolean = false,
     val exceptionsCount: Int = 0,
     val activeCount: Int = 0,
     val activeTotalValue: Double = 0.0,
@@ -144,26 +143,6 @@ class DashboardViewModel(
                     apiClient.getHealth(sfUrl, sfToken?.ifBlank { null }).isSuccess
                 } else false
 
-                val localEbayEnabled = repository.getSetting("ebay_enabled")?.toBooleanStrictOrNull() ?: false
-                val localEbayClientId = repository.getSetting("ebay_client_id") ?: ""
-                val localEbayRefresh = repository.getSetting("ebay_refresh_token") ?: ""
-                val localEbayConfigured = localEbayEnabled && localEbayClientId.isNotBlank() && localEbayRefresh.isNotBlank()
-
-                val ebayConfigured = if (!localEbayConfigured) {
-                    false
-                } else if (sfOnline && !sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank()) {
-                    val capsRes = apiClient.getCapabilities(sfUrl, sfToken)
-                    if (capsRes.isSuccess) {
-                        capsRes.getOrThrow().any {
-                            it.adapterId.equals("ebay", ignoreCase = true) && it.isConfigured
-                        }
-                    } else {
-                        true
-                    }
-                } else {
-                    true
-                }
-
                 // Query BackOffice listings
                 val allListings = repository.getAllListings()
                 val activeListings = allListings.filter { it.listing_status == "ACTIVE" }
@@ -232,7 +211,6 @@ class DashboardViewModel(
                     databaseName = effectiveDbName,
                     isWarehouseConnected = warehouseAvailable,
                     isStorefrontConnected = sfOnline,
-                    isEbayConfigured = ebayConfigured,
                     exceptionsCount = exceptionsInWarehouse,
                     activeCount = activeCount,
                     activeTotalValue = activeVal,

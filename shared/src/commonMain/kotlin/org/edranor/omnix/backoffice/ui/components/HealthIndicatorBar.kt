@@ -54,7 +54,6 @@ fun HealthIndicatorBar(
     daemonPort: Int,
     isWarehouseConnected: Boolean,
     isStorefrontConnected: Boolean,
-    isEbayConfigured: Boolean,
     databaseName: String = "omnix.db",
     syncProgress: SyncProgressState? = null,
     modifier: Modifier = Modifier,
@@ -133,13 +132,11 @@ fun HealthIndicatorBar(
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = "Adapters: ",
+                        text = "Channel: ",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    AdapterChip(name = "Direct", active = isStorefrontConnected)
-                    Spacer(modifier = Modifier.width(4.dp))
-                    AdapterChip(name = "eBay", active = isEbayConfigured)
+                    AdapterChip(name = "Direct Storefront", active = isStorefrontConnected)
                 }
             }
         }

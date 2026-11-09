@@ -28,7 +28,6 @@ import org.edranor.omnix.backoffice.platform.BackgroundServiceController
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
-import org.edranor.omnix.backoffice.storefront.domain.EbayAdapterConfig
 import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails
 import org.edranor.omnix.backoffice.storefront.domain.ListingPricing
 import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
@@ -77,14 +76,9 @@ data class SettingsUiState(
     val isAuditing: Boolean = false,
     val auditIssues: List<AuditIssue> = emptyList(),
     val allowZeroPriceItems: Boolean = false,
-    val minEbayItemValue: Double = 2.50,
     val minimumBundleValue: Double = 5.00,
     val isResettingStorefront: Boolean = false,
     val adapterCapabilities: List<StoreCapabilities> = emptyList(),
-    val ebayConfig: EbayAdapterConfig = EbayAdapterConfig(),
-    val isSavingEbay: Boolean = false,
-    val ebayVerifyStatus: String = "IDLE", // IDLE, VERIFYING, VERIFIED, ERROR
-    val ebayVerifyMessage: String? = null,
     val feedbackMessage: String? = null,
     val isError: Boolean = false,
     val availablePrinters: List<String> = emptyList(),
@@ -172,7 +166,6 @@ class SettingsViewModel(
             val autostartEnabled = autostartController?.isAutostartEnabled() ?: false
             val command = autostartController?.getAutostartCommand()
             val allowZeroPrice = repository.getSetting("allow_zero_price_items")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false
-            val minEbayVal = repository.getSetting("min_ebay_item_value")?.trim('\'', '"', ' ')?.toDoubleOrNull() ?: 2.50
             val minBundleVal = repository.getSetting("minimum_bundle_value")?.trim('\'', '"', ' ')?.toDoubleOrNull() ?: 5.00
             val daemonPaused = repository.getSetting("sync_daemon_paused")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false
 
@@ -214,10 +207,10 @@ class SettingsViewModel(
             val emEnqBody = repository.getSetting("template_email_enquiry_body")
                 ?: "Hello {customerName},\n\nThank you for contacting {storeName} regarding {itemTitle} ({sku}).\n\n\n\nBest regards,\n{storeName}"
 
-            val localEbayConfig = loadLocalEbayConfig()
-
             _uiState.update {
                 it.copy(
+                    feedbackMessage = null,
+                    isError = false,
                     storefrontUrl = url,
                     storefrontToken = token,
                     syncIntervalSeconds = interval,
@@ -229,9 +222,7 @@ class SettingsViewModel(
                     isWarehouseConnected = isWhAvailable,
                     connectedDatabases = dbNames,
                     allowZeroPriceItems = allowZeroPrice,
-                    minEbayItemValue = minEbayVal,
                     minimumBundleValue = minBundleVal,
-                    ebayConfig = localEbayConfig,
                     availablePrinters = detectedPrinters,
                     documentPrinter = savedDocPrinter,
                     labelPrinter = savedLabelPrinter,
@@ -260,70 +251,15 @@ class SettingsViewModel(
 
             if (url.isNotBlank() && token.isNotBlank()) {
                 val capsRes = apiClient.getCapabilities(url, token)
-                val remoteEbayRes = apiClient.getEbayConfig(url, token)
                 val pluginsRes = apiClient.getPlugins(url, token)
-                val hasLocalEnabledPref = repository.getSetting("ebay_enabled") != null
                 _uiState.update { current ->
-                    val mergedEbay = if (remoteEbayRes.isSuccess) {
-                        val rem = remoteEbayRes.getOrThrow()
-                        rem.copy(
-                            enabled = if (hasLocalEnabledPref) current.ebayConfig.enabled else (rem.enabled && rem.refreshToken.isNotBlank()),
-                            clientSecret = rem.clientSecret.ifBlank { current.ebayConfig.clientSecret },
-                            refreshToken = rem.refreshToken.ifBlank { current.ebayConfig.refreshToken },
-                        )
-                    } else current.ebayConfig
                     current.copy(
                         adapterCapabilities = capsRes.getOrNull() ?: current.adapterCapabilities,
-                        ebayConfig = mergedEbay,
                         plugins = pluginsRes.getOrNull() ?: current.plugins,
                     )
                 }
             }
         }
-    }
-
-    fun toggleEbayEnabled(enabled: Boolean, onChanged: (() -> Unit)? = null) {
-        scope.launch {
-            repository.setSetting("ebay_enabled", enabled.toString())
-            _uiState.update { current ->
-                current.copy(
-                    ebayConfig = current.ebayConfig.copy(enabled = enabled),
-                )
-            }
-            onChanged?.invoke()
-        }
-    }
-
-    private fun loadLocalEbayConfig(): EbayAdapterConfig {
-        return EbayAdapterConfig(
-            enabled = repository.getSetting("ebay_enabled")?.toBooleanStrictOrNull() ?: false,
-            environment = repository.getSetting("ebay_environment")?.takeIf { it.isNotBlank() } ?: "SANDBOX",
-            marketplaceId = repository.getSetting("ebay_marketplace_id")?.takeIf { it.isNotBlank() } ?: "EBAY_GB",
-            clientId = repository.getSetting("ebay_client_id") ?: "",
-            devId = repository.getSetting("ebay_dev_id") ?: "",
-            clientSecret = repository.getSetting("ebay_client_secret") ?: "",
-            ruName = repository.getSetting("ebay_ru_name") ?: "",
-            refreshToken = repository.getSetting("ebay_refresh_token") ?: "",
-            merchantLocationKey = repository.getSetting("ebay_merchant_location_key")?.takeIf { it.isNotBlank() } ?: "DEFAULT_UK",
-            fulfillmentPolicyId = repository.getSetting("ebay_fulfillment_policy_id") ?: "",
-            paymentPolicyId = repository.getSetting("ebay_payment_policy_id") ?: "",
-            returnPolicyId = repository.getSetting("ebay_return_policy_id") ?: "",
-        )
-    }
-
-    private fun saveLocalEbayConfig(config: EbayAdapterConfig) {
-        repository.setSetting("ebay_enabled", config.enabled.toString())
-        repository.setSetting("ebay_environment", config.environment.trim())
-        repository.setSetting("ebay_marketplace_id", config.marketplaceId.trim())
-        repository.setSetting("ebay_client_id", config.clientId.trim())
-        repository.setSetting("ebay_dev_id", config.devId.trim())
-        repository.setSetting("ebay_client_secret", config.clientSecret.trim())
-        repository.setSetting("ebay_ru_name", config.ruName.trim())
-        repository.setSetting("ebay_refresh_token", config.refreshToken.trim())
-        repository.setSetting("ebay_merchant_location_key", config.merchantLocationKey.trim())
-        repository.setSetting("ebay_fulfillment_policy_id", config.fulfillmentPolicyId.trim())
-        repository.setSetting("ebay_payment_policy_id", config.paymentPolicyId.trim())
-        repository.setSetting("ebay_return_policy_id", config.returnPolicyId.trim())
     }
 
     fun savePrinterSettings(
@@ -703,127 +639,6 @@ class SettingsViewModel(
         }
     }
 
-    fun saveEbayConfig(config: EbayAdapterConfig, onSaved: (() -> Unit)? = null) {
-        scope.launch {
-            val cleaned = config.copy(
-                environment = config.environment.trim().uppercase().ifBlank { "SANDBOX" },
-                marketplaceId = config.marketplaceId.trim().uppercase().ifBlank { "EBAY_GB" },
-                clientId = config.clientId.trim(),
-                devId = config.devId.trim(),
-                clientSecret = config.clientSecret.trim(),
-                ruName = config.ruName.trim(),
-                refreshToken = config.refreshToken.trim(),
-                merchantLocationKey = config.merchantLocationKey.trim().ifBlank { "DEFAULT_UK" },
-                fulfillmentPolicyId = config.fulfillmentPolicyId.trim(),
-                paymentPolicyId = config.paymentPolicyId.trim(),
-                returnPolicyId = config.returnPolicyId.trim(),
-            )
-            _uiState.update { it.copy(isSavingEbay = true, ebayConfig = cleaned) }
-            saveLocalEbayConfig(cleaned)
-
-            val url = _uiState.value.storefrontUrl
-            val token = _uiState.value.storefrontToken
-            if (url.isBlank() || token.isBlank()) {
-                _uiState.update {
-                    it.copy(
-                        isSavingEbay = false,
-                        feedbackMessage = "eBay configuration saved locally. Connect Storefront Cloud to push adapter credentials.",
-                        isError = false,
-                    )
-                }
-                onSaved?.invoke()
-                return@launch
-            }
-
-            val pushRes = apiClient.updateEbayConfig(url, token, cleaned)
-            val capsRes = apiClient.getCapabilities(url, token)
-            if (pushRes.isSuccess) {
-                _uiState.update {
-                    it.copy(
-                        isSavingEbay = false,
-                        ebayConfig = cleaned,
-                        adapterCapabilities = capsRes.getOrNull() ?: it.adapterCapabilities,
-                        feedbackMessage = "eBay (${cleaned.environment}) configuration saved and pushed to Storefront.",
-                        isError = false,
-                    )
-                }
-            } else {
-                _uiState.update {
-                    it.copy(
-                        isSavingEbay = false,
-                        ebayConfig = cleaned,
-                        adapterCapabilities = capsRes.getOrNull() ?: it.adapterCapabilities,
-                        feedbackMessage = "Saved locally, but Storefront push returned: ${pushRes.exceptionOrNull()?.message}",
-                        isError = true,
-                    )
-                }
-            }
-            onSaved?.invoke()
-        }
-    }
-
-    fun verifyEbayConnection(config: EbayAdapterConfig) {
-        scope.launch {
-            val url = _uiState.value.storefrontUrl
-            val token = _uiState.value.storefrontToken
-            if (url.isBlank() || token.isBlank()) {
-                _uiState.update {
-                    it.copy(
-                        ebayVerifyStatus = "ERROR",
-                        ebayVerifyMessage = "Storefront URL and Token are required.",
-                        feedbackMessage = "Configure Storefront connection before verifying eBay adapter.",
-                        isError = true,
-                    )
-                }
-                return@launch
-            }
-
-            _uiState.update {
-                it.copy(
-                    ebayVerifyStatus = "VERIFYING",
-                    ebayVerifyMessage = "Storefront is testing eBay ${config.environment} credentials...",
-                )
-            }
-
-            val res = apiClient.verifyEbayConfig(url, token, config)
-            if (res.isSuccess) {
-                val body = res.getOrThrow()
-                if (body.ok) {
-                    val sellerInfo = body.sellerUsername?.let { " (Seller: $it)" } ?: ""
-                    val msg = body.message ?: "eBay ${body.environment ?: config.environment} connection verified$sellerInfo."
-                    _uiState.update {
-                        it.copy(
-                            ebayVerifyStatus = "VERIFIED",
-                            ebayVerifyMessage = msg,
-                            feedbackMessage = msg,
-                            isError = false,
-                        )
-                    }
-                } else {
-                    val err = body.message ?: "eBay verification rejected by Storefront."
-                    _uiState.update {
-                        it.copy(
-                            ebayVerifyStatus = "ERROR",
-                            ebayVerifyMessage = err,
-                            feedbackMessage = "eBay verification failed: $err",
-                            isError = true,
-                        )
-                    }
-                }
-            } else {
-                val err = res.exceptionOrNull()?.message ?: "Unknown verification error"
-                _uiState.update {
-                    it.copy(
-                        ebayVerifyStatus = "ERROR",
-                        ebayVerifyMessage = err,
-                        feedbackMessage = "eBay verification failed: $err",
-                        isError = true,
-                    )
-                }
-            }
-        }
-    }
-
     fun validateAndSetDbPath(newPath: String, onChanged: (() -> Unit)? = null) {
         scope.launch {
             warehouseGateway.setDatabasePath(newPath.trim())
@@ -897,18 +712,46 @@ class SettingsViewModel(
         }
     }
 
-    fun updateThresholdSettings(minEbayValue: Double, minBundleValue: Double) {
+    fun updateThresholdSettings(minBundleValue: Double) {
         scope.launch {
-            val cleanEbay = minEbayValue.coerceAtLeast(0.0)
             val cleanBundle = minBundleValue.coerceAtLeast(0.0)
-            repository.setSetting("min_ebay_item_value", cleanEbay.toString())
             repository.setSetting("minimum_bundle_value", cleanBundle.toString())
             _uiState.update {
                 it.copy(
-                    minEbayItemValue = cleanEbay,
                     minimumBundleValue = cleanBundle,
                 )
             }
+        }
+    }
+
+    fun savePublishingPolicies(
+        minimumBundleValue: Double,
+        onSaved: (() -> Unit)? = null,
+    ) {
+        scope.launch {
+            val cleanBundle = minimumBundleValue.coerceAtLeast(0.0)
+            repository.setSetting("minimum_bundle_value", cleanBundle.toString())
+            _uiState.update {
+                it.copy(
+                    minimumBundleValue = cleanBundle,
+                    feedbackMessage = "Storefront policies saved successfully.",
+                    isError = false,
+                )
+            }
+            val url = _uiState.value.storefrontUrl.trim()
+            val token = _uiState.value.storefrontToken.trim()
+            if (url.isNotBlank() && token.isNotBlank()) {
+                val sfConfigRes = apiClient.getStorefrontConfig(url, token)
+                if (sfConfigRes.isSuccess) {
+                    val existingConfig = sfConfigRes.getOrThrow()
+                    val currentShipping = existingConfig.shippingRates ?: ShippingRateConfig()
+                    val updatedConfig = existingConfig.copy(
+                        shippingRates = currentShipping.copy(minimumBundleValue = cleanBundle),
+                    )
+                    apiClient.updateStorefrontConfig(url, token, updatedConfig)
+                }
+            }
+            onSaved?.invoke()
         }
     }
 
@@ -917,7 +760,6 @@ class SettingsViewModel(
         token: String,
         intervalSeconds: Int,
         dbPath: String,
-        minEbayItemValue: Double = _uiState.value.minEbayItemValue,
         minimumBundleValue: Double = _uiState.value.minimumBundleValue,
         onSaved: (() -> Unit)? = null,
     ) {
@@ -925,13 +767,11 @@ class SettingsViewModel(
             val cleanUrl = url.trim()
             val cleanToken = token.trim()
             val previousUrl = repository.getSetting("storefront_url")?.trim()
-            val cleanEbay = minEbayItemValue.coerceAtLeast(0.0)
             val cleanBundle = minimumBundleValue.coerceAtLeast(0.0)
             repository.setSetting("storefront_url", cleanUrl)
             repository.setSetting("storefront_token", cleanToken)
             repository.setSetting("storefront_sync_interval", intervalSeconds.toString())
             repository.setSetting("warehouse_db_path", dbPath.trim())
-            repository.setSetting("min_ebay_item_value", cleanEbay.toString())
             repository.setSetting("minimum_bundle_value", cleanBundle.toString())
 
             if (!previousUrl.isNullOrBlank() && !previousUrl.equals(cleanUrl, ignoreCase = true)) {
@@ -975,7 +815,6 @@ class SettingsViewModel(
                     storefrontToken = token.trim(),
                     syncIntervalSeconds = intervalSeconds,
                     warehouseDbPath = dbPath.trim(),
-                    minEbayItemValue = cleanEbay,
                     minimumBundleValue = cleanBundle,
                     isWarehouseConnected = isWhAvailable,
                     connectedDatabases = dbNames,

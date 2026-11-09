@@ -57,9 +57,9 @@ class ChannelPolicyTest {
     }
 
     @Test
-    fun testCountryEbayDefaultsToDirectWhenBelowThresholdAndEbayWhenAtOrAbove() {
+    fun testCountryAlwaysResolvesToDirect() {
         val below = ChannelPolicy.resolve(
-            countryDefaultChannel = "EBAY",
+            countryDefaultChannel = "DIRECT",
             channelOverride = null,
             countryCode = "GB",
             countryName = "United Kingdom",
@@ -68,96 +68,55 @@ class ChannelPolicyTest {
         )
         assertEquals("DIRECT", below.defaultChannel)
         assertEquals("DIRECT", below.effectiveChannel)
-        assertTrue(below.isAutoRoutedBelowThreshold)
+        assertFalse(below.isAutoRoutedBelowThreshold)
         assertFalse(below.isBelowEbayThresholdWarning)
         assertEquals("Direct", below.displayBadgeLabel)
 
         val above = ChannelPolicy.resolve(
-            countryDefaultChannel = "EBAY",
+            countryDefaultChannel = "DIRECT",
             channelOverride = null,
             countryCode = "GB",
             countryName = "United Kingdom",
             askingPrice = 5.00,
             minEbayItemValue = 5.00,
         )
-        assertEquals("EBAY", above.defaultChannel)
-        assertEquals("EBAY", above.effectiveChannel)
+        assertEquals("DIRECT", above.defaultChannel)
+        assertEquals("DIRECT", above.effectiveChannel)
         assertFalse(above.isAutoRoutedBelowThreshold)
-        assertEquals("eBay", above.displayBadgeLabel)
+        assertEquals("Direct", above.displayBadgeLabel)
     }
 
     @Test
-    fun testExplicitOverridesAndBelowThresholdWarning() {
-        // Explicit EBAY override below threshold -> honors EBAY and emits warning
-        val ebayOverrideBelow = ChannelPolicy.resolve(
-            countryDefaultChannel = "EBAY",
-            channelOverride = "EBAY",
-            countryCode = "GB",
-            countryName = "United Kingdom",
-            askingPrice = 2.00,
-            minEbayItemValue = 5.00,
-        )
-        assertEquals("DIRECT", ebayOverrideBelow.defaultChannel)
-        assertEquals("EBAY", ebayOverrideBelow.effectiveChannel)
-        assertFalse(ebayOverrideBelow.isAutoRoutedBelowThreshold)
-        assertTrue(ebayOverrideBelow.isBelowEbayThresholdWarning)
-        assertNotNull(ebayOverrideBelow.warningMessage)
-        assertEquals("eBay (⚠ < £5.00)", ebayOverrideBelow.displayBadgeLabel)
-
-        // Explicit DIRECT override above threshold -> honors DIRECT without warning
-        val directOverrideAbove = ChannelPolicy.resolve(
-            countryDefaultChannel = "EBAY",
+    fun testExplicitOverridesNormalizeToDirect() {
+        val directOverride = ChannelPolicy.resolve(
+            countryDefaultChannel = "DIRECT",
             channelOverride = "DIRECT",
             countryCode = "GB",
             countryName = "United Kingdom",
             askingPrice = 25.00,
             minEbayItemValue = 5.00,
         )
-        assertEquals("EBAY", directOverrideAbove.defaultChannel)
-        assertEquals("DIRECT", directOverrideAbove.effectiveChannel)
-        assertFalse(directOverrideAbove.isBelowEbayThresholdWarning)
-        assertNull(directOverrideAbove.warningMessage)
+        assertEquals("DIRECT", directOverride.defaultChannel)
+        assertEquals("DIRECT", directOverride.effectiveChannel)
+        assertFalse(directOverride.isBelowEbayThresholdWarning)
+        assertNull(directOverride.warningMessage)
+        assertEquals("Direct", directOverride.displayBadgeLabel)
     }
 
     @Test
-    fun testThresholdDriftEvaluationOnActiveListings() {
-        // Active EBAY listing priced at £3.50 when threshold is raised to £5.00
-        val ebayBelow = ChannelPolicy.evaluateListingThresholdDrift(
-            currentListingChannel = "EBAY",
-            askingPrice = 3.50,
-            countryDefaultChannel = "EBAY",
-            channelOverride = null,
-            countryCode = "GB",
-            countryName = "United Kingdom",
-            minEbayItemValue = 5.00,
-        )
-        assertEquals(ThresholdDriftType.EBAY_BELOW_THRESHOLD, ebayBelow.driftType)
-        assertEquals("DIRECT", ebayBelow.recommendedChannel)
-
-        // Same active EBAY listing when pinned with explicit EBAY override -> no drift
-        val ebayPinned = ChannelPolicy.evaluateListingThresholdDrift(
-            currentListingChannel = "EBAY",
-            askingPrice = 3.50,
-            countryDefaultChannel = "EBAY",
-            channelOverride = "EBAY",
-            countryCode = "GB",
-            countryName = "United Kingdom",
-            minEbayItemValue = 5.00,
-        )
-        assertEquals(ThresholdDriftType.NONE, ebayPinned.driftType)
-        assertTrue(ebayPinned.isPinnedOverride)
-
-        // Active DIRECT listing from eBay country priced at £4.00 when threshold is lowered to £2.50
-        val directEligible = ChannelPolicy.evaluateListingThresholdDrift(
+    fun testThresholdDriftEvaluationReturnsNone() {
+        val drift = ChannelPolicy.evaluateListingThresholdDrift(
             currentListingChannel = "DIRECT",
-            askingPrice = 4.00,
-            countryDefaultChannel = "EBAY",
+            askingPrice = 3.50,
+            countryDefaultChannel = "DIRECT",
             channelOverride = null,
             countryCode = "GB",
             countryName = "United Kingdom",
-            minEbayItemValue = 2.50,
+            minEbayItemValue = 5.00,
         )
-        assertEquals(ThresholdDriftType.DIRECT_ELIGIBLE_FOR_EBAY, directEligible.driftType)
-        assertEquals("EBAY", directEligible.recommendedChannel)
+        assertEquals(ThresholdDriftType.NONE, drift.driftType)
+        assertEquals("DIRECT", drift.recommendedChannel)
+        assertEquals("DIRECT", drift.currentChannel)
+        assertFalse(drift.isPinnedOverride)
     }
 }

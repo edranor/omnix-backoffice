@@ -50,6 +50,7 @@ import androidx.compose.material.icons.outlined.Error
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.LocalShipping
+import androidx.compose.material.icons.outlined.Policy
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RestartAlt
@@ -96,7 +97,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.edranor.omnix.backoffice.platform.PlatformFilePicker
-import org.edranor.omnix.backoffice.storefront.domain.EbayAdapterConfig
 import org.edranor.omnix.backoffice.storefront.domain.PluginStateDto
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixNavy
@@ -105,7 +105,6 @@ import org.edranor.omnix.backoffice.theme.OmnixNavy
 fun AuditAndSettingsScreen(
     viewModel: SettingsViewModel,
     filePicker: PlatformFilePicker? = null,
-    onEbayConfigSaved: (() -> Unit)? = null,
 ) {
     val state by viewModel.uiState.collectAsState()
     var selectedTab by remember { mutableStateOf(0) }
@@ -139,7 +138,6 @@ fun AuditAndSettingsScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = {
                     viewModel.loadSettings()
-                    onEbayConfigSaved?.invoke()
                 }) {
                     Icon(Icons.Outlined.Refresh, contentDescription = "Reload", tint = OmnixNavy)
                 }
@@ -166,13 +164,16 @@ fun AuditAndSettingsScreen(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = Alignment.Top,
                 ) {
                     Text(
                         text = state.feedbackMessage ?: "",
                         color = if (state.isError) Color(0xFFC62828) else OmnixNavy,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp,
+                        maxLines = 4,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
                     )
                     IconButton(
                         onClick = { viewModel.dismissFeedback() },
@@ -218,6 +219,17 @@ fun AuditAndSettingsScreen(
                 onClick = { selectedTab = 2 },
                 text = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Policy, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Policies", fontWeight = FontWeight.SemiBold)
+                    }
+                },
+            )
+            Tab(
+                selected = selectedTab == 3,
+                onClick = { selectedTab = 3 },
+                text = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Printers", fontWeight = FontWeight.SemiBold)
@@ -225,8 +237,8 @@ fun AuditAndSettingsScreen(
                 },
             )
             Tab(
-                selected = selectedTab == 3,
-                onClick = { selectedTab = 3 },
+                selected = selectedTab == 4,
+                onClick = { selectedTab = 4 },
                 text = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.Description, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -236,8 +248,8 @@ fun AuditAndSettingsScreen(
                 },
             )
             Tab(
-                selected = selectedTab == 4,
-                onClick = { selectedTab = 4 },
+                selected = selectedTab == 5,
+                onClick = { selectedTab = 5 },
                 text = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.SyncProblem, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -252,10 +264,11 @@ fun AuditAndSettingsScreen(
 
         // Content
         when (selectedTab) {
-            0 -> ConnectivitySettingsTab(state, viewModel, filePicker, onEbayConfigSaved)
-            1 -> SalesChannelsTab(state, viewModel, onEbayConfigSaved)
-            2 -> PrintersHardwareTab(state, viewModel)
-            3 -> TemplatesLayoutTab(state, viewModel)
+            0 -> ConnectivitySettingsTab(state, viewModel, filePicker)
+            1 -> SalesChannelsTab(state, viewModel)
+            2 -> PublishingPoliciesTab(state, viewModel)
+            3 -> PrintersHardwareTab(state, viewModel)
+            4 -> TemplatesLayoutTab(state, viewModel)
             else -> DriftAuditorTab(state, viewModel)
         }
     }
@@ -272,8 +285,6 @@ private fun ConnectivitySettingsTab(
     var tokenText by remember(state.storefrontToken) { mutableStateOf(state.storefrontToken) }
     var dbPathText by remember(state.warehouseDbPath) { mutableStateOf(state.warehouseDbPath) }
     var intervalSec by remember(state.syncIntervalSeconds) { mutableStateOf(state.syncIntervalSeconds) }
-    var minEbayValueText by remember(state.minEbayItemValue) { mutableStateOf("%.2f".format(state.minEbayItemValue)) }
-    var minBundleValueText by remember(state.minimumBundleValue) { mutableStateOf("%.2f".format(state.minimumBundleValue)) }
     var confirmReset by remember { mutableStateOf(false) }
 
     Card(
@@ -555,72 +566,7 @@ private fun ConnectivitySettingsTab(
             HorizontalDivider()
             Spacer(modifier = Modifier.height(Dimens.spacingLarge))
 
-            // Section 4: Publishing & Validation Policies
-            Text(text = "Publishing & Marketplace Policies", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Configure marketplace safeguard rules and validation criteria before items are published.",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(text = "Allow Zero-Price (£0.00) / Free Listings", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "When disabled (recommended), any item with a £0.00 asking price fails validation and transitions to FOR_SALE_INVALID status. When enabled, promotional and free items may be published.",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                Switch(
-                    checked = state.allowZeroPriceItems,
-                    onCheckedChange = { viewModel.toggleAllowZeroPriceItems(it) },
-                    colors = SwitchDefaults.colors(checkedThumbColor = OmnixNavy),
-                )
-            }
-
-            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                OutlinedTextField(
-                    value = minEbayValueText,
-                    onValueChange = { minEbayValueText = it },
-                    label = { Text("Minimum eBay Item Value (£)") },
-                    supportingText = {
-                        Text("Items priced below this value route to Direct Storefront instead of eBay.")
-                    },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                )
-
-                OutlinedTextField(
-                    value = minBundleValueText,
-                    onValueChange = { minBundleValueText = it },
-                    label = { Text("Minimum Basket / Order Value (£)") },
-                    supportingText = {
-                        Text("Minimum subtotal required for Storefront direct purchase / basket holds.")
-                    },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                )
-            }
-
-            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
-            HorizontalDivider()
-            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
-
-            // Section 5: Legacy Data Migration (Drupal Archive)
+            // Section 4: Legacy Data Migration (Drupal Archive)
             Text(text = "Legacy Data Migration", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
             Spacer(modifier = Modifier.height(4.dp))
             Text(
@@ -662,7 +608,7 @@ private fun ConnectivitySettingsTab(
             HorizontalDivider()
             Spacer(modifier = Modifier.height(Dimens.spacingLarge))
 
-            // Section 6: Clean Reset & Delist All Storefront Listings
+            // Section 5: Clean Reset & Delist All Storefront Listings
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -727,8 +673,6 @@ private fun ConnectivitySettingsTab(
                             token = tokenText,
                             intervalSeconds = intervalSec,
                             dbPath = dbPathText,
-                            minEbayItemValue = minEbayValueText.toDoubleOrNull() ?: state.minEbayItemValue,
-                            minimumBundleValue = minBundleValueText.toDoubleOrNull() ?: state.minimumBundleValue,
                             onSaved = onResetComplete,
                         )
                     },
@@ -744,45 +688,175 @@ private fun ConnectivitySettingsTab(
 }
 
 @Composable
+private fun PublishingPoliciesTab(
+    state: SettingsUiState,
+    viewModel: SettingsViewModel,
+    onPoliciesSaved: (() -> Unit)? = null,
+) {
+    var minBundleValueText by remember(state.minimumBundleValue) { mutableStateOf("%.2f".format(state.minimumBundleValue)) }
+
+    Card(
+        modifier = Modifier.fillMaxSize(),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(Dimens.paddingLarge)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            // Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Storefront Publishing Policies",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = OmnixNavy,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Configure listing validation criteria, price safeguards, and order checkout constraints.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
+            HorizontalDivider()
+            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
+
+            // Section 1: Listing Safeguard Rules
+            Text(text = "Listing Safeguard Rules", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
+            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = "Allow Zero-Price (£0.00) / Free Listings", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "When disabled (recommended), any item with a £0.00 asking price fails validation and transitions to FOR_SALE_INVALID status. When enabled, promotional and free items may be published.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                Switch(
+                    checked = state.allowZeroPriceItems,
+                    onCheckedChange = { viewModel.toggleAllowZeroPriceItems(it) },
+                    colors = SwitchDefaults.colors(checkedThumbColor = OmnixNavy),
+                )
+            }
+
+            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
+
+            // Section 2: Storefront Basket & Order Constraints
+            Text(text = "Storefront Basket & Order Constraints", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
+            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+            OutlinedTextField(
+                value = minBundleValueText,
+                onValueChange = { minBundleValueText = it },
+                label = { Text("Minimum Basket / Order Value (£)") },
+                supportingText = {
+                    Text("Minimum subtotal required for Storefront direct purchase / basket holds. Baskets below this amount cannot proceed to checkout.")
+                },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+            )
+
+            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
+            HorizontalDivider()
+            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
+
+            // Active Policies Summary Card
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(OmnixNavy.copy(alpha = 0.05f))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = Color(0xFF2E7D32), modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Direct Sales Channel Architecture",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        color = OmnixNavy,
+                    )
+                }
+                Text(
+                    text = "Omnix operates exclusively on the Direct Storefront showcase channel, providing clean inventory presentation and direct customer inquiries without external marketplace friction.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                Spacer(modifier = Modifier.height(2.dp))
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Security, contentDescription = null, tint = Color(0xFF1565C0), modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Jurisdiction & Sanctions Compliance",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        color = OmnixNavy,
+                    )
+                }
+                Text(
+                    text = "Items associated with restricted jurisdictions (e.g. Cuba, Iran, North Korea, Syria, Crimea) are automatically flagged and restricted in accordance with export control policies.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
+            HorizontalDivider()
+            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
+
+            // Save Policies Button
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Button(
+                    onClick = {
+                        viewModel.savePublishingPolicies(
+                            minimumBundleValue = minBundleValueText.toDoubleOrNull() ?: state.minimumBundleValue,
+                            onSaved = onPoliciesSaved,
+                        )
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                ) {
+                    Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Save Policies")
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SalesChannelsTab(
     state: SettingsUiState,
     viewModel: SettingsViewModel,
-    onEbayConfigSaved: (() -> Unit)? = null,
 ) {
-    var enabled by remember(state.ebayConfig.enabled) { mutableStateOf(state.ebayConfig.enabled) }
-    var environment by remember(state.ebayConfig.environment) { mutableStateOf(state.ebayConfig.environment) }
-    var marketplaceId by remember(state.ebayConfig.marketplaceId) { mutableStateOf(state.ebayConfig.marketplaceId) }
-    var clientId by remember(state.ebayConfig.clientId) { mutableStateOf(state.ebayConfig.clientId) }
-    var devId by remember(state.ebayConfig.devId) { mutableStateOf(state.ebayConfig.devId) }
-    var clientSecret by remember(state.ebayConfig.clientSecret) { mutableStateOf(state.ebayConfig.clientSecret) }
-    var ruName by remember(state.ebayConfig.ruName) { mutableStateOf(state.ebayConfig.ruName) }
-    var refreshToken by remember(state.ebayConfig.refreshToken) { mutableStateOf(state.ebayConfig.refreshToken) }
-    var merchantLocationKey by remember(state.ebayConfig.merchantLocationKey) { mutableStateOf(state.ebayConfig.merchantLocationKey) }
-    var fulfillmentPolicyId by remember(state.ebayConfig.fulfillmentPolicyId) { mutableStateOf(state.ebayConfig.fulfillmentPolicyId) }
-    var paymentPolicyId by remember(state.ebayConfig.paymentPolicyId) { mutableStateOf(state.ebayConfig.paymentPolicyId) }
-    var returnPolicyId by remember(state.ebayConfig.returnPolicyId) { mutableStateOf(state.ebayConfig.returnPolicyId) }
-
-    var showSecrets by remember { mutableStateOf(false) }
-
-    fun currentConfigSnapshot(): EbayAdapterConfig = EbayAdapterConfig(
-        enabled = enabled,
-        environment = environment,
-        marketplaceId = marketplaceId,
-        clientId = clientId,
-        devId = devId,
-        clientSecret = clientSecret,
-        ruName = ruName,
-        refreshToken = refreshToken,
-        merchantLocationKey = merchantLocationKey,
-        fulfillmentPolicyId = fulfillmentPolicyId,
-        paymentPolicyId = paymentPolicyId,
-        returnPolicyId = returnPolicyId,
-    )
-
-    val ebayRemoteCap = state.adapterCapabilities.firstOrNull { it.adapterId.equals("ebay", ignoreCase = true) }
-    val hasLocalEbayCreds = clientId.isNotBlank() && refreshToken.isNotBlank()
-    val isEbayReady = enabled && hasLocalEbayCreds && (ebayRemoteCap?.isConfigured ?: true)
-
     Card(
         modifier = Modifier.fillMaxSize(),
         shape = RoundedCornerShape(12.dp),
@@ -810,7 +884,7 @@ private fun SalesChannelsTab(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Storefront hosts the sales channel adapters (Direct, eBay) and exposes their live readiness via GET /api/v1/adapters/capabilities.",
+                        text = "Storefront hosts the sales channel adapters and exposes their live readiness via GET /api/v1/adapters/capabilities.",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -836,28 +910,20 @@ private fun SalesChannelsTab(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val visibleCapabilities = state.adapterCapabilities.filterNot {
-                    it.adapterId.equals("colnect", ignoreCase = true)
+                val visibleCapabilities = state.adapterCapabilities.filter {
+                    it.adapterId.equals("direct", ignoreCase = true)
                 }
                 val displayAdapters = if (visibleCapabilities.isNotEmpty()) {
                     visibleCapabilities.map { cap ->
-                        val isEbay = cap.adapterId.equals("ebay", ignoreCase = true)
-                        val effectiveActive = if (isEbay) isEbayReady else cap.isConfigured
-                        val statusLabel = when {
-                            isEbay && !enabled -> "Disabled"
-                            effectiveActive -> "Configured (${cap.supportedCurrencies.joinToString("/")})"
-                            else -> "Not Configured"
-                        }
-                        Triple(cap.displayName.ifBlank { cap.adapterId }, effectiveActive, statusLabel)
+                        Triple(
+                            cap.displayName.ifBlank { cap.adapterId },
+                            cap.isConfigured,
+                            if (cap.isConfigured) "Configured (${cap.supportedCurrencies.joinToString("/")})" else "Not Configured",
+                        )
                     }
                 } else {
                     listOf(
                         Triple("Direct Storefront", true, "Configured (GBP)"),
-                        Triple(
-                            "eBay ($environment)",
-                            isEbayReady,
-                            if (!enabled) "Disabled" else if (isEbayReady) "Configured (GBP)" else "Not Configured",
-                        ),
                     )
                 }
 
@@ -897,343 +963,7 @@ private fun SalesChannelsTab(
             HorizontalDivider()
             Spacer(modifier = Modifier.height(Dimens.spacingLarge))
 
-            // Section 2: eBay Channel Mode & Environment
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
-                    .padding(16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Enable eBay Sales Channel Adapter",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "When enabled and configured, Storefront can publish, revise, and withdraw listings on eBay and poll eBay orders.",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                Switch(
-                    checked = enabled,
-                    onCheckedChange = {
-                        enabled = it
-                        viewModel.toggleEbayEnabled(it, onEbayConfigSaved)
-                    },
-                    colors = SwitchDefaults.colors(checkedThumbColor = OmnixNavy),
-                )
-            }
-
-            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(24.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(text = "eBay API Environment", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(
-                            "SANDBOX" to "Sandbox (api.sandbox.ebay.com)",
-                            "PRODUCTION" to "Production (api.ebay.com)",
-                        ).forEach { (envCode, label) ->
-                            val isSelected = environment.equals(envCode, ignoreCase = true)
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (isSelected) OmnixNavy else MaterialTheme.colorScheme.surfaceVariant)
-                                    .clickable { environment = envCode }
-                                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                            ) {
-                                Text(
-                                    text = label,
-                                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(text = "Target Marketplace", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(
-                            "EBAY_GB" to "EBAY_GB (UK £)",
-                            "EBAY_US" to "EBAY_US (US $)",
-                            "EBAY_DE" to "EBAY_DE (DE €)",
-                            "EBAY_AU" to "EBAY_AU (AU $)",
-                        ).forEach { (mktCode, label) ->
-                            val isSelected = marketplaceId.equals(mktCode, ignoreCase = true)
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (isSelected) OmnixNavy else MaterialTheme.colorScheme.surfaceVariant)
-                                    .clickable { marketplaceId = mktCode }
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                            ) {
-                                Text(
-                                    text = label,
-                                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
-            HorizontalDivider()
-            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
-
-            // Section 3: Developer Keyset & OAuth Credentials
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column {
-                    Text(
-                        text = "eBay Developer Keyset & OAuth 2.0 Credentials",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = OmnixNavy,
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Enter the Application Keys and User Refresh Token from developer.ebay.com for the selected environment ($environment).",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                OutlinedButton(onClick = { showSecrets = !showSecrets }) {
-                    Icon(
-                        imageVector = if (showSecrets) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (showSecrets) "Hide Secrets" else "Show Secrets")
-                }
-            }
-
-            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                OutlinedTextField(
-                    value = clientId,
-                    onValueChange = { clientId = it },
-                    label = { Text("App ID (Client ID)") },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                )
-
-                OutlinedTextField(
-                    value = devId,
-                    onValueChange = { devId = it },
-                    label = { Text("Dev ID") },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                )
-            }
-
-            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                OutlinedTextField(
-                    value = clientSecret,
-                    onValueChange = { clientSecret = it },
-                    label = { Text("Cert ID (Client Secret)") },
-                    visualTransformation = if (showSecrets) VisualTransformation.None else PasswordVisualTransformation(),
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                )
-
-                OutlinedTextField(
-                    value = ruName,
-                    onValueChange = { ruName = it },
-                    label = { Text("OAuth Redirect URL Name (RuName)") },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                )
-            }
-
-            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-
-            OutlinedTextField(
-                value = refreshToken,
-                onValueChange = { refreshToken = it },
-                label = { Text("OAuth User Refresh Token (v^1.1#i^1#...)") },
-                visualTransformation = if (showSecrets) VisualTransformation.None else PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-            )
-
-            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
-            HorizontalDivider()
-            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
-
-            // Section 4: Business Policies & Dispatch Location
-            Text(
-                text = "eBay Business Policies & Dispatch Location",
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold,
-                color = OmnixNavy,
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Required by the eBay Inventory API when creating offers on $marketplaceId.",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                OutlinedTextField(
-                    value = fulfillmentPolicyId,
-                    onValueChange = { fulfillmentPolicyId = it },
-                    label = { Text("Postage / Fulfillment Policy ID") },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                )
-
-                OutlinedTextField(
-                    value = paymentPolicyId,
-                    onValueChange = { paymentPolicyId = it },
-                    label = { Text("Payment Policy ID") },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                )
-            }
-
-            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                OutlinedTextField(
-                    value = returnPolicyId,
-                    onValueChange = { returnPolicyId = it },
-                    label = { Text("Return Policy ID") },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                )
-
-                OutlinedTextField(
-                    value = merchantLocationKey,
-                    onValueChange = { merchantLocationKey = it },
-                    label = { Text("Merchant Location Key (e.g. DEFAULT_UK)") },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                )
-            }
-
-            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
-            HorizontalDivider()
-            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
-
-            // Verification & Save Row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(
-                        onClick = { viewModel.verifyEbayConnection(currentConfigSnapshot()) },
-                        enabled = state.ebayVerifyStatus != "VERIFYING",
-                    ) {
-                        if (state.ebayVerifyStatus == "VERIFYING") {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                            Spacer(modifier = Modifier.width(8.dp))
-                        } else {
-                            Icon(Icons.Outlined.CloudSync, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                        }
-                        Text("Verify eBay Connection")
-                    }
-
-                    Spacer(modifier = Modifier.width(Dimens.spacingMedium))
-
-                    when (state.ebayVerifyStatus) {
-                        "VERIFIED" -> {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = Color(0xFF2E7D32), modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = state.ebayVerifyMessage ?: "eBay Connection Verified",
-                                    color = Color(0xFF2E7D32),
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                )
-                            }
-                        }
-                        "ERROR" -> {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Outlined.Error, contentDescription = null, tint = Color(0xFFC62828), modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = state.ebayVerifyMessage ?: "Verification Failed",
-                                    color = Color(0xFFC62828),
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Button(
-                    onClick = {
-                        viewModel.saveEbayConfig(
-                            config = currentConfigSnapshot(),
-                            onSaved = onEbayConfigSaved,
-                        )
-                    },
-                    enabled = !state.isSavingEbay,
-                    colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
-                ) {
-                    if (state.isSavingEbay) {
-                        CircularProgressIndicator(color = Color.White, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Spacer(modifier = Modifier.width(8.dp))
-                    } else {
-                        Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                    }
-                    Text("Save & Push to Storefront")
-                }
-            }
-
-            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
-            HorizontalDivider()
-            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
-
-            // Section 4: Storefront Plugins (Shipping & Tax)
+            // Section 2: Storefront Plugins (Shipping & Tax)
             PluginsConfigurationSection(state = state, viewModel = viewModel)
         }
     }

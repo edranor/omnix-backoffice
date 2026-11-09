@@ -483,12 +483,6 @@ fun App(
                                 AuditAndSettingsScreen(
                                     viewModel = settingsViewModel,
                                     filePicker = filePicker,
-                                    onEbayConfigSaved = {
-                                        dashboardViewModel?.refresh()
-                                        listingsViewModel?.loadData()
-                                        fulfillmentViewModel?.loadData()
-                                        customersViewModel?.loadCustomers()
-                                    },
                                 )
                             } else {
                                 PlaceholderWorkspaceScreen(
@@ -512,7 +506,6 @@ fun App(
                     daemonPort = dashState.daemonPort,
                     isWarehouseConnected = if (isSettingsActive) settingsState.value.isWarehouseConnected else dashState.isWarehouseConnected,
                     isStorefrontConnected = dashState.isStorefrontConnected,
-                    isEbayConfigured = dashState.isEbayConfigured,
                     databaseName = dashState.databaseName,
                     syncProgress = syncProgress,
                 )

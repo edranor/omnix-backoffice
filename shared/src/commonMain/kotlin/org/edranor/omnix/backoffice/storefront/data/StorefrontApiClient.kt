@@ -45,8 +45,6 @@ import org.edranor.omnix.backoffice.storefront.domain.BatchListingResponse
 import org.edranor.omnix.backoffice.storefront.domain.CapabilitiesListResponse
 import org.edranor.omnix.backoffice.storefront.domain.DrupalArchivePayload
 import org.edranor.omnix.backoffice.storefront.domain.DrupalMigrationResponse
-import org.edranor.omnix.backoffice.storefront.domain.EbayAdapterConfig
-import org.edranor.omnix.backoffice.storefront.domain.EbayVerifyResponse
 import org.edranor.omnix.backoffice.storefront.domain.HealthResponse
 import org.edranor.omnix.backoffice.storefront.domain.ImagesCheckRequest
 import org.edranor.omnix.backoffice.storefront.domain.ImagesCheckResponse
@@ -159,78 +157,6 @@ class StorefrontApiClient(
                 Result.success(list)
             } else {
                 Result.failure(IllegalStateException("Get capabilities failed with HTTP ${response.status.value}"))
-            }
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    suspend fun getEbayConfig(baseUrl: String, token: String): Result<EbayAdapterConfig> {
-        return try {
-            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
-                client.get("$resolvedBase/api/v1/adapters/ebay/config") {
-                    header(HttpHeaders.Authorization, "Bearer $token")
-                }
-            }
-            if (response.status == HttpStatusCode.OK) {
-                val bodyText = response.bodyAsText()
-                Result.success(json.decodeFromString(EbayAdapterConfig.serializer(), bodyText))
-            } else {
-                Result.failure(IllegalStateException("Get eBay config failed with HTTP ${response.status.value}"))
-            }
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    suspend fun updateEbayConfig(
-        baseUrl: String,
-        token: String,
-        config: EbayAdapterConfig,
-    ): Result<EbayAdapterConfig> {
-        return try {
-            val bodyPayload = json.encodeToString(EbayAdapterConfig.serializer(), config)
-            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
-                client.put("$resolvedBase/api/v1/adapters/ebay/config") {
-                    header(HttpHeaders.Authorization, "Bearer $token")
-                    contentType(ContentType.Application.Json)
-                    setBody(bodyPayload)
-                }
-            }
-            if (response.status == HttpStatusCode.OK || response.status == HttpStatusCode.NoContent) {
-                val bodyText = response.bodyAsText()
-                if (bodyText.isNotBlank()) {
-                    Result.success(json.decodeFromString(EbayAdapterConfig.serializer(), bodyText))
-                } else {
-                    Result.success(config)
-                }
-            } else {
-                Result.failure(IllegalStateException("Update eBay config failed with HTTP ${response.status.value}: ${response.bodyAsText()}"))
-            }
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    suspend fun verifyEbayConfig(
-        baseUrl: String,
-        token: String,
-        config: EbayAdapterConfig,
-    ): Result<EbayVerifyResponse> {
-        return try {
-            val bodyPayload = json.encodeToString(EbayAdapterConfig.serializer(), config)
-            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
-                client.post("$resolvedBase/api/v1/adapters/ebay/verify") {
-                    header(HttpHeaders.Authorization, "Bearer $token")
-                    contentType(ContentType.Application.Json)
-                    setBody(bodyPayload)
-                }
-            }
-            if (response.status == HttpStatusCode.OK) {
-                val bodyText = response.bodyAsText()
-                Result.success(json.decodeFromString(EbayVerifyResponse.serializer(), bodyText))
-            } else {
-                Result.failure(IllegalStateException("Verify eBay config failed with HTTP ${response.status.value}: ${response.bodyAsText()}"))
             }
         } catch (e: Exception) {
             Result.failure(e)

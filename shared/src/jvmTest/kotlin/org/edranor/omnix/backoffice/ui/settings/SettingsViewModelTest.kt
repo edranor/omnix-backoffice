@@ -30,7 +30,6 @@ import org.edranor.omnix.backoffice.database.BackofficeDatabaseManager
 import org.edranor.omnix.backoffice.platform.BackgroundServiceController
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
-import org.edranor.omnix.backoffice.storefront.domain.EbayAdapterConfig
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseImageInfo
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
@@ -324,49 +323,6 @@ class SettingsViewModelTest {
         println("DEBUG: remaining.size=${remaining.size}, types=${remaining.map { it.issueType }}, feedback=${viewModel.uiState.value.feedbackMessage}")
         assertEquals(2, remaining.size)
         assertTrue(remaining.none { it.issueType == AuditIssueType.PRICE_DRIFT })
-    }
-
-    @Test
-    fun testSaveAndVerifyEbayConfig() = runTest(testDispatcher) {
-        val config = EbayAdapterConfig(
-            enabled = true,
-            environment = "SANDBOX",
-            marketplaceId = "EBAY_GB",
-            clientId = "my-sbx-client-id",
-            devId = "my-sbx-dev-id",
-            clientSecret = "my-sbx-secret",
-            ruName = "my-ru-name",
-            refreshToken = "v^1.1#i^1#sandbox-token",
-            merchantLocationKey = "DEFAULT_UK",
-            fulfillmentPolicyId = "1001",
-            paymentPolicyId = "1002",
-            returnPolicyId = "1003",
-        )
-
-        var savedCallbackInvoked = false
-        viewModel.saveEbayConfig(config) { savedCallbackInvoked = true }
-        var attempts = 0
-        while (!savedCallbackInvoked && attempts++ < 50) {
-            advanceUntilIdle()
-            Thread.sleep(20)
-        }
-
-        assertTrue(savedCallbackInvoked)
-        assertEquals("true", repository.getSetting("ebay_enabled"))
-        assertEquals("SANDBOX", repository.getSetting("ebay_environment"))
-        assertEquals("my-sbx-client-id", repository.getSetting("ebay_client_id"))
-        assertEquals("v^1.1#i^1#sandbox-token", repository.getSetting("ebay_refresh_token"))
-        assertTrue(viewModel.uiState.value.adapterCapabilities.any { it.adapterId == "ebay" && it.isConfigured })
-
-        viewModel.verifyEbayConnection(config)
-        attempts = 0
-        while (viewModel.uiState.value.ebayVerifyStatus != "VERIFIED" && attempts++ < 50) {
-            advanceUntilIdle()
-            Thread.sleep(20)
-        }
-
-        assertEquals("VERIFIED", viewModel.uiState.value.ebayVerifyStatus)
-        assertEquals("Sandbox token verified", viewModel.uiState.value.ebayVerifyMessage)
     }
 
     @Test

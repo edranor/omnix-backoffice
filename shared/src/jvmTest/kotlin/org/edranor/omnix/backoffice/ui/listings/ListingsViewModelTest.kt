@@ -177,22 +177,22 @@ class ListingsViewModelTest {
 
     @Test
     fun testPublishItemDefaultsToItemTargetChannel() = runTest(testDispatcher) {
-        val itemWithEbay = WarehouseItemSummary(
-            inventoryItemId = "item_ebay_1",
+        val item = WarehouseItemSummary(
+            inventoryItemId = "item_1",
             categoryCode = "COIN",
             title = "1887 Double Florin",
             status = "FOR_SALE_INVALID",
-            targetChannel = "EBAY",
+            targetChannel = "DIRECT",
             askingPrice = 120.0,
-            images = listOf(WarehouseImageInfo(hash = "hash_ebay_1", isPrimary = true)),
+            images = listOf(WarehouseImageInfo(hash = "hash_1", isPrimary = true)),
         )
-        fakeWarehouse.itemsForSale.add(itemWithEbay)
-        viewModel.publishItem(itemWithEbay)
+        fakeWarehouse.itemsForSale.add(item)
+        viewModel.publishItem(item)
         advanceUntilIdle()
 
-        val saved = repository.getListing("item_ebay_1")
+        val saved = repository.getListing("item_1")
         assertNotNull(saved)
-        assertEquals("ebay", saved.target_channel.lowercase())
+        assertEquals("direct", saved.target_channel.lowercase())
     }
 
     @Test
@@ -202,7 +202,7 @@ class ListingsViewModelTest {
             categoryCode = "COIN",
             title = "1902 Sovereign",
             status = "FOR_SALE_INVALID",
-            targetChannel = "EBAY",
+            targetChannel = "DIRECT",
             askingPrice = 450.0,
             images = listOf(WarehouseImageInfo(hash = "hash_uk", isPrimary = true)),
         )
@@ -216,7 +216,7 @@ class ListingsViewModelTest {
 
         val saved = repository.getListing("item_uk")
         assertNotNull(saved)
-        assertEquals("ebay", saved.target_channel.lowercase())
+        assertEquals("direct", saved.target_channel.lowercase())
     }
 
     @Test
@@ -490,83 +490,28 @@ class ListingsViewModelTest {
     }
 
     @Test
-    fun testPublishExplicitEbayOverrideBelowThresholdHonorsUserIntent() = runTest(testDispatcher) {
-        repository.setSetting("min_ebay_item_value", "5.00")
-        val lowValueExplicitEbay = WarehouseItemSummary(
-            inventoryItemId = "item_explicit_ebay",
+    fun testPublishExplicitOverrideNormalizesToDirect() = runTest(testDispatcher) {
+        val item = WarehouseItemSummary(
+            inventoryItemId = "item_explicit_test",
             categoryCode = "COIN",
-            title = "1940 Farthing Explicit eBay",
+            title = "1940 Farthing",
             status = "FOR_SALE",
-            countryDefaultChannel = "EBAY",
-            channelOverride = "EBAY",
-            targetChannel = "EBAY",
+            countryDefaultChannel = "DIRECT",
+            channelOverride = "DIRECT",
+            targetChannel = "DIRECT",
             askingPrice = 1.50,
             images = listOf(WarehouseImageInfo(hash = "hash_farthing_exp", isPrimary = true)),
         )
-        fakeWarehouse.itemsForSale.add(lowValueExplicitEbay)
+        fakeWarehouse.itemsForSale.add(item)
         viewModel.loadData()
         advanceUntilIdle()
 
-        viewModel.publishItem(lowValueExplicitEbay)
+        viewModel.publishItem(item)
         advanceUntilIdle()
 
-        val saved = repository.getListing("item_explicit_ebay")
+        val saved = repository.getListing("item_explicit_test")
         assertNotNull(saved)
-        assertEquals("EBAY", saved.target_channel.uppercase())
-    }
-
-    @Test
-    fun testThresholdChangeDetectsDriftAndSupportsMigrationAndPinning() = runTest(testDispatcher) {
-        repository.setSetting("min_ebay_item_value", "5.00")
-        val item1 = WarehouseItemSummary(
-            inventoryItemId = "item_drift_ebay",
-            categoryCode = "COIN",
-            title = "1936 Penny",
-            status = "FOR_SALE",
-            countryDefaultChannel = "EBAY",
-            targetChannel = "EBAY",
-            askingPrice = 3.00,
-            images = listOf(WarehouseImageInfo(hash = "hash_drift_1", isPrimary = true)),
-        )
-        fakeWarehouse.itemsForSale.add(item1)
-        repository.saveListing(
-            inventoryItemId = "item_drift_ebay",
-            storefrontListingId = "lst_drift_1",
-            sku = "COIN-30001",
-            targetChannel = "EBAY",
-            listingStatus = "ACTIVE",
-            askingPrice = 3.00,
-            payloadJson = "{}",
-        )
-
-        viewModel.loadData()
-        advanceUntilIdle()
-
-        val drift = viewModel.uiState.value.thresholdDriftByItemId["item_drift_ebay"]
-        assertNotNull(drift)
-        assertEquals("DIRECT", drift.recommendedChannel)
-
-        // Migrate channel to DIRECT
-        viewModel.migrateListingChannel("item_drift_ebay", "DIRECT")
-        advanceUntilIdle()
-
-        assertEquals("DIRECT", repository.getListing("item_drift_ebay")?.target_channel)
-        assertNull(viewModel.uiState.value.thresholdDriftByItemId["item_drift_ebay"])
-
-        // Now lower threshold to £2.00 -> item on DIRECT at £3.00 is now eligible for EBAY
-        repository.setSetting("min_ebay_item_value", "2.00")
-        viewModel.loadData()
-        advanceUntilIdle()
-
-        val reverseDrift = viewModel.uiState.value.thresholdDriftByItemId["item_drift_ebay"]
-        assertNotNull(reverseDrift)
-        assertEquals("EBAY", reverseDrift.recommendedChannel)
-
-        // Pin current channel (Keep DIRECT) -> dismisses drift
-        viewModel.keepListingCurrentChannel("item_drift_ebay")
-        advanceUntilIdle()
-
-        assertNull(viewModel.uiState.value.thresholdDriftByItemId["item_drift_ebay"])
+        assertEquals("DIRECT", saved.target_channel.uppercase())
     }
 
     @Test

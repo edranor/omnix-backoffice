@@ -240,27 +240,6 @@ class DashboardViewModelTest {
     }
 
     @Test
-    fun testEbayConfiguredReflectedInDashboardState() = runTest(testDispatcher) {
-        advanceUntilIdle()
-        assertEquals(false, viewModel.uiState.value.isEbayConfigured)
-
-        repository.setSetting("ebay_enabled", "true")
-        repository.setSetting("ebay_client_id", "sbx-client-id")
-        repository.setSetting("ebay_refresh_token", "v^1.1#i^1#sandbox-token")
-
-        viewModel.refresh()
-        advanceUntilIdle()
-
-        assertTrue(viewModel.uiState.value.isEbayConfigured)
-
-        repository.setSetting("ebay_enabled", "false")
-        viewModel.refresh()
-        advanceUntilIdle()
-
-        assertEquals(false, viewModel.uiState.value.isEbayConfigured)
-    }
-
-    @Test
     fun testDaemonPausedReflectedInDashboardState() = runTest(testDispatcher) {
         advanceUntilIdle()
         assertEquals(true, viewModel.uiState.value.isDaemonRunning)

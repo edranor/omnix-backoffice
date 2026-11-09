@@ -806,11 +806,7 @@ class StorefrontSyncOrchestrator(
                     if (sku.isNullOrBlank()) continue
 
                     val rawChannel = remote.targetChannel.ifBlank { existing?.target_channel ?: "DIRECT" }
-                    val channel = when (rawChannel.uppercase()) {
-                        "EBAY" -> "EBAY"
-                        "COLNECT" -> "COLNECT"
-                        else -> "DIRECT"
-                    }
+                    val channel = if (rawChannel.equals("COLNECT", ignoreCase = true)) "COLNECT" else "DIRECT"
                     val rawStatus = remote.status.uppercase()
                     val status = when (rawStatus) {
                         "ACTIVE", "RESERVED", "SOLD", "ENDED", "QUEUED", "ERROR" -> rawStatus
@@ -877,11 +873,7 @@ class StorefrontSyncOrchestrator(
                                 else -> "ACTIVE"
                             }
                             val rawChannel = wh.targetChannel?.uppercase() ?: "DIRECT"
-                            val channel = when (rawChannel) {
-                                "EBAY" -> "EBAY"
-                                "COLNECT" -> "COLNECT"
-                                else -> "DIRECT"
-                            }
+                            val channel = if (rawChannel == "COLNECT") "COLNECT" else "DIRECT"
                             repository.saveListing(
                                 inventoryItemId = itemId,
                                 storefrontListingId = wh.storefrontListingId,
@@ -1478,10 +1470,8 @@ class StorefrontSyncOrchestrator(
                 highestSequenceNumberForPrefix = highestSeq,
             )
 
-            val minEbayVal = repository.getSetting("min_ebay_item_value")?.trim('\'', '"', ' ')?.toDoubleOrNull() ?: 2.50
             val channelRes = ChannelPolicy.resolveForItem(
                 item = item,
-                minEbayItemValue = minEbayVal,
                 askingPriceOverride = effectivePrice,
             )
             val resolvedChannel = channelRes.effectiveChannel
