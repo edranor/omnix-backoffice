@@ -274,6 +274,16 @@ class SqliteWarehouseGateway(
                 } else {
                     "s.asking_price"
                 }
+                val purchasePriceCol = if (hasFinancial && hasColumn(c, "inventory_item_financial", "purchase_price")) {
+                    "iif.purchase_price AS purchase_price"
+                } else {
+                    "NULL AS purchase_price"
+                }
+                val soldPriceCol = if (hasFinancial && hasColumn(c, "inventory_item_financial", "sold_price")) {
+                    "iif.sold_price AS sold_price"
+                } else {
+                    "NULL AS sold_price"
+                }
                 val financialJoin = if (hasFinancial) {
                     "LEFT JOIN inventory_item_financial iif ON ii.id = iif.inventory_item_id"
                 } else {
@@ -308,6 +318,8 @@ class SqliteWarehouseGateway(
                         s.storefront_listing_id,
                         s.listing_status,
                         $askingPriceCol,
+                        $purchasePriceCol,
+                        $soldPriceCol,
                         s.target_channel,
                         s.seller_notes,
                         s.last_error_message
@@ -395,6 +407,16 @@ class SqliteWarehouseGateway(
                 } else {
                     "s.asking_price"
                 }
+                val purchasePriceCol = if (hasFinancial && hasColumn(c, "inventory_item_financial", "purchase_price")) {
+                    "iif.purchase_price AS purchase_price"
+                } else {
+                    "NULL AS purchase_price"
+                }
+                val soldPriceCol = if (hasFinancial && hasColumn(c, "inventory_item_financial", "sold_price")) {
+                    "iif.sold_price AS sold_price"
+                } else {
+                    "NULL AS sold_price"
+                }
                 val financialJoin = if (hasFinancial) {
                     "LEFT JOIN inventory_item_financial iif ON ii.id = iif.inventory_item_id"
                 } else {
@@ -429,6 +451,8 @@ class SqliteWarehouseGateway(
                         s.storefront_listing_id,
                         s.listing_status,
                         $askingPriceCol,
+                        $purchasePriceCol,
+                        $soldPriceCol,
                         s.target_channel,
                         s.seller_notes,
                         s.last_error_message
@@ -1521,6 +1545,19 @@ class SqliteWarehouseGateway(
             normalizedRawStatus
         }
 
+        val purchasePrice = try {
+            val v = rs.getDouble("purchase_price")
+            if (rs.wasNull()) null else v
+        } catch (_: Exception) {
+            null
+        }
+        val soldPrice = try {
+            val v = rs.getDouble("sold_price")
+            if (rs.wasNull()) null else v
+        } catch (_: Exception) {
+            null
+        }
+
         return WarehouseItemSummary(
             inventoryItemId = rs.getString("inventory_item_id"),
             referenceItemId = rs.getString("reference_item_id"),
@@ -1541,12 +1578,14 @@ class SqliteWarehouseGateway(
             status = effectiveStatus,
             acquisitionDate = rs.getString("acquisition_date"),
             acquiredFrom = rs.getString("acquired_from"),
+            purchasePrice = purchasePrice,
+            askingPrice = askingPrice,
+            soldPrice = soldPrice,
             soldDate = rs.getString("sold_date"),
             soldTo = rs.getString("sold_to"),
             sku = rs.getString("sku"),
             storefrontListingId = rs.getString("storefront_listing_id"),
             storefrontStatus = sfStatus,
-            askingPrice = askingPrice,
             countryDefaultChannel = evaluatedCountryDefault,
             channelOverride = cleanOverride,
             targetChannel = evaluatedChannel,

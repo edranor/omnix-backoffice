@@ -1,0 +1,250 @@
+/*
+ * Copyright (C) 2026 Robert Scott
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package org.edranor.omnix.backoffice.ui.reports
+
+import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.test.runTest
+import org.edranor.omnix.backoffice.database.BackofficeDatabase
+import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
+import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
+import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
+import org.junit.Before
+import org.junit.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class ReportsViewModelTest {
+
+    private lateinit var repository: BackofficeRepository
+    private lateinit var fakeWarehouse: FakeReportWarehouseGateway
+    private lateinit var apiClient: StorefrontApiClient
+
+    private class FakeReportWarehouseGateway(
+        private val items: Map<String, WarehouseItemSummary>,
+    ) : WarehouseGateway {
+        override suspend fun isAvailable(): Boolean = true
+        override suspend fun getItemsForSale(): List<WarehouseItemSummary> = items.values.toList()
+        override suspend fun getItemById(inventoryItemId: String): WarehouseItemSummary? = items[inventoryItemId]
+        override suspend fun getImagesForItem(inventoryItemId: String): List<org.edranor.omnix.backoffice.warehouse.WarehouseImageInfo> = emptyList()
+        override suspend fun getImageBytes(hash: String): ByteArray? = null
+        override suspend fun markItemSold(
+            inventoryItemId: String,
+            soldPrice: Double?,
+            soldDate: String,
+            soldTo: String?,
+        ): Boolean = true
+        override suspend fun markItemReserved(inventoryItemId: String): Boolean = true
+        override suspend fun markItemActive(inventoryItemId: String): Boolean = true
+        override suspend fun addProvenanceNote(inventoryItemId: String, note: String, title: String?): Boolean = true
+        override suspend fun updateStorefrontTracking(
+            inventoryItemId: String,
+            storefrontListingId: String?,
+            sku: String?,
+            status: String,
+            askingPrice: Double?,
+            showcaseUrl: String?,
+            lastErrorMessage: String?,
+        ): Boolean = true
+    }
+
+    @Before
+    fun setUp() {
+        val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+        BackofficeDatabase.Schema.create(driver)
+        val db = BackofficeDatabase(driver)
+        repository = BackofficeRepository(db)
+
+        // Seed 2 sold items in warehouse + backoffice repository
+        val item1 = WarehouseItemSummary(
+            inventoryItemId = "inv_1",
+            sku = "COIN-001",
+            title = "1887 Victoria Crown",
+            categoryName = "Coins",
+            countryName = "United Kingdom",
+            status = "SOLD",
+            storefrontStatus = "SOLD",
+            targetChannel = "DIRECT",
+            purchasePrice = 80.00,
+            askingPrice = 120.00,
+            soldPrice = 120.00,
+            soldDate = "2026-11-05",
+            soldTo = "Arthur Pendelton",
+        )
+        val item2 = WarehouseItemSummary(
+            inventoryItemId = "inv_2",
+            sku = "NOTE-002",
+            title = "1928 White Five Pounds",
+            categoryName = "Banknotes",
+            countryName = "United Kingdom",
+            status = "SOLD",
+            storefrontStatus = "SOLD",
+            targetChannel = "EBAY",
+            purchasePrice = 200.00,
+            askingPrice = 310.00,
+            soldPrice = 300.00,
+            soldDate = "2026-11-08",
+            soldTo = "Eleanor Vance",
+        )
+        fakeWarehouse = FakeReportWarehouseGateway(
+            mapOf(
+                "inv_1" to item1,
+                "inv_2" to item2,
+            ),
+        )
+
+        repository.saveListing(
+            inventoryItemId = "inv_1",
+            storefrontListingId = "sf_1",
+            sku = "COIN-001",
+            targetChannel = "DIRECT",
+            listingStatus = "SOLD",
+            askingPrice = 120.00,
+            currency = "GBP",
+            payloadJson = "{}",
+        )
+        repository.saveReservation(
+            reservationId = "ORD-1001",
+            inventoryItemId = "inv_1",
+            storefrontListingId = "sf_1",
+            sku = "COIN-001",
+            itemTitle = "1887 Victoria Crown",
+            buyerName = "Arthur Pendelton",
+            buyerEmail = "arthur@example.co.uk",
+            buyerPostalAddress = "10 High St, London",
+            paymentMethod = "BACS",
+            agreedPrice = 120.00,
+            postageAmount = 6.50,
+            currency = "GBP",
+            paymentReference = "ORD-1001",
+            status = "PAID_SOLD",
+            reservedAt = "2026-11-05T10:15:00Z",
+            holdExpiresAt = "2026-11-19",
+            completedAt = "2026-11-05T10:15:00Z",
+        )
+
+        repository.saveListing(
+            inventoryItemId = "inv_2",
+            storefrontListingId = "sf_2",
+            sku = "NOTE-002",
+            targetChannel = "EBAY",
+            listingStatus = "SOLD",
+            askingPrice = 310.00,
+            currency = "GBP",
+            payloadJson = "{}",
+        )
+        repository.saveReservation(
+            reservationId = "EBAY-2002",
+            inventoryItemId = "inv_2",
+            storefrontListingId = "sf_2",
+            sku = "NOTE-002",
+            itemTitle = "1928 White Five Pounds",
+            buyerName = "Eleanor Vance",
+            buyerEmail = "eleanor@example.co.uk",
+            buyerPostalAddress = "22 Abbey Rd, Bath",
+            paymentMethod = "OTHER",
+            agreedPrice = 300.00,
+            postageAmount = 8.50,
+            currency = "GBP",
+            paymentReference = "EBAY-2002",
+            status = "PAID_SOLD",
+            reservedAt = "2026-11-08T14:30:00Z",
+            holdExpiresAt = "2026-11-22",
+            completedAt = "2026-11-08T14:30:00Z",
+        )
+
+        apiClient = StorefrontApiClient()
+    }
+
+    @Test
+    fun testDefaultCollectorSalesReportOmitsTaxAndCalculatesProfitAccurately() = runTest {
+        val vm = ReportsViewModel(
+            repository = repository,
+            warehouseGateway = fakeWarehouse,
+            apiClient = apiClient,
+            documentPrinter = null,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+        )
+
+        val state = vm.uiState.value
+        assertEquals(ReportTemplateId.COLLECTOR_SALES_PROFIT, state.selectedTemplate)
+
+        // Default template MUST omit TAX_AMOUNT and MARGIN_VAT
+        assertFalse(state.visibleColumns.contains(ReportColumn.TAX_AMOUNT))
+        assertFalse(state.visibleColumns.contains(ReportColumn.MARGIN_VAT))
+
+        // KPI verification:
+        // Item 1: sold 120, cost 80 -> profit 40, postage 6.50
+        // Item 2: sold 300, cost 200 -> profit 100, postage 8.50
+        // Total Net Sales = 420.00, Total COGS = 280.00, Gross Profit = 140.00, Postage = 15.00
+        assertEquals(2, state.summary.itemsSoldCount)
+        assertEquals(420.00, state.summary.totalNetSales, 0.001)
+        assertEquals(280.00, state.summary.totalCogs, 0.001)
+        assertEquals(140.00, state.summary.totalGrossProfit, 0.001)
+        assertEquals(15.00, state.summary.totalPostage, 0.001)
+
+        // CSV output verification: default CSV must NOT include Tax / VAT or Margin VAT headers
+        val csv = vm.generateCsvContent()
+        val headerLine = csv.lineSequence().first()
+        assertFalse(headerLine.contains("Tax / VAT"), "Default CSV must omit Tax / VAT column")
+        assertFalse(headerLine.contains("Margin VAT"), "Default CSV must omit Margin VAT column")
+        assertTrue(headerLine.contains("Cost Price"))
+        assertTrue(headerLine.contains("Gross Profit"))
+        assertTrue(csv.contains("1887 Victoria Crown"))
+        assertTrue(csv.contains("1928 White Five Pounds"))
+
+        // Printable HTML verification: default HTML must omit Tax / VAT and Margin VAT columns
+        val html = vm.generatePrintableReportHtml()
+        assertFalse(html.contains("Tax / VAT"), "Default printable report must omit Tax / VAT column")
+        assertFalse(html.contains("Margin VAT"), "Default printable report must omit Margin VAT column")
+        assertTrue(html.contains("Collector Sales & Profit (No VAT)"))
+    }
+
+    @Test
+    fun testMarginSchemeAndTaxColumnOptIn() = runTest {
+        val vm = ReportsViewModel(
+            repository = repository,
+            warehouseGateway = fakeWarehouse,
+            apiClient = apiClient,
+            documentPrinter = null,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+        )
+
+        // Switch to Margin Scheme VAT preset
+        vm.selectTemplate(ReportTemplateId.MARGIN_SCHEME_VAT)
+        val marginState = vm.uiState.value
+        assertTrue(marginState.visibleColumns.contains(ReportColumn.MARGIN_VAT))
+        assertFalse(marginState.visibleColumns.contains(ReportColumn.TAX_AMOUNT))
+
+        // Total profit is 140.00 -> UK 1/6th margin VAT = 23.333...
+        assertEquals(140.00 / 6.0, marginState.summary.totalMarginSchemeVat, 0.01)
+
+        val marginCsv = vm.generateCsvContent()
+        assertTrue(marginCsv.lineSequence().first().contains("Margin VAT (1/6)"))
+
+        // Toggle explicit Tax / VAT column on
+        vm.toggleColumn(ReportColumn.TAX_AMOUNT)
+        assertTrue(vm.uiState.value.visibleColumns.contains(ReportColumn.TAX_AMOUNT))
+        val taxHtml = vm.generatePrintableReportHtml()
+        assertTrue(taxHtml.contains("Tax / VAT"))
+    }
+}

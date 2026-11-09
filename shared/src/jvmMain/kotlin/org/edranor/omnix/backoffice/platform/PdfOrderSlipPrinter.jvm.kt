@@ -28,6 +28,7 @@ import org.apache.pdfbox.pdmodel.font.PDType1Font
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts
 import org.apache.pdfbox.printing.PDFPageable
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipData
+import org.edranor.omnix.backoffice.storefront.domain.OrderSlipGenerator
 import java.awt.Color
 import java.awt.Desktop
 import java.awt.print.PrinterJob
@@ -316,6 +317,23 @@ class PdfOrderSlipPrinter : DocumentPrinter {
                     cs.showText("$sym%.2f".format(orderData.postageAmount))
                     cs.endText()
 
+                    if (orderData.showTaxOnSlip) {
+                        y -= 16f
+                        val taxHeader = if (!orderData.taxLabel.isNullOrBlank()) {
+                            "Tax / VAT (${orderData.taxLabel}):"
+                        } else {
+                            "Tax / VAT:"
+                        }
+                        cs.beginText()
+                        cs.setFont(fontRegular, 10f)
+                        cs.setNonStrokingColor(Color.DARK_GRAY)
+                        cs.newLineAtOffset(totalLabelX, y)
+                        cs.showText(sanitizeText(taxHeader))
+                        cs.newLineAtOffset(totalValX - totalLabelX, 0f)
+                        cs.showText("$sym%.2f".format(orderData.taxAmount))
+                        cs.endText()
+                    }
+
                     y -= 18f
                     cs.beginText()
                     cs.setFont(fontBold, 12f)
@@ -348,7 +366,7 @@ class PdfOrderSlipPrinter : DocumentPrinter {
                     if (orderData.isPaid) {
                         val pMethod = formatPaymentMethod(orderData.paymentMethod, true)
                         val deliv = orderData.deliveryMethod ?: "Standard Post"
-                        val customReturns = orderData.packingSlipFooterNote?.takeIf { it.isNotBlank() }
+                        val customReturns = OrderSlipGenerator.interpolateSlipText(orderData.packingSlipFooterNote, orderData)?.takeIf { it.isNotBlank() }
                             ?: "Inspection: Returns accepted in original condition within 14 days of receipt."
                         cs.beginText()
                         cs.setFont(fontRegular, 9f)
@@ -359,13 +377,14 @@ class PdfOrderSlipPrinter : DocumentPrinter {
                         cs.showText(sanitizeText("$customReturns Quote ref: ${orderData.orderRef}."))
                         cs.endText()
                     } else {
+                        val interpolatedInstructions = OrderSlipGenerator.interpolateSlipText(orderData.sellerPaymentInstructions, orderData)
                         cs.beginText()
                         cs.setFont(fontRegular, 9f)
                         cs.setNonStrokingColor(Color.DARK_GRAY)
                         cs.newLineAtOffset(margin + 12f, y - 18f)
                         cs.showText(sanitizeText("Please quote reference ${orderData.orderRef}. Payment due by ${orderData.holdExpiresAt}."))
                         cs.newLineAtOffset(0f, -12f)
-                        cs.showText(sanitizeText(orderData.sellerPaymentInstructions ?: "Please make cheques payable to seller."))
+                        cs.showText(sanitizeText(interpolatedInstructions ?: "Please make cheques payable to seller."))
                         cs.endText()
                     }
 

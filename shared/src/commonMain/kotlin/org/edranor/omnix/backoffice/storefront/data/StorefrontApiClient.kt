@@ -50,6 +50,8 @@ import org.edranor.omnix.backoffice.storefront.domain.ImagesCheckRequest
 import org.edranor.omnix.backoffice.storefront.domain.ImagesCheckResponse
 import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
 import org.edranor.omnix.backoffice.storefront.domain.ListingResponse
+import org.edranor.omnix.backoffice.storefront.domain.PluginStateDto
+import org.edranor.omnix.backoffice.storefront.domain.PluginsListResponse
 import org.edranor.omnix.backoffice.storefront.domain.PurgeListingsResponse
 import org.edranor.omnix.backoffice.storefront.domain.StoreCapabilities
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontConfigPayload
@@ -61,6 +63,8 @@ import org.edranor.omnix.backoffice.storefront.domain.StorefrontRemoteListing
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontRemoteListingsResponse
 import org.edranor.omnix.backoffice.storefront.domain.SyncAckRequest
 import org.edranor.omnix.backoffice.storefront.domain.SyncUpdatesResponse
+import org.edranor.omnix.backoffice.storefront.domain.UpdatePluginRequest
+import org.edranor.omnix.backoffice.storefront.domain.UpdatePluginResponse
 import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontCustomerRequest
 import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontOrderRequest
 
@@ -719,6 +723,57 @@ class StorefrontApiClient(
                 Result.success(json.decodeFromString(DrupalMigrationResponse.serializer(), bodyText))
             } else {
                 Result.failure(IllegalStateException("Drupal archive import failed with HTTP ${response.status.value}: ${response.bodyAsText()}"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun getPlugins(
+        baseUrl: String,
+        token: String,
+    ): Result<List<PluginStateDto>> {
+        return try {
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.get("$resolvedBase/api/v1/plugins") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                }
+            }
+            if (response.status == HttpStatusCode.OK) {
+                val body = response.bodyAsText()
+                val parsed = json.decodeFromString(PluginsListResponse.serializer(), body)
+                Result.success(parsed.plugins)
+            } else {
+                Result.failure(IllegalStateException("GET /api/v1/plugins failed with HTTP ${response.status.value}: ${response.bodyAsText()}"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updatePlugin(
+        baseUrl: String,
+        token: String,
+        request: UpdatePluginRequest,
+    ): Result<PluginStateDto> {
+        return try {
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.put("$resolvedBase/api/v1/plugins") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody(json.encodeToString(UpdatePluginRequest.serializer(), request))
+                }
+            }
+            if (response.status == HttpStatusCode.OK) {
+                val body = response.bodyAsText()
+                val parsed = json.decodeFromString(UpdatePluginResponse.serializer(), body)
+                if (parsed.success && parsed.plugin != null) {
+                    Result.success(parsed.plugin)
+                } else {
+                    Result.failure(IllegalStateException(parsed.message ?: "Failed to update plugin."))
+                }
+            } else {
+                Result.failure(IllegalStateException("PUT /api/v1/plugins failed with HTTP ${response.status.value}: ${response.bodyAsText()}"))
             }
         } catch (e: Exception) {
             Result.failure(e)

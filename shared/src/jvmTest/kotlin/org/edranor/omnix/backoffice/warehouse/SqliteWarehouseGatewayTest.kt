@@ -826,4 +826,41 @@ class SqliteWarehouseGatewayTest {
         assertNotNull(afterSecondAttempt)
         assertEquals("Various", afterSecondAttempt.countryName)
     }
+
+    @Test
+    fun testFinancialPurchasePriceAndSoldPricePopulatedInWarehouseItemSummary() = runTest {
+        DriverManager.getConnection("jdbc:sqlite:${tempDbFile.absolutePath}").use { c ->
+            c.createStatement().use { stmt ->
+                stmt.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS inventory_item_financial (
+                        inventory_item_id TEXT PRIMARY KEY,
+                        purchase_price REAL,
+                        current_value REAL,
+                        sold_price REAL,
+                        currency TEXT DEFAULT 'GBP'
+                    );
+                    """.trimIndent(),
+                )
+                stmt.execute(
+                    """
+                    INSERT OR REPLACE INTO inventory_item_financial (inventory_item_id, purchase_price, current_value, sold_price, currency)
+                    VALUES ('inv_sov_1', 310.00, 480.00, 495.00, 'GBP');
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        val byId = gateway.getItemById("inv_sov_1")
+        assertNotNull(byId)
+        assertEquals(310.00, byId.purchasePrice)
+        assertEquals(480.00, byId.askingPrice)
+        assertEquals(495.00, byId.soldPrice)
+
+        val fromList = gateway.getItemsForSale().find { it.inventoryItemId == "inv_sov_1" }
+        assertNotNull(fromList)
+        assertEquals(310.00, fromList.purchasePrice)
+        assertEquals(480.00, fromList.askingPrice)
+        assertEquals(495.00, fromList.soldPrice)
+    }
 }

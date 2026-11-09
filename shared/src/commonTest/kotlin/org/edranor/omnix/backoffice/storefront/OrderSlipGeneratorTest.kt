@@ -21,6 +21,7 @@ import org.edranor.omnix.backoffice.storefront.domain.OrderSlipData
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipGenerator
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class OrderSlipGeneratorTest {
@@ -81,5 +82,40 @@ class OrderSlipGeneratorTest {
         assertTrue(html.contains("Cheque"), "HTML should include human-readable payment method")
         assertTrue(html.contains("£462.00"), "HTML should include formatted total amount")
         assertTrue(html.contains("✂ Please detach and enclose this slip"), "HTML should include remittance cut-off section")
+        assertFalse(html.contains("Tax / VAT"), "Default order slip HTML must omit Tax / VAT row")
+    }
+
+    @Test
+    fun testOrderSlipTaxOmittedByDefaultAndRenderedWhenOptedIn() {
+        val baseData = OrderSlipData(
+            reservationId = "RES-TAX-01",
+            date = "2026-11-09",
+            sku = "GB-SOV-1911",
+            specimenTitle = "1911 George V Gold Sovereign",
+            agreedPrice = 400.00,
+            postageAmount = 10.00,
+            taxAmount = 82.00,
+            taxLabel = "VAT (20%)",
+            showTaxOnSlip = false,
+            currency = "GBP",
+            buyerName = "Collector Jane",
+            holdExpiresAt = "2026-11-23",
+            sellerPaymentInstructions = "Tax label: {taxLabel} | Tax amount: {taxAmount}",
+        )
+
+        // Default: showTaxOnSlip = false -> omits tax from totalAmount and HTML table row,
+        // but still exposes {taxAmount} and {taxLabel} in template interpolation if referenced
+        assertEquals(410.00, baseData.totalAmount, 0.001)
+        val defaultHtml = OrderSlipGenerator.generateOrderSlipHtml(baseData)
+        assertFalse(defaultHtml.contains("Tax / VAT (VAT (20%)):"), "Default slip must omit tax totals row")
+        assertTrue(defaultHtml.contains("Tax label: VAT (20%) | Tax amount: £82.00"), "Template variables {taxLabel} and {taxAmount} must be interpolated when referenced")
+
+        // Opt-in: showTaxOnSlip = true -> includes tax row and adds taxAmount to totalAmount
+        val optInData = baseData.copy(showTaxOnSlip = true)
+        assertEquals(492.00, optInData.totalAmount, 0.001)
+        val optInHtml = OrderSlipGenerator.generateOrderSlipHtml(optInData)
+        assertTrue(optInHtml.contains("Tax / VAT (VAT (20%)):"), "Opt-in slip must include tax totals row")
+        assertTrue(optInHtml.contains("£82.00"), "Opt-in slip must display formatted tax amount")
+        assertTrue(optInHtml.contains("£492.00"), "Opt-in slip must display total including tax")
     }
 }

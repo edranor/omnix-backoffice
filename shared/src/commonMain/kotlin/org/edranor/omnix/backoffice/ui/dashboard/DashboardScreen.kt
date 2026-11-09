@@ -405,22 +405,12 @@ fun DashboardScreen(
                                     StatusBadge(status = event.event_type)
                                 }
 
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = event.summary,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    )
-                                    if (!event.inventory_item_id.isNullOrBlank()) {
-                                        val desc = state.itemDescriptions[event.inventory_item_id]
-                                            ?: "Item ID: ${event.inventory_item_id}"
-                                        Text(
-                                            text = desc,
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
+                                Text(
+                                    text = event.summary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.weight(1f),
+                                )
                             }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         }

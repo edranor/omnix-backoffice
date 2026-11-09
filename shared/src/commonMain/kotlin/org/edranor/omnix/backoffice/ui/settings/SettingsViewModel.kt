@@ -35,9 +35,11 @@ import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
 import org.edranor.omnix.backoffice.storefront.domain.EmailTemplatesConfig
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipData
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipLineItem
+import org.edranor.omnix.backoffice.storefront.domain.PluginStateDto
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateConfig
 import org.edranor.omnix.backoffice.storefront.domain.StoreCapabilities
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
+import org.edranor.omnix.backoffice.storefront.domain.UpdatePluginRequest
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import java.io.File
 
@@ -102,6 +104,7 @@ data class SettingsUiState(
     val packingSlipInstructions: String = "Cheques and postal orders should be made payable to S. Seller. Please quote order reference on the reverse.",
     val packingSlipFooterNote: String = "Thank you for collecting with us! 14-day no-quibble return privilege on original holders.",
     val packingSlipRemittanceForHoldsOnly: Boolean = true,
+    val packingSlipShowTax: Boolean = false,
     // Email Templates
     val emailDispatchedSubject: String = "{storeName} — Order {orderNumber} Dispatched",
     val emailDispatchedBody: String = "Hello {customerName},\n\nGreat news! Your order {orderNumber} has been dispatched via {shippingMethod}.{trackingInfo}\n\nThank you for collecting with {storeName}!",
@@ -113,6 +116,10 @@ data class SettingsUiState(
     val emailEnquiryBody: String = "Hello {customerName},\n\nThank you for contacting {storeName} regarding {itemTitle} ({sku}).\n\n\n\nBest regards,\n{storeName}",
     val isImportingArchive: Boolean = false,
     val drupalArchivePath: String = "/home/example/IdeaProjects/omnix-storefront/drupal_archive.json",
+    // Plugins (Shipping & Tax)
+    val plugins: List<PluginStateDto> = emptyList(),
+    val isLoadingPlugins: Boolean = false,
+    val isSavingPlugin: Boolean = false,
 )
 
 class SettingsViewModel(
@@ -192,6 +199,7 @@ class SettingsViewModel(
             val slipFoot = repository.getSetting("packing_slip_footer_note")
                 ?: "Thank you for collecting with us! 14-day no-quibble return privilege on original holders."
             val remitHoldsOnly = repository.getSetting("packing_slip_remittance_holds_only")?.toBooleanStrictOrNull() ?: true
+            val showTaxOnSlip = repository.getSetting("packing_slip_show_tax")?.toBooleanStrictOrNull() ?: false
 
             val emDispSub = repository.getSetting("template_email_dispatched_subject") ?: "{storeName} — Order {orderNumber} Dispatched"
             val emDispBody = repository.getSetting("template_email_dispatched_body")
@@ -238,6 +246,7 @@ class SettingsViewModel(
                     packingSlipInstructions = slipInstr,
                     packingSlipFooterNote = slipFoot,
                     packingSlipRemittanceForHoldsOnly = remitHoldsOnly,
+                    packingSlipShowTax = showTaxOnSlip,
                     emailDispatchedSubject = emDispSub,
                     emailDispatchedBody = emDispBody,
                     emailInvoiceSubject = emInvSub,
@@ -252,6 +261,7 @@ class SettingsViewModel(
             if (url.isNotBlank() && token.isNotBlank()) {
                 val capsRes = apiClient.getCapabilities(url, token)
                 val remoteEbayRes = apiClient.getEbayConfig(url, token)
+                val pluginsRes = apiClient.getPlugins(url, token)
                 val hasLocalEnabledPref = repository.getSetting("ebay_enabled") != null
                 _uiState.update { current ->
                     val mergedEbay = if (remoteEbayRes.isSuccess) {
@@ -265,6 +275,7 @@ class SettingsViewModel(
                     current.copy(
                         adapterCapabilities = capsRes.getOrNull() ?: current.adapterCapabilities,
                         ebayConfig = mergedEbay,
+                        plugins = pluginsRes.getOrNull() ?: current.plugins,
                     )
                 }
             }
@@ -365,6 +376,7 @@ class SettingsViewModel(
         packingSlipInstructions: String,
         packingSlipFooterNote: String,
         packingSlipRemittanceForHoldsOnly: Boolean,
+        packingSlipShowTax: Boolean = false,
         emailDispatchedSubject: String,
         emailDispatchedBody: String,
         emailInvoiceSubject: String,
@@ -387,6 +399,7 @@ class SettingsViewModel(
             repository.setSetting("packing_slip_instructions", packingSlipInstructions.trim())
             repository.setSetting("packing_slip_footer_note", packingSlipFooterNote.trim())
             repository.setSetting("packing_slip_remittance_holds_only", packingSlipRemittanceForHoldsOnly.toString())
+            repository.setSetting("packing_slip_show_tax", packingSlipShowTax.toString())
 
             if (shippingLabelReturnAddress.isNotBlank()) {
                 repository.setSetting("seller_postal_address", shippingLabelReturnAddress.trim())
@@ -440,6 +453,7 @@ class SettingsViewModel(
                     packingSlipInstructions = packingSlipInstructions.trim(),
                     packingSlipFooterNote = packingSlipFooterNote.trim(),
                     packingSlipRemittanceForHoldsOnly = packingSlipRemittanceForHoldsOnly,
+                    packingSlipShowTax = packingSlipShowTax,
                     emailDispatchedSubject = emailDispatchedSubject.trim(),
                     emailDispatchedBody = emailDispatchedBody,
                     emailInvoiceSubject = emailInvoiceSubject.trim(),
@@ -456,6 +470,101 @@ class SettingsViewModel(
         }
     }
 
+    fun loadPlugins() {
+        scope.launch {
+            val url = repository.getSetting("storefront_url") ?: ""
+            val token = repository.getSetting("storefront_token") ?: ""
+            if (url.isNotBlank() && token.isNotBlank()) {
+                _uiState.update { it.copy(isLoadingPlugins = true) }
+                val pluginsRes = apiClient.getPlugins(url, token)
+                _uiState.update {
+                    it.copy(
+                        isLoadingPlugins = false,
+                        plugins = pluginsRes.getOrNull() ?: it.plugins,
+                    )
+                }
+            }
+        }
+    }
+
+    fun activatePlugin(pluginId: String) {
+        scope.launch {
+            val url = repository.getSetting("storefront_url") ?: ""
+            val token = repository.getSetting("storefront_token") ?: ""
+            if (url.isBlank() || token.isBlank()) return@launch
+
+            _uiState.update { it.copy(isSavingPlugin = true) }
+            val res = apiClient.updatePlugin(
+                baseUrl = url,
+                token = token,
+                request = UpdatePluginRequest(
+                    pluginId = pluginId,
+                    isEnabled = true,
+                    isDefault = true,
+                ),
+            )
+            if (res.isSuccess) {
+                val pluginsRes = apiClient.getPlugins(url, token)
+                _uiState.update {
+                    it.copy(
+                        isSavingPlugin = false,
+                        plugins = pluginsRes.getOrNull() ?: it.plugins,
+                        feedbackMessage = "Active plugin switched to ${res.getOrNull()?.name ?: pluginId}.",
+                        isError = false,
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isSavingPlugin = false,
+                        feedbackMessage = "Failed to switch plugin: ${res.exceptionOrNull()?.message}",
+                        isError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    fun updatePluginConfiguration(
+        pluginId: String,
+        config: kotlinx.serialization.json.JsonObject,
+    ) {
+        scope.launch {
+            val url = repository.getSetting("storefront_url") ?: ""
+            val token = repository.getSetting("storefront_token") ?: ""
+            if (url.isBlank() || token.isBlank()) return@launch
+
+            _uiState.update { it.copy(isSavingPlugin = true) }
+            val res = apiClient.updatePlugin(
+                baseUrl = url,
+                token = token,
+                request = UpdatePluginRequest(
+                    pluginId = pluginId,
+                    config = config,
+                ),
+            )
+            if (res.isSuccess) {
+                val pluginsRes = apiClient.getPlugins(url, token)
+                _uiState.update {
+                    it.copy(
+                        isSavingPlugin = false,
+                        plugins = pluginsRes.getOrNull() ?: it.plugins,
+                        feedbackMessage = "Saved configuration for ${res.getOrNull()?.name ?: pluginId}.",
+                        isError = false,
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isSavingPlugin = false,
+                        feedbackMessage = "Failed to save plugin configuration: ${res.exceptionOrNull()?.message}",
+                        isError = true,
+                    )
+                }
+            }
+        }
+    }
+
     fun resetTemplatesToDefaults(onReset: (() -> Unit)? = null) {
         saveTemplateSettings(
             shippingLabelReturnEnabled = true,
@@ -468,6 +577,7 @@ class SettingsViewModel(
             packingSlipInstructions = "Cheques and postal orders should be made payable to S. Seller. Please quote order reference on the reverse.",
             packingSlipFooterNote = "Thank you for collecting with us! 14-day no-quibble return privilege on original holders.",
             packingSlipRemittanceForHoldsOnly = true,
+            packingSlipShowTax = false,
             emailDispatchedSubject = "{storeName} — Order {orderNumber} Dispatched",
             emailDispatchedBody = "Hello {customerName},\n\nGreat news! Your order {orderNumber} has been dispatched via {shippingMethod}.{trackingInfo}\n\nThank you for collecting with {storeName}!",
             emailInvoiceSubject = "{storeName} — Invoice Order Received ({orderNumber})",
@@ -492,6 +602,7 @@ class SettingsViewModel(
                 shippingLabelFooterNote = _uiState.value.shippingLabelFooterNote,
                 shippingLabelPrintOrderRef = _uiState.value.shippingLabelPrintOrderRef,
                 packingSlipRemittanceForHoldsOnly = _uiState.value.packingSlipRemittanceForHoldsOnly,
+                showTaxOnSlip = _uiState.value.packingSlipShowTax,
                 reservationId = "res_sample_001",
                 date = "2026-11-08",
                 sku = "COIN-1001",

@@ -97,6 +97,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.edranor.omnix.backoffice.platform.PlatformFilePicker
 import org.edranor.omnix.backoffice.storefront.domain.EbayAdapterConfig
+import org.edranor.omnix.backoffice.storefront.domain.PluginStateDto
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixNavy
 
@@ -208,7 +209,7 @@ fun AuditAndSettingsScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.Storefront, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("eBay & Channels", fontWeight = FontWeight.SemiBold)
+                        Text("Channels & Plugins", fontWeight = FontWeight.SemiBold)
                     }
                 },
             )
@@ -1227,6 +1228,343 @@ private fun SalesChannelsTab(
                     Text("Save & Push to Storefront")
                 }
             }
+
+            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
+            HorizontalDivider()
+            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
+
+            // Section 4: Storefront Plugins (Shipping & Tax)
+            PluginsConfigurationSection(state = state, viewModel = viewModel)
+        }
+    }
+}
+
+@Composable
+private fun PluginsConfigurationSection(
+    state: SettingsUiState,
+    viewModel: SettingsViewModel,
+) {
+    val shippingPlugins = state.plugins.filter { it.pluginType.equals("SHIPPING", ignoreCase = true) }
+    val taxPlugins = state.plugins.filter { it.pluginType.equals("TAX", ignoreCase = true) }
+
+    val activeShipping = shippingPlugins.firstOrNull { it.isEnabled } ?: shippingPlugins.firstOrNull()
+    val activeTax = taxPlugins.firstOrNull { it.isEnabled } ?: taxPlugins.firstOrNull()
+
+    var selectedShippingPluginId by remember(activeShipping?.pluginId) { mutableStateOf(activeShipping?.pluginId ?: "shipping:flat-rate") }
+    var selectedTaxPluginId by remember(activeTax?.pluginId) { mutableStateOf(activeTax?.pluginId ?: "tax:noop") }
+
+    // Tax Plugin Options State
+    val curTaxPlugin = taxPlugins.find { it.pluginId == selectedTaxPluginId }
+    val taxConfig = curTaxPlugin?.config
+    var taxRateText by remember(selectedTaxPluginId, taxConfig) {
+        val rate = taxConfig?.get("ratePercent")?.let {
+            if (it is kotlinx.serialization.json.JsonPrimitive) it.content else "20.0"
+        } ?: "20.0"
+        mutableStateOf(rate)
+    }
+    var taxLabelText by remember(selectedTaxPluginId, taxConfig) {
+        val lbl = taxConfig?.get("label")?.let {
+            if (it is kotlinx.serialization.json.JsonPrimitive) it.content else "VAT (20%)"
+        } ?: "VAT (20%)"
+        mutableStateOf(lbl)
+    }
+    var taxCountriesText by remember(selectedTaxPluginId, taxConfig) {
+        val countries = taxConfig?.get("applyToCountries")?.let {
+            if (it is kotlinx.serialization.json.JsonArray) it.joinToString(", ") { el -> (el as? kotlinx.serialization.json.JsonPrimitive)?.content ?: "" }
+            else "GB"
+        } ?: "GB"
+        mutableStateOf(countries)
+    }
+    var taxShippingChecked by remember(selectedTaxPluginId, taxConfig) {
+        val ts = taxConfig?.get("taxShipping")?.let {
+            if (it is kotlinx.serialization.json.JsonPrimitive) it.content.toBooleanStrictOrNull() ?: false else false
+        } ?: false
+        mutableStateOf(ts)
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Storefront Plugins (Shipping & Tax)",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = OmnixNavy,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Select active Node.js calculation plugins and configure their rules (stored in Storefront plugin_config).",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        OutlinedButton(
+            onClick = { viewModel.loadPlugins() },
+            enabled = !state.isLoadingPlugins,
+        ) {
+            if (state.isLoadingPlugins) {
+                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                Spacer(modifier = Modifier.width(6.dp))
+            } else {
+                Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+            }
+            Text("Refresh Plugins")
+        }
+    }
+
+    Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+    // 1. Shipping Plugin Selection Card
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(8.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Active Shipping Plugin", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
+                    Text("Calculates delivery options and postage charges for checkout and order fulfillment.", fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
+                }
+
+                PluginDropdownSelector(
+                    selectedPluginId = selectedShippingPluginId,
+                    plugins = if (shippingPlugins.isNotEmpty()) shippingPlugins else listOf(
+                        PluginStateDto(pluginId = "shipping:flat-rate", pluginType = "SHIPPING", name = "Flat Rate Shipping (Default)", isEnabled = true),
+                    ),
+                    onSelected = { nextId ->
+                        selectedShippingPluginId = nextId
+                        viewModel.activatePlugin(nextId)
+                    },
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            val currentShipping = shippingPlugins.find { it.pluginId == selectedShippingPluginId }
+            Text(
+                text = currentShipping?.description?.ifBlank { "Flat rate postage tiers for UK, Europe, and Rest of World." } ?: "Flat rate postage tiers.",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            if (selectedShippingPluginId == "shipping:flat-rate") {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Tip: Flat-rate postage tiers (Royal Mail 1st Class, Signed For, Europe, World) are managed in Storefront → Content Pages → Terms & Guarantee.",
+                    fontSize = 11.sp,
+                    color = OmnixNavy,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
+    }
+
+    Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+    // 2. Tax Plugin Selection & Configuration Card
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(8.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Active Tax Plugin", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
+                    Text("Applies sales tax or VAT rules to items and invoices.", fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
+                }
+
+                PluginDropdownSelector(
+                    selectedPluginId = selectedTaxPluginId,
+                    plugins = if (taxPlugins.isNotEmpty()) taxPlugins else listOf(
+                        PluginStateDto(pluginId = "tax:noop", pluginType = "TAX", name = "No Tax / Collector Exempt (Default)", isEnabled = true),
+                        PluginStateDto(pluginId = "tax:fixed-rate", pluginType = "TAX", name = "Fixed Rate Tax / VAT", isEnabled = false),
+                    ),
+                    onSelected = { nextId ->
+                        selectedTaxPluginId = nextId
+                        viewModel.activatePlugin(nextId)
+                    },
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            if (selectedTaxPluginId == "tax:noop") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0xFFE8F5E9))
+                        .padding(12.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = Color(0xFF2E7D32), modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Tax Exempt Mode Active: zero sales tax / VAT charged on orders. Slips and invoices strictly omit tax lines by default.",
+                            fontSize = 12.sp,
+                            color = Color(0xFF1B5E20),
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+            } else if (selectedTaxPluginId == "tax:fixed-rate") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("Fixed-Rate Tax / VAT Options", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = OmnixNavy)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = taxRateText,
+                            onValueChange = { taxRateText = it },
+                            label = { Text("Tax Rate (%)") },
+                            modifier = Modifier.width(130.dp),
+                            singleLine = true,
+                        )
+
+                        OutlinedTextField(
+                            value = taxLabelText,
+                            onValueChange = { taxLabelText = it },
+                            label = { Text("Tax Line Description") },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                        )
+
+                        OutlinedTextField(
+                            value = taxCountriesText,
+                            onValueChange = { taxCountriesText = it },
+                            label = { Text("Country Codes (e.g. GB)") },
+                            supportingText = { Text("Empty applies to all") },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Switch(
+                                checked = taxShippingChecked,
+                                onCheckedChange = { taxShippingChecked = it },
+                                colors = SwitchDefaults.colors(checkedThumbColor = OmnixNavy),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Apply Tax to Postage / Shipping Fee", fontSize = 12.sp)
+                        }
+
+                        Button(
+                            onClick = {
+                                val rateNum = taxRateText.toDoubleOrNull() ?: 20.0
+                                val countriesList = taxCountriesText.split(',')
+                                    .map { it.trim().uppercase() }
+                                    .filter { it.isNotBlank() }
+                                val jsonConfig = kotlinx.serialization.json.buildJsonObject {
+                                    put("ratePercent", kotlinx.serialization.json.JsonPrimitive(rateNum))
+                                    put("label", kotlinx.serialization.json.JsonPrimitive(taxLabelText.trim()))
+                                    put("applyToCountries", kotlinx.serialization.json.JsonArray(countriesList.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+                                    put("taxShipping", kotlinx.serialization.json.JsonPrimitive(taxShippingChecked))
+                                }
+                                viewModel.updatePluginConfiguration(selectedTaxPluginId, jsonConfig)
+                            },
+                            enabled = !state.isSavingPlugin,
+                            colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                        ) {
+                            if (state.isSavingPlugin) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White)
+                                Spacer(modifier = Modifier.width(6.dp))
+                            } else {
+                                Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                            }
+                            Text("Save Tax Plugin Options")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PluginDropdownSelector(
+    selectedPluginId: String,
+    plugins: List<PluginStateDto>,
+    onSelected: (String) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val current = plugins.find { it.pluginId == selectedPluginId } ?: plugins.firstOrNull()
+
+    Box {
+        OutlinedButton(
+            onClick = { expanded = true },
+            shape = RoundedCornerShape(8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = current?.name ?: selectedPluginId,
+                    fontSize = 12.sp,
+                    color = OmnixNavy,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Icon(Icons.Outlined.ArrowDropDown, contentDescription = null)
+            }
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            plugins.forEach { plugin ->
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(
+                                text = plugin.name,
+                                fontWeight = if (plugin.pluginId == selectedPluginId) FontWeight.Bold else FontWeight.Normal,
+                                color = if (plugin.pluginId == selectedPluginId) OmnixNavy else Color.Unspecified,
+                            )
+                            if (plugin.description.isNotBlank()) {
+                                Text(
+                                    text = plugin.description,
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    },
+                    onClick = {
+                        onSelected(plugin.pluginId)
+                        expanded = false
+                    },
+                )
+            }
         }
     }
 }
@@ -1694,6 +2032,7 @@ private fun TemplatesLayoutTab(
     var slipInstructions by remember(state.packingSlipInstructions) { mutableStateOf(state.packingSlipInstructions) }
     var slipFooterNote by remember(state.packingSlipFooterNote) { mutableStateOf(state.packingSlipFooterNote) }
     var remitHoldsOnly by remember(state.packingSlipRemittanceForHoldsOnly) { mutableStateOf(state.packingSlipRemittanceForHoldsOnly) }
+    var showTaxOnSlip by remember(state.packingSlipShowTax) { mutableStateOf(state.packingSlipShowTax) }
 
     var emDispSub by remember(state.emailDispatchedSubject) { mutableStateOf(state.emailDispatchedSubject) }
     var emDispBody by remember(state.emailDispatchedBody) { mutableStateOf(state.emailDispatchedBody) }
@@ -1750,6 +2089,7 @@ private fun TemplatesLayoutTab(
                                 slipInstructions = "Cheques and postal orders should be made payable to S. Seller. Please quote order reference on the reverse."
                                 slipFooterNote = "Thank you for collecting with us! 14-day no-quibble return privilege on original holders."
                                 remitHoldsOnly = true
+                                showTaxOnSlip = false
                                 emDispSub = "{storeName} — Order {orderNumber} Dispatched"
                                 emDispBody = "Hello {customerName},\n\nGreat news! Your order {orderNumber} has been dispatched via {shippingMethod}.{trackingInfo}\n\nThank you for collecting with {storeName}!"
                                 emInvSub = "{storeName} — Invoice Order Received ({orderNumber})"
@@ -1779,6 +2119,7 @@ private fun TemplatesLayoutTab(
                                 packingSlipInstructions = slipInstructions,
                                 packingSlipFooterNote = slipFooterNote,
                                 packingSlipRemittanceForHoldsOnly = remitHoldsOnly,
+                                packingSlipShowTax = showTaxOnSlip,
                                 emailDispatchedSubject = emDispSub,
                                 emailDispatchedBody = emDispBody,
                                 emailInvoiceSubject = emInvSub,
@@ -2082,6 +2423,22 @@ private fun TemplatesLayoutTab(
                                             colors = SwitchDefaults.colors(checkedThumbColor = OmnixNavy, checkedTrackColor = OmnixNavy.copy(alpha = 0.5f)),
                                         )
                                     }
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column {
+                                            Text("Show Tax / VAT Line on Packing Slip", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                            Text("Omitted by default for collector sales; enable only if required", fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
+                                        }
+                                        Switch(
+                                            checked = showTaxOnSlip,
+                                            onCheckedChange = { showTaxOnSlip = it },
+                                            colors = SwitchDefaults.colors(checkedThumbColor = OmnixNavy, checkedTrackColor = OmnixNavy.copy(alpha = 0.5f)),
+                                        )
+                                    }
                                 }
                             }
 
@@ -2212,6 +2569,8 @@ private fun TemplatesLayoutTab(
                                         "{shippingMethod}",
                                         "{trackingInfo}",
                                         "{totalAmount}",
+                                        "{taxAmount}",
+                                        "{taxLabel}",
                                         "{paymentMethod}",
                                         "{shippingAddress}",
                                         "{itemCount}",

@@ -99,6 +99,50 @@ data class PriceBandConfig(
 )
 
 @Serializable
+data class PluginConfigFieldSchema(
+    val key: String,
+    val label: String,
+    val type: String, // 'string', 'number', 'boolean', 'string_array'
+    val description: String? = null,
+    val required: Boolean = false,
+    val defaultValue: kotlinx.serialization.json.JsonElement? = null,
+)
+
+@Serializable
+data class PluginStateDto(
+    val pluginId: String,
+    val pluginType: String, // 'SHIPPING' or 'TAX'
+    val name: String,
+    val description: String = "",
+    val isEnabled: Boolean = false,
+    val isDefault: Boolean = false,
+    val config: kotlinx.serialization.json.JsonObject? = null,
+    val configSchema: List<PluginConfigFieldSchema> = emptyList(),
+    val updatedAt: String? = null,
+)
+
+@Serializable
+data class PluginsListResponse(
+    val plugins: List<PluginStateDto> = emptyList(),
+)
+
+@Serializable
+data class UpdatePluginRequest(
+    val pluginId: String,
+    val isEnabled: Boolean? = null,
+    val isDefault: Boolean? = null,
+    val config: kotlinx.serialization.json.JsonObject? = null,
+)
+
+@Serializable
+data class UpdatePluginResponse(
+    val success: Boolean = false,
+    val plugin: PluginStateDto? = null,
+    val error: String? = null,
+    val message: String? = null,
+)
+
+@Serializable
 data class ShippingRateOption(
     val id: String,
     val label: String,
@@ -441,6 +485,8 @@ data class StorefrontOrderDto(
     val shippingOptionId: String,
     val shippingLabel: String,
     val shippingAmount: Double,
+    val taxAmount: Double = 0.0,
+    val taxLabel: String? = null,
     val totalAmount: Double,
     val currency: String = "GBP",
     val shippingAddressJson: String = "{}",

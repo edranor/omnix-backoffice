@@ -1251,6 +1251,7 @@ class FulfillmentViewModel(
         val slipFooterNote = repository.getSetting("packing_slip_footer_note")
             ?: "Thank you for collecting with us! 14-day no-quibble return privilege on original holders."
         val remittanceHoldsOnly = repository.getSetting("packing_slip_remittance_holds_only")?.toBooleanStrictOrNull() ?: true
+        val showTaxOnSlip = repository.getSetting("packing_slip_show_tax")?.toBooleanStrictOrNull() ?: false
 
         return OrderSlipData(
             storeName = slipHeader,
@@ -1262,6 +1263,7 @@ class FulfillmentViewModel(
             shippingLabelFooterNote = labelFooterNote,
             shippingLabelPrintOrderRef = printOrderRef,
             packingSlipRemittanceForHoldsOnly = remittanceHoldsOnly,
+            showTaxOnSlip = showTaxOnSlip,
             reservationId = reservation.reservation_id,
             date = reservation.reserved_at.take(10),
             sku = reservation.sku,

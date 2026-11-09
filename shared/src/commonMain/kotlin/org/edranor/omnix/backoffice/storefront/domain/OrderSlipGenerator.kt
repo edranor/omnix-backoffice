@@ -38,6 +38,9 @@ data class OrderSlipData(
     val specimenTitle: String = "",
     val agreedPrice: Double,
     val postageAmount: Double = 0.0,
+    val taxAmount: Double = 0.0,
+    val taxLabel: String? = null,
+    val showTaxOnSlip: Boolean = false,
     val currency: String = "GBP",
     val buyerName: String,
     val buyerEmail: String? = null,
@@ -62,16 +65,32 @@ data class OrderSlipData(
         }
     val effectiveItemsTotal: Double
         get() = if (lineItems.isNotEmpty()) lineItems.sumOf { it.price } else agreedPrice
-    val totalAmount: Double get() = effectiveItemsTotal + postageAmount
+    val totalAmount: Double get() = effectiveItemsTotal + postageAmount + (if (showTaxOnSlip) taxAmount else 0.0)
     val currencySymbol: String get() = if (currency == "GBP") "£" else if (currency == "EUR") "€" else "$"
 }
 
 object OrderSlipGenerator {
 
+    fun interpolateSlipText(template: String?, data: OrderSlipData): String? {
+        if (template == null) return null
+        val sym = data.currencySymbol
+        return template
+            .replace("{taxAmount}", "$sym%.2f".format(data.taxAmount))
+            .replace("{taxLabel}", data.taxLabel ?: "Exempt")
+            .replace("{totalAmount}", "$sym%.2f".format(data.totalAmount))
+            .replace("{postageAmount}", "$sym%.2f".format(data.postageAmount))
+            .replace("{orderRef}", data.orderRef)
+            .replace("{orderNumber}", data.orderRef)
+            .replace("{buyerName}", data.buyerName)
+            .replace("{storeName}", data.storeName)
+            .replace("{sku}", data.sku)
+    }
+
     fun generateOrderSlipHtml(data: OrderSlipData): String {
         val totalFormatted = "%.2f".format(data.totalAmount)
         val priceFormatted = "%.2f".format(data.effectiveItemsTotal)
         val postageFormatted = "%.2f".format(data.postageAmount)
+        val taxFormatted = "%.2f".format(data.taxAmount)
         val sym = data.currencySymbol
         val rowsHtml = data.effectiveLineItems.joinToString("\n") { li ->
             val liPrice = "%.2f".format(li.price)
@@ -288,6 +307,12 @@ object OrderSlipGenerator {
                             <span>Postage & Packaging:</span>
                             <span>$sym$postageFormatted</span>
                         </div>
+                        ${if (data.showTaxOnSlip) """
+                        <div class="totals-row">
+                            <span>Tax / VAT${if (!data.taxLabel.isNullOrBlank()) " (${data.taxLabel})" else ""}:</span>
+                            <span>$sym$taxFormatted</span>
+                        </div>
+                        """.trimIndent() else ""}
                         <div class="totals-row grand-total">
                             <span>Total Due:</span>
                             <span>$sym$totalFormatted</span>
@@ -298,9 +323,12 @@ object OrderSlipGenerator {
                         <h3>${if (data.isPaid) "Dispatch & Fulfillment Information:" else "Payment & Fulfillment Instructions:"}</h3>
                         <p>${
                             if (data.isPaid) {
-                                "Payment received with thanks via <strong>$paymentMethodName</strong>. This order is prepared for dispatch to the delivery address shown above. If you have any queries, please quote order reference <strong>${data.orderRef}</strong>."
+                                val customNote = interpolateSlipText(data.packingSlipFooterNote, data)?.takeIf { it.isNotBlank() }
+                                val baseMsg = "Payment received with thanks via <strong>$paymentMethodName</strong>. This order is prepared for dispatch to the delivery address shown above. If you have any queries, please quote order reference <strong>${data.orderRef}</strong>."
+                                if (customNote != null) "$baseMsg<br>$customNote" else baseMsg
                             } else {
-                                data.sellerPaymentInstructions ?: "Please send payment with the reference <strong>${data.orderRef}</strong>. Once payment clears, the item will be dispatched via insured post."
+                                interpolateSlipText(data.sellerPaymentInstructions, data)
+                                    ?: "Please send payment with the reference <strong>${data.orderRef}</strong>. Once payment clears, the item will be dispatched via insured post."
                             }
                         }</p>
                     </div>

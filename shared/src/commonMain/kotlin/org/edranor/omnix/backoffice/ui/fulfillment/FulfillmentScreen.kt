@@ -1142,15 +1142,6 @@ private fun ReservationsTable(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            val previewSkus = group.items.take(3).joinToString(", ") { it.sku }
-                            val moreLabel = if (group.itemCount > 3) " +${group.itemCount - 3} more" else ""
-                            Text(
-                                text = "$previewSkus$moreLabel (click to view all)",
-                                fontSize = 10.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
                         } else {
                             Text(
                                 text = res.item_title,

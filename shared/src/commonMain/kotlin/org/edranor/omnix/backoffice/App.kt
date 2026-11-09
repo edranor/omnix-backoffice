@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Palette
@@ -92,6 +93,8 @@ import org.edranor.omnix.backoffice.ui.fulfillment.FulfillmentScreen
 import org.edranor.omnix.backoffice.ui.fulfillment.FulfillmentViewModel
 import org.edranor.omnix.backoffice.ui.listings.ListingsManagerScreen
 import org.edranor.omnix.backoffice.ui.listings.ListingsViewModel
+import org.edranor.omnix.backoffice.ui.reports.ReportsScreen
+import org.edranor.omnix.backoffice.ui.reports.ReportsViewModel
 import org.edranor.omnix.backoffice.ui.settings.AuditAndSettingsScreen
 import org.edranor.omnix.backoffice.ui.settings.SettingsViewModel
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
@@ -101,6 +104,7 @@ enum class AppNavigationDestination {
     LISTINGS,
     FULFILLMENT,
     CUSTOMERS,
+    REPORTS,
     STOREFRONT_CMS,
     SETTINGS,
 }
@@ -140,6 +144,12 @@ fun App(
         val customersViewModel = remember(repository, apiClient, orchestrator) {
             if (repository != null && apiClient != null) {
                 CustomersViewModel(repository, apiClient, orchestrator)
+            } else null
+        }
+
+        val reportsViewModel = remember(repository, warehouseGateway, apiClient, documentPrinter) {
+            if (repository != null && warehouseGateway != null && apiClient != null) {
+                ReportsViewModel(repository, warehouseGateway, apiClient, documentPrinter)
             } else null
         }
 
@@ -315,6 +325,22 @@ fun App(
                     )
 
                     NavigationRailItem(
+                        selected = currentDestination == AppNavigationDestination.REPORTS,
+                        onClick = {
+                            reportsViewModel?.refreshReports()
+                            dashboardViewModel?.refreshLocalStatus()
+                            currentDestination = AppNavigationDestination.REPORTS
+                        },
+                        icon = { Icon(Icons.Outlined.Assessment, contentDescription = "Reports") },
+                        label = { Text("Reports", fontSize = 10.sp) },
+                        colors = NavigationRailItemDefaults.colors(
+                            selectedIconColor = OmnixNavy,
+                            selectedTextColor = OmnixNavy,
+                            indicatorColor = GradientStart,
+                        ),
+                    )
+
+                    NavigationRailItem(
                         selected = currentDestination == AppNavigationDestination.STOREFRONT_CMS,
                         onClick = {
                             dashboardViewModel?.refreshLocalStatus()
@@ -426,6 +452,16 @@ fun App(
                                 PlaceholderWorkspaceScreen(
                                     title = "Storefront Customers",
                                     subtitle = "Manage customer accounts, saved addresses, Pay by Invoice approvals, and account access.",
+                                )
+                            }
+                        }
+                        AppNavigationDestination.REPORTS -> {
+                            if (reportsViewModel != null) {
+                                ReportsScreen(viewModel = reportsViewModel)
+                            } else {
+                                PlaceholderWorkspaceScreen(
+                                    title = "Sales & Profit Reports",
+                                    subtitle = "Generate collector sales ledgers, calculate net profit vs. purchase cost, and export CSV reports.",
                                 )
                             }
                         }
