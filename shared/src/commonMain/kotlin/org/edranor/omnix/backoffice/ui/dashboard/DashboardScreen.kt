@@ -495,7 +495,7 @@ private fun StorefrontPulseBanner(
                     )
 
                     PulseChip(
-                        label = "Verified Collectors",
+                        label = "Verified Users",
                         value = "${metrics.shopFloor.verifiedCollectors} (${metrics.shopFloor.activeCollectorSessions} active)",
                     )
 
@@ -531,7 +531,7 @@ private fun StorefrontPulseBanner(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "0-Result Collector Searches: ",
+                        text = "0-Result User Searches: ",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = OmnixNavy,

@@ -461,7 +461,7 @@ fun App(
                             } else {
                                 PlaceholderWorkspaceScreen(
                                     title = "Sales & Profit Reports",
-                                    subtitle = "Generate collector sales ledgers, calculate net profit vs. purchase cost, and export CSV reports.",
+                                    subtitle = "Generate user sales ledgers, calculate net profit vs. purchase cost, and export CSV reports.",
                                 )
                             }
                         }

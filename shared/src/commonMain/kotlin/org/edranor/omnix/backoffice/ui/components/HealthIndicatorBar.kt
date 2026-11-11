@@ -326,7 +326,7 @@ private fun StorefrontPulseDrawer(
                     value = "${metrics.shopFloor.soldLast30Days}",
                 )
                 PulseMetricRow(
-                    label = "👥 Verified Collectors",
+                    label = "👥 Verified Users",
                     value = "${metrics.shopFloor.verifiedCollectors} (${metrics.shopFloor.activeCollectorSessions} active)",
                 )
             }
@@ -376,7 +376,7 @@ private fun StorefrontPulseDrawer(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "🔍 Collector Searches with 0 Results: ",
+                    text = "🔍 User Searches with 0 Results: ",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = OmnixNavy,
