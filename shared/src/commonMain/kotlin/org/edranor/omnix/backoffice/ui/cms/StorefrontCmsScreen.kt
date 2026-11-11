@@ -290,51 +290,62 @@ private fun BrandingTab(
             Text(text = "Theme Preset & Color Scheme", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
             Spacer(modifier = Modifier.height(Dimens.spacingMedium))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(Dimens.spacingMedium),
-            ) {
-                listOf(
-                    Triple("OMNIX_CLASSIC", "Omnix Classic", Pair(Color(0xFF041E49), Color(0xFF1976D2))),
-                    Triple("DARK_VELVET", "Dark Velvet", Pair(Color(0xFF1B4D3E), Color(0xFF2E7D32))),
-                    Triple("ROYAL_GOLD", "Royal Gold", Pair(Color(0xFF8B0000), Color(0xFFDAA520))),
-                    Triple("HERITAGE_GOLD", "Heritage Gold", Pair(Color(0xFF78350F), Color(0xFFB45309))),
-                    Triple("PHILATELIC_CRIMSON", "Crimson", Pair(Color(0xFF881337), Color(0xFF9F1239))),
-                    Triple("SLATE_MODERN", "Slate Modern", Pair(Color(0xFF1E293B), Color(0xFF334155))),
-                ).forEach { (presetCode, presetTitle, colors) ->
-                    val isSelected = state.themePreset == presetCode ||
-                        (presetCode == "SLATE_MODERN" && state.themePreset == "MODERN_SLATE")
-                    Card(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable {
-                                val hex = when (presetCode) {
-                                    "OMNIX_CLASSIC" -> "#1976D2"
-                                    "DARK_VELVET" -> "#1B4D3E"
-                                    "ROYAL_GOLD" -> "#8B0000"
-                                    "HERITAGE_GOLD" -> "#B45309"
-                                    "PHILATELIC_CRIMSON" -> "#9F1239"
-                                    "SLATE_MODERN" -> "#334155"
-                                    else -> "#1976D2"
-                                }
-                                viewModel.updateBranding(themePreset = presetCode, accentColorHex = hex)
-                            }
-                            .border(
-                                width = if (isSelected) 2.dp else 1.dp,
-                                color = if (isSelected) OmnixNavy else MaterialTheme.colorScheme.outlineVariant,
-                                shape = RoundedCornerShape(10.dp),
-                            ),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = CardDefaults.cardColors(containerColor = if (isSelected) OmnixNavy.copy(alpha = 0.05f) else MaterialTheme.colorScheme.surface),
+            val themePresets = listOf(
+                Triple("OMNIX_CLASSIC", "Omnix Classic", Pair(Color(0xFF041E49), Color(0xFF1976D2))),
+                Triple("DARK_VELVET", "Dark Velvet", Pair(Color(0xFF1B4D3E), Color(0xFF2E7D32))),
+                Triple("ROYAL_GOLD", "Royal Gold", Pair(Color(0xFF8B0000), Color(0xFFDAA520))),
+                Triple("HERITAGE_GOLD", "Heritage Gold", Pair(Color(0xFF78350F), Color(0xFFB45309))),
+                Triple("ROYAL_NAVY", "Royal Navy", Pair(Color(0xFF1E3A8A), Color(0xFF1D4ED8))),
+                Triple("PHILATELIC_CRIMSON", "Philatelic Crimson", Pair(Color(0xFF881337), Color(0xFF9F1239))),
+                Triple("SLATE_MODERN", "Slate Modern", Pair(Color(0xFF1E293B), Color(0xFF334155))),
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(Dimens.spacingSmall)) {
+                themePresets.chunked(4).forEach { rowPresets ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(Dimens.spacingMedium),
                     ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(modifier = Modifier.size(16.dp).clip(CircleShape).background(colors.first))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Box(modifier = Modifier.size(16.dp).clip(CircleShape).background(colors.second))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(text = presetTitle, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium, fontSize = 13.sp)
+                        rowPresets.forEach { (presetCode, presetTitle, colors) ->
+                            val isSelected = state.themePreset == presetCode ||
+                                (presetCode == "SLATE_MODERN" && state.themePreset == "MODERN_SLATE")
+                            Card(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable {
+                                        val hex = when (presetCode) {
+                                            "OMNIX_CLASSIC" -> "#1976D2"
+                                            "DARK_VELVET" -> "#1B4D3E"
+                                            "ROYAL_GOLD" -> "#8B0000"
+                                            "HERITAGE_GOLD" -> "#B45309"
+                                            "ROYAL_NAVY" -> "#1D4ED8"
+                                            "PHILATELIC_CRIMSON" -> "#9F1239"
+                                            "SLATE_MODERN" -> "#334155"
+                                            else -> "#1976D2"
+                                        }
+                                        viewModel.updateBranding(themePreset = presetCode, accentColorHex = hex)
+                                    }
+                                    .border(
+                                        width = if (isSelected) 2.dp else 1.dp,
+                                        color = if (isSelected) OmnixNavy else MaterialTheme.colorScheme.outlineVariant,
+                                        shape = RoundedCornerShape(10.dp),
+                                    ),
+                                shape = RoundedCornerShape(10.dp),
+                                colors = CardDefaults.cardColors(containerColor = if (isSelected) OmnixNavy.copy(alpha = 0.05f) else MaterialTheme.colorScheme.surface),
+                            ) {
+                                Column(modifier = Modifier.padding(14.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(modifier = Modifier.size(16.dp).clip(CircleShape).background(colors.first))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Box(modifier = Modifier.size(16.dp).clip(CircleShape).background(colors.second))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(text = presetTitle, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium, fontSize = 13.sp)
+                                    }
+                                }
                             }
+                        }
+                        repeat(4 - rowPresets.size) {
+                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }
