@@ -71,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.edranor.omnix.backoffice.database.Sync_event_log
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontHealthMetricsDto
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixNavy
 import org.edranor.omnix.backoffice.ui.components.HealthIndicatorBar
@@ -301,7 +302,14 @@ fun DashboardScreen(
             )
         }
 
-        Spacer(modifier = Modifier.height(Dimens.spacingExtraLarge))
+        val pulseMetrics = state.storefrontHealth?.metrics
+        if (state.isStorefrontConnected && pulseMetrics != null) {
+            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+            StorefrontPulseBanner(metrics = pulseMetrics)
+            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+        } else {
+            Spacer(modifier = Modifier.height(Dimens.spacingExtraLarge))
+        }
 
         // Recent Activity Stream Card
         Card(
@@ -444,6 +452,138 @@ private fun SortableHeaderCell(
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             color = if (isActive) OmnixNavy else OmnixNavy.copy(alpha = 0.65f),
+        )
+    }
+}
+
+@Composable
+private fun StorefrontPulseBanner(
+    metrics: StorefrontHealthMetricsDto,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = Dimens.paddingMedium, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "STOREFRONT PULSE",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = OmnixNavy,
+                    )
+
+                    PulseChip(
+                        label = "In Checkout",
+                        value = "${metrics.shopFloor.activeCheckoutLocks}",
+                        isAlert = metrics.shopFloor.activeCheckoutLocks > 0,
+                    )
+
+                    PulseChip(
+                        label = "Verified Collectors",
+                        value = "${metrics.shopFloor.verifiedCollectors} (${metrics.shopFloor.activeCollectorSessions} active)",
+                    )
+
+                    PulseChip(
+                        label = "Invoice Requests",
+                        value = "${metrics.actionQueue.pendingInvoiceRequests}",
+                        isAlert = metrics.actionQueue.pendingInvoiceRequests > 0,
+                    )
+
+                    PulseChip(
+                        label = "Missing Images",
+                        value = "${metrics.integrity.listingsMissingImages}",
+                        isWarning = metrics.integrity.listingsMissingImages > 0,
+                    )
+
+                    val emailOk = metrics.integrity.email.status != "error"
+                    PulseChip(
+                        label = "Email",
+                        value = if (emailOk) "OK" else "Error (${metrics.integrity.email.failedCount})",
+                        isWarning = !emailOk,
+                    )
+
+                    PulseChip(
+                        label = "Storage",
+                        value = "${metrics.integrity.storage.totalStorageMb} MB",
+                    )
+                }
+            }
+
+            if (metrics.topZeroSearches.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "0-Result Collector Searches: ",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = OmnixNavy,
+                    )
+                    Text(
+                        text = metrics.topZeroSearches.joinToString("  •  ") { "\"${it.query}\" (${it.count}x)" },
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PulseChip(
+    label: String,
+    value: String,
+    isAlert: Boolean = false,
+    isWarning: Boolean = false,
+) {
+    val bgColor = when {
+        isWarning -> Color(0xFFFFEBEE)
+        isAlert -> Color(0xFFFFF8E1)
+        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+    }
+    val valueColor = when {
+        isWarning -> Color(0xFFC62828)
+        isAlert -> Color(0xFFE65100)
+        else -> OmnixNavy
+    }
+
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(bgColor)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "$label: ",
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = value,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = valueColor,
         )
     }
 }

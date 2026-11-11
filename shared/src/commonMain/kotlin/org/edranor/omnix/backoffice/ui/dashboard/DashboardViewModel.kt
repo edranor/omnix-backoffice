@@ -27,6 +27,7 @@ import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.database.Sync_event_log
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.storefront.domain.HealthResponse
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.storefront.domain.SyncProgressState
 import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
@@ -41,6 +42,7 @@ data class DashboardUiState(
     val databaseName: String = "omnix.db",
     val isWarehouseConnected: Boolean = false,
     val isStorefrontConnected: Boolean = false,
+    val storefrontHealth: HealthResponse? = null,
     val exceptionsCount: Int = 0,
     val activeCount: Int = 0,
     val activeTotalValue: Double = 0.0,
@@ -67,6 +69,8 @@ class DashboardViewModel(
     private val _uiState = MutableStateFlow(DashboardUiState())
     val uiState: StateFlow<DashboardUiState> = _uiState.asStateFlow()
     val syncProgress: StateFlow<SyncProgressState> = orchestrator.syncProgress
+    @Volatile
+    private var lastHealthCheckMs: Long = 0L
 
     init {
         refresh()
@@ -94,11 +98,27 @@ class DashboardViewModel(
                     dbNames.size == 2 -> "${dbNames[0]}, ${dbNames[1]}"
                     else -> "${dbNames.size} databases (${dbNames.take(2).joinToString(", ")}, +${dbNames.size - 2} more)"
                 }
-                _uiState.value = _uiState.value.copy(
-                    isDaemonRunning = !daemonPaused,
-                    isWarehouseConnected = warehouseAvailable,
-                    databaseName = effectiveDbName,
-                )
+
+                val nowMs = System.currentTimeMillis()
+                val sfUrl = repository.getSetting("storefront_url")
+                val sfToken = repository.getSetting("storefront_token")
+                if (!sfUrl.isNullOrBlank() && nowMs - lastHealthCheckMs >= 6_000L) {
+                    lastHealthCheckMs = nowMs
+                    val healthRes = apiClient.getHealth(sfUrl, sfToken?.ifBlank { null })
+                    _uiState.value = _uiState.value.copy(
+                        isDaemonRunning = !daemonPaused,
+                        isWarehouseConnected = warehouseAvailable,
+                        databaseName = effectiveDbName,
+                        isStorefrontConnected = healthRes.isSuccess,
+                        storefrontHealth = healthRes.getOrNull() ?: _uiState.value.storefrontHealth,
+                    )
+                } else {
+                    _uiState.value = _uiState.value.copy(
+                        isDaemonRunning = !daemonPaused,
+                        isWarehouseConnected = warehouseAvailable,
+                        databaseName = effectiveDbName,
+                    )
+                }
             } catch (_: Exception) {
                 _uiState.value = _uiState.value.copy(
                     isDaemonRunning = !daemonPaused,
@@ -139,9 +159,12 @@ class DashboardViewModel(
 
                 val sfUrl = repository.getSetting("storefront_url")
                 val sfToken = repository.getSetting("storefront_token")
-                val sfOnline = if (!sfUrl.isNullOrBlank()) {
-                    apiClient.getHealth(sfUrl, sfToken?.ifBlank { null }).isSuccess
-                } else false
+                val healthResult = if (!sfUrl.isNullOrBlank()) {
+                    lastHealthCheckMs = System.currentTimeMillis()
+                    apiClient.getHealth(sfUrl, sfToken?.ifBlank { null })
+                } else null
+                val sfOnline = healthResult?.isSuccess == true
+                val sfHealth = healthResult?.getOrNull()
 
                 // Query BackOffice listings
                 val allListings = repository.getAllListings()
@@ -211,6 +234,7 @@ class DashboardViewModel(
                     databaseName = effectiveDbName,
                     isWarehouseConnected = warehouseAvailable,
                     isStorefrontConnected = sfOnline,
+                    storefrontHealth = sfHealth,
                     exceptionsCount = exceptionsInWarehouse,
                     activeCount = activeCount,
                     activeTotalValue = activeVal,

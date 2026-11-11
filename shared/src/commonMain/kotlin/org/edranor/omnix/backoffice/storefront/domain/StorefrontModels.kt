@@ -601,10 +601,104 @@ data class ImagesCheckResponse(
 )
 
 @Serializable
+data class ActionQueueMetricsDto(
+    val ordersReadyToDispatch: Int = 0,
+    val ordersAwaitingPayment: Int = 0,
+    val unreadInquiries: Int = 0,
+    val unacknowledgedEvents: Int = 0,
+    val pendingInvoiceRequests: Int = 0,
+    val totalActionRequired: Int = 0,
+)
+
+@Serializable
+data class ShopFloorMetricsDto(
+    val activeCheckoutLocks: Int = 0,
+    val activeCollectorSessions: Int = 0,
+    val verifiedCollectors: Int = 0,
+    val soldLast30Days: Int = 0,
+    val abandonedCheckoutLocks: Int = 0,
+)
+
+@Serializable
+data class CatalogPulseMetricsDto(
+    val activeCount: Int = 0,
+    val reservedCount: Int = 0,
+    val soldCount: Int = 0,
+    val endedCount: Int = 0,
+    val totalListedCount: Int = 0,
+    val activeCatalogValue: Double = 0.0,
+    val currency: String = "GBP",
+    val listingsMissingImages: Int = 0,
+)
+
+@Serializable
+data class EmailErrorDto(
+    val message: String = "",
+    val timestamp: String = "",
+)
+
+@Serializable
+data class EmailHealthDto(
+    val status: String = "ok",
+    val smtpConfigured: Boolean = false,
+    val webhookConfigured: Boolean = false,
+    val devPreviewEnabled: Boolean = false,
+    val lastSentAt: String? = null,
+    val lastError: EmailErrorDto? = null,
+    val failedCount: Int = 0,
+)
+
+@Serializable
+data class PaymentMethodsHealthDto(
+    val stripeEnabled: Boolean = true,
+    val paypalEnabled: Boolean = true,
+    val invoiceEnabled: Boolean = true,
+    val anyMethodEnabled: Boolean = true,
+)
+
+@Serializable
+data class StorageMetricsDto(
+    val imageCount: Int = 0,
+    val imageBytes: Long = 0L,
+    val databaseBytes: Long = 0L,
+    val totalStorageBytes: Long = 0L,
+    val totalStorageMb: Double = 0.0,
+)
+
+@Serializable
+data class SystemIntegrityMetricsDto(
+    val overallStatus: String = "ok",
+    val email: EmailHealthDto = EmailHealthDto(),
+    val payments: PaymentMethodsHealthDto = PaymentMethodsHealthDto(),
+    val listingsMissingImages: Int = 0,
+    val storage: StorageMetricsDto = StorageMetricsDto(),
+)
+
+@Serializable
+data class ZeroResultSearchDto(
+    val query: String,
+    val count: Int = 1,
+    val lastSearchedAt: String = "",
+)
+
+@Serializable
+data class StorefrontHealthMetricsDto(
+    val actionQueue: ActionQueueMetricsDto = ActionQueueMetricsDto(),
+    val shopFloor: ShopFloorMetricsDto = ShopFloorMetricsDto(),
+    val catalog: CatalogPulseMetricsDto = CatalogPulseMetricsDto(),
+    val integrity: SystemIntegrityMetricsDto = SystemIntegrityMetricsDto(),
+    val topZeroSearches: List<ZeroResultSearchDto> = emptyList(),
+    val cachedAt: String? = null,
+)
+
+@Serializable
 data class HealthResponse(
     val status: String = "ok",
+    val healthStatus: String = "ok",
     val version: String? = "1.0.0",
     val role: String? = null,
+    val listingCount: Int = 0,
+    val metrics: StorefrontHealthMetricsDto? = null,
 )
 
 enum class BackofficeListingStatus {

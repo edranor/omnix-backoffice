@@ -508,6 +508,21 @@ fun App(
                     isStorefrontConnected = dashState.isStorefrontConnected,
                     databaseName = dashState.databaseName,
                     syncProgress = syncProgress,
+                    storefrontHealth = dashState.storefrontHealth,
+                    onNavigateToFulfillment = {
+                        fulfillmentViewModel?.selectTab(1)
+                        fulfillmentViewModel?.syncAndLoad()
+                        currentDestination = AppNavigationDestination.FULFILLMENT
+                    },
+                    onNavigateToInquiries = {
+                        fulfillmentViewModel?.selectTab(0)
+                        fulfillmentViewModel?.syncAndLoad()
+                        currentDestination = AppNavigationDestination.FULFILLMENT
+                    },
+                    onNavigateToCustomers = {
+                        customersViewModel?.loadCustomers()
+                        currentDestination = AppNavigationDestination.CUSTOMERS
+                    },
                 )
             }
         }

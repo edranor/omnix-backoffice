@@ -19,12 +19,14 @@ package org.edranor.omnix.backoffice.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,6 +38,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,6 +50,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.edranor.omnix.backoffice.storefront.domain.HealthResponse
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontHealthMetricsDto
 import org.edranor.omnix.backoffice.storefront.domain.SyncProgressState
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixNavy
@@ -56,14 +64,37 @@ fun HealthIndicatorBar(
     isStorefrontConnected: Boolean,
     databaseName: String = "omnix.db",
     syncProgress: SyncProgressState? = null,
+    storefrontHealth: HealthResponse? = null,
+    onNavigateToFulfillment: (() -> Unit)? = null,
+    onNavigateToInquiries: (() -> Unit)? = null,
+    onNavigateToCustomers: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    var pulseExpanded by remember { mutableStateOf(false) }
+    val metrics = storefrontHealth?.metrics
+    val isDegraded = isStorefrontConnected && (
+        storefrontHealth?.healthStatus == "degraded" ||
+            metrics?.integrity?.overallStatus == "degraded"
+        )
+
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surface,
         shadowElevation = 3.dp,
     ) {
         Column {
+            if (pulseExpanded && isStorefrontConnected && metrics != null) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                StorefrontPulseDrawer(
+                    metrics = metrics,
+                    version = storefrontHealth.version ?: "1.0.0",
+                    onClose = { pulseExpanded = false },
+                    onNavigateToFulfillment = onNavigateToFulfillment,
+                    onNavigateToInquiries = onNavigateToInquiries,
+                    onNavigateToCustomers = onNavigateToCustomers,
+                )
+            }
+
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
             Row(
                 modifier = Modifier
@@ -86,10 +117,61 @@ fun HealthIndicatorBar(
                         active = isWarehouseConnected,
                     )
 
+                    val storefrontLabel = when {
+                        !isStorefrontConnected -> "Storefront Cloud: Offline"
+                        isDegraded -> "Storefront Cloud: Degraded (Email/Config)"
+                        metrics != null -> "Storefront Cloud: Online (${metrics.catalog.activeCount} listed) ▾"
+                        else -> "Storefront Cloud: Online"
+                    }
+
                     StatusPill(
-                        text = "Storefront Cloud: ${if (isStorefrontConnected) "Online" else "Offline"}",
+                        text = storefrontLabel,
                         active = isStorefrontConnected,
+                        warning = isDegraded,
+                        onClick = if (isStorefrontConnected && metrics != null) {
+                            { pulseExpanded = !pulseExpanded }
+                        } else null,
                     )
+
+                    // Tier 1 Ambient High-Signal Badges (only shown when non-zero)
+                    if (isStorefrontConnected && metrics != null) {
+                        if (metrics.shopFloor.activeCheckoutLocks > 0) {
+                            AmbientActionBadge(
+                                text = "🔒 ${metrics.shopFloor.activeCheckoutLocks} in checkout",
+                                bgColor = Color(0xFFFFF8E1),
+                                borderColor = Color(0xFFFFE082),
+                                textColor = Color(0xFFE65100),
+                                onClick = { pulseExpanded = true },
+                            )
+                        }
+                        if (metrics.actionQueue.ordersReadyToDispatch > 0) {
+                            AmbientActionBadge(
+                                text = "📦 ${metrics.actionQueue.ordersReadyToDispatch} to dispatch",
+                                bgColor = Color(0xFFE8F5E9),
+                                borderColor = Color(0xFFA5D6A7),
+                                textColor = Color(0xFF1B5E20),
+                                onClick = onNavigateToFulfillment ?: { pulseExpanded = true },
+                            )
+                        }
+                        if (metrics.actionQueue.unreadInquiries > 0) {
+                            AmbientActionBadge(
+                                text = "✉️ ${metrics.actionQueue.unreadInquiries} enquiry",
+                                bgColor = Color(0xFFF3E5F5),
+                                borderColor = Color(0xFFCE93D8),
+                                textColor = Color(0xFF6A1B9A),
+                                onClick = onNavigateToInquiries ?: { pulseExpanded = true },
+                            )
+                        }
+                        if (metrics.actionQueue.pendingInvoiceRequests > 0) {
+                            AmbientActionBadge(
+                                text = "🧾 ${metrics.actionQueue.pendingInvoiceRequests} invoice req",
+                                bgColor = Color(0xFFE3F2FD),
+                                borderColor = Color(0xFF90CAF9),
+                                textColor = OmnixNavy,
+                                onClick = onNavigateToCustomers ?: { pulseExpanded = true },
+                            )
+                        }
+                    }
 
                     if (syncProgress != null) {
                         if (syncProgress.isSyncing) {
@@ -144,40 +226,318 @@ fun HealthIndicatorBar(
 }
 
 @Composable
-private fun StatusPill(
-    text: String,
-    active: Boolean,
+private fun StorefrontPulseDrawer(
+    metrics: StorefrontHealthMetricsDto,
+    version: String,
+    onClose: () -> Unit,
+    onNavigateToFulfillment: (() -> Unit)?,
+    onNavigateToInquiries: (() -> Unit)?,
+    onNavigateToCustomers: (() -> Unit)?,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xFFF8FAFC))
+            .padding(horizontal = Dimens.paddingLarge, vertical = 12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StatusDot(
+                    active = true,
+                    warning = metrics.integrity.overallStatus == "degraded",
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Storefront Live Pulse",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = OmnixNavy,
+                )
+            }
+            Text(
+                text = "Close ✕",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = OmnixNavy,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .clickable { onClose() }
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Card 1: Action Queue
+            PulseSectionCard(
+                title = "1. ACTION QUEUE",
+                modifier = Modifier.weight(1f),
+            ) {
+                PulseMetricRow(
+                    label = "📦 Ready to Dispatch",
+                    value = "${metrics.actionQueue.ordersReadyToDispatch}",
+                    highlight = metrics.actionQueue.ordersReadyToDispatch > 0,
+                    onClick = onNavigateToFulfillment,
+                )
+                PulseMetricRow(
+                    label = "⏳ Awaiting Payment",
+                    value = "${metrics.actionQueue.ordersAwaitingPayment}",
+                    highlight = metrics.actionQueue.ordersAwaitingPayment > 0,
+                    onClick = onNavigateToFulfillment,
+                )
+                PulseMetricRow(
+                    label = "✉️ Unread Enquiries",
+                    value = "${metrics.actionQueue.unreadInquiries}",
+                    highlight = metrics.actionQueue.unreadInquiries > 0,
+                    onClick = onNavigateToInquiries,
+                )
+                PulseMetricRow(
+                    label = "🧾 Invoice Requests",
+                    value = "${metrics.actionQueue.pendingInvoiceRequests}",
+                    highlight = metrics.actionQueue.pendingInvoiceRequests > 0,
+                    onClick = onNavigateToCustomers,
+                )
+            }
+
+            // Card 2: Catalog & Shop Floor
+            PulseSectionCard(
+                title = "2. CATALOG & SHOP FLOOR",
+                modifier = Modifier.weight(1f),
+            ) {
+                PulseMetricRow(
+                    label = "🏷️ Active Listings",
+                    value = "${metrics.catalog.activeCount} (£${metrics.catalog.activeCatalogValue.toInt()})",
+                )
+                PulseMetricRow(
+                    label = "🔒 In Buyer Checkout",
+                    value = "${metrics.shopFloor.activeCheckoutLocks}",
+                    highlight = metrics.shopFloor.activeCheckoutLocks > 0,
+                )
+                PulseMetricRow(
+                    label = "🤝 Sold (Last 30 Days)",
+                    value = "${metrics.shopFloor.soldLast30Days}",
+                )
+                PulseMetricRow(
+                    label = "👥 Verified Collectors",
+                    value = "${metrics.shopFloor.verifiedCollectors} (${metrics.shopFloor.activeCollectorSessions} active)",
+                )
+            }
+
+            // Card 3: System Integrity
+            PulseSectionCard(
+                title = "3. SYSTEM INTEGRITY",
+                modifier = Modifier.weight(1f),
+            ) {
+                val paymentStatus = if (metrics.integrity.payments.anyMethodEnabled) "✅ Ready" else "⚠️ None Enabled"
+                val emailStatus = when (metrics.integrity.email.status) {
+                    "error" -> "🔴 Error (${metrics.integrity.email.failedCount})"
+                    "ok" -> "✅ OK"
+                    else -> "⚪ Unconfigured"
+                }
+                PulseMetricRow(
+                    label = "💳 Payment Gateways",
+                    value = paymentStatus,
+                    isWarning = !metrics.integrity.payments.anyMethodEnabled,
+                )
+                PulseMetricRow(
+                    label = "📧 Email Delivery",
+                    value = emailStatus,
+                    isWarning = metrics.integrity.email.status == "error",
+                )
+                PulseMetricRow(
+                    label = "🖼️ Listings Missing Image",
+                    value = "${metrics.integrity.listingsMissingImages}",
+                    isWarning = metrics.integrity.listingsMissingImages > 0,
+                )
+                PulseMetricRow(
+                    label = "💾 Storefront Storage",
+                    value = "${metrics.integrity.storage.totalStorageMb} MB (${metrics.integrity.storage.imageCount} imgs)",
+                )
+            }
+        }
+
+        if (metrics.topZeroSearches.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color.White)
+                    .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "🔍 Collector Searches with 0 Results: ",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = OmnixNavy,
+                )
+                Text(
+                    text = metrics.topZeroSearches.joinToString("  •  ") { "\"${it.query}\" (${it.count}x)" },
+                    fontSize = 11.sp,
+                    color = Color(0xFF475569),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PulseSectionCard(
+    title: String,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color.White)
+            .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(8.dp))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = title,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFF64748B),
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        content()
+    }
+}
+
+@Composable
+private fun PulseMetricRow(
+    label: String,
+    value: String,
+    highlight: Boolean = false,
+    isWarning: Boolean = false,
+    onClick: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (active) Color(0xFFE8F5E9) else Color(0xFFFFEBEE))
-            .border(
-                width = 1.dp,
-                color = if (active) Color(0xFFA5D6A7) else Color(0xFFEF9A9A),
-                shape = RoundedCornerShape(12.dp),
-            )
-            .padding(horizontal = 10.dp, vertical = 3.dp),
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+            .padding(vertical = 1.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        StatusDot(active = active)
-        Spacer(modifier = Modifier.width(6.dp))
         Text(
-            text = text,
+            text = label,
             fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            color = if (active) Color(0xFF1B5E20) else Color(0xFFB71C1C),
+            color = Color(0xFF334155),
+        )
+        Text(
+            text = value,
+            fontSize = 11.sp,
+            fontWeight = if (highlight || isWarning) FontWeight.Bold else FontWeight.SemiBold,
+            color = when {
+                isWarning -> Color(0xFFC62828)
+                highlight -> Color(0xFFE65100)
+                else -> OmnixNavy
+            },
         )
     }
 }
 
 @Composable
-private fun StatusDot(active: Boolean) {
+private fun AmbientActionBadge(
+    text: String,
+    bgColor: Color,
+    borderColor: Color,
+    textColor: Color,
+    onClick: (() -> Unit)? = null,
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(bgColor)
+            .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+            .padding(horizontal = 9.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = text,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = textColor,
+        )
+    }
+}
+
+@Composable
+private fun StatusPill(
+    text: String,
+    active: Boolean,
+    warning: Boolean = false,
+    onClick: (() -> Unit)? = null,
+) {
+    val bgColor = when {
+        !active -> Color(0xFFFFEBEE)
+        warning -> Color(0xFFFFF8E1)
+        else -> Color(0xFFE8F5E9)
+    }
+    val borderCol = when {
+        !active -> Color(0xFFEF9A9A)
+        warning -> Color(0xFFFFE082)
+        else -> Color(0xFFA5D6A7)
+    }
+    val textCol = when {
+        !active -> Color(0xFFB71C1C)
+        warning -> Color(0xFFE65100)
+        else -> Color(0xFF1B5E20)
+    }
+
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(bgColor)
+            .border(
+                width = 1.dp,
+                color = borderCol,
+                shape = RoundedCornerShape(12.dp),
+            )
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+            .padding(horizontal = 10.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        StatusDot(active = active, warning = warning)
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = text,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = textCol,
+        )
+    }
+}
+
+@Composable
+private fun StatusDot(active: Boolean, warning: Boolean = false) {
     Box(
         modifier = Modifier
             .size(8.dp)
             .clip(CircleShape)
-            .background(if (active) Color(0xFF2E7D32) else Color(0xFFC62828)),
+            .background(
+                when {
+                    !active -> Color(0xFFC62828)
+                    warning -> Color(0xFFF57C00)
+                    else -> Color(0xFF2E7D32)
+                },
+            ),
     )
 }
 
