@@ -295,22 +295,27 @@ private fun BrandingTab(
                 horizontalArrangement = Arrangement.spacedBy(Dimens.spacingMedium),
             ) {
                 listOf(
-                    Triple("OMNIX_CLASSIC", "Omnix Classic", Pair(Color(0xFF041E49), Color(0xFFD4AF37))),
+                    Triple("OMNIX_CLASSIC", "Omnix Classic", Pair(Color(0xFF041E49), Color(0xFF1976D2))),
                     Triple("DARK_VELVET", "Dark Velvet", Pair(Color(0xFF1B4D3E), Color(0xFF2E7D32))),
                     Triple("ROYAL_GOLD", "Royal Gold", Pair(Color(0xFF8B0000), Color(0xFFDAA520))),
-                    Triple("SLATE_MODERN", "Slate Modern", Pair(Color(0xFF1E3A8A), Color(0xFF64748B))),
+                    Triple("HERITAGE_GOLD", "Heritage Gold", Pair(Color(0xFF78350F), Color(0xFFB45309))),
+                    Triple("PHILATELIC_CRIMSON", "Crimson", Pair(Color(0xFF881337), Color(0xFF9F1239))),
+                    Triple("SLATE_MODERN", "Slate Modern", Pair(Color(0xFF1E293B), Color(0xFF334155))),
                 ).forEach { (presetCode, presetTitle, colors) ->
-                    val isSelected = state.themePreset == presetCode
+                    val isSelected = state.themePreset == presetCode ||
+                        (presetCode == "SLATE_MODERN" && state.themePreset == "MODERN_SLATE")
                     Card(
                         modifier = Modifier
                             .weight(1f)
                             .clickable {
                                 val hex = when (presetCode) {
-                                    "OMNIX_CLASSIC" -> "#041E49"
+                                    "OMNIX_CLASSIC" -> "#1976D2"
                                     "DARK_VELVET" -> "#1B4D3E"
                                     "ROYAL_GOLD" -> "#8B0000"
-                                    "SLATE_MODERN" -> "#1E3A8A"
-                                    else -> "#041E49"
+                                    "HERITAGE_GOLD" -> "#B45309"
+                                    "PHILATELIC_CRIMSON" -> "#9F1239"
+                                    "SLATE_MODERN" -> "#334155"
+                                    else -> "#1976D2"
                                 }
                                 viewModel.updateBranding(themePreset = presetCode, accentColorHex = hex)
                             }
