@@ -123,6 +123,7 @@ class StorefrontApiClient(
                         connectTimeoutMillis = 3_000L
                         socketTimeoutMillis = 4_000L
                     }
+                    header(HttpHeaders.CacheControl, "no-cache")
                     if (!token.isNullOrBlank()) {
                         header(HttpHeaders.Authorization, "Bearer $token")
                     }
@@ -726,8 +727,14 @@ class StorefrontApiClient(
     ) {
         val url = "${normalizeBaseUrl(baseUrl)}/api/v1/sync/stream"
         client.prepareGet(url) {
+            timeout {
+                requestTimeoutMillis = Long.MAX_VALUE
+                connectTimeoutMillis = 5_000L
+                socketTimeoutMillis = 60_000L
+            }
             header(HttpHeaders.Authorization, "Bearer $token")
             header(HttpHeaders.Accept, "text/event-stream")
+            header(HttpHeaders.CacheControl, "no-cache")
         }.execute { response ->
             if (response.status == HttpStatusCode.OK) {
                 val channel = response.bodyAsChannel()

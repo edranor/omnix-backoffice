@@ -102,7 +102,7 @@ class DashboardViewModel(
                 val nowMs = System.currentTimeMillis()
                 val sfUrl = repository.getSetting("storefront_url")
                 val sfToken = repository.getSetting("storefront_token")
-                if (!sfUrl.isNullOrBlank() && nowMs - lastHealthCheckMs >= 6_000L) {
+                if (!sfUrl.isNullOrBlank() && nowMs - lastHealthCheckMs >= 3_500L) {
                     lastHealthCheckMs = nowMs
                     val healthRes = apiClient.getHealth(sfUrl, sfToken?.ifBlank { null })
                     _uiState.value = _uiState.value.copy(

@@ -1739,6 +1739,9 @@ class StorefrontSyncOrchestrator(
                     try {
                         apiClient.listenToSyncStream(baseUrl, token) {
                             if (!isStopped) {
+                                // Immediately notify UI observers (e.g. Dashboard health / checkout pulse)
+                                // before the full sync cycle completes.
+                                _syncGeneration.value += 1L
                                 scope.launch {
                                     try {
                                         runSyncCycle(baseUrl, token)
@@ -1752,7 +1755,7 @@ class StorefrontSyncOrchestrator(
                         if (t is kotlinx.coroutines.CancellationException) throw t
                     }
                 }
-                delay(intervalMs.coerceAtLeast(3_000L))
+                delay(3_000L)
             }
         }
     }
