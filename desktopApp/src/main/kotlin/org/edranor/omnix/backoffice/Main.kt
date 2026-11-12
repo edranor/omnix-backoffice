@@ -17,6 +17,7 @@
 
 package org.edranor.omnix.backoffice
 
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,12 +29,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Notification
 import androidx.compose.ui.window.Tray
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberTrayState
 import androidx.compose.ui.window.rememberWindowState
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.collectLatest
@@ -45,6 +48,7 @@ import org.edranor.omnix.backoffice.platform.PdfOrderSlipPrinter
 import org.edranor.omnix.backoffice.server.BackofficeLocalApiServer
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontNotificationType
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.warehouse.SqliteWarehouseGateway
 import java.awt.Dimension
@@ -129,9 +133,32 @@ fun main(args: Array<String>) {
             isWindowVisible = true
         }
 
+        val trayState = rememberTrayState()
+
+        DisposableEffect(orchestrator) {
+            orchestrator.onNotification = { notif ->
+                val composeType = when (notif.type) {
+                    StorefrontNotificationType.ERROR -> Notification.Type.Error
+                    StorefrontNotificationType.WARNING -> Notification.Type.Warning
+                    StorefrontNotificationType.INFO -> Notification.Type.Info
+                }
+                trayState.sendNotification(
+                    Notification(
+                        title = notif.title,
+                        message = notif.message,
+                        type = composeType,
+                    )
+                )
+            }
+            onDispose {
+                orchestrator.onNotification = null
+            }
+        }
+
         val trayIcon = remember { ColorPainter(Color(0xFF041E49)) }
 
         Tray(
+            state = trayState,
             icon = trayIcon,
             tooltip = "Omnix BackOffice Service",
             onAction = { isWindowVisible = true },

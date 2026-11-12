@@ -26,8 +26,10 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.edranor.omnix.backoffice.database.BackofficeDatabaseManager
+import org.edranor.omnix.backoffice.platform.DocumentPrinter
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.storefront.domain.OrderSlipData
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseImageInfo
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
@@ -46,6 +48,7 @@ class FulfillmentViewModelTest {
     private lateinit var driver: JdbcSqliteDriver
     private lateinit var repository: BackofficeRepository
     private lateinit var fakeWarehouse: FakeWarehouseGateway
+    private lateinit var fakePrinter: FakeDocumentPrinter
     private lateinit var viewModel: FulfillmentViewModel
 
     @Before
@@ -55,6 +58,7 @@ class FulfillmentViewModelTest {
         val db = BackofficeDatabaseManager.initializeDatabase(driver)
         repository = BackofficeRepository(db)
         fakeWarehouse = FakeWarehouseGateway()
+        fakePrinter = FakeDocumentPrinter()
         val apiClient = StorefrontApiClient()
 
         // Seed an inquiry
@@ -86,6 +90,7 @@ class FulfillmentViewModelTest {
             repository = repository,
             warehouseGateway = fakeWarehouse,
             apiClient = apiClient,
+            documentPrinter = fakePrinter,
             scope = kotlinx.coroutines.CoroutineScope(testDispatcher),
         )
     }
@@ -529,6 +534,126 @@ class FulfillmentViewModelTest {
         assertEquals(true, viewModel.uiState.value.feedbackMessage?.contains("Dispatch status undone") == true)
         assertEquals(1, viewModel.uiState.value.needsDispatchCount)
         assertEquals(1, viewModel.uiState.value.actionableOrdersCount)
+    }
+
+    @Test
+    fun testPrintPickingListResolvesStorageLocation() = runTest(testDispatcher) {
+        repository.saveReservation(
+            reservationId = "res_pick_1",
+            inventoryItemId = "item_1",
+            storefrontListingId = "store_list_1",
+            sku = "COIN-10001",
+            itemTitle = "1887 Double Florin",
+            buyerName = "Arthur Pendelton",
+            buyerEmail = "arthur@example.com",
+            buyerPostalAddress = "221B Baker St, London",
+            paymentMethod = "CHEQUE",
+            agreedPrice = 120.0,
+            postageAmount = 4.5,
+            currency = "GBP",
+            paymentReference = "ORD-2026-9999",
+            status = "PENDING_PAYMENT",
+            reservedAt = "2026-11-08T10:00:00Z",
+            holdExpiresAt = "2026-11-22T23:59:59",
+            notes = null,
+            sourceInquiryId = null,
+        )
+
+        viewModel.loadData()
+        advanceUntilIdle()
+
+        val res = repository.getReservation("res_pick_1")!!
+        viewModel.printPickingList(res)
+        advanceUntilIdle()
+
+        assertEquals(1, fakePrinter.printedPickingLists.size)
+        val slipData = fakePrinter.printedPickingLists[0]
+        assertEquals("ORD-2026-9999", slipData.orderRef)
+        assertEquals("Arthur Pendelton", slipData.buyerName)
+        assertEquals(1, slipData.lineItems.size)
+        assertEquals("Vault Box B-14 / Tray 3", slipData.lineItems[0].storageLocation)
+    }
+
+    @Test
+    fun testPrintBatchPickingListIncludesAllActiveOrders() = runTest(testDispatcher) {
+        repository.saveReservation(
+            reservationId = "res_batch_1",
+            inventoryItemId = "item_1",
+            storefrontListingId = "store_list_1",
+            sku = "COIN-10001",
+            itemTitle = "1887 Double Florin",
+            buyerName = "Arthur Pendelton",
+            buyerEmail = "arthur@example.com",
+            buyerPostalAddress = "221B Baker St, London",
+            paymentMethod = "CHEQUE",
+            agreedPrice = 120.0,
+            postageAmount = 4.5,
+            currency = "GBP",
+            paymentReference = "ORD-2026-9001",
+            status = "PENDING_PAYMENT",
+            reservedAt = "2026-11-08T10:00:00Z",
+            holdExpiresAt = "2026-11-22T23:59:59",
+            notes = null,
+            sourceInquiryId = null,
+        )
+        repository.saveReservation(
+            reservationId = "res_batch_2",
+            inventoryItemId = "item_2",
+            storefrontListingId = "store_list_2",
+            sku = "COIN-10002",
+            itemTitle = "1902 Crown",
+            buyerName = "Beatrice Potter",
+            buyerEmail = "beatrice@example.com",
+            buyerPostalAddress = "Hill Top, Near Sawrey",
+            paymentMethod = "PAYPAL_INVOICE",
+            agreedPrice = 85.0,
+            postageAmount = 3.5,
+            currency = "GBP",
+            paymentReference = "ORD-2026-9002",
+            status = "PAID_SOLD",
+            reservedAt = "2026-11-08T10:00:00Z",
+            holdExpiresAt = "2026-11-22T23:59:59",
+            notes = null,
+            sourceInquiryId = null,
+        )
+
+        viewModel.loadData()
+        advanceUntilIdle()
+
+        viewModel.printBatchPickingList()
+        advanceUntilIdle()
+
+        assertEquals(1, fakePrinter.printedBatchPickingLists.size)
+        val ordersInBatch = fakePrinter.printedBatchPickingLists[0]
+        assertEquals(2, ordersInBatch.size)
+        assertTrue(ordersInBatch.any { it.orderRef == "ORD-2026-9001" })
+        assertTrue(ordersInBatch.any { it.orderRef == "ORD-2026-9002" })
+    }
+
+    private class FakeDocumentPrinter : DocumentPrinter {
+        val printedPickingLists = mutableListOf<OrderSlipData>()
+        val printedBatchPickingLists = mutableListOf<List<OrderSlipData>>()
+
+        override suspend fun printOrderSlipHtml(html: String): Boolean = true
+        override suspend fun generateOrderSlipPdf(orderData: OrderSlipData, outputPath: String?): Boolean = true
+        override suspend fun printPickingListPdf(
+            orderData: OrderSlipData,
+            printerName: String?,
+            directPrint: Boolean,
+            outputPath: String?,
+        ): Boolean {
+            printedPickingLists.add(orderData)
+            return true
+        }
+        override suspend fun printBatchPickingListPdf(
+            orders: List<OrderSlipData>,
+            printerName: String?,
+            directPrint: Boolean,
+            outputPath: String?,
+        ): Boolean {
+            printedBatchPickingLists.add(orders)
+            return true
+        }
     }
 
     private class FakeWarehouseGateway : WarehouseGateway {

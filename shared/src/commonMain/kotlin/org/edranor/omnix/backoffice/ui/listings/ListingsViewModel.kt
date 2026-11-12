@@ -58,7 +58,7 @@ data class ListingsUiState(
     val searchQuery: String = "",
     val statusFilter: String = "ALL",
     val channelFilter: String = "ALL",
-    val showSoldTab: Boolean = false,
+    val showSoldTab: Boolean = true,
     val archiveWindow: String = "90", // "30", "60", "90", "365", "ALL"
     val minEbayItemValue: Double = ChannelPolicy.DEFAULT_MIN_EBAY_VALUE,
     val exceptionItems: List<WarehouseItemSummary> = emptyList(),
@@ -177,9 +177,9 @@ class ListingsViewModel(
             val whById = warehouseItems.associateBy { it.inventoryItemId }.toMutableMap()
 
             val exceptions = warehouseItems.filter {
-                it.status == "FOR_SALE_INVALID" &&
-                    !boActiveItemIds.contains(it.inventoryItemId) &&
-                    it.storefrontStatus != "ACTIVE"
+                val isFatalIssue = it.images.isEmpty() || (it.askingPrice ?: it.purchasePrice ?: 0.0) <= 0.0
+                (it.status == "FOR_SALE_INVALID" || it.images.isEmpty() || it.storefrontStatus == "ERROR") &&
+                    (isFatalIssue || (!boActiveItemIds.contains(it.inventoryItemId) && it.storefrontStatus != "ACTIVE"))
             }
 
             val descriptions = mutableMapOf<String, String>()
@@ -276,10 +276,16 @@ class ListingsViewModel(
                 }
             }
 
-            val showSold = repository.getSetting("listings_show_sold_tab")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false
             val archiveWin = repository.getSetting("listings_archive_window")?.trim('\'', '"', ' ') ?: "90"
 
-            val active = boListings.filter { it.listing_status != "SOLD" && it.listing_status != "ENDED" }
+            val active = boListings.filter { listing ->
+                val whItem = whById[listing.inventory_item_id]
+                val hasFatalIssue = whItem?.images?.isEmpty() == true
+                listing.listing_status != "SOLD" &&
+                    listing.listing_status != "ENDED" &&
+                    listing.listing_status != "ERROR" &&
+                    !hasFatalIssue
+            }
             val soldAndEnded = boListings.filter { it.listing_status == "SOLD" || it.listing_status == "ENDED" }
 
             val filteredSold = if (archiveWin.equals("ALL", ignoreCase = true)) {
@@ -301,16 +307,10 @@ class ListingsViewModel(
                 }
             }
 
-            val resolvedTab = if (!showSold && _uiState.value.currentTab == ListingsTab.SOLD_ARCHIVE) {
-                ListingsTab.ACTIVE
-            } else {
-                _uiState.value.currentTab
-            }
-
             _uiState.value = _uiState.value.copy(
                 isLoading = false,
-                currentTab = resolvedTab,
-                showSoldTab = showSold,
+                currentTab = _uiState.value.currentTab,
+                showSoldTab = true,
                 archiveWindow = archiveWin,
                 minEbayItemValue = minEbayVal,
                 exceptionItems = exceptions,

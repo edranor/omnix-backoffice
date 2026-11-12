@@ -68,6 +68,11 @@ class StorefrontSyncOrchestrator(
     private var isStopped: Boolean = false
     @Volatile
     private var hasReconciledThisSession: Boolean = false
+    var onNotification: ((StorefrontNotification) -> Unit)? = null
+    private var lastPulseCheckTime = kotlin.time.TimeSource.Monotonic.markNow()
+    private var hasDoneFirstPulseCheck = false
+    private var lastEmailErrorAlertCount = 0
+    private var lastMissingImagesAlerted = 0
     private val _syncGeneration = kotlinx.coroutines.flow.MutableStateFlow(0L)
     val syncGeneration: kotlinx.coroutines.flow.StateFlow<Long> = _syncGeneration
     private val _syncProgress = kotlinx.coroutines.flow.MutableStateFlow(SyncProgressState())
@@ -486,6 +491,14 @@ class StorefrontSyncOrchestrator(
                                     title = "Storefront Enquiry",
                                 )
                             }
+                            val sender = inquiry.senderName.takeIf { it.isNotBlank() } ?: inquiry.senderEmail ?: "Buyer"
+                            onNotification?.invoke(
+                                StorefrontNotification(
+                                    title = "New Buyer Enquiry",
+                                    message = "Enquiry from $sender regarding ${listing?.sku ?: "catalog item"}",
+                                    type = StorefrontNotificationType.INFO,
+                                )
+                            )
                         }
                         repository.logSyncEvent(
                             eventId = event.eventId,
@@ -760,6 +773,14 @@ class StorefrontSyncOrchestrator(
             summary = summaryDesc,
             rawPayloadJson = rawJson,
         )
+
+        onNotification?.invoke(
+            StorefrontNotification(
+                title = if (isOnlinePaid) "New Order Received" else "New Order Hold",
+                message = summaryDesc,
+                type = StorefrontNotificationType.INFO,
+            )
+        )
     }
 
     suspend fun reconcileCatalog(
@@ -808,15 +829,26 @@ class StorefrontSyncOrchestrator(
                     val rawChannel = remote.targetChannel.ifBlank { existing?.target_channel ?: "DIRECT" }
                     val channel = if (rawChannel.equals("COLNECT", ignoreCase = true)) "COLNECT" else "DIRECT"
                     val rawStatus = remote.status.uppercase()
-                    val status = when (rawStatus) {
-                        "ACTIVE", "RESERVED", "SOLD", "ENDED", "QUEUED", "ERROR" -> rawStatus
-                        else -> "ACTIVE"
-                    }
                     val whItem = whById[itemId]
+                    val hasNoImages = whItem != null && whItem.images.isEmpty()
+                    val status = if (hasNoImages && rawStatus in listOf("ACTIVE", "QUEUED", "FOR_SALE")) {
+                        "ERROR"
+                    } else {
+                        when (rawStatus) {
+                            "ACTIVE", "RESERVED", "SOLD", "ENDED", "QUEUED", "ERROR" -> rawStatus
+                            else -> "ACTIVE"
+                        }
+                    }
                     val price = whItem?.askingPrice ?: remote.pricing?.askingPrice ?: existing?.asking_price
                     val title = whItem?.title?.takeIf { it.isNotBlank() } ?: remote.item?.title ?: existing?.listing_title_override
                     val extListingId = remote.channelResult?.externalListingId ?: existing?.external_listing_id
                     val extListingUrl = remote.channelResult?.externalUrl ?: existing?.external_listing_url
+
+                    val sellerNotes = if (hasNoImages && (remote.item?.sellerNotes.isNullOrBlank() && existing?.seller_notes.isNullOrBlank())) {
+                        "Missing Image(s)"
+                    } else {
+                        remote.item?.sellerNotes ?: existing?.seller_notes
+                    }
 
                     repository.saveListing(
                         inventoryItemId = itemId,
@@ -831,7 +863,7 @@ class StorefrontSyncOrchestrator(
                         askingPrice = price,
                         currency = remote.pricing?.currency ?: "GBP",
                         listingTitleOverride = title,
-                        sellerNotes = remote.item?.sellerNotes ?: existing?.seller_notes,
+                        sellerNotes = sellerNotes,
                         payloadJson = json.encodeToString(StorefrontRemoteListing.serializer(), remote),
                         lastSyncedAt = remote.updatedAt,
                         createdAt = remote.createdAt,
@@ -859,7 +891,40 @@ class StorefrontSyncOrchestrator(
                 } catch (_: Exception) {}
             }
 
-            // 2. Also ensure warehouse inventory items with pre-existing storefront tracking are ingested
+            // 2. Backfill any missing image binaries on Storefront for active listings
+            if (whAvailable) {
+                val activeHashes = remoteListings
+                    .filter { it.status.equals("ACTIVE", ignoreCase = true) }
+                    .flatMap { it.item?.imageHashes ?: emptyList() }
+                    .map { it.hash.trim() }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+
+                if (activeHashes.isNotEmpty()) {
+                    val missingOnStorefront = apiClient.checkImages(baseUrl, token, activeHashes).getOrDefault(emptyList())
+                    if (missingOnStorefront.isNotEmpty()) {
+                        updateProgress(
+                            phase = "Backfilling missing Storefront images...",
+                            detail = "${missingOnStorefront.size} image(s)",
+                            currentItem = 0,
+                            totalItems = missingOnStorefront.size,
+                        )
+                        val bytesByHash = try {
+                            warehouseGateway.getImageBytesBatch(missingOnStorefront)
+                        } catch (_: Exception) {
+                            emptyMap()
+                        }
+                        for (missingHash in missingOnStorefront) {
+                            val bytes = bytesByHash[missingHash] ?: continue
+                            try {
+                                apiClient.uploadImage(baseUrl, token, missingHash, bytes)
+                            } catch (_: Exception) {}
+                        }
+                    }
+                }
+            }
+
+            // 3. Also ensure warehouse inventory items with pre-existing storefront tracking are ingested
             if (whAvailable) {
                 val updatedBoIds = repository.getAllListings().map { it.inventory_item_id }.toSet()
                 repository.transaction {
@@ -867,13 +932,19 @@ class StorefrontSyncOrchestrator(
                         val itemId = wh.inventoryItemId
                         if (itemId.isBlank()) continue
                         if (!updatedBoIds.contains(itemId) && !wh.sku.isNullOrBlank() && wh.storefrontListingId != null) {
+                            val hasNoImages = wh.images.isEmpty()
                             val rawStatus = wh.storefrontStatus?.uppercase() ?: "ACTIVE"
-                            val status = when (rawStatus) {
-                                "ACTIVE", "RESERVED", "SOLD", "ENDED", "QUEUED", "ERROR" -> rawStatus
-                                else -> "ACTIVE"
+                            val status = if (hasNoImages && rawStatus in listOf("ACTIVE", "QUEUED", "FOR_SALE")) {
+                                "ERROR"
+                            } else {
+                                when (rawStatus) {
+                                    "ACTIVE", "RESERVED", "SOLD", "ENDED", "QUEUED", "ERROR" -> rawStatus
+                                    else -> "ACTIVE"
+                                }
                             }
                             val rawChannel = wh.targetChannel?.uppercase() ?: "DIRECT"
                             val channel = if (rawChannel == "COLNECT") "COLNECT" else "DIRECT"
+                            val sellerNotes = if (hasNoImages && wh.sellerNotes.isNullOrBlank()) "Missing Image(s)" else wh.sellerNotes
                             repository.saveListing(
                                 inventoryItemId = itemId,
                                 storefrontListingId = wh.storefrontListingId,
@@ -882,7 +953,7 @@ class StorefrontSyncOrchestrator(
                                 listingStatus = status,
                                 askingPrice = wh.askingPrice,
                                 listingTitleOverride = wh.title,
-                                sellerNotes = wh.sellerNotes,
+                                sellerNotes = sellerNotes,
                                 payloadJson = "{}",
                             )
                             reconciledCount++
@@ -1698,6 +1769,7 @@ class StorefrontSyncOrchestrator(
             isError = syncError != null && summaryParts.isEmpty() && !isConnError,
         )
         _syncGeneration.value += 1L
+        checkStorefrontPulseIntegrity(cleanUrl, token)
         Result.success(
             SyncCycleResult(
                 drainedCount = drained + autoPublished,
@@ -1706,6 +1778,41 @@ class StorefrontSyncOrchestrator(
                 revisionsCount = revisions,
             ),
         )
+    }
+
+    suspend fun checkStorefrontPulseIntegrity(baseUrl: String, token: String) {
+        if (hasDoneFirstPulseCheck && lastPulseCheckTime.elapsedNow().inWholeSeconds < 30) return
+        hasDoneFirstPulseCheck = true
+        lastPulseCheckTime = kotlin.time.TimeSource.Monotonic.markNow()
+        try {
+            val healthRes = apiClient.getHealth(baseUrl, token)
+            if (healthRes.isSuccess) {
+                val metrics = healthRes.getOrNull()?.metrics
+                if (metrics != null) {
+                    if (metrics.integrity.email.status == "error" && metrics.integrity.email.failedCount > lastEmailErrorAlertCount) {
+                        lastEmailErrorAlertCount = metrics.integrity.email.failedCount
+                        onNotification?.invoke(
+                            StorefrontNotification(
+                                title = "Storefront Email Alert",
+                                message = "Email relay error detected (${metrics.integrity.email.failedCount} failures). Check SMTP settings.",
+                                type = StorefrontNotificationType.WARNING,
+                            )
+                        )
+                    }
+                    if (metrics.integrity.listingsMissingImages > 0 && metrics.integrity.listingsMissingImages != lastMissingImagesAlerted) {
+                        lastMissingImagesAlerted = metrics.integrity.listingsMissingImages
+                        onNotification?.invoke(
+                            StorefrontNotification(
+                                title = "Storefront Integrity Alert",
+                                message = "${metrics.integrity.listingsMissingImages} active listings are missing image files on Storefront.",
+                                type = StorefrontNotificationType.WARNING,
+                            )
+                        )
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
     }
 
     fun startSyncLoop(

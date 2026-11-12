@@ -24,6 +24,10 @@ data class OrderSlipLineItem(
     val sku: String,
     val title: String,
     val price: Double,
+    val storageLocation: String? = null,
+    val conditionGrade: String? = null,
+    val orderRef: String? = null,
+    val buyerName: String? = null,
 )
 
 @Serializable
@@ -353,6 +357,84 @@ object OrderSlipGenerator {
                         Thank you for your order with ${data.storeName}! Returns accepted within 10 days of receipt.
                     </div>
                     """}
+                </div>
+            </body>
+            </html>
+        """.trimIndent()
+    }
+
+    fun generatePickingListHtml(data: OrderSlipData): String {
+        val sortedItems = data.effectiveLineItems.sortedBy { it.storageLocation ?: "ZZZ" }
+        return """
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+                <meta charset="UTF-8">
+                <title>Picking List - ${data.orderRef}</title>
+                <style>
+                    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; margin: 0; padding: 24px; color: #1c1917; font-size: 13px; line-height: 1.4; }
+                    .header { display: flex; justify-content: space-between; border-bottom: 2px solid #041E49; padding-bottom: 12px; margin-bottom: 20px; }
+                    .store-title { font-size: 20px; font-weight: bold; color: #041E49; }
+                    .doc-title { font-size: 14px; font-weight: bold; color: #041E49; text-align: right; }
+                    .meta-row { display: flex; justify-content: space-between; margin-bottom: 20px; background: #f8fafc; padding: 12px; border-radius: 6px; }
+                    table { width: 100%; border-collapse: collapse; margin-bottom: 30px; }
+                    th { background: #f1f5f9; color: #041E49; font-weight: 700; text-align: left; padding: 8px 10px; border-bottom: 2px solid #cbd5e1; font-size: 11px; text-transform: uppercase; }
+                    td { padding: 10px 10px; border-bottom: 1px solid #e2e8f0; vertical-align: middle; }
+                    .checkbox { width: 16px; height: 16px; border: 1.5px solid #64748b; border-radius: 3px; display: inline-block; }
+                    .loc-badge { background: #e0e7ff; color: #3730a3; padding: 3px 8px; border-radius: 4px; font-weight: bold; font-size: 11px; font-family: monospace; }
+                    .sign-off { border: 1px dashed #94a3b8; border-radius: 6px; padding: 16px; display: flex; justify-content: space-between; margin-top: 40px; font-size: 12px; }
+                    @media print { body { padding: 0; } .meta-row { background: none; border: 1px solid #e2e8f0; } }
+                </style>
+            </head>
+            <body>
+                <div class="header">
+                    <div>
+                        <div class="store-title">${data.storeName}</div>
+                        <div style="color: #64748b; font-size: 11px;">Warehouse Picking & Fulfillment Sheet</div>
+                    </div>
+                    <div class="doc-title">
+                        ORDER PICKING LIST<br>
+                        <span style="font-size: 12px; font-weight: normal; color: #334155;">Ref: <strong>${data.orderRef}</strong></span>
+                    </div>
+                </div>
+
+                <div class="meta-row">
+                    <div><strong>Buyer:</strong> ${data.buyerName}</div>
+                    <div><strong>Date:</strong> ${data.date}</div>
+                    <div><strong>Delivery Method:</strong> ${data.deliveryMethod ?: "Standard Post"}</div>
+                    <div><strong>Total Items:</strong> ${sortedItems.size}</div>
+                </div>
+
+                <table>
+                    <thead>
+                        <tr>
+                            <th style="width: 30px; text-align: center;">Pick</th>
+                            <th style="width: 140px;">Storage Location</th>
+                            <th style="width: 110px;">SKU</th>
+                            <th>Description</th>
+                            <th style="width: 80px;">Grade</th>
+                            <th style="width: 40px; text-align: center;">Qty</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        ${sortedItems.joinToString("\n") { item ->
+                            """
+                            <tr>
+                                <td style="text-align: center;"><span class="checkbox"></span></td>
+                                <td><span class="loc-badge">${item.storageLocation ?: "Not Specified"}</span></td>
+                                <td><strong>${item.sku}</strong></td>
+                                <td>${item.title}</td>
+                                <td>${item.conditionGrade ?: "-"}</td>
+                                <td style="text-align: center;"><strong>1</strong></td>
+                            </tr>
+                            """.trimIndent()
+                        }}
+                    </tbody>
+                </table>
+
+                <div class="sign-off">
+                    <div>Picked By: __________________________ &nbsp;&nbsp;&nbsp;&nbsp; Date / Time: ________________</div>
+                    <div>Inspected & Packed By: __________________________</div>
                 </div>
             </body>
             </html>

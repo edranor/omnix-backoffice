@@ -863,4 +863,41 @@ class SqliteWarehouseGatewayTest {
         assertEquals(480.00, fromList.askingPrice)
         assertEquals(495.00, fromList.soldPrice)
     }
+
+    @Test
+    fun testMissingImagesWithActiveStorefrontMarkedAsErrorAndInvalid() = runTest {
+        // Set up an item that is FOR_SALE with an ACTIVE storefront record, but no images
+        DriverManager.getConnection("jdbc:sqlite:${tempDbFile.absolutePath}").use { c ->
+            c.createStatement().use { stmt ->
+                stmt.execute("UPDATE inventory_item SET status = 'FOR_SALE' WHERE id = 'inv_sov_1'")
+                stmt.execute("DELETE FROM inventory_item_image WHERE inventory_item_id = 'inv_sov_1'")
+                stmt.execute(
+                    "INSERT OR REPLACE INTO inventory_item_storefront (inventory_item_id, listing_status, asking_price) " +
+                        "VALUES ('inv_sov_1', 'ACTIVE', 500.0)"
+                )
+            }
+        }
+
+        val items = gateway.getItemsForSale()
+        val item = items.find { it.inventoryItemId == "inv_sov_1" }
+        assertNotNull(item)
+        assertEquals("FOR_SALE_INVALID", item.status)
+        assertEquals("ERROR", item.storefrontStatus)
+        assertTrue(item.validationIssues().contains("Missing Image(s)"))
+
+        // Verify underlying database records were updated to invalid/error
+        DriverManager.getConnection("jdbc:sqlite:${tempDbFile.absolutePath}").use { c ->
+            c.prepareStatement("SELECT status FROM inventory_item WHERE id = 'inv_sov_1'").use { stmt ->
+                val rs = stmt.executeQuery()
+                assertTrue(rs.next())
+                assertEquals("FOR_SALE_INVALID", rs.getString(1))
+            }
+            c.prepareStatement("SELECT listing_status, last_error_message FROM inventory_item_storefront WHERE inventory_item_id = 'inv_sov_1'").use { stmt ->
+                val rs = stmt.executeQuery()
+                assertTrue(rs.next())
+                assertEquals("ERROR", rs.getString(1))
+                assertEquals("Missing Image(s)", rs.getString(2))
+            }
+        }
+    }
 }

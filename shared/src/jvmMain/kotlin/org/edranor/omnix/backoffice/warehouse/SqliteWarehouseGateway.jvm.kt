@@ -342,9 +342,10 @@ class SqliteWarehouseGateway(
                         val images = loadImagesForConn(c, inventoryItemId)
                         val summaryWithImages = summary.copy(images = images)
                         val hasValidationIssues = summaryWithImages.validationIssues(allowZeroPrice = false).isNotEmpty()
+                        val isFatalIssue = images.isEmpty() || (summary.askingPrice ?: summary.purchasePrice ?: 0.0) <= 0.0
                         val finalStatus = if ((summary.status == "FOR_SALE" || summary.status == "FOR_SALE_INVALID" || summary.status == "FOR_SALE_VALIDATION") &&
                             hasValidationIssues &&
-                            summary.storefrontStatus != "ACTIVE"
+                            (isFatalIssue || summary.storefrontStatus != "ACTIVE")
                         ) {
                             "FOR_SALE_INVALID"
                         } else if ((summary.status == "FOR_SALE_INVALID" || summary.status == "FOR_SALE_VALIDATION") &&
@@ -361,7 +362,12 @@ class SqliteWarehouseGateway(
                         } else {
                             summary.status
                         }
-                        summaryWithImages.copy(status = finalStatus)
+                        val finalStorefrontStatus = if (images.isEmpty() && summary.storefrontStatus == "ACTIVE") {
+                            "ERROR"
+                        } else {
+                            summary.storefrontStatus
+                        }
+                        summaryWithImages.copy(status = finalStatus, storefrontStatus = finalStorefrontStatus)
                     } else null
                 }
             }
@@ -470,6 +476,8 @@ class SqliteWarehouseGateway(
 
                 val imagesByItem = loadImagesMapForForSaleItems(c)
                 val healedIds = mutableListOf<String>()
+                val invalidatedIds = mutableListOf<String>()
+                val missingImageStorefrontIds = mutableListOf<String>()
                 c.prepareStatement(sql).use { stmt ->
                     val rs = stmt.executeQuery()
                     while (rs.next()) {
@@ -477,10 +485,14 @@ class SqliteWarehouseGateway(
                         val images = imagesByItem[summary.inventoryItemId] ?: emptyList()
                         val summaryWithImages = summary.copy(images = images)
                         val hasValidationIssues = summaryWithImages.validationIssues(allowZeroPrice = false).isNotEmpty()
+                        val isFatalIssue = images.isEmpty() || (summary.askingPrice ?: summary.purchasePrice ?: 0.0) <= 0.0
                         val finalStatus = if ((summary.status == "FOR_SALE" || summary.status == "FOR_SALE_INVALID" || summary.status == "FOR_SALE_VALIDATION") &&
                             hasValidationIssues &&
-                            summary.storefrontStatus != "ACTIVE"
+                            (isFatalIssue || summary.storefrontStatus != "ACTIVE")
                         ) {
+                            if (summary.status != "FOR_SALE_INVALID") {
+                                invalidatedIds.add(summary.inventoryItemId)
+                            }
                             "FOR_SALE_INVALID"
                         } else if ((summary.status == "FOR_SALE_INVALID" || summary.status == "FOR_SALE_VALIDATION") &&
                             !hasValidationIssues &&
@@ -491,8 +503,36 @@ class SqliteWarehouseGateway(
                         } else {
                             summary.status
                         }
-                        allItems.add(summaryWithImages.copy(status = finalStatus))
+                        val finalStorefrontStatus = if (images.isEmpty() && summary.storefrontStatus == "ACTIVE") {
+                            missingImageStorefrontIds.add(summary.inventoryItemId)
+                            "ERROR"
+                        } else {
+                            summary.storefrontStatus
+                        }
+                        allItems.add(summaryWithImages.copy(status = finalStatus, storefrontStatus = finalStorefrontStatus))
                     }
+                }
+                if (invalidatedIds.isNotEmpty()) {
+                    try {
+                        c.prepareStatement("UPDATE inventory_item SET status = 'FOR_SALE_INVALID' WHERE id = ?").use { uStmt ->
+                            for (id in invalidatedIds) {
+                                uStmt.setString(1, id)
+                                uStmt.addBatch()
+                            }
+                            uStmt.executeBatch()
+                        }
+                    } catch (_: Exception) {}
+                }
+                if (missingImageStorefrontIds.isNotEmpty()) {
+                    try {
+                        c.prepareStatement("UPDATE inventory_item_storefront SET listing_status = 'ERROR', last_error_message = 'Missing Image(s)' WHERE inventory_item_id = ?").use { sStmt ->
+                            for (id in missingImageStorefrontIds) {
+                                sStmt.setString(1, id)
+                                sStmt.addBatch()
+                            }
+                            sStmt.executeBatch()
+                        }
+                    } catch (_: Exception) {}
                 }
                 if (healedIds.isNotEmpty()) {
                     try {

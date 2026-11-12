@@ -32,6 +32,7 @@ import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseImageInfo
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 import org.edranor.omnix.backoffice.warehouse.WarehouseValidationFix
+import org.edranor.omnix.backoffice.warehouse.validationIssues
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -142,12 +143,49 @@ class ListingsViewModelTest {
     }
 
     @Test
-    fun testSoldTabHiddenByDefaultAndConfigurableArchiveWindow() = runTest(testDispatcher) {
+    fun testItemWithMissingImagesAppearsInExceptionsAndExcludedFromActiveListings() = runTest(testDispatcher) {
+        // Given an item in repository marked ACTIVE, but lacking images in warehouse
+        repository.saveListing(
+            inventoryItemId = "item_no_img",
+            storefrontListingId = "lst_no_img",
+            sku = "COIN-8888",
+            targetChannel = "DIRECT",
+            listingStatus = "ACTIVE",
+            askingPrice = 45.0,
+            payloadJson = "{}",
+        )
+        fakeWarehouse.itemsForSale.add(
+            WarehouseItemSummary(
+                inventoryItemId = "item_no_img",
+                categoryCode = "COIN",
+                title = "Coin Without Photo",
+                status = "FOR_SALE_INVALID",
+                askingPrice = 45.0,
+                storefrontStatus = "ERROR",
+                images = emptyList(),
+            )
+        )
+        viewModel.loadData()
+        advanceUntilIdle()
+
+        // 1. Must appear in Exceptions tab
+        val exceptions = viewModel.uiState.value.exceptionItems
+        val exc = exceptions.find { it.inventoryItemId == "item_no_img" }
+        assertNotNull(exc)
+        assertTrue(exc.validationIssues().contains("Missing Image(s)"))
+
+        // 2. Must NOT appear in Active Listings tab
+        val active = viewModel.uiState.value.activeListings
+        assertFalse(active.any { it.inventory_item_id == "item_no_img" })
+    }
+
+    @Test
+    fun testSoldTabAlwaysVisibleAndConfigurableArchiveWindow() = runTest(testDispatcher) {
         advanceUntilIdle()
 
         // 1. Defaults
         assertEquals(ListingsTab.ACTIVE, viewModel.uiState.value.currentTab)
-        assertFalse(viewModel.uiState.value.showSoldTab)
+        assertTrue(viewModel.uiState.value.showSoldTab)
         assertEquals("90", viewModel.uiState.value.archiveWindow)
 
         // 2. Add an ACTIVE listing and a SOLD listing
@@ -196,22 +234,10 @@ class ListingsViewModelTest {
         assertTrue(soldIds.contains("item_sold_recent"))
         assertFalse(soldIds.contains("item_sold_old"))
 
-        // Toggle Sold Tab on
-        viewModel.toggleSoldTab()
-        advanceUntilIdle()
-        assertTrue(viewModel.uiState.value.showSoldTab)
-        assertEquals("true", repository.getSetting("listings_show_sold_tab"))
-
         // Switch to SOLD_ARCHIVE tab
         viewModel.setTab(ListingsTab.SOLD_ARCHIVE)
         assertEquals(ListingsTab.SOLD_ARCHIVE, viewModel.uiState.value.currentTab)
         assertEquals("ALL", viewModel.uiState.value.statusFilter)
-
-        // Toggling Sold Tab off while on SOLD_ARCHIVE reverts to ACTIVE tab
-        viewModel.toggleSoldTab()
-        advanceUntilIdle()
-        assertFalse(viewModel.uiState.value.showSoldTab)
-        assertEquals(ListingsTab.ACTIVE, viewModel.uiState.value.currentTab)
 
         // Setting archive window to ALL includes old sold listings
         viewModel.setArchiveWindow("ALL")

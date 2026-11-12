@@ -741,3 +741,15 @@ data class SyncCycleResult(
     val reconciledCount: Int = 0,
     val revisionsCount: Int = 0,
 )
+
+data class StorefrontNotification(
+    val title: String,
+    val message: String,
+    val type: StorefrontNotificationType = StorefrontNotificationType.INFO,
+)
+
+enum class StorefrontNotificationType {
+    INFO,
+    WARNING,
+    ERROR,
+}

@@ -1052,10 +1052,15 @@ class FulfillmentViewModel(
         scope.launch {
             val relatedReservations = getRelatedOrderReservations(reservation)
             val lineItems = relatedReservations.map { r ->
+                val whItem = if (warehouseGateway.isAvailable() && r.inventory_item_id.isNotBlank()) {
+                    try { warehouseGateway.getItemById(r.inventory_item_id) } catch (_: Exception) { null }
+                } else null
                 OrderSlipLineItem(
                     sku = r.sku,
                     title = r.item_title,
                     price = r.agreed_price,
+                    storageLocation = whItem?.storageLocation,
+                    conditionGrade = whItem?.conditionCode ?: whItem?.conditionName,
                 )
             }
             val totalPostage = relatedReservations.sumOf { it.postage_amount }
@@ -1087,6 +1092,118 @@ class FulfillmentViewModel(
                     _uiState.update { it.copy(feedbackMessage = msg) }
                 } else {
                     _uiState.update { it.copy(feedbackMessage = "Could not print or open order slip PDF.") }
+                }
+            } else {
+                _uiState.update { it.copy(feedbackMessage = "Document printer not configured on this platform.") }
+            }
+        }
+    }
+
+    fun printPickingList(reservation: Storefront_reservation) {
+        scope.launch {
+            val relatedReservations = getRelatedOrderReservations(reservation)
+            val lineItems = relatedReservations.map { r ->
+                val whItem = if (warehouseGateway.isAvailable() && r.inventory_item_id.isNotBlank()) {
+                    try { warehouseGateway.getItemById(r.inventory_item_id) } catch (_: Exception) { null }
+                } else null
+                OrderSlipLineItem(
+                    sku = r.sku,
+                    title = r.item_title,
+                    price = r.agreed_price,
+                    storageLocation = whItem?.storageLocation?.takeIf { it.isNotBlank() } ?: "Not Specified",
+                    conditionGrade = whItem?.conditionCode ?: whItem?.conditionName,
+                )
+            }.sortedBy { it.storageLocation ?: "ZZZ" }
+
+            val totalPostage = relatedReservations.sumOf { it.postage_amount }
+            val orderRef = reservation.payment_reference?.trim()?.takeIf { it.isNotBlank() }?.removePrefix("REF-")
+                ?: resolveOrderReference(reservation)
+            val isPaid = reservation.status.uppercase() in listOf("PAID_SOLD", "PAID", "DISPATCHED")
+            val deliveryMethod = Regex("""Shipping:\s*([^(\n.]+?)(?:\s*\([£$€]|\.)""").find(reservation.notes ?: "")?.groupValues?.get(1)?.trim()
+
+            val orderData = buildOrderSlipData(
+                reservation = reservation,
+                relatedReservations = relatedReservations,
+                lineItems = lineItems,
+                totalPostage = totalPostage,
+                orderRef = orderRef,
+                isPaid = isPaid,
+                deliveryMethod = deliveryMethod,
+            )
+
+            if (documentPrinter != null) {
+                val docPrinterSetting = repository.getSetting("printer_document")
+                val isDirect = repository.getSetting("print_output_mode")?.uppercase() == "DIRECT"
+                val ok = documentPrinter.printPickingListPdf(orderData, docPrinterSetting, isDirect)
+                if (ok) {
+                    val msg = if (isDirect && !docPrinterSetting.isNullOrBlank() && docPrinterSetting != "PDF_VIEWER") {
+                        "Picking list for '$orderRef' sent to printer '$docPrinterSetting'."
+                    } else {
+                        "Picking list PDF generated & opened for order '$orderRef'."
+                    }
+                    _uiState.update { it.copy(feedbackMessage = msg) }
+                } else {
+                    _uiState.update { it.copy(feedbackMessage = "Could not print or open picking list PDF.") }
+                }
+            } else {
+                _uiState.update { it.copy(feedbackMessage = "Document printer not configured on this platform.") }
+            }
+        }
+    }
+
+    fun printBatchPickingList() {
+        scope.launch {
+            val groups = _uiState.value.filteredReservationGroups
+            if (groups.isEmpty()) {
+                _uiState.update { it.copy(feedbackMessage = "No orders match the current filter to generate a batch picking list.") }
+                return@launch
+            }
+
+            val ordersData = groups.map { grp ->
+                val res = grp.primaryReservation
+                val lineItems = grp.items.map { r ->
+                    val whItem = if (warehouseGateway.isAvailable() && r.inventory_item_id.isNotBlank()) {
+                        try { warehouseGateway.getItemById(r.inventory_item_id) } catch (_: Exception) { null }
+                    } else null
+                    OrderSlipLineItem(
+                        sku = r.sku,
+                        title = r.item_title,
+                        price = r.agreed_price,
+                        storageLocation = whItem?.storageLocation?.takeIf { it.isNotBlank() } ?: "Not Specified",
+                        conditionGrade = whItem?.conditionCode ?: whItem?.conditionName,
+                        orderRef = grp.orderRef,
+                        buyerName = grp.buyerName,
+                    )
+                }.sortedBy { it.storageLocation ?: "ZZZ" }
+
+                val isPaid = res.status.uppercase() in listOf("PAID_SOLD", "PAID", "DISPATCHED")
+                val deliveryMethod = Regex("""Shipping:\s*([^(\n.]+?)(?:\s*\([£$€]|\.)""").find(res.notes ?: "")?.groupValues?.get(1)?.trim()
+
+                buildOrderSlipData(
+                    reservation = res,
+                    relatedReservations = grp.items,
+                    lineItems = lineItems,
+                    totalPostage = grp.items.sumOf { it.postage_amount },
+                    orderRef = grp.orderRef,
+                    isPaid = isPaid,
+                    deliveryMethod = deliveryMethod,
+                )
+            }
+
+            val totalItems = ordersData.sumOf { it.effectiveLineItems.size }
+            if (documentPrinter != null) {
+                val docPrinterSetting = repository.getSetting("printer_document")
+                val isDirect = repository.getSetting("print_output_mode")?.uppercase() == "DIRECT"
+                val ok = documentPrinter.printBatchPickingListPdf(ordersData, docPrinterSetting, isDirect)
+                if (ok) {
+                    val msg = if (isDirect && !docPrinterSetting.isNullOrBlank() && docPrinterSetting != "PDF_VIEWER") {
+                        "Batch picking list for ${ordersData.size} orders ($totalItems items) sent to printer '$docPrinterSetting'."
+                    } else {
+                        "Batch picking list PDF generated & opened for ${ordersData.size} orders ($totalItems items)."
+                    }
+                    _uiState.update { it.copy(feedbackMessage = msg) }
+                } else {
+                    _uiState.update { it.copy(feedbackMessage = "Could not print or open batch picking list PDF.") }
                 }
             } else {
                 _uiState.update { it.copy(feedbackMessage = "Document printer not configured on this platform.") }

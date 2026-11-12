@@ -19,7 +19,9 @@ package org.edranor.omnix.backoffice.platform
 
 import kotlinx.coroutines.runBlocking
 import org.apache.pdfbox.Loader
+import org.apache.pdfbox.pdmodel.common.PDRectangle
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipData
+import org.edranor.omnix.backoffice.storefront.domain.OrderSlipGenerator
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipLineItem
 import org.junit.After
 import org.junit.Before
@@ -173,6 +175,143 @@ class PdfOrderSlipPrinterTest {
     fun testGetAvailablePrintersDoesNotThrow() = runBlocking {
         val printers = printer.getAvailablePrinters()
         // Printers might be empty on a CI server or contain local printers like HP / Canon
-        assertTrue(printers is List<String>)
+        assertTrue(printers.isNotEmpty() || printers.isEmpty())
+    }
+
+    private fun sampleOrderData(isPaid: Boolean = true): OrderSlipData {
+        return OrderSlipData(
+            storeName = "Sample Coin Shop",
+            storeTagline = "Affordable Coins and More",
+            sellerPostalAddress = "Sample Coin Shop\nUnited Kingdom",
+            reservationId = "res_test_12345",
+            orderRef = "ORD-2026-0001",
+            date = "2026-11-12",
+            sku = "COIN-001",
+            specimenTitle = "1887 Double Florin",
+            agreedPrice = 85.0,
+            postageAmount = 2.50,
+            currency = "GBP",
+            buyerName = "Arthur Pendelton",
+            buyerEmail = "arthur@example.com",
+            buyerPostalAddress = "221B Baker St, London, NW1 6XE, UK",
+            paymentMethod = "PAYPAL_INVOICE",
+            paymentReference = "ORD-2026-0001",
+            holdExpiresAt = "2026-11-19",
+            isPaid = isPaid,
+            deliveryMethod = "Royal Mail 1st Class",
+        )
+    }
+
+    @Test
+    fun testGeneratePickingListPdfGeneratesValidA4() = runBlocking {
+        val pickFile = File.createTempFile("test_pick_list_", ".pdf")
+        try {
+            val orderData = sampleOrderData(isPaid = true).copy(
+                lineItems = listOf(
+                    OrderSlipLineItem(
+                        sku = "COIN-001",
+                        title = "1887 Queen Victoria Golden Jubilee Double Florin",
+                        price = 85.0,
+                        storageLocation = "Cabinet A, Tray 3, Slot 12",
+                        conditionGrade = "About Uncirculated (AU)",
+                    ),
+                    OrderSlipLineItem(
+                        sku = "COIN-002",
+                        title = "1902 Edward VII Coronation Crown",
+                        price = 120.0,
+                        storageLocation = "Cabinet B, Tray 1, Slot 4",
+                        conditionGrade = "Extremely Fine (EF)",
+                    ),
+                ),
+            )
+
+            val ok = printer.generatePickingListPdf(orderData, pickFile.absolutePath)
+            assertTrue(ok)
+            assertTrue(pickFile.exists())
+            assertTrue(pickFile.length() > 0)
+
+            Loader.loadPDF(pickFile).use { doc ->
+                assertEquals(1, doc.numberOfPages)
+                val mediaBox = doc.getPage(0).mediaBox
+                assertEquals(PDRectangle.A4.width, mediaBox.width, 1f)
+                assertEquals(PDRectangle.A4.height, mediaBox.height, 1f)
+            }
+        } finally {
+            if (pickFile.exists()) pickFile.delete()
+        }
+    }
+
+    @Test
+    fun testGenerateBatchPickingListPdfGeneratesValidA4() = runBlocking {
+        val batchFile = File.createTempFile("test_batch_pick_list_", ".pdf")
+        try {
+            val order1 = sampleOrderData(isPaid = true).copy(
+                orderRef = "ORD-1001",
+                buyerName = "Arthur Pendelton",
+                lineItems = listOf(
+                    OrderSlipLineItem(
+                        sku = "COIN-101",
+                        title = "1658 Oliver Cromwell Shilling",
+                        price = 350.0,
+                        storageLocation = "Safe 1, Box 2",
+                        conditionGrade = "Fine (F)",
+                    ),
+                ),
+            )
+            val order2 = sampleOrderData(isPaid = true).copy(
+                orderRef = "ORD-1002",
+                buyerName = "Beatrice Potter",
+                lineItems = listOf(
+                    OrderSlipLineItem(
+                        sku = "COIN-102",
+                        title = "1935 George V Silver Jubilee Crown",
+                        price = 45.0,
+                        storageLocation = "Cabinet A, Tray 2, Slot 8",
+                        conditionGrade = "Uncirculated (UNC)",
+                    ),
+                    OrderSlipLineItem(
+                        sku = "COIN-103",
+                        title = "1951 George VI Festival of Britain Crown",
+                        price = 25.0,
+                        storageLocation = "Cabinet A, Tray 1, Slot 1",
+                        conditionGrade = "Brilliant Uncirculated (BU)",
+                    ),
+                ),
+            )
+
+            val ok = printer.generateBatchPickingListPdf(listOf(order1, order2), batchFile.absolutePath)
+            assertTrue(ok)
+            assertTrue(batchFile.exists())
+            assertTrue(batchFile.length() > 0)
+
+            Loader.loadPDF(batchFile).use { doc ->
+                assertTrue(doc.numberOfPages >= 1)
+                val mediaBox = doc.getPage(0).mediaBox
+                assertEquals(PDRectangle.A4.width, mediaBox.width, 1f)
+                assertEquals(PDRectangle.A4.height, mediaBox.height, 1f)
+            }
+        } finally {
+            if (batchFile.exists()) batchFile.delete()
+        }
+    }
+
+    @Test
+    fun testGeneratePickingListHtmlContainsStorageAndCheckboxes() {
+        val order = sampleOrderData(isPaid = true).copy(
+            lineItems = listOf(
+                OrderSlipLineItem(
+                    sku = "COIN-001",
+                    title = "1887 Double Florin",
+                    price = 85.0,
+                    storageLocation = "Tray 3",
+                    conditionGrade = "AU",
+                ),
+            ),
+        )
+        val html = OrderSlipGenerator.generatePickingListHtml(order)
+        assertTrue(html.contains("ORDER PICKING LIST"))
+        assertTrue(html.contains("Tray 3"))
+        assertTrue(html.contains("AU"))
+        assertTrue(html.contains("COIN-001"))
     }
 }

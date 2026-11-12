@@ -29,6 +29,24 @@ interface DocumentPrinter {
     suspend fun printDocumentPdf(orderData: OrderSlipData, printerName: String? = null, directPrint: Boolean = false): Boolean =
         generateOrderSlipPdf(orderData)
 
+    suspend fun generatePickingListPdf(orderData: OrderSlipData, outputPath: String? = null): Boolean = false
+
+    suspend fun printPickingListPdf(
+        orderData: OrderSlipData,
+        printerName: String? = null,
+        directPrint: Boolean = false,
+        outputPath: String? = null,
+    ): Boolean = generatePickingListPdf(orderData, outputPath)
+
+    suspend fun generateBatchPickingListPdf(orders: List<OrderSlipData>, outputPath: String? = null): Boolean = false
+
+    suspend fun printBatchPickingListPdf(
+        orders: List<OrderSlipData>,
+        printerName: String? = null,
+        directPrint: Boolean = false,
+        outputPath: String? = null,
+    ): Boolean = generateBatchPickingListPdf(orders, outputPath)
+
     suspend fun printShippingLabel(
         orderData: OrderSlipData,
         printerName: String? = null,

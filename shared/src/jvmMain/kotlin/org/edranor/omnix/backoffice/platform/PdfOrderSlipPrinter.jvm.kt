@@ -66,6 +66,442 @@ class PdfOrderSlipPrinter : DocumentPrinter {
         directPrint: Boolean,
     ): Boolean = printDocumentPdf(orderData, printerName, directPrint, outputPath = null)
 
+    override suspend fun generatePickingListPdf(
+        orderData: OrderSlipData,
+        outputPath: String?,
+    ): Boolean = printPickingListPdf(orderData, printerName = null, directPrint = false, outputPath = outputPath)
+
+    override suspend fun printPickingListPdf(
+        orderData: OrderSlipData,
+        printerName: String?,
+        directPrint: Boolean,
+        outputPath: String?,
+    ): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val targetFile = if (!outputPath.isNullOrBlank()) {
+                File(outputPath)
+            } else {
+                File.createTempFile("omnix_pick_slip_${orderData.orderRef}_", ".pdf")
+            }
+            targetFile.parentFile?.mkdirs()
+
+            PDDocument().use { doc ->
+                val page = PDPage(PDRectangle.A4)
+                doc.addPage(page)
+
+                val fontBold = PDType1Font(Standard14Fonts.FontName.HELVETICA_BOLD)
+                val fontRegular = PDType1Font(Standard14Fonts.FontName.HELVETICA)
+
+                PDPageContentStream(doc, page).use { cs ->
+                    val pageWidth = PDRectangle.A4.width
+                    val pageHeight = PDRectangle.A4.height
+                    val margin = 45f
+                    var y = pageHeight - margin
+
+                    // Header: Store Name
+                    cs.beginText()
+                    cs.setFont(fontBold, 18f)
+                    cs.setNonStrokingColor(Color(0x04, 0x1E, 0x49))
+                    cs.newLineAtOffset(margin, y)
+                    cs.showText(sanitizeText(orderData.storeName))
+                    cs.endText()
+
+                    // Right header: PICKING LIST
+                    val rightHeaderX = pageWidth - margin - 220f
+                    cs.beginText()
+                    cs.setFont(fontBold, 14f)
+                    cs.setNonStrokingColor(Color(0x04, 0x1E, 0x49))
+                    cs.newLineAtOffset(rightHeaderX, y)
+                    cs.showText("ORDER PICKING LIST")
+                    cs.endText()
+
+                    y -= 15f
+                    cs.beginText()
+                    cs.setFont(fontRegular, 9.5f)
+                    cs.setNonStrokingColor(Color.GRAY)
+                    cs.newLineAtOffset(margin, y)
+                    cs.showText("Warehouse & Cabinet Retrieval Sheet")
+                    cs.endText()
+
+                    cs.beginText()
+                    cs.setFont(fontBold, 10f)
+                    cs.setNonStrokingColor(Color.BLACK)
+                    cs.newLineAtOffset(rightHeaderX, y)
+                    cs.showText("Order Ref: ${sanitizeText(orderData.orderRef)}")
+                    cs.endText()
+
+                    y -= 14f
+                    cs.beginText()
+                    cs.setFont(fontRegular, 10f)
+                    cs.setNonStrokingColor(Color.DARK_GRAY)
+                    cs.newLineAtOffset(rightHeaderX, y)
+                    cs.showText("Date: ${sanitizeText(orderData.date)}")
+                    cs.endText()
+
+                    y -= 14f
+                    cs.beginText()
+                    cs.setFont(fontRegular, 10f)
+                    cs.setNonStrokingColor(Color.DARK_GRAY)
+                    cs.newLineAtOffset(rightHeaderX, y)
+                    cs.showText("Delivery: ${sanitizeText(orderData.deliveryMethod ?: "Standard Post")}")
+                    cs.endText()
+
+                    // Divider line
+                    y -= 16f
+                    cs.setStrokingColor(Color(0x04, 0x1E, 0x49))
+                    cs.setLineWidth(1.5f)
+                    cs.moveTo(margin, y)
+                    cs.lineTo(pageWidth - margin, y)
+                    cs.stroke()
+
+                    // Meta Summary Bar
+                    y -= 22f
+                    cs.setNonStrokingColor(Color(0xF8, 0xFA, 0xFC))
+                    cs.addRect(margin, y - 6f, pageWidth - margin * 2, 24f)
+                    cs.fill()
+                    cs.setStrokingColor(Color(0xE2, 0xE8, 0xF0))
+                    cs.setLineWidth(0.8f)
+                    cs.addRect(margin, y - 6f, pageWidth - margin * 2, 24f)
+                    cs.stroke()
+
+                    cs.beginText()
+                    cs.setFont(fontBold, 10f)
+                    cs.setNonStrokingColor(Color.BLACK)
+                    cs.newLineAtOffset(margin + 10f, y + 2f)
+                    cs.showText("Buyer: ")
+                    cs.setFont(fontRegular, 10f)
+                    cs.showText(sanitizeText(orderData.buyerName))
+                    cs.newLineAtOffset(220f, 0f)
+                    cs.setFont(fontBold, 10f)
+                    cs.showText("Items to Pick: ")
+                    cs.setFont(fontRegular, 10f)
+                    cs.showText("${orderData.effectiveLineItems.size}")
+                    cs.newLineAtOffset(150f, 0f)
+                    cs.setFont(fontBold, 10f)
+                    cs.showText("Status: ")
+                    cs.setFont(fontRegular, 10f)
+                    cs.showText(if (orderData.isPaid) "PAID" else "ON HOLD")
+                    cs.endText()
+
+                    // Items Table Header
+                    y -= 26f
+                    cs.setNonStrokingColor(Color(0xEA, 0xEE, 0xF5))
+                    cs.addRect(margin, y - 6f, pageWidth - margin * 2, 22f)
+                    cs.fill()
+
+                    cs.beginText()
+                    cs.setFont(fontBold, 9.5f)
+                    cs.setNonStrokingColor(Color(0x04, 0x1E, 0x49))
+                    cs.newLineAtOffset(margin + 8f, y)
+                    cs.showText("PICK")
+                    cs.newLineAtOffset(35f, 0f)
+                    cs.showText("STORAGE LOCATION")
+                    cs.newLineAtOffset(145f, 0f)
+                    cs.showText("SKU")
+                    cs.newLineAtOffset(85f, 0f)
+                    cs.showText("ITEM DESCRIPTION")
+                    cs.newLineAtOffset(180f, 0f)
+                    cs.showText("GRADE")
+                    cs.newLineAtOffset(55f, 0f)
+                    cs.showText("QTY")
+                    cs.endText()
+
+                    // Rows (sorted by storage location)
+                    val sortedItems = orderData.effectiveLineItems.sortedBy { it.storageLocation ?: "ZZZ" }
+                    for (item in sortedItems) {
+                        y -= 24f
+
+                        // Checkbox box
+                        cs.setStrokingColor(Color(0x64, 0x74, 0x8B))
+                        cs.setLineWidth(1f)
+                        cs.addRect(margin + 12f, y - 1f, 11f, 11f)
+                        cs.stroke()
+
+                        // Storage Location
+                        val loc = item.storageLocation?.takeIf { it.isNotBlank() } ?: "Not Specified"
+                        cs.beginText()
+                        cs.setFont(fontBold, 9.5f)
+                        cs.setNonStrokingColor(Color(0x1E, 0x29, 0x3B))
+                        cs.newLineAtOffset(margin + 43f, y)
+                        cs.showText(sanitizeText(loc.take(22)))
+                        cs.endText()
+
+                        // SKU
+                        cs.beginText()
+                        cs.setFont(fontBold, 9.5f)
+                        cs.setNonStrokingColor(Color.BLACK)
+                        cs.newLineAtOffset(margin + 188f, y)
+                        cs.showText(sanitizeText(item.sku))
+                        cs.endText()
+
+                        // Title
+                        cs.beginText()
+                        cs.setFont(fontRegular, 9.5f)
+                        cs.setNonStrokingColor(Color.BLACK)
+                        cs.newLineAtOffset(margin + 273f, y)
+                        cs.showText(sanitizeText(item.title.take(36)))
+                        cs.endText()
+
+                        // Grade
+                        cs.beginText()
+                        cs.setFont(fontRegular, 9f)
+                        cs.setNonStrokingColor(Color.DARK_GRAY)
+                        cs.newLineAtOffset(margin + 453f, y)
+                        cs.showText(sanitizeText(item.conditionGrade?.take(10) ?: "-"))
+                        cs.endText()
+
+                        // Qty
+                        cs.beginText()
+                        cs.setFont(fontBold, 9.5f)
+                        cs.setNonStrokingColor(Color.BLACK)
+                        cs.newLineAtOffset(margin + 508f, y)
+                        cs.showText("1")
+                        cs.endText()
+
+                        // Divider under row
+                        cs.setStrokingColor(Color(0xF1, 0xF5, 0xF9))
+                        cs.setLineWidth(0.5f)
+                        cs.moveTo(margin, y - 5f)
+                        cs.lineTo(pageWidth - margin, y - 5f)
+                        cs.stroke()
+                    }
+
+                    // Sign-off section at bottom
+                    val signY = 65f
+                    cs.setStrokingColor(Color(0xCB, 0xD5, 0xE1))
+                    cs.setLineWidth(1f)
+                    cs.addRect(margin, signY - 10f, pageWidth - margin * 2, 45f)
+                    cs.stroke()
+
+                    cs.beginText()
+                    cs.setFont(fontRegular, 9.5f)
+                    cs.setNonStrokingColor(Color.DARK_GRAY)
+                    cs.newLineAtOffset(margin + 15f, signY + 16f)
+                    cs.showText("Picked By: ____________________________________   Date/Time: _________________________")
+                    cs.newLineAtOffset(0f, -16f)
+                    cs.showText("Checked & Verified By: __________________________   Notes: _____________________________")
+                    cs.endText()
+                }
+
+                doc.save(targetFile)
+            }
+
+            if (directPrint && !printerName.isNullOrBlank() && printerName != "PDF_VIEWER") {
+                printPdfFile(targetFile, printerName)
+            } else {
+                openFileInDesktop(targetFile)
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    override suspend fun generateBatchPickingListPdf(
+        orders: List<OrderSlipData>,
+        outputPath: String?,
+    ): Boolean = printBatchPickingListPdf(orders, printerName = null, directPrint = false, outputPath = outputPath)
+
+    override suspend fun printBatchPickingListPdf(
+        orders: List<OrderSlipData>,
+        printerName: String?,
+        directPrint: Boolean,
+        outputPath: String?,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (orders.isEmpty()) return@withContext false
+        try {
+            val targetFile = if (!outputPath.isNullOrBlank()) {
+                File(outputPath)
+            } else {
+                File.createTempFile("omnix_batch_pick_list_", ".pdf")
+            }
+            targetFile.parentFile?.mkdirs()
+
+            // Flatten and sort items by storage location
+            val allItems = orders.flatMap { order ->
+                order.effectiveLineItems.map { item ->
+                    item.copy(
+                        orderRef = item.orderRef ?: order.orderRef,
+                        buyerName = item.buyerName ?: order.buyerName,
+                    )
+                }
+            }.sortedBy { it.storageLocation ?: "ZZZ" }
+
+            val storeName = orders.firstOrNull()?.storeName ?: "Sample Coin Shop"
+
+            PDDocument().use { doc ->
+                val page = PDPage(PDRectangle.A4)
+                doc.addPage(page)
+
+                val fontBold = PDType1Font(Standard14Fonts.FontName.HELVETICA_BOLD)
+                val fontRegular = PDType1Font(Standard14Fonts.FontName.HELVETICA)
+
+                PDPageContentStream(doc, page).use { cs ->
+                    val pageWidth = PDRectangle.A4.width
+                    val pageHeight = PDRectangle.A4.height
+                    val margin = 40f
+                    var y = pageHeight - margin
+
+                    // Header
+                    cs.beginText()
+                    cs.setFont(fontBold, 18f)
+                    cs.setNonStrokingColor(Color(0x04, 0x1E, 0x49))
+                    cs.newLineAtOffset(margin, y)
+                    cs.showText(sanitizeText(storeName))
+                    cs.endText()
+
+                    val rightHeaderX = pageWidth - margin - 220f
+                    cs.beginText()
+                    cs.setFont(fontBold, 13f)
+                    cs.setNonStrokingColor(Color(0x04, 0x1E, 0x49))
+                    cs.newLineAtOffset(rightHeaderX, y)
+                    cs.showText("BATCH PICKING LIST")
+                    cs.endText()
+
+                    y -= 14f
+                    cs.beginText()
+                    cs.setFont(fontRegular, 9.5f)
+                    cs.setNonStrokingColor(Color.GRAY)
+                    cs.newLineAtOffset(margin, y)
+                    cs.showText("Multi-Order Warehouse & Cabinet Retrieval")
+                    cs.endText()
+
+                    cs.beginText()
+                    cs.setFont(fontBold, 9.5f)
+                    cs.setNonStrokingColor(Color.BLACK)
+                    cs.newLineAtOffset(rightHeaderX, y)
+                    val nowStr = java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+                    cs.showText("Generated: $nowStr")
+                    cs.endText()
+
+                    y -= 14f
+                    cs.beginText()
+                    cs.setFont(fontBold, 9.5f)
+                    cs.setNonStrokingColor(Color(0x04, 0x1E, 0x49))
+                    cs.newLineAtOffset(rightHeaderX, y)
+                    cs.showText("${orders.size} Orders | ${allItems.size} Total Items")
+                    cs.endText()
+
+                    // Divider
+                    y -= 14f
+                    cs.setStrokingColor(Color(0x04, 0x1E, 0x49))
+                    cs.setLineWidth(1.5f)
+                    cs.moveTo(margin, y)
+                    cs.lineTo(pageWidth - margin, y)
+                    cs.stroke()
+
+                    // Table Header
+                    y -= 22f
+                    cs.setNonStrokingColor(Color(0xEA, 0xEE, 0xF5))
+                    cs.addRect(margin, y - 5f, pageWidth - margin * 2, 20f)
+                    cs.fill()
+
+                    cs.beginText()
+                    cs.setFont(fontBold, 9f)
+                    cs.setNonStrokingColor(Color(0x04, 0x1E, 0x49))
+                    cs.newLineAtOffset(margin + 6f, y)
+                    cs.showText("PICK")
+                    cs.newLineAtOffset(32f, 0f)
+                    cs.showText("STORAGE LOCATION")
+                    cs.newLineAtOffset(140f, 0f)
+                    cs.showText("SKU")
+                    cs.newLineAtOffset(80f, 0f)
+                    cs.showText("ITEM DESCRIPTION")
+                    cs.newLineAtOffset(165f, 0f)
+                    cs.showText("ORDER REF")
+                    cs.newLineAtOffset(85f, 0f)
+                    cs.showText("BUYER")
+                    cs.endText()
+
+                    for (item in allItems) {
+                        y -= 22f
+
+                        // Checkbox
+                        cs.setStrokingColor(Color(0x64, 0x74, 0x8B))
+                        cs.setLineWidth(1f)
+                        cs.addRect(margin + 10f, y - 1f, 10f, 10f)
+                        cs.stroke()
+
+                        // Location
+                        val loc = item.storageLocation?.takeIf { it.isNotBlank() } ?: "Not Specified"
+                        cs.beginText()
+                        cs.setFont(fontBold, 9f)
+                        cs.setNonStrokingColor(Color(0x1E, 0x29, 0x3B))
+                        cs.newLineAtOffset(margin + 38f, y)
+                        cs.showText(sanitizeText(loc.take(22)))
+                        cs.endText()
+
+                        // SKU
+                        cs.beginText()
+                        cs.setFont(fontBold, 9f)
+                        cs.setNonStrokingColor(Color.BLACK)
+                        cs.newLineAtOffset(margin + 178f, y)
+                        cs.showText(sanitizeText(item.sku))
+                        cs.endText()
+
+                        // Title
+                        cs.beginText()
+                        cs.setFont(fontRegular, 9f)
+                        cs.setNonStrokingColor(Color.BLACK)
+                        cs.newLineAtOffset(margin + 258f, y)
+                        cs.showText(sanitizeText(item.title.take(30)))
+                        cs.endText()
+
+                        // Order Ref
+                        cs.beginText()
+                        cs.setFont(fontBold, 8.5f)
+                        cs.setNonStrokingColor(Color(0x04, 0x1E, 0x49))
+                        cs.newLineAtOffset(margin + 423f, y)
+                        cs.showText(sanitizeText((item.orderRef ?: "").take(14)))
+                        cs.endText()
+
+                        // Buyer
+                        cs.beginText()
+                        cs.setFont(fontRegular, 8.5f)
+                        cs.setNonStrokingColor(Color.DARK_GRAY)
+                        cs.newLineAtOffset(margin + 508f, y)
+                        cs.showText(sanitizeText((item.buyerName ?: "").take(15)))
+                        cs.endText()
+
+                        // Divider
+                        cs.setStrokingColor(Color(0xF1, 0xF5, 0xF9))
+                        cs.setLineWidth(0.5f)
+                        cs.moveTo(margin, y - 4f)
+                        cs.lineTo(pageWidth - margin, y - 4f)
+                        cs.stroke()
+                    }
+
+                    // Sign-off
+                    val signY = 55f
+                    cs.setStrokingColor(Color(0xCB, 0xD5, 0xE1))
+                    cs.setLineWidth(0.8f)
+                    cs.addRect(margin, signY - 8f, pageWidth - margin * 2, 38f)
+                    cs.stroke()
+
+                    cs.beginText()
+                    cs.setFont(fontRegular, 9f)
+                    cs.setNonStrokingColor(Color.DARK_GRAY)
+                    cs.newLineAtOffset(margin + 15f, signY + 14f)
+                    cs.showText("Batch Picked By: ____________________________________   Date/Time: _________________________")
+                    cs.newLineAtOffset(0f, -14f)
+                    cs.showText("Verification & Sorting Completed By: __________________   Notes: _____________________________")
+                    cs.endText()
+                }
+
+                doc.save(targetFile)
+            }
+
+            if (directPrint && !printerName.isNullOrBlank() && printerName != "PDF_VIEWER") {
+                printPdfFile(targetFile, printerName)
+            } else {
+                openFileInDesktop(targetFile)
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     suspend fun printDocumentPdf(
         orderData: OrderSlipData,
         printerName: String?,

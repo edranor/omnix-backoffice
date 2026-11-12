@@ -37,8 +37,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.HourglassBottom
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.OpenInNew
@@ -53,6 +55,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -129,13 +133,6 @@ fun ListingsManagerScreen(
                 IconButton(onClick = { viewModel.loadData() }) {
                     Icon(Icons.Outlined.Refresh, contentDescription = "Refresh Listings", tint = OmnixNavy)
                 }
-                IconButton(onClick = { viewModel.toggleSoldTab() }) {
-                    Icon(
-                        Icons.Outlined.Archive,
-                        contentDescription = if (state.showSoldTab) "Hide Sold & Archive Tab" else "Show Sold & Archive Tab",
-                        tint = if (state.showSoldTab) OmnixNavy else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                    )
-                }
                 Spacer(modifier = Modifier.width(6.dp))
 
                 // Tab Buttons
@@ -153,21 +150,19 @@ fun ListingsManagerScreen(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     TabButton(
+                        title = "Sold & Archive",
+                        count = state.soldArchiveListings.size,
+                        isSelected = state.currentTab == ListingsTab.SOLD_ARCHIVE,
+                        onClick = { viewModel.setTab(ListingsTab.SOLD_ARCHIVE) },
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    TabButton(
                         title = "Exceptions",
                         count = state.exceptionItems.size,
                         isSelected = state.currentTab == ListingsTab.EXCEPTIONS,
                         hasAlert = state.exceptionItems.isNotEmpty(),
                         onClick = { viewModel.setTab(ListingsTab.EXCEPTIONS) },
                     )
-                    if (state.showSoldTab) {
-                        Spacer(modifier = Modifier.width(4.dp))
-                        TabButton(
-                            title = "Sold & Archive",
-                            count = state.soldArchiveListings.size,
-                            isSelected = state.currentTab == ListingsTab.SOLD_ARCHIVE,
-                            onClick = { viewModel.setTab(ListingsTab.SOLD_ARCHIVE) },
-                        )
-                    }
                 }
             }
         }
@@ -264,6 +259,7 @@ fun ListingsManagerScreen(
                                 onClick = { viewModel.setStatusFilter(status) },
                             )
                         }
+                        var windowMenuExpanded by remember { mutableStateOf(false) }
                         val windowLabel = when (state.archiveWindow) {
                             "30" -> "Last 30 Days"
                             "60" -> "Last 60 Days"
@@ -271,18 +267,52 @@ fun ListingsManagerScreen(
                             "365" -> "Last 1 Year"
                             else -> "All Time"
                         }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
-                            Text(
-                                text = "Window: $windowLabel",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                        Box {
+                            OutlinedButton(
+                                onClick = { windowMenuExpanded = true },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.height(32.dp),
+                                shape = RoundedCornerShape(6.dp),
+                            ) {
+                                Icon(Icons.Outlined.DateRange, contentDescription = null, modifier = Modifier.size(14.dp), tint = OmnixNavy)
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "Window: $windowLabel",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = OmnixNavy,
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Icon(Icons.Outlined.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp), tint = OmnixNavy)
+                            }
+                            DropdownMenu(
+                                expanded = windowMenuExpanded,
+                                onDismissRequest = { windowMenuExpanded = false },
+                            ) {
+                                val options = listOf(
+                                    "30" to "Last 30 Days",
+                                    "60" to "Last 60 Days",
+                                    "90" to "Last 90 Days",
+                                    "365" to "Last 1 Year",
+                                    "ALL" to "All Time",
+                                )
+                                options.forEach { (code, label) ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = label,
+                                                fontWeight = if (state.archiveWindow == code) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (state.archiveWindow == code) OmnixNavy else Color.Unspecified,
+                                                fontSize = 12.sp,
+                                            )
+                                        },
+                                        onClick = {
+                                            viewModel.setArchiveWindow(code)
+                                            windowMenuExpanded = false
+                                        },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -788,7 +818,7 @@ private fun HistoricalTable(
                     fontSize = 12.sp,
                     modifier = Modifier.weight(3.4f).padding(end = 20.dp),
                 )
-                Text("Asking Price", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.0f))
+                Text("Price", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.0f))
                 Text("Status", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.9f))
                 Text("Actions", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(2.0f))
             }

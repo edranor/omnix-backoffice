@@ -48,6 +48,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.FormatListNumbered
 import androidx.compose.material.icons.outlined.HourglassBottom
 import androidx.compose.material.icons.outlined.HourglassTop
 import androidx.compose.material.icons.outlined.Info
@@ -584,6 +585,7 @@ private fun InquiriesInboxTab(
                             viewModel.selectTab(1)
                         },
                         onReleaseHold = { activeHold?.let { viewModel.releaseHold(it) } },
+                        onPrintPickingList = { activeHold?.let { viewModel.printPickingList(it) } },
                         onPrintOrderSlip = { activeHold?.let { viewModel.printOrderSlip(it) } },
                         onPrintShippingLabel = { activeHold?.let { viewModel.printShippingLabel(it) } },
                         onBuildMailtoUrl = { email, name, sku, title -> viewModel.buildEnquiryMailtoUrl(email, name, sku, title) },
@@ -606,6 +608,7 @@ private fun InquiryDetailPanel(
     onInspectItem: () -> Unit = {},
     onViewHoldInTab: () -> Unit = {},
     onReleaseHold: () -> Unit = {},
+    onPrintPickingList: (() -> Unit)? = null,
     onPrintOrderSlip: (() -> Unit)? = null,
     onPrintShippingLabel: (() -> Unit)? = null,
     onBuildMailtoUrl: ((String, String, String?, String?) -> String)? = null,
@@ -890,6 +893,17 @@ private fun InquiryDetailPanel(
                             Text("Release Hold", fontSize = 11.sp)
                         }
                     }
+                    if (onPrintPickingList != null) {
+                        OutlinedButton(
+                            onClick = onPrintPickingList,
+                            shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Icon(Icons.Outlined.FormatListNumbered, contentDescription = null, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("Pick", fontSize = 11.sp)
+                        }
+                    }
                     if (onPrintOrderSlip != null) {
                         OutlinedButton(
                             onClick = onPrintOrderSlip,
@@ -959,12 +973,27 @@ private fun ReservationsTab(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CompactSearchField(
-                value = state.searchQuery,
-                onValueChange = { viewModel.setSearchQuery(it) },
-                placeholder = "Search order ref, buyer, or SKU...",
-                modifier = Modifier.width(300.dp),
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CompactSearchField(
+                    value = state.searchQuery,
+                    onValueChange = { viewModel.setSearchQuery(it) },
+                    placeholder = "Search order ref, buyer, or SKU...",
+                    modifier = Modifier.width(260.dp),
+                )
+
+                OutlinedButton(
+                    onClick = { viewModel.printBatchPickingList() },
+                    shape = RoundedCornerShape(6.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                    Icon(Icons.Outlined.FormatListNumbered, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Batch Pick List", fontSize = 11.sp)
+                }
+            }
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("ACTIVE", "NEEDS_DISPATCH", "PENDING_PAYMENT", "DISPATCHED", "EXPIRED_RELEASED", "ALL").forEach { filter ->
@@ -1025,6 +1054,7 @@ private fun ReservationsTab(
                     onExtendHold = { viewModel.extendHold(it, 7) },
                     onReleaseHold = { viewModel.releaseHold(it) },
                     onReleaseSingleItem = { viewModel.releaseSingleItemHold(it) },
+                    onPrintPickingList = { viewModel.printPickingList(it) },
                     onPrintOrderSlip = { viewModel.printOrderSlip(it) },
                     onPrintShippingLabel = { viewModel.printShippingLabel(it) },
                     onUpdatePostage = { res, rate -> viewModel.updateReservationPostage(res, rate) },
@@ -1045,6 +1075,7 @@ private fun ReservationsTable(
     onExtendHold: (Storefront_reservation) -> Unit,
     onReleaseHold: (Storefront_reservation) -> Unit,
     onReleaseSingleItem: (Storefront_reservation) -> Unit,
+    onPrintPickingList: (Storefront_reservation) -> Unit,
     onPrintOrderSlip: (Storefront_reservation) -> Unit,
     onPrintShippingLabel: (Storefront_reservation) -> Unit,
     onUpdatePostage: (Storefront_reservation, Double) -> Unit,
@@ -1062,13 +1093,13 @@ private fun ReservationsTable(
                     .padding(horizontal = Dimens.paddingMedium, vertical = Dimens.paddingSmall),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Ref / SKU", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.05f).padding(end = 8.dp))
-                Text("Order / Item(s)", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(2.15f).padding(end = 24.dp))
-                Text("Buyer & Contact", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.6f).padding(end = 12.dp))
+                Text("Ref / SKU", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.0f).padding(end = 8.dp))
+                Text("Order / Item(s)", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.9f).padding(end = 24.dp))
+                Text("Buyer & Contact", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.5f).padding(end = 12.dp))
                 Text("Amount", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.85f).padding(end = 8.dp))
                 Text("Order Date", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.85f).padding(end = 8.dp))
                 Text("Status", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.8f).padding(end = 8.dp))
-                Text("Actions", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(2.7f))
+                Text("Actions", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(3.1f))
             }
             HorizontalDivider()
         }
@@ -1091,7 +1122,7 @@ private fun ReservationsTable(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     // Ref / SKU
-                    Column(modifier = Modifier.weight(1.05f).padding(end = 8.dp)) {
+                    Column(modifier = Modifier.weight(1.0f).padding(end = 8.dp)) {
                         if (group.isBasketOrder) {
                             Box(
                                 modifier = Modifier
@@ -1132,7 +1163,7 @@ private fun ReservationsTable(
                     }
 
                     // Order / Item(s)
-                    Column(modifier = Modifier.weight(2.15f).padding(end = 24.dp)) {
+                    Column(modifier = Modifier.weight(1.9f).padding(end = 24.dp)) {
                         if (group.isBasketOrder) {
                             Text(
                                 text = "Direct Basket Order — ${group.itemCount} Items",
@@ -1163,7 +1194,7 @@ private fun ReservationsTable(
                     }
 
                     // Buyer & Contact
-                    Column(modifier = Modifier.weight(1.6f).padding(end = 12.dp)) {
+                    Column(modifier = Modifier.weight(1.5f).padding(end = 12.dp)) {
                         Text(
                             text = group.buyerName,
                             fontSize = 12.sp,
@@ -1233,10 +1264,20 @@ private fun ReservationsTable(
 
                     // Actions
                     Row(
-                        modifier = Modifier.weight(2.7f),
+                        modifier = Modifier.weight(3.1f),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        OutlinedButton(
+                            onClick = { onPrintPickingList(res) },
+                            shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Icon(Icons.Outlined.FormatListNumbered, contentDescription = null, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("Pick", fontSize = 11.sp)
+                        }
+
                         OutlinedButton(
                             onClick = { onPrintOrderSlip(res) },
                             shape = RoundedCornerShape(6.dp),
