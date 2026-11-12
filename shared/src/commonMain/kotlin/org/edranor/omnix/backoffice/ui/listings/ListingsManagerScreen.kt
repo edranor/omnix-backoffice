@@ -36,6 +36,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.HourglassBottom
@@ -97,6 +98,7 @@ fun ListingsManagerScreen(
     var itemToSell by remember { mutableStateOf<org.edranor.omnix.backoffice.database.Storefront_listing?>(null) }
     var sellPriceInput by remember { mutableStateOf("") }
     var itemToRelist by remember { mutableStateOf<org.edranor.omnix.backoffice.database.Storefront_listing?>(null) }
+    var itemToDelist by remember { mutableStateOf<org.edranor.omnix.backoffice.database.Storefront_listing?>(null) }
 
     Column(
         modifier = modifier
@@ -127,6 +129,13 @@ fun ListingsManagerScreen(
                 IconButton(onClick = { viewModel.loadData() }) {
                     Icon(Icons.Outlined.Refresh, contentDescription = "Refresh Listings", tint = OmnixNavy)
                 }
+                IconButton(onClick = { viewModel.toggleSoldTab() }) {
+                    Icon(
+                        Icons.Outlined.Archive,
+                        contentDescription = if (state.showSoldTab) "Hide Sold & Archive Tab" else "Show Sold & Archive Tab",
+                        tint = if (state.showSoldTab) OmnixNavy else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                    )
+                }
                 Spacer(modifier = Modifier.width(6.dp))
 
                 // Tab Buttons
@@ -138,9 +147,9 @@ fun ListingsManagerScreen(
                 ) {
                     TabButton(
                         title = "Active Listings",
-                        count = state.historicalListings.size,
-                        isSelected = state.currentTab == ListingsTab.ACTIVE_HISTORICAL,
-                        onClick = { viewModel.setTab(ListingsTab.ACTIVE_HISTORICAL) },
+                        count = state.activeListings.size,
+                        isSelected = state.currentTab == ListingsTab.ACTIVE,
+                        onClick = { viewModel.setTab(ListingsTab.ACTIVE) },
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     TabButton(
@@ -150,6 +159,15 @@ fun ListingsManagerScreen(
                         hasAlert = state.exceptionItems.isNotEmpty(),
                         onClick = { viewModel.setTab(ListingsTab.EXCEPTIONS) },
                     )
+                    if (state.showSoldTab) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        TabButton(
+                            title = "Sold & Archive",
+                            count = state.soldArchiveListings.size,
+                            isSelected = state.currentTab == ListingsTab.SOLD_ARCHIVE,
+                            onClick = { viewModel.setTab(ListingsTab.SOLD_ARCHIVE) },
+                        )
+                    }
                 }
             }
         }
@@ -215,26 +233,60 @@ fun ListingsManagerScreen(
                 modifier = Modifier.width(340.dp),
             )
 
-            // Status filter chips for Active & Historical tab
-            if (state.currentTab == ListingsTab.ACTIVE_HISTORICAL) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    listOf("ALL", "ACTIVE", "RESERVED", "SOLD", "ENDED", "ERROR").forEach { status ->
-                        val isSelected = state.statusFilter == status
-                        FilterChip(
-                            label = if (status == "RESERVED") "ON HOLD" else status,
-                            isSelected = isSelected,
-                            onClick = { viewModel.setStatusFilter(status) },
-                        )
-                    }
-                    if (state.thresholdDriftByItemId.isNotEmpty() || state.statusFilter == "THRESHOLD_DRIFT") {
-                        FilterChip(
-                            label = "CHANNEL MISMATCH (${state.thresholdDriftByItemId.size})",
-                            isSelected = state.statusFilter == "THRESHOLD_DRIFT",
-                            onClick = { viewModel.setStatusFilter("THRESHOLD_DRIFT") },
-                        )
+            // Status filter chips
+            when (state.currentTab) {
+                ListingsTab.ACTIVE -> {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        listOf("ALL", "ACTIVE", "RESERVED").forEach { status ->
+                            val isSelected = state.statusFilter == status
+                            FilterChip(
+                                label = if (status == "RESERVED") "ON HOLD" else status,
+                                isSelected = isSelected,
+                                onClick = { viewModel.setStatusFilter(status) },
+                            )
+                        }
+                        if (state.thresholdDriftByItemId.isNotEmpty() || state.statusFilter == "THRESHOLD_DRIFT") {
+                            FilterChip(
+                                label = "CHANNEL MISMATCH (${state.thresholdDriftByItemId.size})",
+                                isSelected = state.statusFilter == "THRESHOLD_DRIFT",
+                                onClick = { viewModel.setStatusFilter("THRESHOLD_DRIFT") },
+                            )
+                        }
                     }
                 }
-            } else {
+                ListingsTab.SOLD_ARCHIVE -> {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        listOf("ALL", "SOLD", "ENDED").forEach { status ->
+                            val isSelected = state.statusFilter == status
+                            FilterChip(
+                                label = status,
+                                isSelected = isSelected,
+                                onClick = { viewModel.setStatusFilter(status) },
+                            )
+                        }
+                        val windowLabel = when (state.archiveWindow) {
+                            "30" -> "Last 30 Days"
+                            "60" -> "Last 60 Days"
+                            "90" -> "Last 90 Days"
+                            "365" -> "Last 1 Year"
+                            else -> "All Time"
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = "Window: $windowLabel",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                ListingsTab.EXCEPTIONS -> {
                 // Batch Action controls for Exceptions tab
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (state.selectedItemIds.isNotEmpty()) {
@@ -276,6 +328,7 @@ fun ListingsManagerScreen(
                 }
             }
         }
+    }
 
         Spacer(modifier = Modifier.height(Dimens.spacingMedium))
 
@@ -288,34 +341,75 @@ fun ListingsManagerScreen(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             elevation = CardDefaults.cardElevation(defaultElevation = Dimens.cardElevation),
         ) {
-            if (state.currentTab == ListingsTab.EXCEPTIONS) {
-                ExceptionsTable(
-                    items = state.exceptionItems.filter {
-                        if (state.searchQuery.isBlank()) true else {
-                            val issuesText = it.validationIssues().joinToString(" ")
-                            it.title.contains(state.searchQuery, ignoreCase = true) ||
-                                (it.categoryCode ?: "").contains(state.searchQuery, ignoreCase = true) ||
-                                (it.sku ?: "").contains(state.searchQuery, ignoreCase = true) ||
-                                it.inventoryItemId.contains(state.searchQuery, ignoreCase = true) ||
-                                issuesText.contains(state.searchQuery, ignoreCase = true)
+            when (state.currentTab) {
+                ListingsTab.EXCEPTIONS -> {
+                    ExceptionsTable(
+                        items = state.exceptionItems.filter {
+                            if (state.searchQuery.isBlank()) true else {
+                                val issuesText = it.validationIssues().joinToString(" ")
+                                it.title.contains(state.searchQuery, ignoreCase = true) ||
+                                    (it.categoryCode ?: "").contains(state.searchQuery, ignoreCase = true) ||
+                                    (it.sku ?: "").contains(state.searchQuery, ignoreCase = true) ||
+                                    it.inventoryItemId.contains(state.searchQuery, ignoreCase = true) ||
+                                    issuesText.contains(state.searchQuery, ignoreCase = true)
+                            }
+                        },
+                        minEbayItemValue = state.minEbayItemValue,
+                        selectedIds = state.selectedItemIds,
+                        onToggleSelect = { viewModel.toggleItemSelection(it) },
+                        onRetryPublish = { item ->
+                            if (item.hasFixableValidationIssues()) {
+                                fixingItem = item
+                            } else {
+                                viewModel.retryPublish(item)
+                            }
+                        },
+                        onDismissToOwned = { id -> viewModel.dismissToOwned(id) },
+                        onInspect = { inspectingItem = it },
+                    )
+                }
+                ListingsTab.SOLD_ARCHIVE -> {
+                    val listingsToShow = state.soldArchiveListings.filter {
+                        val matchesSearch = if (state.searchQuery.isBlank()) true else {
+                            (it.listing_title_override ?: "").contains(state.searchQuery, ignoreCase = true) ||
+                                it.sku.contains(state.searchQuery, ignoreCase = true) ||
+                                it.inventory_item_id.contains(state.searchQuery, ignoreCase = true) ||
+                                (state.itemDescriptions[it.inventory_item_id] ?: "").contains(state.searchQuery, ignoreCase = true) ||
+                                (state.orderRefByItemId[it.inventory_item_id] ?: "").contains(state.searchQuery, ignoreCase = true)
                         }
-                    },
-                    minEbayItemValue = state.minEbayItemValue,
-                    selectedIds = state.selectedItemIds,
-                    onToggleSelect = { viewModel.toggleItemSelection(it) },
-                    onRetryPublish = { item ->
-                        if (item.hasFixableValidationIssues()) {
-                            fixingItem = item
-                        } else {
-                            viewModel.retryPublish(item)
+                        val matchesStatus = when (state.statusFilter) {
+                            "ALL" -> true
+                            else -> it.listing_status.equals(state.statusFilter, ignoreCase = true)
                         }
-                    },
-                    onDismissToOwned = { id -> viewModel.dismissToOwned(id) },
-                    onInspect = { inspectingItem = it },
-                )
-            } else {
-                HistoricalTable(
-                    listings = state.historicalListings.filter {
+                        matchesSearch && matchesStatus
+                    }
+                    HistoricalTable(
+                        listings = listingsToShow,
+                        emptyMessage = "No sold or archived listings found within the archive window.",
+                        itemDescriptions = state.itemDescriptions,
+                        itemPrices = state.itemPrices,
+                        orderRefByItemId = state.orderRefByItemId,
+                        thresholdDriftByItemId = state.thresholdDriftByItemId,
+                        onMarkSold = { listing ->
+                            val p = listing.asking_price?.takeIf { it > 0.0 }
+                                ?: state.itemPrices[listing.inventory_item_id]
+                                ?: 0.0
+                            sellPriceInput = if (p > 0.0) {
+                                if (p % 1.0 == 0.0) p.toInt().toString() else "%.2f".format(p)
+                            } else ""
+                            itemToSell = listing
+                        },
+                        onMarkReserved = { id -> viewModel.markReserved(id) },
+                        onRelease = { id -> viewModel.unreserveItem(id) },
+                        onRelist = { listing -> itemToRelist = listing },
+                        onEndListing = { listing -> itemToDelist = listing },
+                        onMigrateChannel = { id, ch -> viewModel.migrateListingChannel(id, ch) },
+                        onKeepChannel = { id -> viewModel.keepListingCurrentChannel(id) },
+                        onNavigateToOrder = onNavigateToOrder,
+                    )
+                }
+                ListingsTab.ACTIVE -> {
+                    val listingsToShow = state.activeListings.filter {
                         val matchesSearch = if (state.searchQuery.isBlank()) true else {
                             (it.listing_title_override ?: "").contains(state.searchQuery, ignoreCase = true) ||
                                 it.sku.contains(state.searchQuery, ignoreCase = true) ||
@@ -329,28 +423,32 @@ fun ListingsManagerScreen(
                             else -> it.listing_status.equals(state.statusFilter, ignoreCase = true)
                         }
                         matchesSearch && matchesStatus
-                    },
-                    itemDescriptions = state.itemDescriptions,
-                    itemPrices = state.itemPrices,
-                    orderRefByItemId = state.orderRefByItemId,
-                    thresholdDriftByItemId = state.thresholdDriftByItemId,
-                    onMarkSold = { listing ->
-                        val p = listing.asking_price?.takeIf { it > 0.0 }
-                            ?: state.itemPrices[listing.inventory_item_id]
-                            ?: 0.0
-                        sellPriceInput = if (p > 0.0) {
-                            if (p % 1.0 == 0.0) p.toInt().toString() else "%.2f".format(p)
-                        } else ""
-                        itemToSell = listing
-                    },
-                    onMarkReserved = { id -> viewModel.markReserved(id) },
-                    onRelease = { id -> viewModel.unreserveItem(id) },
-                    onRelist = { listing -> itemToRelist = listing },
-                    onEndListing = { id -> viewModel.endListing(id) },
-                    onMigrateChannel = { id, ch -> viewModel.migrateListingChannel(id, ch) },
-                    onKeepChannel = { id -> viewModel.keepListingCurrentChannel(id) },
-                    onNavigateToOrder = onNavigateToOrder,
-                )
+                    }
+                    HistoricalTable(
+                        listings = listingsToShow,
+                        emptyMessage = "No active listings found.",
+                        itemDescriptions = state.itemDescriptions,
+                        itemPrices = state.itemPrices,
+                        orderRefByItemId = state.orderRefByItemId,
+                        thresholdDriftByItemId = state.thresholdDriftByItemId,
+                        onMarkSold = { listing ->
+                            val p = listing.asking_price?.takeIf { it > 0.0 }
+                                ?: state.itemPrices[listing.inventory_item_id]
+                                ?: 0.0
+                            sellPriceInput = if (p > 0.0) {
+                                if (p % 1.0 == 0.0) p.toInt().toString() else "%.2f".format(p)
+                            } else ""
+                            itemToSell = listing
+                        },
+                        onMarkReserved = { id -> viewModel.markReserved(id) },
+                        onRelease = { id -> viewModel.unreserveItem(id) },
+                        onRelist = { listing -> itemToRelist = listing },
+                        onEndListing = { listing -> itemToDelist = listing },
+                        onMigrateChannel = { id, ch -> viewModel.migrateListingChannel(id, ch) },
+                        onKeepChannel = { id -> viewModel.keepListingCurrentChannel(id) },
+                        onNavigateToOrder = onNavigateToOrder,
+                    )
+                }
             }
         }
     }
@@ -442,6 +540,19 @@ fun ListingsManagerScreen(
             onDismiss = { itemToRelist = null },
         )
     }
+
+    itemToDelist?.let { listing ->
+        val desc = state.itemDescriptions[listing.inventory_item_id] ?: listing.listing_title_override
+        ConfirmDelistDialog(
+            listing = listing,
+            description = desc,
+            onConfirm = {
+                viewModel.endListing(listing.inventory_item_id)
+                itemToDelist = null
+            },
+            onDismiss = { itemToDelist = null },
+        )
+    }
 }
 
 @Composable
@@ -499,16 +610,15 @@ private fun ExceptionsTable(
                     "Item Description",
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.sp,
-                    modifier = Modifier.weight(2.8f).padding(end = 24.dp),
+                    modifier = Modifier.weight(3.4f).padding(end = 24.dp),
                 )
                 Text(
                     "Issue",
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.sp,
-                    modifier = Modifier.weight(2.0f).padding(end = 12.dp),
+                    modifier = Modifier.weight(2.4f).padding(end = 12.dp),
                 )
-                Text("Price", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.8f))
-                Text("Channel", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.8f))
+                Text("Price", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.9f))
                 Text("Actions", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(2.0f))
             }
             HorizontalDivider()
@@ -530,7 +640,7 @@ private fun ExceptionsTable(
 
                 Row(
                     modifier = Modifier
-                        .weight(2.8f)
+                        .weight(3.4f)
                         .padding(end = 24.dp)
                         .clickable { onInspect(item) },
                     verticalAlignment = Alignment.Top,
@@ -563,7 +673,7 @@ private fun ExceptionsTable(
                 }
                 Row(
                     modifier = Modifier
-                        .weight(2.0f)
+                        .weight(2.4f)
                         .padding(end = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -590,7 +700,7 @@ private fun ExceptionsTable(
                         text = "£${asking}",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(0.8f),
+                        modifier = Modifier.weight(0.9f),
                     )
                 } else {
                     Text(
@@ -598,35 +708,8 @@ private fun ExceptionsTable(
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFFE65100),
-                        modifier = Modifier.weight(0.8f),
+                        modifier = Modifier.weight(0.9f),
                     )
-                }
-
-                val channel = channelRes.effectiveChannel
-                Box(modifier = Modifier.weight(0.8f)) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(
-                                when {
-                                    channelRes.isBelowEbayThresholdWarning -> Color(0xFFFFF3E0)
-                                    channel == "EBAY" -> OmnixNavy.copy(alpha = 0.12f)
-                                    else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                                }
-                            )
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            text = channelRes.displayBadgeLabel,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = when {
-                                channelRes.isBelowEbayThresholdWarning -> Color(0xFFE65100)
-                                channel == "EBAY" -> OmnixNavy
-                                else -> MaterialTheme.colorScheme.onSurface
-                            },
-                        )
-                    }
                 }
 
                 Row(
@@ -668,6 +751,7 @@ private fun ExceptionsTable(
 @Composable
 private fun HistoricalTable(
     listings: List<org.edranor.omnix.backoffice.database.Storefront_listing>,
+    emptyMessage: String = "No active or historical listings found.",
     itemDescriptions: Map<String, String> = emptyMap(),
     itemPrices: Map<String, Double> = emptyMap(),
     orderRefByItemId: Map<String, String> = emptyMap(),
@@ -676,14 +760,14 @@ private fun HistoricalTable(
     onMarkReserved: (String) -> Unit,
     onRelease: (String) -> Unit,
     onRelist: (org.edranor.omnix.backoffice.database.Storefront_listing) -> Unit = {},
-    onEndListing: (String) -> Unit,
+    onEndListing: (org.edranor.omnix.backoffice.database.Storefront_listing) -> Unit = {},
     onMigrateChannel: (String, String) -> Unit = { _, _ -> },
     onKeepChannel: (String) -> Unit = {},
     onNavigateToOrder: (String) -> Unit = {},
 ) {
     if (listings.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("No active or historical listings found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(emptyMessage, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         return
     }
@@ -698,11 +782,15 @@ private fun HistoricalTable(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("SKU", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                Text("Title", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(2f))
-                Text("Channel", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.9f))
-                Text("Asking Price", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.9f))
+                Text(
+                    "Title",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    modifier = Modifier.weight(3.4f).padding(end = 20.dp),
+                )
+                Text("Asking Price", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.0f))
                 Text("Status", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.9f))
-                Text("Actions", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(2.1f))
+                Text("Actions", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(2.0f))
             }
             HorizontalDivider()
         }
@@ -724,7 +812,11 @@ private fun HistoricalTable(
                     modifier = Modifier.weight(1f),
                 )
 
-                Column(modifier = Modifier.weight(2f)) {
+                Column(
+                    modifier = Modifier
+                        .weight(3.4f)
+                        .padding(end = 20.dp),
+                ) {
                     val derivedDesc = itemDescriptions[listing.inventory_item_id]
                     val overrideTitle = listing.listing_title_override?.takeIf { it.isNotBlank() }?.let {
                         org.edranor.omnix.backoffice.storefront.domain.formatNumismaticTitle(it)
@@ -752,34 +844,12 @@ private fun HistoricalTable(
                     }
                 }
 
-                Column(
-                    modifier = Modifier.weight(0.9f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    ChannelBadge(channel = listing.target_channel)
-                    if (drift?.badgeLabel != null) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color(0xFFFFF3E0))
-                                .padding(horizontal = 5.dp, vertical = 1.dp),
-                        ) {
-                            Text(
-                                text = drift.badgeLabel,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFFE65100),
-                            )
-                        }
-                    }
-                }
-
                 val p = listing.asking_price?.takeIf { it > 0.0 } ?: itemPrices[listing.inventory_item_id] ?: 0.0
                 Text(
                     text = if (p % 1.0 == 0.0) "£${p.toInt()}" else "£%.2f".format(p),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(0.9f),
+                    modifier = Modifier.weight(1.0f),
                 )
 
                 Box(modifier = Modifier.weight(0.9f)) {
@@ -830,10 +900,13 @@ private fun HistoricalTable(
                         }
 
                         OutlinedButton(
-                            onClick = { onEndListing(listing.inventory_item_id) },
+                            onClick = { onEndListing(listing) },
                             shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         ) {
-                            Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color.Red)
+                            Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(13.dp), tint = Color(0xFFC62828))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("Delist", fontSize = 11.sp, color = Color(0xFFC62828))
                         }
                     } else if (listing.listing_status == "RESERVED") {
                         if (orderRef != null) {
@@ -969,6 +1042,74 @@ private fun ConfirmSaleDialog(
                 Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Confirm Sell")
+            }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(8.dp),
+            ) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+@Composable
+private fun ConfirmDelistDialog(
+    listing: org.edranor.omnix.backoffice.database.Storefront_listing,
+    description: String?,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Outlined.Close,
+                    contentDescription = null,
+                    tint = Color(0xFFC62828),
+                    modifier = Modifier.size(22.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Confirm Delist", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Are you sure you want to delist this item? This will unpublish the item from the storefront showcase and withdraw it from sale, returning it to Owned inventory in the warehouse.",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("SKU:", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
+                            Text(listing.sku, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                        if (!description.isNullOrBlank()) {
+                            Text(description, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828)),
+                shape = RoundedCornerShape(8.dp),
+            ) {
+                Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Confirm Delist")
             }
         },
         dismissButton = {

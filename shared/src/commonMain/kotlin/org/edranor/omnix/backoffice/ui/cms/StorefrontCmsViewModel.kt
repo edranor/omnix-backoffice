@@ -145,6 +145,9 @@ London, WC2N 5DU, United Kingdom
     val isUploadingImage: Boolean = false,
     val feedbackMessage: String? = null,
     val isError: Boolean = false,
+    val isSendingTestEmail: Boolean = false,
+    val testEmailFeedback: String? = null,
+    val isTestEmailError: Boolean = false,
 )
 
 class StorefrontCmsViewModel(
@@ -463,8 +466,13 @@ class StorefrontCmsViewModel(
 
     fun saveAndPublish() {
         scope.launch {
-            _uiState.update { it.copy(isSaving = true) }
-            val state = _uiState.value
+            saveAndPublishInternal()
+        }
+    }
+
+    private suspend fun saveAndPublishInternal(): Result<Unit> {
+        _uiState.update { it.copy(isSaving = true) }
+        val state = _uiState.value
 
             val derivedUk = state.shippingRateOptions.firstOrNull {
                 it.id.contains("uk", ignoreCase = true) || it.label.contains("UK", ignoreCase = true)
@@ -498,12 +506,12 @@ class StorefrontCmsViewModel(
             repository.setSetting("payment_stripe_pub", state.stripePublishableKey)
             repository.setSetting("payment_stripe_sec", state.stripeSecretKey)
 
-            repository.setSetting("smtp_host", state.smtpHost)
-            repository.setSetting("smtp_port", state.smtpPort)
+            repository.setSetting("smtp_host", state.smtpHost.trim())
+            repository.setSetting("smtp_port", state.smtpPort.replace("'", "").replace("\"", "").trim())
             repository.setSetting("smtp_secure", state.smtpSecure.toString())
-            repository.setSetting("smtp_user", state.smtpUser)
+            repository.setSetting("smtp_user", state.smtpUser.trim())
             repository.setSetting("smtp_pass", state.smtpPass)
-            repository.setSetting("smtp_from", state.smtpFrom)
+            repository.setSetting("smtp_from", state.smtpFrom.trim())
 
             val payload = StorefrontConfigPayload(
                 branding = StorefrontBranding(
@@ -552,7 +560,7 @@ class StorefrontCmsViewModel(
                 ),
                 smtpConfig = SmtpServerConfig(
                     host = state.smtpHost.ifBlank { null },
-                    port = state.smtpPort.toIntOrNull(),
+                    port = state.smtpPort.replace("'", "").replace("\"", "").trim().toIntOrNull(),
                     secure = state.smtpSecure,
                     user = state.smtpUser.ifBlank { null },
                     pass = state.smtpPass.ifBlank { null },
@@ -563,7 +571,7 @@ class StorefrontCmsViewModel(
             // 2. Publish to remote Storefront if reachable
             val baseUrl = repository.getSetting("storefront_url")
             val token = repository.getSetting("storefront_token")
-            if (!baseUrl.isNullOrBlank() && !token.isNullOrBlank()) {
+            return if (!baseUrl.isNullOrBlank() && !token.isNullOrBlank()) {
                 val res = apiClient.updateStorefrontConfig(baseUrl, token, payload)
                 if (res.isSuccess) {
                     _uiState.update {
@@ -573,14 +581,17 @@ class StorefrontCmsViewModel(
                             isError = false,
                         )
                     }
+                    Result.success(Unit)
                 } else {
+                    val err = res.exceptionOrNull()?.message ?: "Remote sync failed"
                     _uiState.update {
                         it.copy(
                             isSaving = false,
-                            feedbackMessage = "Saved locally. Remote sync failed: ${res.exceptionOrNull()?.message}",
+                            feedbackMessage = "Saved locally. Remote sync failed: $err",
                             isError = true,
                         )
                     }
+                    Result.failure(res.exceptionOrNull() ?: IllegalStateException(err))
                 }
             } else {
                 _uiState.update {
@@ -590,8 +601,75 @@ class StorefrontCmsViewModel(
                         isError = false,
                     )
                 }
+                Result.success(Unit)
             }
         }
+
+    fun sendTestEmail(recipient: String) {
+        scope.launch {
+            val to = recipient.trim()
+            if (to.isBlank() || !to.contains("@")) {
+                _uiState.update {
+                    it.copy(
+                        testEmailFeedback = "Please enter a valid recipient email address.",
+                        isTestEmailError = true,
+                    )
+                }
+                return@launch
+            }
+
+            _uiState.update { it.copy(isSendingTestEmail = true, testEmailFeedback = null, isTestEmailError = false) }
+
+            // Ensure current SMTP credentials in UI are saved and pushed to Storefront first
+            val saveResult = saveAndPublishInternal()
+            if (saveResult.isFailure) {
+                _uiState.update {
+                    it.copy(
+                        isSendingTestEmail = false,
+                        testEmailFeedback = "Could not sync SMTP settings: ${saveResult.exceptionOrNull()?.message}",
+                        isTestEmailError = true,
+                    )
+                }
+                return@launch
+            }
+
+            val baseUrl = repository.getSetting("storefront_url") ?: ""
+            val token = repository.getSetting("storefront_token") ?: ""
+            if (baseUrl.isBlank() || token.isBlank()) {
+                _uiState.update {
+                    it.copy(
+                        isSendingTestEmail = false,
+                        testEmailFeedback = "Storefront URL or Token is not configured.",
+                        isTestEmailError = true,
+                    )
+                }
+                return@launch
+            }
+
+            val result = apiClient.sendTestEmail(baseUrl, token, to)
+            if (result.isSuccess) {
+                _uiState.update {
+                    it.copy(
+                        isSendingTestEmail = false,
+                        testEmailFeedback = result.getOrNull() ?: "Test email delivered successfully!",
+                        isTestEmailError = false,
+                    )
+                }
+            } else {
+                val err = result.exceptionOrNull()?.message ?: "Failed to send test email."
+                _uiState.update {
+                    it.copy(
+                        isSendingTestEmail = false,
+                        testEmailFeedback = err,
+                        isTestEmailError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissTestEmailFeedback() {
+        _uiState.update { it.copy(testEmailFeedback = null, isTestEmailError = false) }
     }
 
     suspend fun loadPreviewImageBytes(pathOrUrl: String): ByteArray? {

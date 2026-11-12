@@ -40,6 +40,8 @@ import io.ktor.http.contentType
 import io.ktor.utils.io.readUTF8Line
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.edranor.omnix.backoffice.storefront.domain.BatchListingRequest
 import org.edranor.omnix.backoffice.storefront.domain.BatchListingResponse
 import org.edranor.omnix.backoffice.storefront.domain.CapabilitiesListResponse
@@ -714,6 +716,55 @@ class StorefrontApiClient(
                 }
             } else {
                 Result.failure(IllegalStateException("PUT /api/v1/plugins failed with HTTP ${response.status.value}: ${response.bodyAsText()}"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendTestEmail(
+        baseUrl: String,
+        token: String,
+        recipient: String,
+    ): Result<String> {
+        return try {
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.post("$resolvedBase/api/v1/system/test-email") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                    setBody("""{"recipient":"${recipient.trim()}"}""")
+                }
+            }
+            val body = response.bodyAsText()
+            if (response.status == HttpStatusCode.OK) {
+                val msg = try {
+                    json.parseToJsonElement(body).jsonObject["message"]?.jsonPrimitive?.content ?: body
+                } catch (_: Exception) {
+                    body
+                }
+                Result.success(msg)
+            } else {
+                val errMsg = if (body.contains("<html", ignoreCase = true) || body.contains("<!doctype", ignoreCase = true)) {
+                    if (response.status == HttpStatusCode.NotFound) {
+                        "Endpoint not found (HTTP 404). Storefront changes are not deployed yet."
+                    } else {
+                        "Server returned HTTP ${response.status.value} (${response.status.description})."
+                    }
+                } else {
+                    try {
+                        val elem = json.parseToJsonElement(body).jsonObject
+                        elem["message"]?.jsonPrimitive?.content
+                            ?: elem["error"]?.jsonPrimitive?.content
+                            ?: "HTTP ${response.status.value}: ${body.take(200)}"
+                    } catch (_: Exception) {
+                        if (body.isBlank()) {
+                            "HTTP ${response.status.value}: ${response.status.description}"
+                        } else {
+                            "HTTP ${response.status.value}: ${body.take(200)}"
+                        }
+                    }
+                }
+                Result.failure(IllegalStateException(errMsg))
             }
         } catch (e: Exception) {
             Result.failure(e)

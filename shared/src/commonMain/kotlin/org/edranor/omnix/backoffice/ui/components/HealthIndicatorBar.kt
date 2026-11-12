@@ -211,15 +211,6 @@ fun HealthIndicatorBar(
                         }
                     }
                 }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "Channel: ",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    AdapterChip(name = "Direct Storefront", active = isStorefrontConnected)
-                }
             }
         }
     }
@@ -539,21 +530,4 @@ private fun StatusDot(active: Boolean, warning: Boolean = false) {
                 },
             ),
     )
-}
-
-@Composable
-private fun AdapterChip(name: String, active: Boolean) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(4.dp))
-            .background(if (active) Color(0xFFE8F5E9) else Color(0xFFEEEEEE))
-            .padding(horizontal = 6.dp, vertical = 2.dp),
-    ) {
-        Text(
-            text = name,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            color = if (active) Color(0xFF1B5E20) else Color(0xFF757575),
-        )
-    }
 }

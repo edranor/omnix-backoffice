@@ -22,6 +22,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -779,6 +780,88 @@ private fun PublishingPoliciesTab(
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
             )
+
+            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
+
+            // Section 3: Listings Manager & Archive Preferences
+            Text(text = "Listings Manager & Archive Preferences", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
+            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = "Show Sold & Archive Tab in Listings Manager", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "When disabled (default), Listings Manager strictly focuses on active, sellable stock. When enabled, a 'Sold & Archive' tab appears to browse historical sales and relist items.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                Switch(
+                    checked = state.showSoldListingsTab,
+                    onCheckedChange = { viewModel.setShowSoldListingsTab(it) },
+                    colors = SwitchDefaults.colors(checkedThumbColor = OmnixNavy),
+                )
+            }
+
+            if (state.showSoldListingsTab) {
+                Spacer(modifier = Modifier.height(Dimens.spacingSmall))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f))
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = "Archive Retention Window", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Limits which historical listings are loaded into the Sold & Archive tab to maintain snappy performance.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            "30" to "30 Days",
+                            "60" to "60 Days",
+                            "90" to "90 Days",
+                            "365" to "1 Year",
+                            "ALL" to "All Time",
+                        ).forEach { (key, label) ->
+                            val isSel = state.listingsArchiveWindow == key
+                            OutlinedButton(
+                                onClick = { viewModel.setListingsArchiveWindow(key) },
+                                shape = RoundedCornerShape(8.dp),
+                                colors = if (isSel) {
+                                    ButtonDefaults.outlinedButtonColors(
+                                        containerColor = OmnixNavy,
+                                        contentColor = Color.White,
+                                    )
+                                } else {
+                                    ButtonDefaults.outlinedButtonColors()
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                Text(label, fontSize = 11.sp, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal)
+                            }
+                        }
+                    }
+                }
+            }
 
             Spacer(modifier = Modifier.height(Dimens.spacingLarge))
             HorizontalDivider()

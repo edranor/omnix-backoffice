@@ -44,18 +44,27 @@ import org.edranor.omnix.backoffice.warehouse.WarehouseValidationFix
 import java.util.UUID
 
 enum class ListingsTab {
-    ACTIVE_HISTORICAL,
+    ACTIVE,
     EXCEPTIONS,
+    SOLD_ARCHIVE;
+
+    companion object {
+        val ACTIVE_HISTORICAL: ListingsTab = ACTIVE
+    }
 }
 
 data class ListingsUiState(
-    val currentTab: ListingsTab = ListingsTab.ACTIVE_HISTORICAL,
+    val currentTab: ListingsTab = ListingsTab.ACTIVE,
     val searchQuery: String = "",
     val statusFilter: String = "ALL",
     val channelFilter: String = "ALL",
+    val showSoldTab: Boolean = false,
+    val archiveWindow: String = "90", // "30", "60", "90", "365", "ALL"
     val minEbayItemValue: Double = ChannelPolicy.DEFAULT_MIN_EBAY_VALUE,
     val exceptionItems: List<WarehouseItemSummary> = emptyList(),
     val historicalListings: List<Storefront_listing> = emptyList(),
+    val activeListings: List<Storefront_listing> = emptyList(),
+    val soldArchiveListings: List<Storefront_listing> = emptyList(),
     val itemDescriptions: Map<String, String> = emptyMap(),
     val itemPrices: Map<String, Double> = emptyMap(),
     val orderRefByItemId: Map<String, String> = emptyMap(),
@@ -86,7 +95,22 @@ class ListingsViewModel(
     }
 
     fun setTab(tab: ListingsTab) {
-        _uiState.value = _uiState.value.copy(currentTab = tab)
+        _uiState.value = _uiState.value.copy(currentTab = tab, statusFilter = "ALL")
+    }
+
+    fun toggleSoldTab() {
+        val newShow = !_uiState.value.showSoldTab
+        repository.setSetting("listings_show_sold_tab", newShow.toString())
+        _uiState.value = _uiState.value.copy(
+            showSoldTab = newShow,
+            currentTab = if (!newShow && _uiState.value.currentTab == ListingsTab.SOLD_ARCHIVE) ListingsTab.ACTIVE else _uiState.value.currentTab,
+            statusFilter = "ALL",
+        )
+    }
+
+    fun setArchiveWindow(window: String) {
+        repository.setSetting("listings_archive_window", window)
+        loadData()
     }
 
     fun setSearchQuery(query: String) {
@@ -252,11 +276,47 @@ class ListingsViewModel(
                 }
             }
 
+            val showSold = repository.getSetting("listings_show_sold_tab")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false
+            val archiveWin = repository.getSetting("listings_archive_window")?.trim('\'', '"', ' ') ?: "90"
+
+            val active = boListings.filter { it.listing_status != "SOLD" && it.listing_status != "ENDED" }
+            val soldAndEnded = boListings.filter { it.listing_status == "SOLD" || it.listing_status == "ENDED" }
+
+            val filteredSold = if (archiveWin.equals("ALL", ignoreCase = true)) {
+                soldAndEnded
+            } else {
+                val days = archiveWin.toLongOrNull() ?: 90L
+                val cutoff = try {
+                    java.time.LocalDateTime.now().minusDays(days)
+                        .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
+                } catch (_: Exception) {
+                    "2000-01-01T00:00:00"
+                }
+                soldAndEnded.filter { listing ->
+                    val raw = listing.last_synced_at?.takeIf { it.isNotBlank() }
+                        ?: listing.updated_at.takeIf { it.isNotBlank() }
+                        ?: listing.created_at
+                    val clean = raw.replace(" ", "T")
+                    clean >= cutoff
+                }
+            }
+
+            val resolvedTab = if (!showSold && _uiState.value.currentTab == ListingsTab.SOLD_ARCHIVE) {
+                ListingsTab.ACTIVE
+            } else {
+                _uiState.value.currentTab
+            }
+
             _uiState.value = _uiState.value.copy(
                 isLoading = false,
+                currentTab = resolvedTab,
+                showSoldTab = showSold,
+                archiveWindow = archiveWin,
                 minEbayItemValue = minEbayVal,
                 exceptionItems = exceptions,
                 historicalListings = boListings,
+                activeListings = active,
+                soldArchiveListings = filteredSold,
                 itemDescriptions = descriptions,
                 itemPrices = prices,
                 orderRefByItemId = orderRefs,

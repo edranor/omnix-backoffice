@@ -44,9 +44,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Email
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.FormatListNumbered
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Palette
@@ -63,10 +66,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -249,6 +254,10 @@ private fun BrandingTab(
     viewModel: StorefrontCmsViewModel,
     filePicker: PlatformFilePicker? = null,
 ) {
+    var testEmailRecipient by remember(state.publicEmail, state.smtpUser) {
+        mutableStateOf(state.publicEmail.ifBlank { state.smtpUser })
+    }
+
     Card(
         modifier = Modifier.fillMaxSize(),
         shape = RoundedCornerShape(12.dp),
@@ -744,6 +753,104 @@ private fun BrandingTab(
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                         )
+
+                        Spacer(modifier = Modifier.height(14.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Text(
+                            text = "Verify Email Dispatch (Send Test Email)",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            color = OmnixNavy,
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Send an immediate test message through your SMTP credentials to verify relay authentication and deliverability.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OutlinedTextField(
+                                value = testEmailRecipient,
+                                onValueChange = { testEmailRecipient = it },
+                                label = { Text("Test Recipient Address") },
+                                placeholder = { Text("admin@example.com") },
+                                modifier = Modifier.weight(1f),
+                                singleLine = true,
+                            )
+                            Button(
+                                onClick = { viewModel.sendTestEmail(testEmailRecipient) },
+                                enabled = !state.isSendingTestEmail && testEmailRecipient.isNotBlank(),
+                                colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                                shape = RoundedCornerShape(8.dp),
+                            ) {
+                                if (state.isSendingTestEmail) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        color = Color.White,
+                                        strokeWidth = 2.dp,
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Testing...", fontSize = 12.sp)
+                                } else {
+                                    Icon(Icons.Outlined.Email, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Send Test Email", fontSize = 12.sp)
+                                }
+                            }
+                        }
+
+                        if (!state.testEmailFeedback.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            val isErr = state.isTestEmailError
+                            Surface(
+                                color = if (isErr) Color(0xFFFFEBEE) else Color(0xFFE8F5E9),
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                        Icon(
+                                            if (isErr) Icons.Outlined.ErrorOutline else Icons.Outlined.CheckCircle,
+                                            contentDescription = null,
+                                            tint = if (isErr) Color(0xFFC62828) else Color(0xFF2E7D32),
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = state.testEmailFeedback!!,
+                                            fontSize = 12.sp,
+                                            color = if (isErr) Color(0xFFC62828) else Color(0xFF2E7D32),
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 4,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { viewModel.dismissTestEmailFeedback() },
+                                        modifier = Modifier.size(20.dp),
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.Close,
+                                            contentDescription = "Dismiss",
+                                            tint = if (isErr) Color(0xFFC62828) else Color(0xFF2E7D32),
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

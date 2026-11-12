@@ -344,39 +344,26 @@ class PdfOrderSlipPrinter : DocumentPrinter {
                     cs.showText("$sym%.2f".format(orderData.totalAmount))
                     cs.endText()
 
-                    // Instructions Box
-                    y -= 40f
-                    val boxHeight = 52f
-                    cs.setNonStrokingColor(Color(0xF8, 0xFA, 0xFD))
-                    cs.addRect(margin, y - boxHeight + 10f, pageWidth - margin * 2, boxHeight)
-                    cs.fill()
-                    cs.setStrokingColor(if (orderData.isPaid) Color(0x2E, 0x7D, 0x32) else Color(0x19, 0x76, 0xD2))
-                    cs.setLineWidth(3f)
-                    cs.moveTo(margin, y - boxHeight + 10f)
-                    cs.lineTo(margin, y + 10f)
-                    cs.stroke()
+                    // Instructions Box (Only for unpaid hold orders requiring buyer remittance)
+                    if (!orderData.isPaid) {
+                        y -= 40f
+                        val boxHeight = 52f
+                        cs.setNonStrokingColor(Color(0xF8, 0xFA, 0xFD))
+                        cs.addRect(margin, y - boxHeight + 10f, pageWidth - margin * 2, boxHeight)
+                        cs.fill()
+                        cs.setStrokingColor(Color(0x19, 0x76, 0xD2))
+                        cs.setLineWidth(3f)
+                        cs.moveTo(margin, y - boxHeight + 10f)
+                        cs.lineTo(margin, y + 10f)
+                        cs.stroke()
 
-                    cs.beginText()
-                    cs.setFont(fontBold, 10f)
-                    cs.setNonStrokingColor(Color(0x04, 0x1E, 0x49))
-                    cs.newLineAtOffset(margin + 12f, y - 4f)
-                    cs.showText(if (orderData.isPaid) "DISPATCH & FULFILLMENT INFORMATION:" else "PAYMENT & HOLD INSTRUCTIONS:")
-                    cs.endText()
-
-                    if (orderData.isPaid) {
-                        val pMethod = formatPaymentMethod(orderData.paymentMethod, true)
-                        val deliv = orderData.deliveryMethod ?: "Standard Post"
-                        val customReturns = OrderSlipGenerator.interpolateSlipText(orderData.packingSlipFooterNote, orderData)?.takeIf { it.isNotBlank() }
-                            ?: "Inspection: Returns accepted in original condition within 14 days of receipt."
                         cs.beginText()
-                        cs.setFont(fontRegular, 9f)
-                        cs.setNonStrokingColor(Color.DARK_GRAY)
-                        cs.newLineAtOffset(margin + 12f, y - 18f)
-                        cs.showText(sanitizeText("Payment received with thanks via $pMethod. Dispatched via $deliv to the address above."))
-                        cs.newLineAtOffset(0f, -12f)
-                        cs.showText(sanitizeText("$customReturns Quote ref: ${orderData.orderRef}."))
+                        cs.setFont(fontBold, 10f)
+                        cs.setNonStrokingColor(Color(0x04, 0x1E, 0x49))
+                        cs.newLineAtOffset(margin + 12f, y - 4f)
+                        cs.showText("PAYMENT & HOLD INSTRUCTIONS:")
                         cs.endText()
-                    } else {
+
                         val interpolatedInstructions = OrderSlipGenerator.interpolateSlipText(orderData.sellerPaymentInstructions, orderData)
                         cs.beginText()
                         cs.setFont(fontRegular, 9f)
@@ -403,13 +390,6 @@ class PdfOrderSlipPrinter : DocumentPrinter {
                         cs.setNonStrokingColor(Color(0x04, 0x1E, 0x49))
                         cs.newLineAtOffset(margin, footerY + 10f)
                         cs.showText("Thank you for your order with ${sanitizeText(orderData.storeName)}!")
-                        cs.endText()
-
-                        cs.beginText()
-                        cs.setFont(fontRegular, 9f)
-                        cs.setNonStrokingColor(Color.GRAY)
-                        cs.newLineAtOffset(margin, footerY - 4f)
-                        cs.showText(sanitizeText("Order Ref: ${orderData.orderRef}  •  Date: ${orderData.date}  •  Items: ${orderData.effectiveLineItems.size}  •  Total: $sym%.2f".format(orderData.totalAmount)))
                         cs.endText()
                     } else {
                         val cutY = 120f

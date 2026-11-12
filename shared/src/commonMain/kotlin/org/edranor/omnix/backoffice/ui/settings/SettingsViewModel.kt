@@ -114,6 +114,9 @@ data class SettingsUiState(
     val plugins: List<PluginStateDto> = emptyList(),
     val isLoadingPlugins: Boolean = false,
     val isSavingPlugin: Boolean = false,
+    // Listings & Archive Preferences
+    val showSoldListingsTab: Boolean = false,
+    val listingsArchiveWindow: String = "90", // "30", "60", "90", "365", "ALL"
 )
 
 class SettingsViewModel(
@@ -207,6 +210,9 @@ class SettingsViewModel(
             val emEnqBody = repository.getSetting("template_email_enquiry_body")
                 ?: "Hello {customerName},\n\nThank you for contacting {storeName} regarding {itemTitle} ({sku}).\n\n\n\nBest regards,\n{storeName}"
 
+            val showSold = repository.getSetting("listings_show_sold_tab")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false
+            val archiveWindow = repository.getSetting("listings_archive_window")?.trim('\'', '"', ' ') ?: "90"
+
             _uiState.update {
                 it.copy(
                     feedbackMessage = null,
@@ -246,6 +252,8 @@ class SettingsViewModel(
                     emailPaymentBody = emPayBody,
                     emailEnquirySubject = emEnqSub,
                     emailEnquiryBody = emEnqBody,
+                    showSoldListingsTab = showSold,
+                    listingsArchiveWindow = archiveWindow,
                 )
             }
 
@@ -706,6 +714,39 @@ class SettingsViewModel(
                 it.copy(
                     allowZeroPriceItems = allow,
                     feedbackMessage = if (allow) "Zero-price listings permitted." else "Zero-price listings prohibited.",
+                    isError = false,
+                )
+            }
+        }
+    }
+
+    fun setShowSoldListingsTab(enabled: Boolean) {
+        scope.launch {
+            repository.setSetting("listings_show_sold_tab", enabled.toString())
+            _uiState.update {
+                it.copy(
+                    showSoldListingsTab = enabled,
+                    feedbackMessage = if (enabled) "Sold & Archive tab enabled in Listings Manager." else "Sold & Archive tab hidden in Listings Manager.",
+                    isError = false,
+                )
+            }
+        }
+    }
+
+    fun setListingsArchiveWindow(window: String) {
+        scope.launch {
+            repository.setSetting("listings_archive_window", window)
+            val label = when (window) {
+                "30" -> "30 Days"
+                "60" -> "60 Days"
+                "90" -> "90 Days"
+                "365" -> "1 Year"
+                else -> "All Time"
+            }
+            _uiState.update {
+                it.copy(
+                    listingsArchiveWindow = window,
+                    feedbackMessage = "Archive retention window set to $label.",
                     isError = false,
                 )
             }

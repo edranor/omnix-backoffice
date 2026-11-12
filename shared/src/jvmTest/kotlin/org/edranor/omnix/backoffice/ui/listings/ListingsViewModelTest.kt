@@ -36,6 +36,7 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -138,6 +139,87 @@ class ListingsViewModelTest {
         // It must appear in exceptionItems, not filtered out!
         val exceptions = viewModel.uiState.value.exceptionItems
         assertTrue(exceptions.any { it.inventoryItemId == "item_ended_val" })
+    }
+
+    @Test
+    fun testSoldTabHiddenByDefaultAndConfigurableArchiveWindow() = runTest(testDispatcher) {
+        advanceUntilIdle()
+
+        // 1. Defaults
+        assertEquals(ListingsTab.ACTIVE, viewModel.uiState.value.currentTab)
+        assertFalse(viewModel.uiState.value.showSoldTab)
+        assertEquals("90", viewModel.uiState.value.archiveWindow)
+
+        // 2. Add an ACTIVE listing and a SOLD listing
+        repository.saveListing(
+            inventoryItemId = "item_active_1",
+            storefrontListingId = "lst_act_1",
+            sku = "COIN-2001",
+            targetChannel = "DIRECT",
+            listingStatus = "ACTIVE",
+            askingPrice = 50.0,
+            payloadJson = "{}",
+            lastSyncedAt = "2026-11-10T10:00:00",
+        )
+        repository.saveListing(
+            inventoryItemId = "item_sold_recent",
+            storefrontListingId = "lst_sold_1",
+            sku = "COIN-2002",
+            targetChannel = "DIRECT",
+            listingStatus = "SOLD",
+            askingPrice = 75.0,
+            payloadJson = "{}",
+            lastSyncedAt = "2026-11-10T10:00:00",
+        )
+        repository.saveListing(
+            inventoryItemId = "item_sold_old",
+            storefrontListingId = "lst_sold_2",
+            sku = "COIN-2003",
+            targetChannel = "DIRECT",
+            listingStatus = "SOLD",
+            askingPrice = 120.0,
+            payloadJson = "{}",
+            lastSyncedAt = "2025-01-01T10:00:00",
+        )
+
+        viewModel.loadData()
+        advanceUntilIdle()
+
+        // Active listings should only include active items
+        val activeIds = viewModel.uiState.value.activeListings.map { it.inventory_item_id }
+        assertTrue(activeIds.contains("item_active_1"))
+        assertFalse(activeIds.contains("item_sold_recent"))
+        assertFalse(activeIds.contains("item_sold_old"))
+
+        // Sold archive listings (default 90 days) should include recent sold, but exclude old sold
+        val soldIds = viewModel.uiState.value.soldArchiveListings.map { it.inventory_item_id }
+        assertTrue(soldIds.contains("item_sold_recent"))
+        assertFalse(soldIds.contains("item_sold_old"))
+
+        // Toggle Sold Tab on
+        viewModel.toggleSoldTab()
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.showSoldTab)
+        assertEquals("true", repository.getSetting("listings_show_sold_tab"))
+
+        // Switch to SOLD_ARCHIVE tab
+        viewModel.setTab(ListingsTab.SOLD_ARCHIVE)
+        assertEquals(ListingsTab.SOLD_ARCHIVE, viewModel.uiState.value.currentTab)
+        assertEquals("ALL", viewModel.uiState.value.statusFilter)
+
+        // Toggling Sold Tab off while on SOLD_ARCHIVE reverts to ACTIVE tab
+        viewModel.toggleSoldTab()
+        advanceUntilIdle()
+        assertFalse(viewModel.uiState.value.showSoldTab)
+        assertEquals(ListingsTab.ACTIVE, viewModel.uiState.value.currentTab)
+
+        // Setting archive window to ALL includes old sold listings
+        viewModel.setArchiveWindow("ALL")
+        advanceUntilIdle()
+        assertEquals("ALL", viewModel.uiState.value.archiveWindow)
+        val allSoldIds = viewModel.uiState.value.soldArchiveListings.map { it.inventory_item_id }
+        assertTrue(allSoldIds.contains("item_sold_recent"))
+        assertTrue(allSoldIds.contains("item_sold_old"))
     }
 
     @Test

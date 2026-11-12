@@ -384,13 +384,13 @@ fun App(
                                 DashboardScreen(
                                     viewModel = dashboardViewModel,
                                     onNavigateToListings = {
-                                        listingsViewModel?.setTab(org.edranor.omnix.backoffice.ui.listings.ListingsTab.ACTIVE_HISTORICAL)
+                                        listingsViewModel?.setTab(org.edranor.omnix.backoffice.ui.listings.ListingsTab.ACTIVE)
                                         listingsViewModel?.setStatusFilter("ACTIVE")
                                         listingsViewModel?.loadData()
                                         currentDestination = AppNavigationDestination.LISTINGS
                                     },
                                     onNavigateToRecentSales = {
-                                        listingsViewModel?.setTab(org.edranor.omnix.backoffice.ui.listings.ListingsTab.ACTIVE_HISTORICAL)
+                                        listingsViewModel?.setTab(org.edranor.omnix.backoffice.ui.listings.ListingsTab.SOLD_ARCHIVE)
                                         listingsViewModel?.setStatusFilter("SOLD")
                                         listingsViewModel?.loadData()
                                         currentDestination = AppNavigationDestination.LISTINGS
