@@ -455,9 +455,9 @@ private fun BrandingTab(
             Spacer(modifier = Modifier.height(Dimens.spacingLarge))
 
             // Available Payment Methods
-            Text(text = "Available Payment Methods", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
+            Text(text = "Available Payment Methods & Gateways", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
             Text(
-                text = "Configure which payment methods are available at Storefront checkout. Gateway API secrets remain strictly on the Storefront server (.env).",
+                text = "Configure payment methods and credentials. Credentials saved here are encrypted and securely synchronized to your storefront without modifying server files.",
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -465,54 +465,159 @@ private fun BrandingTab(
 
             Column(
                 modifier = Modifier.fillMaxWidth(0.85f),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                // PayPal
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("PayPal Online Checkout", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = OmnixNavy)
-                        Text(
-                            "Immediate online payment via PayPal (locks items for 20 minutes during payment).",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("PayPal Online Checkout", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = OmnixNavy)
+                                Text(
+                                    "Immediate online payment via PayPal Orders v2 (locks items for 20 minutes during payment).",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = state.enablePaypal,
+                                onCheckedChange = { viewModel.updatePaymentMethods(enablePaypal = it) },
+                            )
+                        }
+
+                        if (state.enablePaypal) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            HorizontalDivider()
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            Text("PayPal API Credentials", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.clickable { viewModel.updatePaymentMethods(paypalEnvironment = "sandbox") },
+                                ) {
+                                    androidx.compose.material3.RadioButton(
+                                        selected = state.paypalEnvironment.lowercase() != "production",
+                                        onClick = { viewModel.updatePaymentMethods(paypalEnvironment = "sandbox") },
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Sandbox (Testing)", fontSize = 12.sp)
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.clickable { viewModel.updatePaymentMethods(paypalEnvironment = "production") },
+                                ) {
+                                    androidx.compose.material3.RadioButton(
+                                        selected = state.paypalEnvironment.lowercase() == "production",
+                                        onClick = { viewModel.updatePaymentMethods(paypalEnvironment = "production") },
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Live (Production)", fontSize = 12.sp)
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            OutlinedTextField(
+                                value = state.paypalClientId,
+                                onValueChange = { viewModel.updatePaymentMethods(paypalClientId = it) },
+                                label = { Text("PayPal Client ID") },
+                                placeholder = { Text("e.g. sb_client_id or live_client_id") },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                            )
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            OutlinedTextField(
+                                value = state.paypalClientSecret,
+                                onValueChange = { viewModel.updatePaymentMethods(paypalClientSecret = it) },
+                                label = { Text("PayPal Secret Key") },
+                                placeholder = { Text("Secret key (hidden during display)") },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                            )
+                        }
                     }
-                    Switch(
-                        checked = state.enablePaypal,
-                        onCheckedChange = { viewModel.updatePaymentMethods(enablePaypal = it) },
-                    )
                 }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                // Stripe
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Debit / Credit Card (Stripe)", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = OmnixNavy)
-                        Text(
-                            "Immediate online card checkout via Stripe (locks items for 20 minutes during payment).",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Debit / Credit Card (Stripe)", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = OmnixNavy)
+                                Text(
+                                    "Immediate online card checkout via Stripe (locks items for 20 minutes during payment).",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = state.enableStripe,
+                                onCheckedChange = { viewModel.updatePaymentMethods(enableStripe = it) },
+                            )
+                        }
+
+                        if (state.enableStripe) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            HorizontalDivider()
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            Text("Stripe API Credentials", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            OutlinedTextField(
+                                value = state.stripePublishableKey,
+                                onValueChange = { viewModel.updatePaymentMethods(stripePublishableKey = it) },
+                                label = { Text("Stripe Publishable Key") },
+                                placeholder = { Text("pk_test_... or pk_live_...") },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                            )
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            OutlinedTextField(
+                                value = state.stripeSecretKey,
+                                onValueChange = { viewModel.updatePaymentMethods(stripeSecretKey = it) },
+                                label = { Text("Stripe Secret Key") },
+                                placeholder = { Text("sk_test_... or sk_live_...") },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                            )
+                        }
                     }
-                    Switch(
-                        checked = state.enableStripe,
-                        onCheckedChange = { viewModel.updatePaymentMethods(enableStripe = it) },
-                    )
                 }
 
+                // Invoice
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -525,7 +630,7 @@ private fun BrandingTab(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Pay by Invoice (Bank Transfer, Cheque, Postal Order)", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = OmnixNavy)
                         Text(
-                            "Places items on 14-day hold awaiting offline settlement. Available only to customers approved in the Customers screen.",
+                            "Places items on 14-day hold awaiting offline settlement. Available only to users approved in the Customers screen.",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -534,6 +639,100 @@ private fun BrandingTab(
                         checked = state.enableInvoice,
                         onCheckedChange = { viewModel.updatePaymentMethods(enableInvoice = it) },
                     )
+                }
+
+                Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+                HorizontalDivider()
+                Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+                // Email / SMTP Settings
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(8.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text("Outgoing Email Server (SMTP)", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = OmnixNavy)
+                        Text(
+                            "Storefront sends order confirmations, dispatch notices, and verification codes through this SMTP account.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = state.smtpHost,
+                                onValueChange = { viewModel.updateSmtpConfig(host = it) },
+                                label = { Text("SMTP Host") },
+                                placeholder = { Text("smtp.fastmail.com / smtp.sendgrid.net") },
+                                modifier = Modifier.weight(2f),
+                                singleLine = true,
+                            )
+                            OutlinedTextField(
+                                value = state.smtpPort,
+                                onValueChange = { viewModel.updateSmtpConfig(port = it) },
+                                label = { Text("Port") },
+                                placeholder = { Text("465") },
+                                modifier = Modifier.weight(1f),
+                                singleLine = true,
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.clickable { viewModel.updateSmtpConfig(secure = !state.smtpSecure) },
+                        ) {
+                            Checkbox(
+                                checked = state.smtpSecure,
+                                onCheckedChange = { viewModel.updateSmtpConfig(secure = it) },
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Use SSL / TLS (recommended for port 465)", fontSize = 12.sp)
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = state.smtpUser,
+                                onValueChange = { viewModel.updateSmtpConfig(user = it) },
+                                label = { Text("SMTP Username / Email") },
+                                placeholder = { Text("user@example.com") },
+                                modifier = Modifier.weight(1f),
+                                singleLine = true,
+                            )
+                            OutlinedTextField(
+                                value = state.smtpPass,
+                                onValueChange = { viewModel.updateSmtpConfig(pass = it) },
+                                label = { Text("SMTP Password / App Password") },
+                                placeholder = { Text("Password") },
+                                modifier = Modifier.weight(1f),
+                                singleLine = true,
+                                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        OutlinedTextField(
+                            value = state.smtpFrom,
+                            onValueChange = { viewModel.updateSmtpConfig(from = it) },
+                            label = { Text("From Address / Display Name") },
+                            placeholder = { Text("\"Storefront\" <user@example.com>") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                        )
+                    }
                 }
             }
         }

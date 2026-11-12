@@ -182,6 +182,22 @@ data class PaymentMethodConfig(
     val enableStripe: Boolean = true,
     val enablePaypal: Boolean = true,
     val enableInvoice: Boolean = true,
+    // Gateway credentials (optional UI-managed)
+    val paypalEnvironment: String? = null, // "sandbox" or "production"
+    val paypalClientId: String? = null,
+    val paypalClientSecret: String? = null,
+    val stripePublishableKey: String? = null,
+    val stripeSecretKey: String? = null,
+)
+
+@Serializable
+data class SmtpServerConfig(
+    val host: String? = null,
+    val port: Int? = null,
+    val secure: Boolean? = null,
+    val user: String? = null,
+    val pass: String? = null,
+    val from: String? = null,
 )
 
 @Serializable
@@ -205,6 +221,7 @@ data class StorefrontConfigPayload(
     val priceBands: List<PriceBandConfig>? = null,
     val shippingRates: ShippingRateConfig? = null,
     val paymentMethods: PaymentMethodConfig? = PaymentMethodConfig(),
+    val smtpConfig: SmtpServerConfig? = null,
     val emailTemplates: EmailTemplatesConfig? = null,
 )
 

@@ -30,6 +30,7 @@ import org.edranor.omnix.backoffice.storefront.domain.PaymentMethodConfig
 import org.edranor.omnix.backoffice.storefront.domain.PriceBandConfig
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateConfig
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateOption
+import org.edranor.omnix.backoffice.storefront.domain.SmtpServerConfig
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontAboutPage
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontBranding
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontConfigPayload
@@ -98,6 +99,21 @@ Items may be returned in original unaltered state within 14 days for full refund
     val enableStripe: Boolean = true,
     val enablePaypal: Boolean = true,
     val enableInvoice: Boolean = true,
+
+    // Online Payments & Gateway Credentials
+    val paypalEnvironment: String = "sandbox", // "sandbox" or "production"
+    val paypalClientId: String = "",
+    val paypalClientSecret: String = "",
+    val stripePublishableKey: String = "",
+    val stripeSecretKey: String = "",
+
+    // Email (SMTP) Configuration
+    val smtpHost: String = "",
+    val smtpPort: String = "465",
+    val smtpSecure: Boolean = true,
+    val smtpUser: String = "",
+    val smtpPass: String = "",
+    val smtpFrom: String = "",
 
     // Contact
     val contactHeadline: String = "Enquiries & Physical Remittance",
@@ -208,12 +224,42 @@ class StorefrontCmsViewModel(
         enableStripe: Boolean? = null,
         enablePaypal: Boolean? = null,
         enableInvoice: Boolean? = null,
+        paypalEnvironment: String? = null,
+        paypalClientId: String? = null,
+        paypalClientSecret: String? = null,
+        stripePublishableKey: String? = null,
+        stripeSecretKey: String? = null,
     ) {
         _uiState.update { current ->
             current.copy(
                 enableStripe = enableStripe ?: current.enableStripe,
                 enablePaypal = enablePaypal ?: current.enablePaypal,
                 enableInvoice = enableInvoice ?: current.enableInvoice,
+                paypalEnvironment = paypalEnvironment ?: current.paypalEnvironment,
+                paypalClientId = paypalClientId ?: current.paypalClientId,
+                paypalClientSecret = paypalClientSecret ?: current.paypalClientSecret,
+                stripePublishableKey = stripePublishableKey ?: current.stripePublishableKey,
+                stripeSecretKey = stripeSecretKey ?: current.stripeSecretKey,
+            )
+        }
+    }
+
+    fun updateSmtpConfig(
+        host: String? = null,
+        port: String? = null,
+        secure: Boolean? = null,
+        user: String? = null,
+        pass: String? = null,
+        from: String? = null,
+    ) {
+        _uiState.update { current ->
+            current.copy(
+                smtpHost = host ?: current.smtpHost,
+                smtpPort = port ?: current.smtpPort,
+                smtpSecure = secure ?: current.smtpSecure,
+                smtpUser = user ?: current.smtpUser,
+                smtpPass = pass ?: current.smtpPass,
+                smtpFrom = from ?: current.smtpFrom,
             )
         }
     }
@@ -311,6 +357,18 @@ class StorefrontCmsViewModel(
             val localEnableStripe = repository.getSetting("payment_enable_stripe")?.toBooleanStrictOrNull()
             val localEnablePaypal = repository.getSetting("payment_enable_paypal")?.toBooleanStrictOrNull()
             val localEnableInvoice = repository.getSetting("payment_enable_invoice")?.toBooleanStrictOrNull()
+            val localPaypalEnv = repository.getSetting("payment_paypal_env")
+            val localPaypalClientId = repository.getSetting("payment_paypal_client_id")
+            val localPaypalSecret = repository.getSetting("payment_paypal_secret")
+            val localStripePub = repository.getSetting("payment_stripe_pub")
+            val localStripeSec = repository.getSetting("payment_stripe_sec")
+
+            val localSmtpHost = repository.getSetting("smtp_host")
+            val localSmtpPort = repository.getSetting("smtp_port")
+            val localSmtpSecure = repository.getSetting("smtp_secure")?.toBooleanStrictOrNull()
+            val localSmtpUser = repository.getSetting("smtp_user")
+            val localSmtpPass = repository.getSetting("smtp_pass")
+            val localSmtpFrom = repository.getSetting("smtp_from")
 
             _uiState.update { current ->
                 current.copy(
@@ -328,6 +386,17 @@ class StorefrontCmsViewModel(
                     enableStripe = localEnableStripe ?: current.enableStripe,
                     enablePaypal = localEnablePaypal ?: current.enablePaypal,
                     enableInvoice = localEnableInvoice ?: current.enableInvoice,
+                    paypalEnvironment = localPaypalEnv ?: current.paypalEnvironment,
+                    paypalClientId = localPaypalClientId ?: current.paypalClientId,
+                    paypalClientSecret = localPaypalSecret ?: current.paypalClientSecret,
+                    stripePublishableKey = localStripePub ?: current.stripePublishableKey,
+                    stripeSecretKey = localStripeSec ?: current.stripeSecretKey,
+                    smtpHost = localSmtpHost ?: current.smtpHost,
+                    smtpPort = localSmtpPort ?: current.smtpPort,
+                    smtpSecure = localSmtpSecure ?: current.smtpSecure,
+                    smtpUser = localSmtpUser ?: current.smtpUser,
+                    smtpPass = localSmtpPass ?: current.smtpPass,
+                    smtpFrom = localSmtpFrom ?: current.smtpFrom,
                 )
             }
 
@@ -360,6 +429,17 @@ class StorefrontCmsViewModel(
                             enableStripe = remote.paymentMethods?.enableStripe ?: current.enableStripe,
                             enablePaypal = remote.paymentMethods?.enablePaypal ?: current.enablePaypal,
                             enableInvoice = remote.paymentMethods?.enableInvoice ?: current.enableInvoice,
+                            paypalEnvironment = remote.paymentMethods?.paypalEnvironment ?: current.paypalEnvironment,
+                            paypalClientId = remote.paymentMethods?.paypalClientId ?: current.paypalClientId,
+                            paypalClientSecret = remote.paymentMethods?.paypalClientSecret ?: current.paypalClientSecret,
+                            stripePublishableKey = remote.paymentMethods?.stripePublishableKey ?: current.stripePublishableKey,
+                            stripeSecretKey = remote.paymentMethods?.stripeSecretKey ?: current.stripeSecretKey,
+                            smtpHost = remote.smtpConfig?.host ?: current.smtpHost,
+                            smtpPort = remote.smtpConfig?.port?.toString() ?: current.smtpPort,
+                            smtpSecure = remote.smtpConfig?.secure ?: current.smtpSecure,
+                            smtpUser = remote.smtpConfig?.user ?: current.smtpUser,
+                            smtpPass = remote.smtpConfig?.pass ?: current.smtpPass,
+                            smtpFrom = remote.smtpConfig?.from ?: current.smtpFrom,
                             contactHeadline = remote.contactPage.headline,
                             contactMarkdown = remote.contactPage.bodyMarkdown,
                             publicEmail = remote.contactPage.publicEmail ?: "",
@@ -405,6 +485,18 @@ class StorefrontCmsViewModel(
             repository.setSetting("payment_enable_stripe", state.enableStripe.toString())
             repository.setSetting("payment_enable_paypal", state.enablePaypal.toString())
             repository.setSetting("payment_enable_invoice", state.enableInvoice.toString())
+            repository.setSetting("payment_paypal_env", state.paypalEnvironment)
+            repository.setSetting("payment_paypal_client_id", state.paypalClientId)
+            repository.setSetting("payment_paypal_secret", state.paypalClientSecret)
+            repository.setSetting("payment_stripe_pub", state.stripePublishableKey)
+            repository.setSetting("payment_stripe_sec", state.stripeSecretKey)
+
+            repository.setSetting("smtp_host", state.smtpHost)
+            repository.setSetting("smtp_port", state.smtpPort)
+            repository.setSetting("smtp_secure", state.smtpSecure.toString())
+            repository.setSetting("smtp_user", state.smtpUser)
+            repository.setSetting("smtp_pass", state.smtpPass)
+            repository.setSetting("smtp_from", state.smtpFrom)
 
             val payload = StorefrontConfigPayload(
                 branding = StorefrontBranding(
@@ -444,6 +536,19 @@ class StorefrontCmsViewModel(
                     enableStripe = state.enableStripe,
                     enablePaypal = state.enablePaypal,
                     enableInvoice = state.enableInvoice,
+                    paypalEnvironment = state.paypalEnvironment,
+                    paypalClientId = state.paypalClientId.ifBlank { null },
+                    paypalClientSecret = state.paypalClientSecret.ifBlank { null },
+                    stripePublishableKey = state.stripePublishableKey.ifBlank { null },
+                    stripeSecretKey = state.stripeSecretKey.ifBlank { null },
+                ),
+                smtpConfig = SmtpServerConfig(
+                    host = state.smtpHost.ifBlank { null },
+                    port = state.smtpPort.toIntOrNull(),
+                    secure = state.smtpSecure,
+                    user = state.smtpUser.ifBlank { null },
+                    pass = state.smtpPass.ifBlank { null },
+                    from = state.smtpFrom.ifBlank { null },
                 ),
             )
 
