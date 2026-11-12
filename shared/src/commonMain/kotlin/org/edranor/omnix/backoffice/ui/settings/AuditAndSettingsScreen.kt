@@ -18,6 +18,7 @@
 package org.edranor.omnix.backoffice.ui.settings
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Error
@@ -53,6 +55,7 @@ import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.Policy
 import androidx.compose.material.icons.outlined.Print
+import androidx.compose.material.icons.outlined.QrCode
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Save
@@ -101,6 +104,8 @@ import org.edranor.omnix.backoffice.platform.PlatformFilePicker
 import org.edranor.omnix.backoffice.storefront.domain.PluginStateDto
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixNavy
+import org.edranor.omnix.backoffice.util.QrCodeCanvas
+import org.edranor.omnix.backoffice.util.generateQrCodeMatrix
 
 @Composable
 fun AuditAndSettingsScreen(
@@ -287,6 +292,7 @@ private fun ConnectivitySettingsTab(
     var dbPathText by remember(state.warehouseDbPath) { mutableStateOf(state.warehouseDbPath) }
     var intervalSec by remember(state.syncIntervalSeconds) { mutableStateOf(state.syncIntervalSeconds) }
     var confirmReset by remember { mutableStateOf(false) }
+    var showPulsePairingModal by remember { mutableStateOf(false) }
 
     Card(
         modifier = Modifier.fillMaxSize(),
@@ -548,6 +554,17 @@ private fun ConnectivitySettingsTab(
 
                 Spacer(modifier = Modifier.width(Dimens.spacingMedium))
 
+                OutlinedButton(
+                    onClick = { showPulsePairingModal = true },
+                    enabled = urlText.isNotBlank() && tokenText.isNotBlank(),
+                ) {
+                    Icon(Icons.Outlined.QrCode, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Pair Omnix Pulse App")
+                }
+
+                Spacer(modifier = Modifier.width(Dimens.spacingMedium))
+
                 if (state.connectionStatus == "ONLINE") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = Color(0xFF2E7D32), modifier = Modifier.size(16.dp))
@@ -561,6 +578,90 @@ private fun ConnectivitySettingsTab(
                         Text(state.connectionError ?: "Connection Failed", color = Color(0xFFC62828), fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                 }
+            }
+
+            if (showPulsePairingModal) {
+                val pairingPayload = remember(urlText, tokenText) {
+                    """{"v":1,"name":"Omnix Storefront","url":"${urlText.trim()}","token":"${tokenText.trim()}"}"""
+                }
+                val qrMatrix = remember(pairingPayload) {
+                    generateQrCodeMatrix(pairingPayload, 0)
+                }
+                val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
+
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { showPulsePairingModal = false },
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.QrCode, contentDescription = null, tint = OmnixNavy)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Pair Omnix Pulse App", fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    text = {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = "Scan this QR code from the Omnix Pulse app on your iPhone or Android phone to instantly connect live storefront telemetry.",
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            if (qrMatrix != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color.White)
+                                        .border(1.dp, Color.LightGray, RoundedCornerShape(12.dp))
+                                        .padding(14.dp),
+                                ) {
+                                    QrCodeCanvas(
+                                        matrix = qrMatrix,
+                                        modifier = Modifier.size(220.dp),
+                                    )
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier.size(220.dp).background(Color(0xFFEEEEEE), RoundedCornerShape(12.dp)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("Unable to generate QR code", color = Color.Gray, fontSize = 12.sp)
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Text(
+                                text = "Target: ${urlText.ifBlank { "Not configured" }}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = OmnixNavy,
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(pairingPayload))
+                                },
+                                shape = RoundedCornerShape(6.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                modifier = Modifier.height(30.dp),
+                            ) {
+                                Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(13.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Copy Pairing JSON", fontSize = 11.sp)
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = { showPulsePairingModal = false },
+                            colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                        ) {
+                            Text("Close")
+                        }
+                    },
+                )
             }
 
             Spacer(modifier = Modifier.height(Dimens.spacingLarge))

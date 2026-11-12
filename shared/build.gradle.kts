@@ -39,6 +39,8 @@ kotlin {
             implementation(libs.ktor.serialization.kotlinx.json)
             implementation(libs.sqldelight.jvm)
             implementation(libs.pdfbox)
+            implementation(libs.zxing.core)
+            implementation(libs.zxing.javase)
         }
         jvmTest.dependencies {
             implementation(libs.ktor.server.test.host)
