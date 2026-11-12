@@ -634,6 +634,9 @@ data class ShopFloorMetricsDto(
     val activeCollectorSessions: Int = 0,
     val verifiedCollectors: Int = 0,
     val soldLast30Days: Int = 0,
+    val soldOrdersLast30Days: Int = 0,
+    val soldItemsLast30Days: Int = 0,
+    val soldRevenueLast30Days: Double = 0.0,
     val abandonedCheckoutLocks: Int = 0,
 )
 

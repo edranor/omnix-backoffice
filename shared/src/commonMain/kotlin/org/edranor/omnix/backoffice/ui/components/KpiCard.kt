@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
@@ -99,12 +100,60 @@ fun KpiCard(
 
             Spacer(modifier = Modifier.height(Dimens.spacingSmall))
 
-            Text(
-                text = value,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                color = OmnixNavy,
-            )
+            val linesWithColon = if (value.contains("\n")) value.lines().filter { it.isNotBlank() } else emptyList()
+            val isColonTable = linesWithColon.isNotEmpty() && linesWithColon.all { it.contains(":") }
+
+            if (isColonTable) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column {
+                        for (line in linesWithColon) {
+                            Text(
+                                text = line.substringBefore(":").trim(),
+                                fontSize = 16.sp,
+                                lineHeight = 21.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = OmnixNavy,
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Column {
+                        for (line in linesWithColon) {
+                            Text(
+                                text = ":",
+                                fontSize = 16.sp,
+                                lineHeight = 21.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = OmnixNavy,
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                    ) {
+                        for (line in linesWithColon) {
+                            Text(
+                                text = line.substringAfter(":").trim(),
+                                fontSize = 16.sp,
+                                lineHeight = 21.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = OmnixNavy,
+                            )
+                        }
+                    }
+                }
+            } else {
+                Text(
+                    text = value,
+                    fontSize = if (value.contains("\n")) 17.sp else 24.sp,
+                    lineHeight = if (value.contains("\n")) 21.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
+                    fontWeight = FontWeight.Bold,
+                    color = OmnixNavy,
+                )
+            }
 
             if (!subtitle.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(2.dp))

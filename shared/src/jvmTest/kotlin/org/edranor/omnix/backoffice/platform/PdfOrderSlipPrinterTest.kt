@@ -314,4 +314,28 @@ class PdfOrderSlipPrinterTest {
         assertTrue(html.contains("AU"))
         assertTrue(html.contains("COIN-001"))
     }
+
+    @Test
+    fun testGenerateInvoicePdfProducesValidA4Pdf() = runBlocking {
+        val invoiceData = sampleOrderData(isPaid = false).copy(
+            isInvoice = true,
+            invoiceNumber = "INV-2026-0042",
+            invoiceDate = "2026-11-12",
+            invoiceDueDate = "2026-11-19",
+            vatRegistrationNumber = "GB 123 4567 89",
+            bankDetails = "Bank: Barclays Bank UK\nAccount Name: Sample Coin Shop\nSort Code: 20-00-00\nAccount No: 12345678",
+            invoiceFooterNote = "Payment due within 7 days. Title remains with vendor until cleared funds received.",
+        )
+        val ok = printer.generateInvoicePdf(invoiceData, tempFile.absolutePath)
+        assertTrue(ok)
+        assertTrue(tempFile.exists())
+        assertTrue(tempFile.length() > 0)
+
+        Loader.loadPDF(tempFile).use { doc ->
+            assertTrue(doc.numberOfPages >= 1)
+            val mediaBox = doc.getPage(0).mediaBox
+            assertEquals(PDRectangle.A4.width, mediaBox.width, 1f)
+            assertEquals(PDRectangle.A4.height, mediaBox.height, 1f)
+        }
+    }
 }

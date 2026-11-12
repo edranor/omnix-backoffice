@@ -61,6 +61,13 @@ data class OrderSlipData(
     val shippingLabelFooterNote: String? = null,
     val shippingLabelPrintOrderRef: Boolean = true,
     val packingSlipRemittanceForHoldsOnly: Boolean = true,
+    val isInvoice: Boolean = false,
+    val invoiceNumber: String? = null,
+    val invoiceDate: String? = null,
+    val invoiceDueDate: String? = null,
+    val vatRegistrationNumber: String? = null,
+    val bankDetails: String? = null,
+    val invoiceFooterNote: String? = null,
 ) {
     val itemTitle: String get() = specimenTitle
     val effectiveLineItems: List<OrderSlipLineItem>

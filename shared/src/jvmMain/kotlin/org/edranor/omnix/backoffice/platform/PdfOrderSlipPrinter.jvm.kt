@@ -71,6 +71,18 @@ class PdfOrderSlipPrinter : DocumentPrinter {
         outputPath: String?,
     ): Boolean = printPickingListPdf(orderData, printerName = null, directPrint = false, outputPath = outputPath)
 
+    override suspend fun generateInvoicePdf(
+        orderData: OrderSlipData,
+        outputPath: String?,
+    ): Boolean = printDocumentPdf(orderData.copy(isInvoice = true), printerName = null, directPrint = false, outputPath = outputPath)
+
+    override suspend fun printInvoicePdf(
+        orderData: OrderSlipData,
+        printerName: String?,
+        directPrint: Boolean,
+        outputPath: String?,
+    ): Boolean = printDocumentPdf(orderData.copy(isInvoice = true), printerName = printerName, directPrint = directPrint, outputPath = outputPath)
+
     override suspend fun printPickingListPdf(
         orderData: OrderSlipData,
         printerName: String?,
@@ -540,7 +552,11 @@ class PdfOrderSlipPrinter : DocumentPrinter {
 
                     // Right header: Document Type & Reference
                     val rightHeaderX = pageWidth - margin - 210f
-                    val docTitle = if (orderData.isPaid) "PACKING SLIP & INVOICE" else "ORDER & HOLD SLIP"
+                    val docTitle = when {
+                        orderData.isInvoice -> "COMMERCIAL INVOICE"
+                        orderData.isPaid -> "PACKING SLIP & INVOICE"
+                        else -> "ORDER & HOLD SLIP"
+                    }
 
                     cs.beginText()
                     cs.setFont(fontBold, 13f)
@@ -563,7 +579,12 @@ class PdfOrderSlipPrinter : DocumentPrinter {
                     cs.setFont(fontBold, 10f)
                     cs.setNonStrokingColor(Color.BLACK)
                     cs.newLineAtOffset(rightHeaderX, y)
-                    cs.showText("Order Ref: ${sanitizeText(orderData.orderRef)}")
+                    val refLabel = if (orderData.isInvoice) {
+                        "Invoice No: ${sanitizeText(orderData.invoiceNumber ?: "INV-${orderData.orderRef}")}"
+                    } else {
+                        "Order Ref: ${sanitizeText(orderData.orderRef)}"
+                    }
+                    cs.showText(refLabel)
                     cs.endText()
 
                     y -= 14f
@@ -571,7 +592,8 @@ class PdfOrderSlipPrinter : DocumentPrinter {
                     cs.setFont(fontRegular, 10f)
                     cs.setNonStrokingColor(Color.DARK_GRAY)
                     cs.newLineAtOffset(rightHeaderX, y)
-                    cs.showText("Date: ${sanitizeText(orderData.date)}")
+                    val dateLabel = if (orderData.isInvoice) "Invoice Date: ${sanitizeText(orderData.invoiceDate ?: orderData.date)}" else "Date: ${sanitizeText(orderData.date)}"
+                    cs.showText(dateLabel)
                     cs.endText()
 
                     y -= 14f
@@ -581,6 +603,10 @@ class PdfOrderSlipPrinter : DocumentPrinter {
                         cs.setNonStrokingColor(Color(0x2E, 0x7D, 0x32)) // Forest Green
                         cs.newLineAtOffset(rightHeaderX, y)
                         cs.showText("STATUS: PAID")
+                    } else if (orderData.isInvoice) {
+                        cs.setNonStrokingColor(Color(0x04, 0x1E, 0x49))
+                        cs.newLineAtOffset(rightHeaderX, y)
+                        cs.showText("Payment Due: ${sanitizeText(orderData.invoiceDueDate ?: orderData.holdExpiresAt)}")
                     } else {
                         cs.setNonStrokingColor(Color(0xD9, 0x77, 0x06)) // Amber
                         cs.newLineAtOffset(rightHeaderX, y)
@@ -780,10 +806,11 @@ class PdfOrderSlipPrinter : DocumentPrinter {
                     cs.showText("$sym%.2f".format(orderData.totalAmount))
                     cs.endText()
 
-                    // Instructions Box (Only for unpaid hold orders requiring buyer remittance)
-                    if (!orderData.isPaid) {
+                    // Instructions Box (For invoices or unpaid hold orders requiring buyer remittance)
+                    if (orderData.isInvoice || !orderData.isPaid) {
                         y -= 40f
-                        val boxHeight = 52f
+                        val hasBank = !orderData.bankDetails.isNullOrBlank()
+                        val boxHeight = if (hasBank) 68f else 52f
                         cs.setNonStrokingColor(Color(0xF8, 0xFA, 0xFD))
                         cs.addRect(margin, y - boxHeight + 10f, pageWidth - margin * 2, boxHeight)
                         cs.fill()
@@ -797,17 +824,28 @@ class PdfOrderSlipPrinter : DocumentPrinter {
                         cs.setFont(fontBold, 10f)
                         cs.setNonStrokingColor(Color(0x04, 0x1E, 0x49))
                         cs.newLineAtOffset(margin + 12f, y - 4f)
-                        cs.showText("PAYMENT & HOLD INSTRUCTIONS:")
+                        cs.showText(if (orderData.isInvoice) "PAYMENT & BANK REMITTANCE INSTRUCTIONS:" else "PAYMENT & HOLD INSTRUCTIONS:")
                         cs.endText()
 
-                        val interpolatedInstructions = OrderSlipGenerator.interpolateSlipText(orderData.sellerPaymentInstructions, orderData)
+                        val refToQuote = orderData.invoiceNumber ?: orderData.orderRef
+                        val dueStr = orderData.invoiceDueDate ?: orderData.holdExpiresAt
                         cs.beginText()
                         cs.setFont(fontRegular, 9f)
                         cs.setNonStrokingColor(Color.DARK_GRAY)
                         cs.newLineAtOffset(margin + 12f, y - 18f)
-                        cs.showText(sanitizeText("Please quote reference ${orderData.orderRef}. Payment due by ${orderData.holdExpiresAt}."))
+                        cs.showText(sanitizeText("Please quote reference $refToQuote. Payment due by $dueStr."))
                         cs.newLineAtOffset(0f, -12f)
-                        cs.showText(sanitizeText(interpolatedInstructions ?: "Please make cheques payable to seller."))
+                        if (hasBank) {
+                            cs.showText(sanitizeText(orderData.bankDetails ?: ""))
+                        } else {
+                            val interpolatedInstructions = OrderSlipGenerator.interpolateSlipText(orderData.sellerPaymentInstructions, orderData)
+                            cs.showText(sanitizeText(interpolatedInstructions ?: "Please make cheques payable to seller."))
+                        }
+                        if (!orderData.invoiceFooterNote.isNullOrBlank()) {
+                            cs.newLineAtOffset(0f, -12f)
+                            cs.setFont(fontOblique, 8.5f)
+                            cs.showText(sanitizeText(orderData.invoiceFooterNote))
+                        }
                         cs.endText()
                     }
 

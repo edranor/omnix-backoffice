@@ -57,6 +57,7 @@ import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Paid
 import androidx.compose.material.icons.outlined.Print
+import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Sell
@@ -587,6 +588,7 @@ private fun InquiriesInboxTab(
                         onReleaseHold = { activeHold?.let { viewModel.releaseHold(it) } },
                         onPrintPickingList = { activeHold?.let { viewModel.printPickingList(it) } },
                         onPrintOrderSlip = { activeHold?.let { viewModel.printOrderSlip(it) } },
+                        onIssueInvoice = { activeHold?.let { viewModel.issueInvoice(it) } },
                         onPrintShippingLabel = { activeHold?.let { viewModel.printShippingLabel(it) } },
                         onBuildMailtoUrl = { email, name, sku, title -> viewModel.buildEnquiryMailtoUrl(email, name, sku, title) },
                     )
@@ -610,6 +612,7 @@ private fun InquiryDetailPanel(
     onReleaseHold: () -> Unit = {},
     onPrintPickingList: (() -> Unit)? = null,
     onPrintOrderSlip: (() -> Unit)? = null,
+    onIssueInvoice: (() -> Unit)? = null,
     onPrintShippingLabel: (() -> Unit)? = null,
     onBuildMailtoUrl: ((String, String, String?, String?) -> String)? = null,
 ) {
@@ -915,6 +918,17 @@ private fun InquiryDetailPanel(
                             Text("Slip", fontSize = 11.sp)
                         }
                     }
+                    if (onIssueInvoice != null) {
+                        OutlinedButton(
+                            onClick = onIssueInvoice,
+                            shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Icon(Icons.Outlined.ReceiptLong, contentDescription = null, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("Invoice", fontSize = 11.sp)
+                        }
+                    }
                     if (onPrintShippingLabel != null) {
                         OutlinedButton(
                             onClick = onPrintShippingLabel,
@@ -1056,6 +1070,7 @@ private fun ReservationsTab(
                     onReleaseSingleItem = { viewModel.releaseSingleItemHold(it) },
                     onPrintPickingList = { viewModel.printPickingList(it) },
                     onPrintOrderSlip = { viewModel.printOrderSlip(it) },
+                    onIssueInvoice = { viewModel.issueInvoice(it) },
                     onPrintShippingLabel = { viewModel.printShippingLabel(it) },
                     onUpdatePostage = { res, rate -> viewModel.updateReservationPostage(res, rate) },
                     dispatchingReservationId = state.dispatchingReservationId,
@@ -1077,6 +1092,7 @@ private fun ReservationsTable(
     onReleaseSingleItem: (Storefront_reservation) -> Unit,
     onPrintPickingList: (Storefront_reservation) -> Unit,
     onPrintOrderSlip: (Storefront_reservation) -> Unit,
+    onIssueInvoice: (Storefront_reservation) -> Unit,
     onPrintShippingLabel: (Storefront_reservation) -> Unit,
     onUpdatePostage: (Storefront_reservation, Double) -> Unit,
     dispatchingReservationId: String? = null,
@@ -1094,12 +1110,12 @@ private fun ReservationsTable(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Ref / SKU", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.0f).padding(end = 8.dp))
-                Text("Order / Item(s)", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.9f).padding(end = 24.dp))
-                Text("Buyer & Contact", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.5f).padding(end = 12.dp))
+                Text("Order / Item(s)", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.8f).padding(end = 24.dp))
+                Text("Buyer & Contact", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.3f).padding(end = 12.dp))
                 Text("Amount", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.85f).padding(end = 8.dp))
                 Text("Order Date", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.85f).padding(end = 8.dp))
                 Text("Status", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.8f).padding(end = 8.dp))
-                Text("Actions", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(3.1f))
+                Text("Actions", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(3.4f))
             }
             HorizontalDivider()
         }
@@ -1163,7 +1179,7 @@ private fun ReservationsTable(
                     }
 
                     // Order / Item(s)
-                    Column(modifier = Modifier.weight(1.9f).padding(end = 24.dp)) {
+                    Column(modifier = Modifier.weight(1.8f).padding(end = 24.dp)) {
                         if (group.isBasketOrder) {
                             Text(
                                 text = "Direct Basket Order — ${group.itemCount} Items",
@@ -1194,7 +1210,7 @@ private fun ReservationsTable(
                     }
 
                     // Buyer & Contact
-                    Column(modifier = Modifier.weight(1.5f).padding(end = 12.dp)) {
+                    Column(modifier = Modifier.weight(1.3f).padding(end = 12.dp)) {
                         Text(
                             text = group.buyerName,
                             fontSize = 12.sp,
@@ -1264,7 +1280,7 @@ private fun ReservationsTable(
 
                     // Actions
                     Row(
-                        modifier = Modifier.weight(3.1f),
+                        modifier = Modifier.weight(3.4f),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -1286,6 +1302,16 @@ private fun ReservationsTable(
                             Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(13.dp))
                             Spacer(modifier = Modifier.width(3.dp))
                             Text("Slip", fontSize = 11.sp)
+                        }
+
+                        OutlinedButton(
+                            onClick = { onIssueInvoice(res) },
+                            shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Icon(Icons.Outlined.ReceiptLong, contentDescription = null, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text("Invoice", fontSize = 11.sp)
                         }
 
                         OutlinedButton(

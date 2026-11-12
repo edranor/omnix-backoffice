@@ -283,17 +283,21 @@ fun DashboardScreen(
                 onClick = onNavigateToInquiries,
             )
 
-            val revenueSubtitle = if (state.recentSalesRevenue == 0.0) {
-                "Revenue: £0"
-            } else if (state.recentSalesRevenue % 1.0 == 0.0) {
-                "Revenue: £${state.recentSalesRevenue.toInt()}"
+            val cents = (kotlin.math.round(state.recentSalesRevenue * 100.0)).toLong()
+            val whole = cents / 100
+            val rem = kotlin.math.abs(cents % 100)
+            val remStr = if (rem < 10) "0$rem" else "$rem"
+            val revenueSubtitle = "Revenue: £$whole.$remStr"
+
+            val recentSalesValue = if (state.recentSalesOrdersCount > 0 || state.recentSalesItemsCount > 0) {
+                "Orders: ${state.recentSalesOrdersCount}\nItems: ${state.recentSalesItemsCount}"
             } else {
-                "Revenue: £${((state.recentSalesRevenue * 100).toLong() / 100.0)}"
+                "${state.recentSalesCount}"
             }
 
             KpiCard(
                 title = "Recent Sales",
-                value = "${state.recentSalesCount}",
+                value = recentSalesValue,
                 subtitle = revenueSubtitle,
                 icon = Icons.Outlined.Paid,
                 iconTint = Color(0xFF00796B),

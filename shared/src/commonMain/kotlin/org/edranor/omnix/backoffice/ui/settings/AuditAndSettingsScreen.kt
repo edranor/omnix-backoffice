@@ -56,6 +56,7 @@ import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.Policy
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.QrCode
+import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Save
@@ -1683,6 +1684,7 @@ private fun PrintersHardwareTab(
 ) {
     var docPrinter by remember(state.documentPrinter) { mutableStateOf(state.documentPrinter) }
     var lblPrinter by remember(state.labelPrinter) { mutableStateOf(state.labelPrinter) }
+    var invPrinter by remember(state.printerInvoice) { mutableStateOf(state.printerInvoice) }
     var outputMode by remember(state.printOutputMode) { mutableStateOf(state.printOutputMode) }
 
     Card(
@@ -1762,7 +1764,7 @@ private fun PrintersHardwareTab(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // 2. Document & Invoice Printer
+            // 2. Document & Delivery Note Printer
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
@@ -1775,9 +1777,9 @@ private fun PrintersHardwareTab(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Document / Delivery Note / Invoice Printer (A4)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
+                            Text("Document & Delivery Note Printer (A4)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
                             Text(
-                                "Used for Order Slips, Customer Invoices, Dispatch Packing Slips, and Stock Audit Reports.",
+                                "Used for Order Packing Slips, Remittance Advice, Dispatch Notes, and Stock Audit Reports.",
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -1803,7 +1805,48 @@ private fun PrintersHardwareTab(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // 3. Label Printer
+            // 3. Customer Commercial Invoice Printer
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+                shape = RoundedCornerShape(8.dp),
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Customer Invoice Printer (A4)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
+                            Text(
+                                "Dedicated A4 printer for formal Commercial Invoices with payment remittance details.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { viewModel.testPrintInvoice() },
+                            shape = RoundedCornerShape(6.dp),
+                            enabled = !state.isTestingPrinter,
+                        ) {
+                            Icon(Icons.Outlined.ReceiptLong, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Test Invoice Print", fontSize = 12.sp)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    PrinterDropdownSelector(
+                        selected = invPrinter,
+                        options = printerOptions,
+                        onSelected = { invPrinter = it },
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // 4. Label Printer
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
@@ -1851,6 +1894,7 @@ private fun PrintersHardwareTab(
                         viewModel.savePrinterSettings(
                             documentPrinter = docPrinter,
                             labelPrinter = lblPrinter,
+                            invoicePrinter = invPrinter,
                             outputMode = outputMode,
                         )
                     },
@@ -1933,7 +1977,7 @@ private fun TemplatesLayoutTab(
     state: SettingsUiState,
     viewModel: SettingsViewModel,
 ) {
-    var templateSubTab by remember { mutableStateOf(0) } // 0: Shipping Label, 1: Packing Slip, 2: Emails
+    var templateSubTab by remember { mutableStateOf(0) } // 0: Shipping Label, 1: Packing Slip, 2: Invoices, 3: Emails
     var emailTypeIndex by remember { mutableStateOf(0) } // 0: Dispatched, 1: Invoice, 2: Payment, 3: Enquiry
 
     var returnEnabled by remember(state.shippingLabelReturnEnabled) { mutableStateOf(state.shippingLabelReturnEnabled) }
@@ -1948,6 +1992,16 @@ private fun TemplatesLayoutTab(
     var slipFooterNote by remember(state.packingSlipFooterNote) { mutableStateOf(state.packingSlipFooterNote) }
     var remitHoldsOnly by remember(state.packingSlipRemittanceForHoldsOnly) { mutableStateOf(state.packingSlipRemittanceForHoldsOnly) }
     var showTaxOnSlip by remember(state.packingSlipShowTax) { mutableStateOf(state.packingSlipShowTax) }
+
+    var invPrefix by remember(state.invoicePrefix) { mutableStateOf(state.invoicePrefix) }
+    var invDueDays by remember(state.invoiceDueDays) { mutableStateOf(state.invoiceDueDays.toString()) }
+    var invVatNumber by remember(state.invoiceVatNumber) { mutableStateOf(state.invoiceVatNumber) }
+    var invBankName by remember(state.invoiceBankName) { mutableStateOf(state.invoiceBankName) }
+    var invAccName by remember(state.invoiceBankAccountName) { mutableStateOf(state.invoiceBankAccountName) }
+    var invSortCode by remember(state.invoiceBankSortCode) { mutableStateOf(state.invoiceBankSortCode) }
+    var invAccNum by remember(state.invoiceBankAccountNumber) { mutableStateOf(state.invoiceBankAccountNumber) }
+    var invIban by remember(state.invoiceBankIban) { mutableStateOf(state.invoiceBankIban) }
+    var invFooterNote by remember(state.invoiceFooterNote) { mutableStateOf(state.invoiceFooterNote) }
 
     var emDispSub by remember(state.emailDispatchedSubject) { mutableStateOf(state.emailDispatchedSubject) }
     var emDispBody by remember(state.emailDispatchedBody) { mutableStateOf(state.emailDispatchedBody) }
@@ -1978,13 +2032,13 @@ private fun TemplatesLayoutTab(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Document, Label & Email Templates",
+                        text = "Document, Label, Invoice & Email Templates",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         color = OmnixNavy,
                     )
                     Text(
-                        text = "Customise your 4\"×6\" thermal shipping labels, A4 order packing slips, and buyer transactional email notifications.",
+                        text = "Customise your 4\"×6\" thermal shipping labels, A4 order packing slips, commercial invoices, and buyer transactional email notifications.",
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -2005,6 +2059,15 @@ private fun TemplatesLayoutTab(
                                 slipFooterNote = "Thank you for collecting with us! 14-day no-quibble return privilege on original holders."
                                 remitHoldsOnly = true
                                 showTaxOnSlip = false
+                                invPrefix = "INV-"
+                                invDueDays = "7"
+                                invVatNumber = ""
+                                invBankName = "Barclays Bank UK"
+                                invAccName = "Sample Coin Shop"
+                                invSortCode = ""
+                                invAccNum = ""
+                                invIban = ""
+                                invFooterNote = "Payment is due within 7 days of invoice date. Please quote invoice number as payment reference."
                                 emDispSub = "{storeName} — Order {orderNumber} Dispatched"
                                 emDispBody = "Hello {customerName},\n\nGreat news! Your order {orderNumber} has been dispatched via {shippingMethod}.{trackingInfo}\n\nThank you for collecting with {storeName}!"
                                 emInvSub = "{storeName} — Invoice Order Received ({orderNumber})"
@@ -2044,6 +2107,17 @@ private fun TemplatesLayoutTab(
                                 emailEnquirySubject = emEnqSub,
                                 emailEnquiryBody = emEnqBody,
                             )
+                            viewModel.saveInvoiceSettings(
+                                prefix = invPrefix,
+                                dueDays = invDueDays.toIntOrNull() ?: 7,
+                                vatNumber = invVatNumber,
+                                bankName = invBankName,
+                                accountName = invAccName,
+                                sortCode = invSortCode,
+                                accountNumber = invAccNum,
+                                iban = invIban,
+                                footerNote = invFooterNote,
+                            )
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
                     ) {
@@ -2067,6 +2141,7 @@ private fun TemplatesLayoutTab(
                 listOf(
                     Pair("4\" × 6\" Shipping Label", Icons.Outlined.LocalShipping),
                     Pair("A4 Packing Slip & Receipt", Icons.Outlined.Description),
+                    Pair("Commercial Invoices", Icons.Outlined.ReceiptLong),
                     Pair("Transactional & Reply Emails", Icons.Outlined.Email),
                 ).forEachIndexed { idx, pair ->
                     val isSel = templateSubTab == idx
@@ -2427,6 +2502,280 @@ private fun TemplatesLayoutTab(
                 }
 
                 2 -> {
+                    // Commercial Invoices Configuration & Preview
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    ) {
+                        // Left: Form Inputs
+                        Column(modifier = Modifier.weight(1.1f)) {
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+                                shape = RoundedCornerShape(8.dp),
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    Text("Invoice Numbering & Payment Terms", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                                        OutlinedTextField(
+                                            value = invPrefix,
+                                            onValueChange = { invPrefix = it },
+                                            label = { Text("Invoice Prefix") },
+                                            placeholder = { Text("INV-") },
+                                            modifier = Modifier.weight(1f),
+                                            singleLine = true,
+                                        )
+                                        OutlinedTextField(
+                                            value = invDueDays,
+                                            onValueChange = { invDueDays = it.filter { ch -> ch.isDigit() } },
+                                            label = { Text("Payment Due (Days)") },
+                                            placeholder = { Text("7") },
+                                            modifier = Modifier.weight(1f),
+                                            singleLine = true,
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    OutlinedTextField(
+                                        value = invVatNumber,
+                                        onValueChange = { invVatNumber = it },
+                                        label = { Text("VAT / Tax Registration Number (Optional)") },
+                                        placeholder = { Text("e.g. GB 123 4567 89 or leave blank") },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        singleLine = true,
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(16.dp))
+
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+                                shape = RoundedCornerShape(8.dp),
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    Text("Bank Transfer & Remittance Details", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
+                                    Text(
+                                        "Printed in a prominent remittance box on customer invoices for BACS / wire payments.",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.outline,
+                                    )
+                                    Spacer(modifier = Modifier.height(10.dp))
+
+                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                                        OutlinedTextField(
+                                            value = invBankName,
+                                            onValueChange = { invBankName = it },
+                                            label = { Text("Bank Name") },
+                                            placeholder = { Text("e.g. Barclays Bank UK") },
+                                            modifier = Modifier.weight(1f),
+                                            singleLine = true,
+                                        )
+                                        OutlinedTextField(
+                                            value = invAccName,
+                                            onValueChange = { invAccName = it },
+                                            label = { Text("Account Beneficiary Name") },
+                                            placeholder = { Text("e.g. Sample Coin Shop Ltd") },
+                                            modifier = Modifier.weight(1f),
+                                            singleLine = true,
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(10.dp))
+
+                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                                        OutlinedTextField(
+                                            value = invSortCode,
+                                            onValueChange = { invSortCode = it },
+                                            label = { Text("Sort Code") },
+                                            placeholder = { Text("20-00-00") },
+                                            modifier = Modifier.weight(1f),
+                                            singleLine = true,
+                                        )
+                                        OutlinedTextField(
+                                            value = invAccNum,
+                                            onValueChange = { invAccNum = it },
+                                            label = { Text("Account Number") },
+                                            placeholder = { Text("12345678") },
+                                            modifier = Modifier.weight(1f),
+                                            singleLine = true,
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(10.dp))
+
+                                    OutlinedTextField(
+                                        value = invIban,
+                                        onValueChange = { invIban = it },
+                                        label = { Text("IBAN / BIC / Swift Code (Optional for Overseas)") },
+                                        placeholder = { Text("e.g. GB29 BARC 2000 0012 3456 78") },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        singleLine = true,
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(16.dp))
+
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+                                shape = RoundedCornerShape(8.dp),
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    Text("Invoice Terms & Footer Policy", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    OutlinedTextField(
+                                        value = invFooterNote,
+                                        onValueChange = { invFooterNote = it },
+                                        label = { Text("Invoice Footer / Payment Terms Notice") },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        minLines = 2,
+                                        maxLines = 4,
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(16.dp))
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = { viewModel.testPrintInvoice() },
+                                    modifier = Modifier.weight(1f),
+                                    enabled = !state.isTestingPrinter,
+                                ) {
+                                    Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Preview Sample Invoice PDF")
+                                }
+                                Button(
+                                    onClick = {
+                                        viewModel.saveInvoiceSettings(
+                                            prefix = invPrefix,
+                                            dueDays = invDueDays.toIntOrNull() ?: 7,
+                                            vatNumber = invVatNumber,
+                                            bankName = invBankName,
+                                            accountName = invAccName,
+                                            sortCode = invSortCode,
+                                            accountNumber = invAccNum,
+                                            iban = invIban,
+                                            footerNote = invFooterNote,
+                                        )
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                                ) {
+                                    Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Save Invoice Settings")
+                                }
+                            }
+                        }
+
+                        // Right: Live Visual Invoice Preview
+                        Column(modifier = Modifier.weight(0.9f)) {
+                            Text("Live A4 Commercial Invoice Preview", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(8.dp),
+                                colors = CardDefaults.cardColors(containerColor = Color.White),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Column {
+                                            Text(slipHeader.ifBlank { "Sample Coin Shop" }, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = OmnixNavy)
+                                            if (slipTagline.isNotBlank()) {
+                                                Text(slipTagline, fontSize = 10.sp, color = Color.Gray)
+                                            }
+                                        }
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text("COMMERCIAL INVOICE", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = OmnixNavy)
+                                            Text("Invoice No: ${invPrefix.ifBlank { "INV-" }}SAMPLE-1001", fontWeight = FontWeight.SemiBold, fontSize = 10.sp)
+                                            Text("Date: 2026-11-12", fontSize = 9.sp, color = Color.DarkGray)
+                                            val dueText = "Due in ${invDueDays.ifBlank { "7" }} days"
+                                            Text("Terms: $dueText", fontSize = 9.sp, color = Color(0xFFC62828), fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    HorizontalDivider()
+                                    Spacer(modifier = Modifier.height(8.dp))
+
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Column {
+                                            Text("INVOICE TO (BUYER):", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.Gray)
+                                            Text("Arthur Pendelton", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                            Text("10 Downing Street, London", fontSize = 10.sp)
+                                            Text("SW1A 2AA, United Kingdom", fontSize = 10.sp)
+                                        }
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            if (invVatNumber.isNotBlank()) {
+                                                Text("VAT Reg: $invVatNumber", fontSize = 9.sp, color = Color.DarkGray)
+                                            }
+                                            Text("Payment: Direct Bank Transfer / BACS", fontSize = 9.sp, color = Color.DarkGray)
+                                            Text("Status: UNPAID", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFC62828))
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(10.dp))
+
+                                    // Line items preview
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(Color(0xFFF1F5F9))
+                                            .padding(8.dp),
+                                    ) {
+                                        Column {
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                Text("1887 Victoria Double Florin Roman I", fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                                Text("£150.00", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                Text("Postage & Packing (Royal Mail Tracked)", fontSize = 9.sp, color = Color.Gray)
+                                                Text("£4.50", fontSize = 9.sp, color = Color.Gray)
+                                            }
+                                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                Text("TOTAL DUE:", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = OmnixNavy)
+                                                Text("£154.50", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = OmnixNavy)
+                                            }
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(10.dp))
+
+                                    // Remittance box preview
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(Color(0xFFEFF6FF))
+                                            .padding(8.dp),
+                                    ) {
+                                        Column {
+                                            Text("REMITTANCE & BANK DETAILS FOR PAYMENT:", fontWeight = FontWeight.Bold, fontSize = 9.sp, color = OmnixNavy)
+                                            if (invBankName.isNotBlank()) Text("Bank: $invBankName", fontSize = 9.sp)
+                                            if (invAccName.isNotBlank()) Text("Account Name: $invAccName", fontSize = 9.sp)
+                                            if (invSortCode.isNotBlank()) Text("Sort Code: $invSortCode", fontSize = 9.sp)
+                                            if (invAccNum.isNotBlank()) Text("Account No: $invAccNum", fontSize = 9.sp)
+                                            if (invIban.isNotBlank()) Text("IBAN: $invIban", fontSize = 9.sp)
+                                            Text("Payment Reference: ${invPrefix.ifBlank { "INV-" }}SAMPLE-1001", fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = OmnixNavy)
+                                        }
+                                    }
+
+                                    if (invFooterNote.isNotBlank()) {
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Text(invFooterNote, fontSize = 9.sp, color = Color.DarkGray)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                else -> {
                     // Transactional & Reply Emails Editor
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Row(

@@ -47,6 +47,16 @@ interface DocumentPrinter {
         outputPath: String? = null,
     ): Boolean = generateBatchPickingListPdf(orders, outputPath)
 
+    suspend fun generateInvoicePdf(orderData: OrderSlipData, outputPath: String? = null): Boolean =
+        generateOrderSlipPdf(orderData.copy(isInvoice = true), outputPath)
+
+    suspend fun printInvoicePdf(
+        orderData: OrderSlipData,
+        printerName: String? = null,
+        directPrint: Boolean = false,
+        outputPath: String? = null,
+    ): Boolean = printDocumentPdf(orderData.copy(isInvoice = true), printerName, directPrint)
+
     suspend fun printShippingLabel(
         orderData: OrderSlipData,
         printerName: String? = null,

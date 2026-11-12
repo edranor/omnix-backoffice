@@ -84,8 +84,19 @@ data class SettingsUiState(
     val availablePrinters: List<String> = emptyList(),
     val documentPrinter: String = "SYSTEM_DEFAULT",
     val labelPrinter: String = "SYSTEM_DEFAULT",
+    val printerInvoice: String = "SYSTEM_DEFAULT",
     val printOutputMode: String = "VIEWER", // "VIEWER" (Preview in PDF App) or "DIRECT" (Direct spooling)
     val isTestingPrinter: Boolean = false,
+    // Invoicing Configuration
+    val invoicePrefix: String = "INV-",
+    val invoiceDueDays: Int = 7,
+    val invoiceVatNumber: String = "",
+    val invoiceBankName: String = "",
+    val invoiceBankAccountName: String = "",
+    val invoiceBankSortCode: String = "",
+    val invoiceBankAccountNumber: String = "",
+    val invoiceBankIban: String = "",
+    val invoiceFooterNote: String = "Payment due within 7 days. Please quote invoice number as payment reference.",
     // Shipping Label Template
     val shippingLabelReturnEnabled: Boolean = true,
     val shippingLabelReturnName: String = "Sample Coin Shop",
@@ -210,6 +221,18 @@ class SettingsViewModel(
             val emEnqBody = repository.getSetting("template_email_enquiry_body")
                 ?: "Hello {customerName},\n\nThank you for contacting {storeName} regarding {itemTitle} ({sku}).\n\n\n\nBest regards,\n{storeName}"
 
+            val savedInvoicePrinter = repository.getSetting("printer_invoice") ?: "SYSTEM_DEFAULT"
+            val invPrefix = repository.getSetting("invoice_prefix") ?: "INV-"
+            val invDueDays = repository.getSetting("invoice_due_days")?.toIntOrNull() ?: 7
+            val invVat = repository.getSetting("invoice_vat_number") ?: ""
+            val invBankName = repository.getSetting("invoice_bank_name") ?: ""
+            val invBankAccName = repository.getSetting("invoice_bank_account_name") ?: ""
+            val invBankSort = repository.getSetting("invoice_bank_sort_code") ?: ""
+            val invBankAccNo = repository.getSetting("invoice_bank_account_number") ?: ""
+            val invBankIban = repository.getSetting("invoice_bank_iban") ?: ""
+            val invFoot = repository.getSetting("invoice_footer_note")
+                ?: "Payment due within 7 days. Please quote invoice number as payment reference."
+
             val showSold = repository.getSetting("listings_show_sold_tab")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false
             val archiveWindow = repository.getSetting("listings_archive_window")?.trim('\'', '"', ' ') ?: "90"
 
@@ -232,6 +255,16 @@ class SettingsViewModel(
                     availablePrinters = detectedPrinters,
                     documentPrinter = savedDocPrinter,
                     labelPrinter = savedLabelPrinter,
+                    printerInvoice = savedInvoicePrinter,
+                    invoicePrefix = invPrefix,
+                    invoiceDueDays = invDueDays,
+                    invoiceVatNumber = invVat,
+                    invoiceBankName = invBankName,
+                    invoiceBankAccountName = invBankAccName,
+                    invoiceBankSortCode = invBankSort,
+                    invoiceBankAccountNumber = invBankAccNo,
+                    invoiceBankIban = invBankIban,
+                    invoiceFooterNote = invFoot,
                     printOutputMode = savedOutputMode,
                     shippingLabelReturnEnabled = returnEnabled,
                     shippingLabelReturnName = returnName,
@@ -273,19 +306,118 @@ class SettingsViewModel(
     fun savePrinterSettings(
         documentPrinter: String,
         labelPrinter: String,
+        invoicePrinter: String = "SYSTEM_DEFAULT",
         outputMode: String,
     ) {
         scope.launch {
             repository.setSetting("printer_document", documentPrinter)
             repository.setSetting("printer_label", labelPrinter)
+            repository.setSetting("printer_invoice", invoicePrinter)
             repository.setSetting("print_output_mode", outputMode)
             _uiState.update {
                 it.copy(
                     documentPrinter = documentPrinter,
                     labelPrinter = labelPrinter,
+                    printerInvoice = invoicePrinter,
                     printOutputMode = outputMode,
                     feedbackMessage = "Printer configuration saved successfully.",
                     isError = false,
+                )
+            }
+        }
+    }
+
+    fun saveInvoiceSettings(
+        prefix: String,
+        dueDays: Int,
+        vatNumber: String,
+        bankName: String,
+        accountName: String,
+        sortCode: String,
+        accountNumber: String,
+        iban: String,
+        footerNote: String,
+    ) {
+        scope.launch {
+            repository.setSetting("invoice_prefix", prefix.trim())
+            repository.setSetting("invoice_due_days", dueDays.toString())
+            repository.setSetting("invoice_vat_number", vatNumber.trim())
+            repository.setSetting("invoice_bank_name", bankName.trim())
+            repository.setSetting("invoice_bank_account_name", accountName.trim())
+            repository.setSetting("invoice_bank_sort_code", sortCode.trim())
+            repository.setSetting("invoice_bank_account_number", accountNumber.trim())
+            repository.setSetting("invoice_bank_iban", iban.trim())
+            repository.setSetting("invoice_footer_note", footerNote.trim())
+
+            _uiState.update {
+                it.copy(
+                    invoicePrefix = prefix.trim(),
+                    invoiceDueDays = dueDays,
+                    invoiceVatNumber = vatNumber.trim(),
+                    invoiceBankName = bankName.trim(),
+                    invoiceBankAccountName = accountName.trim(),
+                    invoiceBankSortCode = sortCode.trim(),
+                    invoiceBankAccountNumber = accountNumber.trim(),
+                    invoiceBankIban = iban.trim(),
+                    invoiceFooterNote = footerNote.trim(),
+                    feedbackMessage = "Customer invoicing options successfully saved.",
+                    isError = false,
+                )
+            }
+        }
+    }
+
+    fun testPrintInvoice() {
+        scope.launch {
+            val sampleItems = listOf(
+                OrderSlipLineItem(sku = "SAMPLE-INV-1", title = "1887 Victoria Double Florin Roman I", price = 85.00),
+                OrderSlipLineItem(sku = "SAMPLE-INV-2", title = "1902 Edward VII Crown VF", price = 65.00),
+            )
+            val bankDetails = buildString {
+                val bName = _uiState.value.invoiceBankName.takeIf { it.isNotBlank() } ?: "Barclays Bank UK"
+                val accName = _uiState.value.invoiceBankAccountName.takeIf { it.isNotBlank() } ?: "Sample Coin Shop"
+                val sort = _uiState.value.invoiceBankSortCode.takeIf { it.isNotBlank() } ?: "20-00-00"
+                val acc = _uiState.value.invoiceBankAccountNumber.takeIf { it.isNotBlank() } ?: "12345678"
+                append("Bank: $bName  |  Account Name: $accName\n")
+                append("Sort Code: $sort  |  Account Number: $acc")
+                val iban = _uiState.value.invoiceBankIban
+                if (iban.isNotBlank()) append("  |  IBAN: $iban")
+            }
+            val sampleData = OrderSlipData(
+                storeName = _uiState.value.packingSlipHeader.ifBlank { "Sample Coin Shop" },
+                storeTagline = _uiState.value.packingSlipTagline,
+                sellerPostalAddress = _uiState.value.shippingLabelReturnAddress,
+                reservationId = "sample_inv_001",
+                date = java.time.LocalDate.now().toString(),
+                sku = "SAMPLE-INV-1",
+                specimenTitle = "1887 Victoria Double Florin Roman I",
+                agreedPrice = 150.0,
+                postageAmount = 4.50,
+                currency = "GBP",
+                buyerName = "Arthur Pendelton",
+                buyerPostalAddress = "10 Downing Street\nLondon\nSW1A 2AA",
+                paymentMethod = "INVOICE",
+                paymentReference = "SAMPLE-1001",
+                holdExpiresAt = java.time.LocalDate.now().plusDays(_uiState.value.invoiceDueDays.toLong()).toString(),
+                lineItems = sampleItems,
+                orderRef = "SAMPLE-1001",
+                isPaid = false,
+                isInvoice = true,
+                invoiceNumber = "${_uiState.value.invoicePrefix}SAMPLE-1001",
+                invoiceDate = java.time.LocalDate.now().toString(),
+                invoiceDueDate = java.time.LocalDate.now().plusDays(_uiState.value.invoiceDueDays.toLong()).toString(),
+                vatRegistrationNumber = _uiState.value.invoiceVatNumber.ifBlank { null },
+                bankDetails = bankDetails,
+                invoiceFooterNote = _uiState.value.invoiceFooterNote,
+            )
+            val printerSetting = _uiState.value.printerInvoice.takeIf { it != "SYSTEM_DEFAULT" }
+                ?: _uiState.value.documentPrinter
+            val isDirect = _uiState.value.printOutputMode == "DIRECT"
+            val ok = documentPrinter?.printInvoicePdf(sampleData, printerSetting, isDirect) ?: false
+            _uiState.update {
+                it.copy(
+                    feedbackMessage = if (ok) "Sample commercial invoice generated & opened." else "Could not generate sample invoice PDF.",
+                    isError = !ok,
                 )
             }
         }

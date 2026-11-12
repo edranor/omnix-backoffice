@@ -52,6 +52,8 @@ data class DashboardUiState(
     val expiringReservationsCount: Int = 0,
     val unreadInquiriesCount: Int = 0,
     val recentSalesCount: Int = 0,
+    val recentSalesOrdersCount: Int = 0,
+    val recentSalesItemsCount: Int = 0,
     val recentSalesRevenue: Double = 0.0,
     val recentEvents: List<Sync_event_log> = emptyList(),
     val itemDescriptions: Map<String, String> = emptyMap(),
@@ -205,6 +207,13 @@ class DashboardViewModel(
                 val events = repository.getRecentSyncEvents(30L)
                 val soldListings = allListings.filter { it.listing_status == "SOLD" }
                 val soldCount = soldListings.size
+                val localSoldOrdersCount = orderGroups.count { it.status.equals("PAID_SOLD", ignoreCase = true) }
+                val soldOrdersCount = if (localSoldOrdersCount > 0) {
+                    localSoldOrdersCount
+                } else {
+                    sfHealth?.metrics?.shopFloor?.soldOrdersLast30Days?.takeIf { it > 0 }
+                        ?: sfHealth?.metrics?.shopFloor?.soldLast30Days ?: 0
+                }
                 val soldRevenue = soldListings.sumOf { listing ->
                     val p = listing.asking_price
                     if (p != null && p > 0.0) p else {
@@ -244,6 +253,8 @@ class DashboardViewModel(
                     expiringReservationsCount = 0,
                     unreadInquiriesCount = unreadInquiries,
                     recentSalesCount = soldCount,
+                    recentSalesOrdersCount = soldOrdersCount,
+                    recentSalesItemsCount = soldCount,
                     recentSalesRevenue = soldRevenue,
                     recentEvents = events,
                     itemDescriptions = descriptions,

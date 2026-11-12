@@ -1099,6 +1099,135 @@ class FulfillmentViewModel(
         }
     }
 
+    fun issueInvoice(
+        reservation: Storefront_reservation,
+        sendEmailToBuyer: Boolean = true,
+        openPdf: Boolean = true,
+    ) {
+        scope.launch {
+            val relatedReservations = getRelatedOrderReservations(reservation)
+            val lineItems = relatedReservations.map { r ->
+                val whItem = if (warehouseGateway.isAvailable() && r.inventory_item_id.isNotBlank()) {
+                    try { warehouseGateway.getItemById(r.inventory_item_id) } catch (_: Exception) { null }
+                } else null
+                OrderSlipLineItem(
+                    sku = r.sku,
+                    title = r.item_title,
+                    price = r.agreed_price,
+                    storageLocation = whItem?.storageLocation,
+                    conditionGrade = whItem?.conditionCode ?: whItem?.conditionName,
+                )
+            }
+            val totalPostage = relatedReservations.sumOf { it.postage_amount }
+            val orderRef = reservation.payment_reference?.trim()?.takeIf { it.isNotBlank() }?.removePrefix("REF-")
+                ?: resolveOrderReference(reservation)
+            val isPaid = reservation.status.uppercase() in listOf("PAID_SOLD", "PAID", "DISPATCHED")
+            val deliveryMethod = Regex("""Shipping:\s*([^(\n.]+?)(?:\s*\([£$€]|\.)""").find(reservation.notes ?: "")?.groupValues?.get(1)?.trim()
+
+            val baseOrderData = buildOrderSlipData(
+                reservation = reservation,
+                relatedReservations = relatedReservations,
+                lineItems = lineItems,
+                totalPostage = totalPostage,
+                orderRef = orderRef,
+                isPaid = isPaid,
+                deliveryMethod = deliveryMethod,
+            )
+
+            val invoicePrefix = repository.getSetting("invoice_prefix") ?: "INV-"
+            val dueDays = repository.getSetting("invoice_due_days")?.toIntOrNull() ?: 7
+            val vatNumber = repository.getSetting("invoice_vat_number")?.takeIf { it.isNotBlank() }
+            val bankName = repository.getSetting("invoice_bank_name") ?: ""
+            val accountName = repository.getSetting("invoice_bank_account_name") ?: ""
+            val sortCode = repository.getSetting("invoice_bank_sort_code") ?: ""
+            val accountNumber = repository.getSetting("invoice_bank_account_number") ?: ""
+            val iban = repository.getSetting("invoice_bank_iban") ?: ""
+            val footerNote = repository.getSetting("invoice_footer_note")
+
+            val bankDetails = buildString {
+                if (bankName.isNotBlank()) append("Bank: $bankName\n")
+                if (accountName.isNotBlank()) append("Account Name: $accountName\n")
+                if (sortCode.isNotBlank()) append("Sort Code: $sortCode\n")
+                if (accountNumber.isNotBlank()) append("Account No: $accountNumber\n")
+                if (iban.isNotBlank()) append("IBAN: $iban\n")
+            }.trim().ifBlank { null }
+
+            val invNumber = if (orderRef.startsWith(invoicePrefix)) orderRef else "$invoicePrefix$orderRef"
+            val now = java.time.LocalDate.now()
+            val invDate = now.toString()
+            val invDueDate = now.plusDays(dueDays.toLong()).toString()
+
+            val invoiceOrderData = baseOrderData.copy(
+                isInvoice = true,
+                invoiceNumber = invNumber,
+                invoiceDate = invDate,
+                invoiceDueDate = invDueDate,
+                vatRegistrationNumber = vatNumber,
+                bankDetails = bankDetails,
+                invoiceFooterNote = footerNote,
+            )
+
+            var printedOk = true
+            if (openPdf) {
+                if (documentPrinter != null) {
+                    val invoicePrinterSetting = repository.getSetting("printer_invoice").takeIf { !it.isNullOrBlank() && it != "SYSTEM_DEFAULT" }
+                        ?: repository.getSetting("printer_document")
+                    val isDirect = repository.getSetting("print_output_mode")?.uppercase() == "DIRECT"
+                    printedOk = documentPrinter.printInvoicePdf(invoiceOrderData, invoicePrinterSetting, isDirect)
+                } else {
+                    printedOk = false
+                }
+            }
+
+            var emailNotified = false
+            if (sendEmailToBuyer) {
+                val cleanOrderRef = orderRef.removePrefix("REF-")
+                val sfUrl = repository.getSetting("storefront_url")
+                val sfToken = repository.getSetting("storefront_token")
+                if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && cleanOrderRef.startsWith("ORD-", ignoreCase = true)) {
+                    try {
+                        val resp = apiClient.updateOrder(
+                            baseUrl = sfUrl,
+                            token = sfToken,
+                            request = UpdateStorefrontOrderRequest(
+                                orderNumber = cleanOrderRef,
+                                invoiceSent = true,
+                            ),
+                        )
+                        emailNotified = resp.isSuccess
+                    } catch (_: Exception) {
+                        // Keep going even if storefront sync fails
+                    }
+                }
+            }
+
+            // Append invoice audit entry to reservation notes
+            val noteEntry = "[Invoice $invNumber issued: $invDate]"
+            for (res in relatedReservations) {
+                val curNotes = res.notes ?: ""
+                if (!curNotes.contains("[Invoice $invNumber")) {
+                    val newNotes = if (curNotes.isBlank()) noteEntry else "$curNotes $noteEntry"
+                    repository.updateReservationStatus(
+                        reservationId = res.reservation_id,
+                        status = res.status,
+                        completedAt = res.completed_at,
+                        notes = newNotes,
+                    )
+                }
+            }
+
+            loadData()
+
+            val emailSuffix = if (emailNotified) " & emailed to buyer" else ""
+            val statusMsg = if (printedOk) {
+                "Commercial invoice $invNumber generated$emailSuffix."
+            } else {
+                "Commercial invoice $invNumber recorded$emailSuffix (PDF preview failed)."
+            }
+            _uiState.update { it.copy(feedbackMessage = statusMsg) }
+        }
+    }
+
     fun printPickingList(reservation: Storefront_reservation) {
         scope.launch {
             val relatedReservations = getRelatedOrderReservations(reservation)
