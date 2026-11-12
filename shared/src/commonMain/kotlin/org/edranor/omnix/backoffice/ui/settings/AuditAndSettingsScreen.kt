@@ -293,7 +293,7 @@ private fun ConnectivitySettingsTab(
     var tokenText by remember(state.storefrontToken) { mutableStateOf(state.storefrontToken) }
     var dbPathText by remember(state.warehouseDbPath) { mutableStateOf(state.warehouseDbPath) }
     var intervalSec by remember(state.syncIntervalSeconds) { mutableStateOf(state.syncIntervalSeconds) }
-    var confirmReset by remember { mutableStateOf(false) }
+    var showResetDialog by remember { mutableStateOf(false) }
     var confirmResetText by remember { mutableStateOf("") }
     var flushOrdersOnReset by remember { mutableStateOf(false) }
     var flushCustomersOnReset by remember { mutableStateOf(false) }
@@ -742,99 +742,164 @@ private fun ConnectivitySettingsTab(
 
                 Spacer(modifier = Modifier.width(16.dp))
 
-                if (!confirmReset) {
-                    OutlinedButton(
-                        onClick = {
-                            confirmResetText = ""
-                            confirmReset = true
-                        },
-                        enabled = !state.isResettingStorefront,
-                    ) {
-                        Text("Reset Storefront...", color = Color(0xFFB71C1C))
-                    }
-                } else {
-                    val isConfirmationValid = confirmResetText.trim().let {
-                        it.equals("Purge & Lock", ignoreCase = true) ||
-                            it.equals("Purge and Lock", ignoreCase = true) ||
-                            it.equals("Purge & Unlock", ignoreCase = true) ||
-                            it.equals("Purge and Unlock", ignoreCase = true)
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .clickable { flushOrdersOnReset = !flushOrdersOnReset }
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
-                        ) {
-                            Checkbox(
-                                checked = flushOrdersOnReset,
-                                onCheckedChange = { flushOrdersOnReset = it },
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Also flush Storefront orders & sales history",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFFB71C1C),
-                            )
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .clickable { flushCustomersOnReset = !flushCustomersOnReset }
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
-                        ) {
-                            Checkbox(
-                                checked = flushCustomersOnReset,
-                                onCheckedChange = { flushCustomersOnReset = it },
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Also flush registered Storefront customers",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFFB71C1C),
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = confirmResetText,
-                            onValueChange = { confirmResetText = it },
-                            label = { Text("Type \"Purge & Lock\" to confirm", fontSize = 11.sp) },
-                            placeholder = { Text("Purge & Lock", fontSize = 11.sp) },
-                            singleLine = true,
-                            modifier = Modifier.width(280.dp),
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = {
-                                confirmReset = false
-                                confirmResetText = ""
-                            }) {
-                                Text("Cancel")
-                            }
-                            Button(
-                                onClick = {
-                                    val flushOrd = flushOrdersOnReset
-                                    val flushCust = flushCustomersOnReset
-                                    confirmReset = false
-                                    confirmResetText = ""
-                                    viewModel.resetStorefrontAndBackoffice(
-                                        flushOrders = flushOrd,
-                                        flushCustomers = flushCust,
-                                        onResetComplete = onResetComplete,
-                                    )
-                                },
-                                enabled = isConfirmationValid && !state.isResettingStorefront,
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828)),
-                            ) {
-                                Text("Confirm Purge & Unlock")
-                            }
-                        }
-                    }
+                OutlinedButton(
+                    onClick = {
+                        confirmResetText = ""
+                        showResetDialog = true
+                    },
+                    enabled = !state.isResettingStorefront,
+                ) {
+                    Text("Reset Storefront...", color = Color(0xFFB71C1C))
                 }
+            }
+
+            if (showResetDialog) {
+                val trimmed = confirmResetText.trim().uppercase()
+                val isConfirmationValid = trimmed in setOf(
+                    "CONFIRM",
+                    "PURGE",
+                    "RESET",
+                    "PURGE & LOCK",
+                    "PURGE AND LOCK",
+                    "PURGE & UNLOCK",
+                    "PURGE AND UNLOCK",
+                )
+
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = {
+                        if (!state.isResettingStorefront) {
+                            showResetDialog = false
+                            confirmResetText = ""
+                        }
+                    },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Error,
+                            contentDescription = null,
+                            tint = Color(0xFFB71C1C),
+                            modifier = Modifier.size(32.dp),
+                        )
+                    },
+                    title = {
+                        Text(
+                            text = "Reset Storefront & Purge Data",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            color = Color(0xFFB71C1C),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
+                    },
+                    text = {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = "This action will withdraw all listings from Storefront, clear BackOffice tracking/hold records, and unlock the connected warehouse database so it can be replaced or modified cleanly.",
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+
+                            Text(
+                                text = "Additional purge options:",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { flushOrdersOnReset = !flushOrdersOnReset }
+                                    .padding(vertical = 4.dp),
+                            ) {
+                                Checkbox(
+                                    checked = flushOrdersOnReset,
+                                    onCheckedChange = { flushOrdersOnReset = it },
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Also flush Storefront orders & sales history",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (flushOrdersOnReset) Color(0xFFB71C1C) else MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { flushCustomersOnReset = !flushCustomersOnReset }
+                                    .padding(vertical = 4.dp),
+                            ) {
+                                Checkbox(
+                                    checked = flushCustomersOnReset,
+                                    onCheckedChange = { flushCustomersOnReset = it },
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Also flush registered Storefront customers",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (flushCustomersOnReset) Color(0xFFB71C1C) else MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(16.dp))
+
+                            Text(
+                                text = "Type \"CONFIRM\" or \"PURGE\" to continue:",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            OutlinedTextField(
+                                value = confirmResetText,
+                                onValueChange = { confirmResetText = it },
+                                placeholder = { Text("CONFIRM", fontSize = 12.sp) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                val flushOrd = flushOrdersOnReset
+                                val flushCust = flushCustomersOnReset
+                                showResetDialog = false
+                                confirmResetText = ""
+                                viewModel.resetStorefrontAndBackoffice(
+                                    flushOrders = flushOrd,
+                                    flushCustomers = flushCust,
+                                    onResetComplete = onResetComplete,
+                                )
+                            },
+                            enabled = isConfirmationValid && !state.isResettingStorefront,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828)),
+                        ) {
+                            Text("Confirm Reset & Unlock")
+                        }
+                    },
+                    dismissButton = {
+                        OutlinedButton(
+                            onClick = {
+                                showResetDialog = false
+                                confirmResetText = ""
+                            },
+                            enabled = !state.isResettingStorefront,
+                        ) {
+                            Text("Cancel")
+                        }
+                    },
+                )
             }
 
             Spacer(modifier = Modifier.height(Dimens.spacingLarge))
