@@ -70,18 +70,7 @@ class CustomersViewModel(
         if (orchestrator != null) {
             scope.launch {
                 orchestrator.customers.collect { syncedCustomers ->
-                    if (syncedCustomers.isNotEmpty()) {
-                        if (_uiState.value.orders.isEmpty()) {
-                            val baseUrl = repository.getSetting("storefront_url")
-                            val token = repository.getSetting("storefront_token")
-                            if (!baseUrl.isNullOrBlank() && !token.isNullOrBlank()) {
-                                val remoteOrders = apiClient.getOrders(baseUrl, token).getOrNull().orEmpty()
-                                val mergedOrders = mergeWithLocalAndArchiveOrders(remoteOrders, baseUrl)
-                                _uiState.update { it.copy(orders = mergedOrders) }
-                            }
-                        }
-                        applyCustomersList(syncedCustomers)
-                    }
+                    applyCustomersList(syncedCustomers)
                 }
             }
         }
@@ -130,53 +119,6 @@ class CustomersViewModel(
         baseUrl: String,
     ): List<StorefrontOrderDto> {
         val byOrderNumber = remoteOrders.associateBy { it.orderNumber }.toMutableMap()
-        val isLocalTestMock = baseUrl.contains("127.0.0.1") || baseUrl.contains("localhost")
-
-        if (!isLocalTestMock) {
-            val archiveFile = File(_uiState.value.drupalArchivePath)
-            if (archiveFile.exists() && archiveFile.isFile) {
-                try {
-                    val archive = json.decodeFromString(DrupalArchivePayload.serializer(), archiveFile.readText())
-                    for (ord in archive.orders) {
-                        if (ord.customerEmail.isBlank()) continue
-                        val orderNum = ord.orderReference.ifBlank { "DRUPAL-${ord.orderId}" }
-                        if (!byOrderNumber.containsKey(orderNum)) {
-                            val ordId = "ord_drupal_${ord.orderId}"
-                            val custId = "cust_${ord.customerEmail.trim().lowercase().hashCode().toUInt().toString(16)}"
-                            byOrderNumber[orderNum] = StorefrontOrderDto(
-                                id = ordId,
-                                orderNumber = orderNum,
-                                customerId = custId,
-                                customerEmail = ord.customerEmail.trim(),
-                                customerName = ord.customerName,
-                                status = if (ord.status.uppercase() in listOf("COMPLETED", "DISPATCHED")) "DISPATCHED" else "PAID",
-                                paymentMethod = "ARCHIVE",
-                                subtotalAmount = ord.totalAmount,
-                                shippingOptionId = "standard",
-                                shippingLabel = "Archived Delivery",
-                                shippingAmount = 0.0,
-                                totalAmount = ord.totalAmount,
-                                currency = ord.currency,
-                                createdAt = ord.orderDate,
-                                updatedAt = ord.orderDate,
-                                items = ord.items.mapIndexed { idx, item ->
-                                    StorefrontOrderItemDto(
-                                        id = "${ordId}_item_$idx",
-                                        orderId = ordId,
-                                        inventoryItemId = item.referenceItemId ?: "drupal_${item.drupalNid ?: idx}",
-                                        sku = item.sku,
-                                        title = item.title,
-                                        price = item.soldPrice,
-                                        currency = item.currency,
-                                    )
-                                },
-                            )
-                        }
-                    }
-                } catch (_: Exception) {
-                }
-            }
-        }
 
         try {
             val reservations = repository.getAllReservations()
