@@ -295,6 +295,7 @@ private fun ConnectivitySettingsTab(
     var intervalSec by remember(state.syncIntervalSeconds) { mutableStateOf(state.syncIntervalSeconds) }
     var confirmReset by remember { mutableStateOf(false) }
     var flushOrdersOnReset by remember { mutableStateOf(false) }
+    var flushCustomersOnReset by remember { mutableStateOf(false) }
     var showPulsePairingModal by remember { mutableStateOf(false) }
 
     Card(
@@ -768,6 +769,25 @@ private fun ConnectivitySettingsTab(
                                 color = Color(0xFFB71C1C),
                             )
                         }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .clickable { flushCustomersOnReset = !flushCustomersOnReset }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                        ) {
+                            Checkbox(
+                                checked = flushCustomersOnReset,
+                                onCheckedChange = { flushCustomersOnReset = it },
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Also flush registered Storefront customers",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFB71C1C),
+                            )
+                        }
                         Spacer(modifier = Modifier.height(6.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = { confirmReset = false }) {
@@ -775,10 +795,12 @@ private fun ConnectivitySettingsTab(
                             }
                             Button(
                                 onClick = {
-                                    val flush = flushOrdersOnReset
+                                    val flushOrd = flushOrdersOnReset
+                                    val flushCust = flushCustomersOnReset
                                     confirmReset = false
                                     viewModel.resetStorefrontAndBackoffice(
-                                        flushOrders = flush,
+                                        flushOrders = flushOrd,
+                                        flushCustomers = flushCust,
                                         onResetComplete = onResetComplete,
                                     )
                                 },

@@ -403,6 +403,7 @@ class StorefrontApiClient(
         token: String,
         purge: Boolean = true,
         purgeOrders: Boolean = false,
+        purgeCustomers: Boolean = false,
     ): Result<PurgeListingsResponse> {
         return try {
             val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
@@ -414,6 +415,9 @@ class StorefrontApiClient(
                     }
                     if (purgeOrders) {
                         parameter("purgeOrders", "true")
+                    }
+                    if (purgeCustomers) {
+                        parameter("purgeCustomers", "true")
                     }
                 }
             }
@@ -457,6 +461,36 @@ class StorefrontApiClient(
                 Result.success(cleared)
             } else {
                 Result.failure(IllegalStateException("Purge orders failed with HTTP ${response.status.value}"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun purgeAllCustomers(
+        baseUrl: String,
+        token: String,
+    ): Result<Int> {
+        return try {
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.delete("$resolvedBase/api/v1/customers?purge=true") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                }
+            }
+            if (response.status == HttpStatusCode.OK || response.status == HttpStatusCode.NoContent) {
+                val bodyText = response.bodyAsText()
+                val cleared = if (bodyText.isNotBlank()) {
+                    try {
+                        val parsed = json.decodeFromString(PurgeListingsResponse.serializer(), bodyText)
+                        parsed.clearedCustomersCount
+                    } catch (_: Exception) {
+                        0
+                    }
+                } else 0
+                Result.success(cleared)
+            } else {
+                Result.failure(IllegalStateException("Purge customers failed with HTTP ${response.status.value}"))
             }
         } catch (e: Exception) {
             Result.failure(e)

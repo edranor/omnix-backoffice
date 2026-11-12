@@ -1001,6 +1001,7 @@ class SettingsViewModel(
 
     fun resetStorefrontAndBackoffice(
         flushOrders: Boolean = false,
+        flushCustomers: Boolean = false,
         onResetComplete: (() -> Unit)? = null,
     ) {
         scope.launch {
@@ -1018,12 +1019,20 @@ class SettingsViewModel(
             val token = _uiState.value.storefrontToken
             var remoteCleared = 0
             var ordersCleared = 0
+            var customersCleared = 0
             if (url.isNotBlank() && token.isNotBlank()) {
-                val purgeRes = apiClient.purgeAllListings(url, token, purge = true, purgeOrders = flushOrders)
+                val purgeRes = apiClient.purgeAllListings(
+                    url,
+                    token,
+                    purge = true,
+                    purgeOrders = flushOrders,
+                    purgeCustomers = flushCustomers,
+                )
                 if (purgeRes.isSuccess) {
                     val resp = purgeRes.getOrNull()
                     remoteCleared = resp?.clearedCount ?: 0
                     ordersCleared = resp?.clearedOrdersCount ?: 0
+                    customersCleared = resp?.clearedCustomersCount ?: 0
                 }
             }
             repository.clearAllStorefrontRecords()
@@ -1036,6 +1045,9 @@ class SettingsViewModel(
                         append("Storefront reset complete: purged $remoteCleared remote listings")
                         if (flushOrders) {
                             append(", $ordersCleared orders")
+                        }
+                        if (flushCustomers) {
+                            append(", $customersCleared customers")
                         }
                         append(" and unlocked $whCleared Omnix database items. (Sync daemon paused until re-enabled.)")
                     },
