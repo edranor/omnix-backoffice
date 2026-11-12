@@ -371,6 +371,7 @@ data class BundleItemSummary(
 @Serializable
 data class PurgeListingsResponse(
     val clearedCount: Int = 0,
+    val clearedOrdersCount: Int = 0,
     val status: String = "PURGED",
     val timestamp: String? = null,
 )

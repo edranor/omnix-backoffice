@@ -71,6 +71,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -293,6 +294,7 @@ private fun ConnectivitySettingsTab(
     var dbPathText by remember(state.warehouseDbPath) { mutableStateOf(state.warehouseDbPath) }
     var intervalSec by remember(state.syncIntervalSeconds) { mutableStateOf(state.syncIntervalSeconds) }
     var confirmReset by remember { mutableStateOf(false) }
+    var flushOrdersOnReset by remember { mutableStateOf(false) }
     var showPulsePairingModal by remember { mutableStateOf(false) }
 
     Card(
@@ -746,18 +748,44 @@ private fun ConnectivitySettingsTab(
                         Text("Reset Storefront...", color = Color(0xFFB71C1C))
                     }
                 } else {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { confirmReset = false }) {
-                            Text("Cancel")
-                        }
-                        Button(
-                            onClick = {
-                                confirmReset = false
-                                viewModel.resetStorefrontAndBackoffice(onResetComplete = onResetComplete)
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828)),
+                    Column(horizontalAlignment = Alignment.End) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .clickable { flushOrdersOnReset = !flushOrdersOnReset }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
                         ) {
-                            Text("Confirm Purge & Unlock")
+                            Checkbox(
+                                checked = flushOrdersOnReset,
+                                onCheckedChange = { flushOrdersOnReset = it },
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Also flush Storefront orders & sales history",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFB71C1C),
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { confirmReset = false }) {
+                                Text("Cancel")
+                            }
+                            Button(
+                                onClick = {
+                                    val flush = flushOrdersOnReset
+                                    confirmReset = false
+                                    viewModel.resetStorefrontAndBackoffice(
+                                        flushOrders = flush,
+                                        onResetComplete = onResetComplete,
+                                    )
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828)),
+                            ) {
+                                Text("Confirm Purge & Unlock")
+                            }
                         }
                     }
                 }

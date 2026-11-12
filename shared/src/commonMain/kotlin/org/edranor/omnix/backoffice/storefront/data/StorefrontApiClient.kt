@@ -402,7 +402,8 @@ class StorefrontApiClient(
         baseUrl: String,
         token: String,
         purge: Boolean = true,
-    ): Result<Int> {
+        purgeOrders: Boolean = false,
+    ): Result<PurgeListingsResponse> {
         return try {
             val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
                 client.delete("$resolvedBase/api/v1/listings") {
@@ -411,18 +412,51 @@ class StorefrontApiClient(
                     if (purge) {
                         parameter("purge", "true")
                     }
+                    if (purgeOrders) {
+                        parameter("purgeOrders", "true")
+                    }
                 }
             }
             if (response.status == HttpStatusCode.OK || response.status == HttpStatusCode.NoContent) {
                 val bodyText = response.bodyAsText()
                 if (bodyText.isNotBlank()) {
                     val decoded = json.decodeFromString(PurgeListingsResponse.serializer(), bodyText)
-                    Result.success(decoded.clearedCount)
+                    Result.success(decoded)
                 } else {
-                    Result.success(0)
+                    Result.success(PurgeListingsResponse())
                 }
             } else {
                 Result.failure(IllegalStateException("Purge listings failed with HTTP ${response.status.value}"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun purgeAllOrders(
+        baseUrl: String,
+        token: String,
+    ): Result<Int> {
+        return try {
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.delete("$resolvedBase/api/v1/orders?purge=true") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                    contentType(ContentType.Application.Json)
+                }
+            }
+            if (response.status == HttpStatusCode.OK || response.status == HttpStatusCode.NoContent) {
+                val bodyText = response.bodyAsText()
+                val cleared = if (bodyText.isNotBlank()) {
+                    try {
+                        val parsed = json.decodeFromString(PurgeListingsResponse.serializer(), bodyText)
+                        parsed.clearedOrdersCount
+                    } catch (_: Exception) {
+                        0
+                    }
+                } else 0
+                Result.success(cleared)
+            } else {
+                Result.failure(IllegalStateException("Purge orders failed with HTTP ${response.status.value}"))
             }
         } catch (e: Exception) {
             Result.failure(e)

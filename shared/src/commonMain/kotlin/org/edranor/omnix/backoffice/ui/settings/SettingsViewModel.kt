@@ -999,7 +999,10 @@ class SettingsViewModel(
         }
     }
 
-    fun resetStorefrontAndBackoffice(onResetComplete: (() -> Unit)? = null) {
+    fun resetStorefrontAndBackoffice(
+        flushOrders: Boolean = false,
+        onResetComplete: (() -> Unit)? = null,
+    ) {
         scope.launch {
             // Stop the background sync loop and await any in-flight sync iteration before resetting
             repository.setSetting("sync_daemon_paused", "true")
@@ -1014,10 +1017,13 @@ class SettingsViewModel(
             val url = _uiState.value.storefrontUrl
             val token = _uiState.value.storefrontToken
             var remoteCleared = 0
+            var ordersCleared = 0
             if (url.isNotBlank() && token.isNotBlank()) {
-                val purgeRes = apiClient.purgeAllListings(url, token, purge = true)
+                val purgeRes = apiClient.purgeAllListings(url, token, purge = true, purgeOrders = flushOrders)
                 if (purgeRes.isSuccess) {
-                    remoteCleared = purgeRes.getOrDefault(0)
+                    val resp = purgeRes.getOrNull()
+                    remoteCleared = resp?.clearedCount ?: 0
+                    ordersCleared = resp?.clearedOrdersCount ?: 0
                 }
             }
             repository.clearAllStorefrontRecords()
@@ -1026,7 +1032,13 @@ class SettingsViewModel(
                 it.copy(
                     isResettingStorefront = false,
                     auditIssues = emptyList(),
-                    feedbackMessage = "Storefront reset complete: purged $remoteCleared remote listings and unlocked $whCleared Omnix database items. (Sync daemon paused until re-enabled.)",
+                    feedbackMessage = buildString {
+                        append("Storefront reset complete: purged $remoteCleared remote listings")
+                        if (flushOrders) {
+                            append(", $ordersCleared orders")
+                        }
+                        append(" and unlocked $whCleared Omnix database items. (Sync daemon paused until re-enabled.)")
+                    },
                     isError = false,
                 )
             }
