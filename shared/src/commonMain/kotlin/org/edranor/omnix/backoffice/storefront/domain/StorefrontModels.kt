@@ -148,6 +148,7 @@ data class ShippingRateConfig(
 data class StorefrontBranding(
     val storeName: String,
     val tagline: String = "",
+    val publicUrl: String? = null,
     val logoImageHash: String? = null,
     val heroBannerImageHash: String? = null,
     val themePreset: String = "OMNIX_CLASSIC",

@@ -47,6 +47,7 @@ data class StorefrontCmsUiState(
     // Branding
     val storeName: String = "Omnix Collectibles",
     val tagline: String = "Curated Rare Collectibles, Historical Artifacts & Ephemera",
+    val publicUrl: String = "",
     val themePreset: String = "OMNIX_CLASSIC",
     val accentColorHex: String = "#041E49",
     val logoImageHash: String = "",
@@ -170,6 +171,7 @@ class StorefrontCmsViewModel(
     fun updateBranding(
         storeName: String? = null,
         tagline: String? = null,
+        publicUrl: String? = null,
         themePreset: String? = null,
         accentColorHex: String? = null,
         logoImageHash: String? = null,
@@ -179,6 +181,7 @@ class StorefrontCmsViewModel(
             current.copy(
                 storeName = storeName ?: current.storeName,
                 tagline = tagline ?: current.tagline,
+                publicUrl = publicUrl ?: current.publicUrl,
                 themePreset = themePreset ?: current.themePreset,
                 accentColorHex = accentColorHex ?: current.accentColorHex,
                 logoImageHash = logoImageHash ?: current.logoImageHash,
@@ -345,6 +348,7 @@ class StorefrontCmsViewModel(
             // 1. First populate from backoffice settings if saved locally
             val localStoreName = repository.getSetting("storefront_name")
             val localTagline = repository.getSetting("storefront_tagline")
+            val localPublicUrl = repository.getSetting("storefront_public_url")
             val localTheme = repository.getSetting("storefront_theme")
             val localAccent = repository.getSetting("storefront_accent")
             val localLogo = repository.getSetting("storefront_logo_hash")
@@ -374,6 +378,7 @@ class StorefrontCmsViewModel(
                 current.copy(
                     storeName = localStoreName?.takeIf { it.isNotBlank() } ?: current.storeName,
                     tagline = localTagline ?: current.tagline,
+                    publicUrl = localPublicUrl ?: current.publicUrl,
                     themePreset = localTheme ?: current.themePreset,
                     accentColorHex = localAccent ?: current.accentColorHex,
                     logoImageHash = localLogo ?: current.logoImageHash,
@@ -411,6 +416,7 @@ class StorefrontCmsViewModel(
                         current.copy(
                             storeName = remote.branding.storeName,
                             tagline = remote.branding.tagline,
+                            publicUrl = remote.branding.publicUrl ?: current.publicUrl,
                             themePreset = remote.branding.themePreset,
                             accentColorHex = remote.branding.accentColorHex,
                             logoImageHash = remote.branding.logoImageHash ?: "",
@@ -473,6 +479,7 @@ class StorefrontCmsViewModel(
             // 1. Cache to local repository
             repository.setSetting("storefront_name", state.storeName)
             repository.setSetting("storefront_tagline", state.tagline)
+            repository.setSetting("storefront_public_url", state.publicUrl)
             repository.setSetting("storefront_theme", state.themePreset)
             repository.setSetting("storefront_accent", state.accentColorHex)
             repository.setSetting("storefront_logo_hash", state.logoImageHash)
@@ -502,6 +509,7 @@ class StorefrontCmsViewModel(
                 branding = StorefrontBranding(
                     storeName = state.storeName,
                     tagline = state.tagline,
+                    publicUrl = state.publicUrl.ifBlank { null },
                     logoImageHash = state.logoImageHash.ifBlank { null },
                     heroBannerImageHash = state.heroBannerImageHash.ifBlank { null },
                     themePreset = state.themePreset,

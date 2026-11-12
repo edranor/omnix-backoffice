@@ -282,6 +282,18 @@ private fun BrandingTab(
                 singleLine = true,
             )
 
+            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+            OutlinedTextField(
+                value = state.publicUrl,
+                onValueChange = { viewModel.updateBranding(publicUrl = it) },
+                label = { Text("Public Storefront Base URL") },
+                placeholder = { Text("https://coins.example.co.uk") },
+                supportingText = { Text("Public URL used for buyer links in emails and eBay/marketplace showcase references.") },
+                modifier = Modifier.fillMaxWidth(0.8f),
+                singleLine = true,
+            )
+
             Spacer(modifier = Modifier.height(Dimens.spacingLarge))
             HorizontalDivider()
             Spacer(modifier = Modifier.height(Dimens.spacingLarge))
