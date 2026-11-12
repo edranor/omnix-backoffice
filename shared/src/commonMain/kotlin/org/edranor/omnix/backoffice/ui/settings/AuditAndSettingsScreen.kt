@@ -294,6 +294,7 @@ private fun ConnectivitySettingsTab(
     var dbPathText by remember(state.warehouseDbPath) { mutableStateOf(state.warehouseDbPath) }
     var intervalSec by remember(state.syncIntervalSeconds) { mutableStateOf(state.syncIntervalSeconds) }
     var confirmReset by remember { mutableStateOf(false) }
+    var confirmResetText by remember { mutableStateOf("") }
     var flushOrdersOnReset by remember { mutableStateOf(false) }
     var flushCustomersOnReset by remember { mutableStateOf(false) }
     var showPulsePairingModal by remember { mutableStateOf(false) }
@@ -743,12 +744,21 @@ private fun ConnectivitySettingsTab(
 
                 if (!confirmReset) {
                     OutlinedButton(
-                        onClick = { confirmReset = true },
+                        onClick = {
+                            confirmResetText = ""
+                            confirmReset = true
+                        },
                         enabled = !state.isResettingStorefront,
                     ) {
                         Text("Reset Storefront...", color = Color(0xFFB71C1C))
                     }
                 } else {
+                    val isConfirmationValid = confirmResetText.trim().let {
+                        it.equals("Purge & Lock", ignoreCase = true) ||
+                            it.equals("Purge and Lock", ignoreCase = true) ||
+                            it.equals("Purge & Unlock", ignoreCase = true) ||
+                            it.equals("Purge and Unlock", ignoreCase = true)
+                    }
                     Column(horizontalAlignment = Alignment.End) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -788,9 +798,21 @@ private fun ConnectivitySettingsTab(
                                 color = Color(0xFFB71C1C),
                             )
                         }
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = confirmResetText,
+                            onValueChange = { confirmResetText = it },
+                            label = { Text("Type \"Purge & Lock\" to confirm", fontSize = 11.sp) },
+                            placeholder = { Text("Purge & Lock", fontSize = 11.sp) },
+                            singleLine = true,
+                            modifier = Modifier.width(280.dp),
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { confirmReset = false }) {
+                            OutlinedButton(onClick = {
+                                confirmReset = false
+                                confirmResetText = ""
+                            }) {
                                 Text("Cancel")
                             }
                             Button(
@@ -798,12 +820,14 @@ private fun ConnectivitySettingsTab(
                                     val flushOrd = flushOrdersOnReset
                                     val flushCust = flushCustomersOnReset
                                     confirmReset = false
+                                    confirmResetText = ""
                                     viewModel.resetStorefrontAndBackoffice(
                                         flushOrders = flushOrd,
                                         flushCustomers = flushCust,
                                         onResetComplete = onResetComplete,
                                     )
                                 },
+                                enabled = isConfirmationValid && !state.isResettingStorefront,
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828)),
                             ) {
                                 Text("Confirm Purge & Unlock")
