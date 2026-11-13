@@ -92,7 +92,13 @@ fun ReservationHoldDialog(
     var buyerEmail by remember { mutableStateOf(sourceInquiry?.sender_email ?: "") }
     var buyerPostalAddress by remember { mutableStateOf("") }
     var reservationNotes by remember {
-        mutableStateOf(if (sourceInquiry != null) "Hold from enquiry ${sourceInquiry.inquiry_id}" else "")
+        mutableStateOf(
+            if (sourceInquiry != null) {
+                "Hold from enquiry by ${sourceInquiry.sender_name}"
+            } else {
+                ""
+            },
+        )
     }
 
     var errorMessage by remember { mutableStateOf<String?>(null) }

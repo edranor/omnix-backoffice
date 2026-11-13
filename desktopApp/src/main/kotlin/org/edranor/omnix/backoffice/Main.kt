@@ -43,8 +43,10 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import org.edranor.omnix.backoffice.database.BackofficeDatabaseFactory
 import org.edranor.omnix.backoffice.platform.AutostartManager
+import org.edranor.omnix.backoffice.platform.DaemonLifecyclePolicy
 import org.edranor.omnix.backoffice.platform.JvmPlatformFilePicker
 import org.edranor.omnix.backoffice.platform.PdfOrderSlipPrinter
+import org.edranor.omnix.backoffice.platform.WindowCloseAction
 import org.edranor.omnix.backoffice.server.BackofficeLocalApiServer
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
@@ -56,6 +58,7 @@ import java.awt.GraphicsEnvironment
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URI
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.system.exitProcess
 
 fun main(args: Array<String>) {
@@ -69,7 +72,8 @@ fun main(args: Array<String>) {
 
     // 2. Initialize Database & Repositories
     val dbFile = resolveBackofficeDbFile()
-    val db = BackofficeDatabaseFactory.createDatabase(dbFile)
+    val managedDb = BackofficeDatabaseFactory.createManagedDatabase(dbFile)
+    val db = managedDb.database
     val repository = BackofficeRepository(db)
     val warehouseGateway = SqliteWarehouseGateway(
         pathProvider = { repository.getSetting("warehouse_db_path") },
@@ -85,8 +89,7 @@ fun main(args: Array<String>) {
         repository = repository,
         warehouseGateway = warehouseGateway,
     )
-    val isDaemonPaused = repository.getSetting("sync_daemon_paused")?.toBooleanStrictOrNull() ?: false
-    if (!isDaemonPaused) {
+    if (repository.isDaemonServiceActive()) {
         val intervalSec = repository.getSetting("storefront_sync_interval")?.toIntOrNull() ?: 15
         orchestrator.startSyncLoop(
             baseUrlProvider = { repository.getSetting("storefront_url") },
@@ -106,6 +109,25 @@ fun main(args: Array<String>) {
         storefrontTokenProvider = { repository.getSetting("storefront_token") },
     )
     localServer.start(wait = false)
+
+    val servicesStopped = AtomicBoolean(false)
+    fun shutdownServices() {
+        if (servicesStopped.compareAndSet(false, true)) {
+            orchestrator.stopSyncLoop()
+            localServer.stop(gracePeriodMillis = 100L, timeoutMillis = 500L)
+            apiClient.close()
+        }
+    }
+
+    Runtime.getRuntime().addShutdownHook(
+        Thread(
+            {
+                shutdownServices()
+                managedDb.close()
+            },
+            "OmnixBackOffice-Shutdown",
+        ),
+    )
 
     // 5. Compose Desktop Shell & Tray
     val initialWindowBounds = resolveInitialWindowBounds(repository)
@@ -167,8 +189,7 @@ fun main(args: Array<String>) {
                 Separator()
                 Item("Exit", onClick = {
                     persistWindowBounds(repository, windowState)
-                    orchestrator.stopSyncLoop()
-                    localServer.stop()
+                    shutdownServices()
                     exitApplication()
                 })
             },
@@ -177,9 +198,16 @@ fun main(args: Array<String>) {
         if (isWindowVisible) {
             Window(
                 onCloseRequest = {
-                    // Save window size/position and minimize to tray on close
                     persistWindowBounds(repository, windowState)
-                    isWindowVisible = false
+                    when (DaemonLifecyclePolicy.resolveWindowCloseAction(repository)) {
+                        WindowCloseAction.MINIMIZE_TO_TRAY -> {
+                            isWindowVisible = false
+                        }
+                        WindowCloseAction.EXIT_APPLICATION -> {
+                            shutdownServices()
+                            exitApplication()
+                        }
+                    }
                 },
                 state = windowState,
                 title = "Omnix BackOffice",

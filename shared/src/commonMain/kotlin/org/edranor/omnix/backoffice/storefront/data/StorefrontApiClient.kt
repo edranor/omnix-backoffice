@@ -866,4 +866,8 @@ class StorefrontApiClient(
             }
         }
     }
+
+    fun close() {
+        client.close()
+    }
 }

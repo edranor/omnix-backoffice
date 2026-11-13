@@ -30,6 +30,9 @@ import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.HealthResponse
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.storefront.domain.SyncProgressState
+import org.edranor.omnix.backoffice.storefront.domain.extractPayloadDescription
+import org.edranor.omnix.backoffice.storefront.domain.extractPayloadSku
+import org.edranor.omnix.backoffice.storefront.domain.formatActivityEventSummary
 import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
 import org.edranor.omnix.backoffice.ui.fulfillment.buildReservationGroups
 import org.edranor.omnix.backoffice.ui.fulfillment.isInquiryActionableUnread
@@ -79,7 +82,7 @@ class DashboardViewModel(
     }
 
     fun refreshLocalStatus() {
-        val daemonPaused = repository.getSetting("sync_daemon_paused")?.trim()?.toBooleanStrictOrNull() ?: false
+        val daemonPaused = repository.isDaemonPaused()
         viewModelScope.launch {
             try {
                 val configuredPath = repository.getSetting("warehouse_db_path")
@@ -131,14 +134,14 @@ class DashboardViewModel(
     }
 
     fun refresh() {
-        val initialDaemonPaused = repository.getSetting("sync_daemon_paused")?.trim()?.toBooleanStrictOrNull() ?: false
+        val initialDaemonPaused = repository.isDaemonPaused()
         _uiState.value = _uiState.value.copy(
             isLoading = true,
             isDaemonRunning = !initialDaemonPaused,
         )
         viewModelScope.launch {
             try {
-                val daemonPaused = repository.getSetting("sync_daemon_paused")?.trim()?.toBooleanStrictOrNull() ?: false
+                val daemonPaused = repository.isDaemonPaused()
                 val configuredPath = repository.getSetting("warehouse_db_path")
                 if (!configuredPath.isNullOrBlank()) {
                     warehouseGateway.setDatabasePath(configuredPath.trim())
@@ -236,6 +239,21 @@ class DashboardViewModel(
                         descriptions[itemId] = desc
                     }
                 }
+                val sanitizedEvents = events.map { event ->
+                    val itemId = event.inventory_item_id
+                    val listing = itemId?.let { listingsById[it] }
+                    val itemDesc = itemId?.let { descriptions[it] }
+                        ?: extractPayloadDescription(event.raw_payload_json, json)
+                    val sku = listing?.sku ?: extractPayloadSku(event.raw_payload_json, json)
+                    val cleanSummary = formatActivityEventSummary(
+                        summary = event.summary,
+                        inventoryItemId = itemId,
+                        itemDescription = itemDesc,
+                        sku = sku,
+                        listingId = listing?.storefront_listing_id,
+                    )
+                    if (cleanSummary == event.summary) event else event.copy(summary = cleanSummary)
+                }
 
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
@@ -256,7 +274,7 @@ class DashboardViewModel(
                     recentSalesOrdersCount = soldOrdersCount,
                     recentSalesItemsCount = soldCount,
                     recentSalesRevenue = soldRevenue,
-                    recentEvents = events,
+                    recentEvents = sanitizedEvents,
                     itemDescriptions = descriptions,
                 )
             } catch (e: Exception) {

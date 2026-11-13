@@ -1756,7 +1756,7 @@ private fun AuditIssueCard(
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = issue.sku ?: issue.storefrontListingId,
+                        text = issue.sku?.takeIf { it.isNotBlank() } ?: issue.title,
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp,
                     )

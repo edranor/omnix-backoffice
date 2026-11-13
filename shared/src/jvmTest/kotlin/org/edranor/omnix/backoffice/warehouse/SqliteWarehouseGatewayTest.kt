@@ -900,4 +900,57 @@ class SqliteWarehouseGatewayTest {
             }
         }
     }
+
+    @Test
+    fun testGetItemsForSaleLoadsAllReferenceItemImagesWhenNoInventoryImagesExist() = runTest {
+        DriverManager.getConnection("jdbc:sqlite:${tempDbFile.absolutePath}").use { c ->
+            c.createStatement().use { stmt ->
+                stmt.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS reference_item_image (
+                        id TEXT PRIMARY KEY,
+                        reference_item_id TEXT NOT NULL,
+                        image_hash TEXT NOT NULL,
+                        original_filename TEXT,
+                        caption TEXT,
+                        is_primary INTEGER DEFAULT 0,
+                        sort_order INTEGER DEFAULT 0
+                    );
+                    """.trimIndent(),
+                )
+                stmt.execute("UPDATE inventory_item SET status = 'FOR_SALE' WHERE id = 'inv_sov_1'")
+                stmt.execute("DELETE FROM inventory_item_image WHERE inventory_item_id = 'inv_sov_1'")
+                stmt.execute(
+                    """
+                    INSERT OR REPLACE INTO reference_item_image (id, reference_item_id, image_hash, original_filename, caption, is_primary, sort_order)
+                    VALUES
+                        ('ref_img_1', 'ref_sov', 'hash_ref_obv', 'obverse.jpg', 'Obverse', 1, 0),
+                        ('ref_img_2', 'ref_sov', 'hash_ref_rev', 'reverse.jpg', 'Reverse', 0, 1);
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        val fallbackItem = gateway.getItemsForSale().find { it.inventoryItemId == "inv_sov_1" }
+        assertNotNull(fallbackItem)
+        assertEquals(listOf("hash_ref_obv", "hash_ref_rev"), fallbackItem.images.map { it.hash })
+        assertEquals("PRIMARY", fallbackItem.images[0].role)
+        assertEquals("ADDITIONAL", fallbackItem.images[1].role)
+
+        // Inventory-specific images still take precedence over reference images when present
+        DriverManager.getConnection("jdbc:sqlite:${tempDbFile.absolutePath}").use { c ->
+            c.createStatement().use { stmt ->
+                stmt.execute(
+                    """
+                    INSERT OR REPLACE INTO inventory_item_image (id, inventory_item_id, image_hash, caption, is_primary, sort_order)
+                    VALUES ('inv_img_override', 'inv_sov_1', 'hash_inv_override', 'Custom Photo', 1, 0);
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        val overrideItem = gateway.getItemsForSale().find { it.inventoryItemId == "inv_sov_1" }
+        assertNotNull(overrideItem)
+        assertEquals(listOf("hash_inv_override"), overrideItem.images.map { it.hash })
+    }
 }

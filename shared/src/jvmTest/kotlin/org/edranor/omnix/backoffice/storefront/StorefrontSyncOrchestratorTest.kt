@@ -20,9 +20,14 @@ package org.edranor.omnix.backoffice.storefront
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.database.BackofficeDatabaseManager
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.storefront.domain.ListingImageHash
+import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails
+import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
+import org.edranor.omnix.backoffice.storefront.domain.ListingPricing
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseImageInfo
@@ -50,6 +55,7 @@ class StorefrontSyncOrchestratorTest {
     private var lastAckedCursor: String? = null
     private var lastUpdatedListingPayload: String? = null
     private val publishedListingPayloads = mutableListOf<String>()
+    private val uploadedImageHashes = mutableListOf<String>()
     private var syncUpdatesResponseOverride: String? = null
 
     @Before
@@ -238,6 +244,9 @@ class StorefrontSyncOrchestratorTest {
         }
 
         server.createContext("/api/v1/listings/lst_active_01") { exchange ->
+            if (exchange.requestMethod == "PUT") {
+                lastUpdatedListingPayload = exchange.requestBody.reader().readText()
+            }
             val resp = """
                 {
                     "storefrontListingId": "lst_active_01",
@@ -249,6 +258,34 @@ class StorefrontSyncOrchestratorTest {
             exchange.responseHeaders.add("Content-Type", "application/json")
             val b = resp.toByteArray()
             exchange.sendResponseHeaders(200, b.size.toLong())
+            exchange.responseBody.write(b)
+            exchange.close()
+        }
+
+        server.createContext("/api/v1/images/check") { exchange ->
+            val reqBody = exchange.requestBody.reader().readText()
+            val resp = if (reqBody.contains("hash_rev_2")) {
+                """{"missing":["hash_rev_2"]}"""
+            } else {
+                """{"missing":[]}"""
+            }
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            val b = resp.toByteArray()
+            exchange.sendResponseHeaders(200, b.size.toLong())
+            exchange.responseBody.write(b)
+            exchange.close()
+        }
+
+        server.createContext("/api/v1/images") { exchange ->
+            val hashHeader = exchange.requestHeaders.getFirst("X-Image-Hash")
+            if (!hashHeader.isNullOrBlank()) {
+                uploadedImageHashes.add(hashHeader)
+            }
+            exchange.requestBody.readBytes()
+            val resp = "{}"
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            val b = resp.toByteArray()
+            exchange.sendResponseHeaders(201, b.size.toLong())
             exchange.responseBody.write(b)
             exchange.close()
         }
@@ -511,6 +548,11 @@ class StorefrontSyncOrchestratorTest {
         assertEquals(420.0, savedValid.asking_price)
         assertEquals("FOR_SALE", fakeWarehouse.itemStatuses["inv_staged_valid"])
 
+        val autoPubEvent = repository.getRecentSyncEvents(10).find { it.event_id == "evt_autopub_inv_staged_valid" }
+        assertNotNull(autoPubEvent)
+        assertEquals("Auto-published item 1902 Sovereign with SKU COIN-10001.", autoPubEvent.summary)
+        assertTrue(!autoPubEvent.summary.contains("inv_staged_valid"))
+
         // Unpriced item must NOT be published and must be flagged FOR_SALE_INVALID
         val savedUnpriced = repository.getListing("inv_staged_unpriced")
         assertEquals(null, savedUnpriced)
@@ -733,8 +775,72 @@ class StorefrontSyncOrchestratorTest {
         assertFalse(orchestrator.isConnectivityFailure("JSON parsing exception: unexpected token"))
     }
 
+    @Test
+    fun testPropagateWarehouseRevisionsUploadsAndSyncsSecondImageForActiveListing() = runTest {
+        val baseUrl = "http://127.0.0.1:$port"
+        val token = "test_token"
+
+        val initialPayload = ListingPayload(
+            inventoryItemId = "inv_active_01",
+            targetChannel = "direct",
+            pricing = ListingPricing(askingPrice = 15.0, currency = "GBP"),
+            item = ListingItemDetails(
+                title = "Singapore 1982 10 Dollar",
+                sku = "COIN-10077",
+                imageHashes = listOf(
+                    ListingImageHash(hash = "hash_obv_1", role = "PRIMARY_OBVERSE"),
+                ),
+            ),
+            sku = "COIN-10077",
+            storefrontListingId = "lst_active_01",
+        )
+        repository.saveListing(
+            inventoryItemId = "inv_active_01",
+            storefrontListingId = "lst_active_01",
+            sku = "COIN-10077",
+            targetChannel = "DIRECT",
+            listingStatus = "ACTIVE",
+            askingPrice = 15.0,
+            currency = "GBP",
+            payloadJson = Json.encodeToString(ListingPayload.serializer(), initialPayload),
+        )
+
+        fakeWarehouse.items["inv_active_01"] = WarehouseItemSummary(
+            inventoryItemId = "inv_active_01",
+            storefrontListingId = "lst_active_01",
+            title = "Singapore 1982 10 Dollar",
+            categoryCode = "COINS",
+            status = "FOR_SALE",
+            askingPrice = 15.0,
+            sku = "COIN-10077",
+            images = listOf(
+                WarehouseImageInfo(hash = "hash_obv_1", isPrimary = true, role = "PRIMARY"),
+                WarehouseImageInfo(hash = "hash_rev_2", isPrimary = false, role = "ADDITIONAL"),
+            ),
+        )
+        fakeWarehouse.imageBytes["hash_rev_2"] = byteArrayOf(0xFF.toByte(), 0xD8.toByte())
+
+        val rev1 = orchestrator.propagateWarehouseRevisions(baseUrl, token).getOrThrow()
+        assertEquals(1, rev1)
+        assertTrue(uploadedImageHashes.contains("hash_rev_2"))
+        val updatedPut = lastUpdatedListingPayload
+        assertNotNull(updatedPut)
+        assertTrue(updatedPut.contains("hash_obv_1"))
+        assertTrue(updatedPut.contains("hash_rev_2"))
+        assertTrue(updatedPut.contains("REVERSE"))
+
+        val saved = repository.getListing("inv_active_01")
+        assertNotNull(saved)
+        assertTrue(saved.payload_json.contains("hash_rev_2"))
+
+        // Subsequent run is idempotent once images match stored payload_json
+        val rev2 = orchestrator.propagateWarehouseRevisions(baseUrl, token).getOrThrow()
+        assertEquals(0, rev2)
+    }
+
     private class FakeWarehouseGateway : WarehouseGateway {
         val items = mutableMapOf<String, WarehouseItemSummary>()
+        val imageBytes = mutableMapOf<String, ByteArray>()
         val itemStatuses = mutableMapOf<String, String>()
         val trackedSkus = mutableMapOf<String, String>()
         val trackedStatuses = mutableMapOf<String, String>()
@@ -748,7 +854,7 @@ class StorefrontSyncOrchestratorTest {
         override suspend fun getItemById(inventoryItemId: String): WarehouseItemSummary? = items[inventoryItemId]
         override suspend fun getItemsForSale(): List<WarehouseItemSummary> = items.values.toList()
         override suspend fun getImagesForItem(inventoryItemId: String): List<WarehouseImageInfo> = emptyList()
-        override suspend fun getImageBytes(hash: String): ByteArray? = null
+        override suspend fun getImageBytes(hash: String): ByteArray? = imageBytes[hash]
 
         override suspend fun markItemStatus(inventoryItemId: String, status: String): Boolean {
             itemStatuses[inventoryItemId] = status

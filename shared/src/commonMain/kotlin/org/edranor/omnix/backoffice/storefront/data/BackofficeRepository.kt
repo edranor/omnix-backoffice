@@ -390,6 +390,12 @@ class BackofficeRepository(
         queries.setSetting(key, value)
     }
 
+    fun isDaemonPaused(): Boolean {
+        return getSetting("sync_daemon_paused")?.lowercase()?.toBooleanStrictOrNull() ?: false
+    }
+
+    fun isDaemonServiceActive(): Boolean = !isDaemonPaused()
+
     fun getShippingRateOptions(): List<ShippingRateOption> {
         val raw = getSetting("shipping_rate_options_json")
         if (!raw.isNullOrBlank()) {

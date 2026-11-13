@@ -190,13 +190,18 @@ class StorefrontSyncOrchestrator(
                     showcaseUrl = updated.showcaseUrl ?: remote.showcaseUrl,
                 )
 
+                val drainedLabel = resolveHumanItemLabel(
+                    inventoryItemId = inventoryItemId,
+                    payloadJson = payloadJson,
+                    sku = assignedSku,
+                )
                 repository.logSyncEvent(
                     eventId = "evt_drain_${remote.storefrontListingId}",
                     timestamp = BackofficeRepository.currentIsoTimestamp(),
                     eventType = "QUEUE_DRAINED",
                     inventoryItemId = inventoryItemId,
                     channel = remote.targetChannel,
-                    summary = "Drained queued listing ${remote.storefrontListingId}, assigned SKU $assignedSku and activated.",
+                    summary = "Drained queued listing $drainedLabel, assigned SKU $assignedSku and activated.",
                     rawPayloadJson = payloadJson,
                 )
 
@@ -231,13 +236,14 @@ class StorefrontSyncOrchestrator(
                             soldTo = event.saleDetails?.buyerHandle,
                         )
                     }
+                    val soldLabel = resolveHumanItemLabel(itemId)
                     repository.logSyncEvent(
                         eventId = event.eventId,
                         timestamp = event.timestamp,
                         eventType = "ITEM_SOLD",
                         inventoryItemId = itemId,
                         channel = event.channel,
-                        summary = "Item $itemId sold on channel ${event.channel} for ${event.saleDetails?.soldPrice} ${event.saleDetails?.currency}",
+                        summary = "$soldLabel sold on channel ${event.channel} for ${event.saleDetails?.soldPrice} ${event.saleDetails?.currency}",
                         rawPayloadJson = rawJson,
                     )
                 }
@@ -285,13 +291,18 @@ class StorefrontSyncOrchestrator(
                                 )
                             )
                         }
+                        val inquirySubject = if (!resolvedItemId.isNullOrBlank()) {
+                            resolveHumanItemLabel(resolvedItemId, sku = listing?.sku)
+                        } else {
+                            listing?.sku?.takeIf { it.isNotBlank() } ?: "general"
+                        }
                         repository.logSyncEvent(
                             eventId = event.eventId,
                             timestamp = event.timestamp,
                             eventType = "INQUIRY_RECEIVED",
                             inventoryItemId = resolvedItemId,
                             channel = event.channel,
-                            summary = "Enquiry received from ${inquiry?.senderName} regarding ${listing?.sku ?: resolvedItemId ?: "general"}",
+                            summary = "Enquiry received from ${inquiry?.senderName} regarding $inquirySubject",
                             rawPayloadJson = rawJson,
                         )
                     }
@@ -329,13 +340,14 @@ class StorefrontSyncOrchestrator(
                             lastErrorMessage = event.error,
                         )
                     }
+                    val errorLabel = resolveHumanItemLabel(itemId)
                     repository.logSyncEvent(
                         eventId = event.eventId,
                         timestamp = event.timestamp,
                         eventType = "LISTING_ERROR",
                         inventoryItemId = itemId,
                         channel = event.channel,
-                        summary = "Listing error on item $itemId: ${event.error}",
+                        summary = "Listing error on $errorLabel: ${event.error}",
                         rawPayloadJson = rawJson,
                     )
                 }
@@ -505,12 +517,13 @@ class StorefrontSyncOrchestrator(
                 )
             }
 
+            val orderNumberText = inquiry?.orderNumber?.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""
             warehouseGateway.addProvenanceNote(
                 inventoryItemId = resolvedItemId,
                 note = if (isOnlinePaid) {
-                    "Order $sharedPaymentRef paid online by $buyerName (${inquiry?.senderEmail ?: "no email"}) via $paymentMethod."
+                    "Order$orderNumberText paid online by $buyerName (${inquiry?.senderEmail ?: "no email"}) via $paymentMethod."
                 } else {
-                    "Order hold ($itemResId, ref $sharedPaymentRef) placed by $buyerName (${inquiry?.senderEmail ?: "no email"}) via $paymentMethod."
+                    "Order hold$orderNumberText placed by $buyerName (${inquiry?.senderEmail ?: "no email"}) via $paymentMethod."
                 },
                 title = if (isOnlinePaid) "Order Paid Online" else "Order Placed on Hold",
             )
@@ -540,13 +553,17 @@ class StorefrontSyncOrchestrator(
             }
         }
 
+        val orderNumberTag = inquiry?.orderNumber?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
         val summaryDesc = if (isOnlinePaid) {
-            "Order $sharedPaymentRef (${targetItems.size} item(s)) paid online by $buyerName (£%.2f).".format(totalAgreedPrice)
+            "Order$orderNumberTag (${targetItems.size} item(s)) paid online by $buyerName (£%.2f).".format(totalAgreedPrice)
         } else if (targetItems.size > 1) {
-            "Basket order placed on hold ($sharedPaymentRef, ${targetItems.size} items) for $buyerName (£%.2f).".format(totalAgreedPrice)
+            "Basket order placed on hold$orderNumberTag (${targetItems.size} items) for $buyerName (£%.2f).".format(totalAgreedPrice)
         } else {
-            val skuLabel = primaryListing?.sku ?: primaryBundleItem.sku ?: "UNKNOWN"
-            "Order placed on hold ($sharedPaymentRef) for $buyerName ($skuLabel, £%.2f).".format(totalAgreedPrice)
+            val primaryLabel = resolveHumanItemLabel(
+                inventoryItemId = primaryListing?.inventory_item_id ?: resolvedPrimaryId,
+                sku = primaryListing?.sku ?: primaryBundleItem.sku,
+            )
+            "Order placed on hold$orderNumberTag for $buyerName ($primaryLabel, £%.2f).".format(totalAgreedPrice)
         }
 
         repository.logSyncEvent(
@@ -1176,18 +1193,45 @@ class StorefrontSyncOrchestrator(
                 continue
             }
 
-            // 4. If asking price in warehouse was modified
+            // 4. If asking price or attached images in warehouse were modified
             val priceDiffers = whItem.askingPrice != null &&
                 whItem.askingPrice > 0.0 &&
                 (listing.asking_price == null || kotlin.math.abs(whItem.askingPrice - listing.asking_price) >= 0.01)
 
-            if (priceDiffers) {
+            val existingPayload = if (listing.payload_json.isNotBlank() && listing.payload_json != "{}") {
+                try {
+                    json.decodeFromString(ListingPayload.serializer(), listing.payload_json)
+                } catch (_: Exception) {
+                    null
+                }
+            } else {
+                null
+            }
+            val existingImageHashes = existingPayload?.item?.imageHashes?.map { it.hash }
+            val currentImageHashes = whItem.images.map { it.hash }
+            val imagesDiffer = existingImageHashes != null &&
+                currentImageHashes.isNotEmpty() &&
+                currentImageHashes != existingImageHashes
+
+            if (priceDiffers || imagesDiffer) {
+                val effectiveAskingPrice = whItem.askingPrice?.takeIf { it > 0.0 }
+                    ?: listing.asking_price
+                    ?: whItem.purchasePrice
                 val updatedPayload = StorefrontPayloadBuilder.buildListingPayload(
                     item = whItem,
                     sku = listing.sku,
                     targetChannel = listing.target_channel,
-                    askingPrice = whItem.askingPrice,
+                    askingPrice = effectiveAskingPrice,
                 )
+                if (imagesDiffer) {
+                    val missingHashes = apiClient.checkImages(baseUrl, token, currentImageHashes).getOrDefault(emptyList())
+                    for (missingHash in missingHashes) {
+                        val bytes = warehouseGateway.getImageBytes(missingHash)
+                        if (bytes != null) {
+                            apiClient.uploadImage(baseUrl, token, missingHash, bytes)
+                        }
+                    }
+                }
                 if (listing.storefront_listing_id != null) {
                     val updRes = apiClient.updateListing(baseUrl, token, listing.storefront_listing_id, updatedPayload)
                     if (!updRes.isSuccess) {
@@ -1202,7 +1246,7 @@ class StorefrontSyncOrchestrator(
                     targetChannel = listing.target_channel,
                     showcaseUrl = listing.showcase_url,
                     listingStatus = listing.listing_status,
-                    askingPrice = whItem.askingPrice,
+                    askingPrice = effectiveAskingPrice,
                     currency = updatedPayload.pricing.currency,
                     listingTitleOverride = listing.listing_title_override,
                     sellerNotes = listing.seller_notes,
@@ -1213,16 +1257,29 @@ class StorefrontSyncOrchestrator(
                     storefrontListingId = listing.storefront_listing_id,
                     sku = listing.sku,
                     status = listing.listing_status,
-                    askingPrice = whItem.askingPrice,
+                    askingPrice = effectiveAskingPrice,
                     showcaseUrl = listing.showcase_url,
                 )
+                val revisionSummary = when {
+                    priceDiffers && imagesDiffer -> {
+                        val itemRef = listing.sku.takeIf { it.isNotBlank() }
+                            ?: resolveHumanItemLabel(listing.inventory_item_id, payloadJson, listing.sku)
+                        "Revised asking price (£${listing.asking_price} -> £${whItem.askingPrice}) and synced ${currentImageHashes.size} image(s) for $itemRef."
+                    }
+                    imagesDiffer -> {
+                        val itemRef = listing.sku.takeIf { it.isNotBlank() }
+                            ?: resolveHumanItemLabel(listing.inventory_item_id, payloadJson, listing.sku)
+                        "Synced ${currentImageHashes.size} image(s) for $itemRef."
+                    }
+                    else -> "Revised asking price for ${listing.sku} from £${listing.asking_price} to £${whItem.askingPrice}."
+                }
                 repository.logSyncEvent(
                     eventId = "evt_wh_rev_${listing.inventory_item_id}",
                     timestamp = BackofficeRepository.currentIsoTimestamp(),
                     eventType = "LISTING_REVISED",
                     inventoryItemId = listing.inventory_item_id,
                     channel = listing.target_channel,
-                    summary = "Revised asking price for ${listing.sku} from £${listing.asking_price} to £${whItem.askingPrice}.",
+                    summary = revisionSummary,
                     rawPayloadJson = payloadJson,
                 )
                 revisionsCount++
@@ -1396,13 +1453,18 @@ class StorefrontSyncOrchestrator(
                     targetChannel = payload.targetChannel,
                 )
 
+                val itemLabel = resolveHumanItemLabel(
+                    inventoryItemId = item.inventoryItemId,
+                    payloadJson = payloadJson,
+                    sku = assignedSku,
+                )
                 repository.logSyncEvent(
                     eventId = "evt_autopub_${item.inventoryItemId}",
                     timestamp = BackofficeRepository.currentIsoTimestamp(),
                     eventType = "ITEM_PUBLISHED",
                     inventoryItemId = item.inventoryItemId,
                     channel = payload.targetChannel,
-                    summary = "Auto-published item ${item.inventoryItemId} with SKU $assignedSku.",
+                    summary = "Auto-published item $itemLabel with SKU $assignedSku.",
                     rawPayloadJson = payloadJson,
                 )
                 publishedCount++
@@ -1670,5 +1732,26 @@ class StorefrontSyncOrchestrator(
         sJob?.cancel()
         job?.join()
         sJob?.join()
+    }
+
+    private suspend fun resolveHumanItemLabel(
+        inventoryItemId: String?,
+        payloadJson: String? = null,
+        sku: String? = null,
+    ): String {
+        val listing = inventoryItemId?.takeIf { it.isNotBlank() }?.let { repository.getListing(it) }
+        val whItem = inventoryItemId?.takeIf { it.isNotBlank() }?.let {
+            try {
+                warehouseGateway.getItemById(it)
+            } catch (_: Exception) {
+                null
+            }
+        }
+        return whItem?.toDisplayLabel(fallbackSku = sku ?: listing?.sku)
+            ?: extractPayloadDescription(payloadJson, json)
+            ?: listing?.toDerivedDescription(json)
+            ?: sku?.takeIf { it.isNotBlank() }
+            ?: listing?.sku?.takeIf { it.isNotBlank() }
+            ?: "item"
     }
 }

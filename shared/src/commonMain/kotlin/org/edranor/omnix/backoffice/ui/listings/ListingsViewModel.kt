@@ -787,16 +787,17 @@ class ListingsViewModel(
                 lastSyncedAt = nowStr,
             )
             warehouseGateway.markItemSold(inventoryItemId, effectivePrice, nowStr, "BackOffice Manual Sale")
+            val displayRef = resolveListingDisplayRef(inventoryItemId, listing)
             repository.logSyncEvent(
                 eventId = "evt_sold_${inventoryItemId}_${System.currentTimeMillis()}",
                 timestamp = nowStr,
                 eventType = "ITEM_SOLD",
                 inventoryItemId = inventoryItemId,
                 channel = listing?.target_channel ?: "DIRECT",
-                summary = "Marked ${listing?.sku ?: inventoryItemId} as SOLD (£%.2f).".format(effectivePrice),
+                summary = "Marked $displayRef as SOLD (£%.2f).".format(effectivePrice),
             )
             _uiState.value = _uiState.value.copy(
-                statusMessage = "Marked ${listing?.sku ?: inventoryItemId} as SOLD (£%.2f).".format(effectivePrice),
+                statusMessage = "Marked $displayRef as SOLD (£%.2f).".format(effectivePrice),
             )
             loadData()
         }
@@ -836,13 +837,14 @@ class ListingsViewModel(
                 note = "Item placed on hold in BackOffice Listings.",
                 title = "Item Placed on Hold",
             )
+            val displayRef = resolveListingDisplayRef(inventoryItemId, listing)
             repository.logSyncEvent(
                 eventId = "evt_hold_${inventoryItemId}_${System.currentTimeMillis()}",
                 timestamp = nowStr,
                 eventType = "ITEM_RESERVED",
                 inventoryItemId = inventoryItemId,
                 channel = listing?.target_channel ?: "DIRECT",
-                summary = "Placed ${listing?.sku ?: inventoryItemId} on hold.",
+                summary = "Placed $displayRef on hold.",
             )
             loadData()
         }
@@ -902,13 +904,14 @@ class ListingsViewModel(
                 title = "Hold Released",
             )
 
+            val displayRef = resolveListingDisplayRef(inventoryItemId, listing)
             repository.logSyncEvent(
                 eventId = "evt_rel_${inventoryItemId}_${System.currentTimeMillis()}",
                 timestamp = nowStr,
                 eventType = "HOLD_RELEASED",
                 inventoryItemId = inventoryItemId,
                 channel = listing?.target_channel ?: "DIRECT",
-                summary = "Released hold on ${listing?.sku ?: inventoryItemId}; restored to Active status.",
+                summary = "Released hold on $displayRef; restored to Active status.",
             )
 
             _uiState.value = _uiState.value.copy(
@@ -960,13 +963,14 @@ class ListingsViewModel(
                 title = "Item Relisted",
             )
 
+            val displayRef = resolveListingDisplayRef(inventoryItemId, listing)
             repository.logSyncEvent(
                 eventId = "evt_relist_${inventoryItemId}_${System.currentTimeMillis()}",
                 timestamp = nowStr,
                 eventType = "ITEM_RELISTED",
                 inventoryItemId = inventoryItemId,
                 channel = listing?.target_channel ?: "DIRECT",
-                summary = "Relisted ${listing?.sku ?: inventoryItemId}; returned to Active status.",
+                summary = "Relisted $displayRef; returned to Active status.",
             )
 
             _uiState.value = _uiState.value.copy(
@@ -996,13 +1000,14 @@ class ListingsViewModel(
                 askingPrice = listing?.asking_price,
                 showcaseUrl = listing?.showcase_url,
             )
+            val displayRef = resolveListingDisplayRef(inventoryItemId, listing)
             repository.logSyncEvent(
                 eventId = "evt_end_${inventoryItemId}_${System.currentTimeMillis()}",
                 timestamp = nowStr,
                 eventType = "LISTING_ENDED",
                 inventoryItemId = inventoryItemId,
                 channel = listing?.target_channel ?: "DIRECT",
-                summary = "Ended listing ${listing?.sku ?: inventoryItemId} and returned item to Owned status.",
+                summary = "Ended listing $displayRef and returned item to Owned status.",
             )
             loadData()
         }
@@ -1022,5 +1027,25 @@ class ListingsViewModel(
             )
             loadData()
         }
+    }
+
+    private suspend fun resolveListingDisplayRef(
+        inventoryItemId: String,
+        listing: Storefront_listing? = repository.getListing(inventoryItemId),
+    ): String {
+        listing?.sku?.takeIf { it.isNotBlank() }?.let { return it }
+        val whItem = if (warehouseGateway.isAvailable()) {
+            try {
+                warehouseGateway.getItemById(inventoryItemId)
+            } catch (_: Exception) {
+                null
+            }
+        } else {
+            null
+        }
+        return whItem?.toDerivedDescription()?.takeIf { it.isNotBlank() }
+            ?: whItem?.title?.takeIf { it.isNotBlank() }
+            ?: listing?.toDerivedDescription(json)
+            ?: "item"
     }
 }

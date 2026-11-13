@@ -248,3 +248,96 @@ fun formatNumismaticTitle(
 
     return "$matchedCountry $year $resolvedFaceValue$suffix"
 }
+
+private val INV_ID_REGEX = Regex("""\binv_[A-Za-z0-9_-]+\b""")
+private val LST_ID_REGEX = Regex("""\blst_[A-Za-z0-9_-]+\b""")
+private val PAREN_RES_ID_REGEX = Regex("""\s*\(\s*res_[A-Za-z0-9_-]+\s*\)""")
+private val LEADING_PAREN_RES_ID_REGEX = Regex("""\(\s*res_[A-Za-z0-9_-]+\s*,\s*""")
+private val RES_ID_REGEX = Regex("""\bres_[A-Za-z0-9_-]+\b""")
+
+/**
+ * Returns a human-readable label for a warehouse item (derived description first, then title/SKU).
+ */
+fun WarehouseItemSummary.toDisplayLabel(fallbackSku: String? = null): String {
+    return toDerivedDescription().takeIf { it.isNotBlank() }
+        ?: title.takeIf { it.isNotBlank() }
+        ?: sku?.takeIf { it.isNotBlank() }
+        ?: fallbackSku?.takeIf { it.isNotBlank() }
+        ?: "item"
+}
+
+/**
+ * Extracts a derived human-readable item description from a stored listing `payload_json`.
+ */
+fun extractPayloadDescription(
+    payloadJson: String?,
+    json: Json = Json { ignoreUnknownKeys = true },
+): String? {
+    if (payloadJson.isNullOrBlank() || payloadJson == "{}") return null
+    return try {
+        val payload = json.decodeFromString(ListingPayload.serializer(), payloadJson)
+        val gradeCode = payload.item.conditionCode?.takeIf { it.isNotBlank() }
+            ?: payload.item.attributes["Grade"]?.takeIf { it.isNotBlank() }
+        val addText = payload.item.additionalText?.takeIf { it.isNotBlank() }
+            ?: payload.item.section?.takeIf { it.isNotBlank() }
+        formatItemDescription(
+            title = payload.item.title,
+            additionalText = addText,
+            issueYear = payload.item.issueYear,
+            gradeCode = gradeCode,
+            countryName = payload.item.countryName,
+            faceValue = payload.item.faceValue,
+        ).takeIf { it.isNotBlank() }
+    } catch (_: Exception) {
+        null
+    }
+}
+
+/**
+ * Extracts the SKU from a stored listing `payload_json`, if present.
+ */
+fun extractPayloadSku(
+    payloadJson: String?,
+    json: Json = Json { ignoreUnknownKeys = true },
+): String? {
+    if (payloadJson.isNullOrBlank() || payloadJson == "{}") return null
+    return try {
+        val payload = json.decodeFromString(ListingPayload.serializer(), payloadJson)
+        payload.sku?.takeIf { it.isNotBlank() }
+    } catch (_: Exception) {
+        null
+    }
+}
+
+/**
+ * Replaces raw internal IDs (`inv_...`, `lst_...`, `res_...`, or a known item ID) in an
+ * activity log summary with human-readable item descriptions or SKUs for UI display.
+ */
+fun formatActivityEventSummary(
+    summary: String,
+    inventoryItemId: String? = null,
+    itemDescription: String? = null,
+    sku: String? = null,
+    listingId: String? = null,
+): String {
+    val itemReplacement = itemDescription?.takeIf { it.isNotBlank() }
+        ?: sku?.takeIf { it.isNotBlank() }
+        ?: "item"
+    val listingReplacement = sku?.takeIf { it.isNotBlank() }
+        ?: itemDescription?.takeIf { it.isNotBlank() }
+        ?: "listing"
+
+    var result = summary
+    if (!inventoryItemId.isNullOrBlank() && result.contains(inventoryItemId)) {
+        result = result.replace(inventoryItemId, itemReplacement)
+    }
+    if (!listingId.isNullOrBlank() && result.contains(listingId)) {
+        result = result.replace(listingId, listingReplacement)
+    }
+    result = result.replace(INV_ID_REGEX, itemReplacement)
+    result = result.replace(LST_ID_REGEX, listingReplacement)
+    result = result.replace(PAREN_RES_ID_REGEX, "")
+    result = result.replace(LEADING_PAREN_RES_ID_REGEX, "(")
+    result = result.replace(RES_ID_REGEX, "hold")
+    return result.trim()
+}

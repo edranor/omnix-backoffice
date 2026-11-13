@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.edranor.omnix.backoffice.database.Sync_event_log
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontHealthMetricsDto
+import org.edranor.omnix.backoffice.storefront.domain.formatActivityEventSummary
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixNavy
 import org.edranor.omnix.backoffice.ui.components.HealthIndicatorBar
@@ -418,7 +419,11 @@ fun DashboardScreen(
                                 }
 
                                 Text(
-                                    text = event.summary,
+                                    text = formatActivityEventSummary(
+                                        summary = event.summary,
+                                        inventoryItemId = event.inventory_item_id,
+                                        itemDescription = event.inventory_item_id?.let { state.itemDescriptions[it] },
+                                    ),
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Medium,
                                     modifier = Modifier.weight(1f),

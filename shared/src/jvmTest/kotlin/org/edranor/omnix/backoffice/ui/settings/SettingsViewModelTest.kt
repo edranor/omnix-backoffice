@@ -28,6 +28,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.edranor.omnix.backoffice.database.BackofficeDatabaseManager
 import org.edranor.omnix.backoffice.platform.BackgroundServiceController
+import org.edranor.omnix.backoffice.platform.DaemonLifecyclePolicy
+import org.edranor.omnix.backoffice.platform.WindowCloseAction
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
@@ -203,6 +205,7 @@ class SettingsViewModelTest {
     @After
     fun tearDown() {
         server.stop(0)
+        apiClient.close()
         Dispatchers.resetMain()
         driver.close()
     }
@@ -256,10 +259,12 @@ class SettingsViewModelTest {
         assertTrue(callbackFired)
         assertFalse(viewModel.uiState.value.isDaemonRunning)
         assertEquals("true", repository.getSetting("sync_daemon_paused"))
+        assertEquals(WindowCloseAction.EXIT_APPLICATION, DaemonLifecyclePolicy.resolveWindowCloseAction(repository))
 
         viewModel.toggleDaemon(true)
         assertTrue(viewModel.uiState.value.isDaemonRunning)
         assertEquals("false", repository.getSetting("sync_daemon_paused"))
+        assertEquals(WindowCloseAction.MINIMIZE_TO_TRAY, DaemonLifecyclePolicy.resolveWindowCloseAction(repository))
     }
 
     @Test

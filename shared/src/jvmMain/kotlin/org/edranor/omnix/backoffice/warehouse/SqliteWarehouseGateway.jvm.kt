@@ -648,49 +648,57 @@ class SqliteWarehouseGateway(
             ORDER BY rii.is_primary DESC, rii.sort_order ASC
         """.trimIndent()
 
+        val itemsWithInventoryImages = map.keys.toSet()
         try {
             conn.prepareStatement(refSqlWithFilename).use { stmt ->
-                val rs = stmt.executeQuery()
-                while (rs.next()) {
-                    val itemId = rs.getString("inventory_item_id")
-                    if (!map.containsKey(itemId)) {
-                        val isPrim = rs.getInt("is_primary") == 1
-                        map.getOrPut(itemId) { mutableListOf() }.add(
-                            WarehouseImageInfo(
-                                hash = rs.getString("image_hash"),
-                                caption = rs.getString("caption"),
-                                filePath = rs.getString("original_filename"),
-                                isPrimary = isPrim,
-                                role = if (isPrim) "PRIMARY" else "ADDITIONAL",
-                            ),
-                        )
-                    }
-                }
+                collectReferenceFallbackImages(
+                    rs = stmt.executeQuery(),
+                    itemsWithInventoryImages = itemsWithInventoryImages,
+                    map = map,
+                    includeFilename = true,
+                )
             }
         } catch (_: Exception) {
             try {
                 conn.prepareStatement(refSqlWithoutFilename).use { stmt ->
-                    val rs = stmt.executeQuery()
-                    while (rs.next()) {
-                        val itemId = rs.getString("inventory_item_id")
-                        if (!map.containsKey(itemId)) {
-                            val isPrim = rs.getInt("is_primary") == 1
-                            map.getOrPut(itemId) { mutableListOf() }.add(
-                                WarehouseImageInfo(
-                                    hash = rs.getString("image_hash"),
-                                    caption = rs.getString("caption"),
-                                    filePath = null,
-                                    isPrimary = isPrim,
-                                    role = if (isPrim) "PRIMARY" else "ADDITIONAL",
-                                ),
-                            )
-                        }
-                    }
+                    collectReferenceFallbackImages(
+                        rs = stmt.executeQuery(),
+                        itemsWithInventoryImages = itemsWithInventoryImages,
+                        map = map,
+                        includeFilename = false,
+                    )
                 }
             } catch (_: Exception) {}
         }
 
         return map
+    }
+
+    private fun collectReferenceFallbackImages(
+        rs: ResultSet,
+        itemsWithInventoryImages: Set<String>,
+        map: MutableMap<String, MutableList<WarehouseImageInfo>>,
+        includeFilename: Boolean,
+    ) {
+        while (rs.next()) {
+            val itemId = rs.getString("inventory_item_id")
+            if (itemId !in itemsWithInventoryImages) {
+                val hash = rs.getString("image_hash")
+                val isPrim = rs.getInt("is_primary") == 1
+                val itemImages = map.getOrPut(itemId) { mutableListOf() }
+                if (itemImages.none { it.hash == hash }) {
+                    itemImages.add(
+                        WarehouseImageInfo(
+                            hash = hash,
+                            caption = rs.getString("caption"),
+                            filePath = if (includeFilename) rs.getString("original_filename") else null,
+                            isPrimary = isPrim,
+                            role = if (isPrim) "PRIMARY" else "ADDITIONAL",
+                        ),
+                    )
+                }
+            }
+        }
     }
 
     override suspend fun getImagesForItem(inventoryItemId: String): List<WarehouseImageInfo> = withContext(Dispatchers.IO) {

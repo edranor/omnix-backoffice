@@ -857,9 +857,9 @@ private fun HistoricalTable(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    if (overrideTitle == null && derivedDesc == null) {
+                    if (overrideTitle == null && derivedDesc == null && !listing.sku.isNullOrBlank()) {
                         Text(
-                            text = "Item ID: ${listing.inventory_item_id}",
+                            text = "SKU: ${listing.sku}",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

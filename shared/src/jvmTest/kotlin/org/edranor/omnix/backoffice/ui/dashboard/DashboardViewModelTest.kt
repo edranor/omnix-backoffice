@@ -240,6 +240,39 @@ class DashboardViewModelTest {
     }
 
     @Test
+    fun testLegacyAutoPublishEventSummaryReplacesUuidWithDerivedDescription() = runTest(testDispatcher) {
+        val summary = WarehouseItemSummary(
+            inventoryItemId = "inv_1234567890abcdef",
+            title = "1887 Double Florin",
+            issueYear = 1887L,
+            conditionCode = "EF",
+            status = "FOR_SALE",
+            additionalText = "Victoria",
+            sku = "COIN-10042",
+        )
+        fakeWarehouse.itemsForSale.add(summary)
+        repository.logSyncEvent(
+            eventId = "evt_autopub_inv_1234567890abcdef",
+            timestamp = "2026-11-13T10:00:00",
+            eventType = "ITEM_PUBLISHED",
+            inventoryItemId = "inv_1234567890abcdef",
+            channel = "DIRECT",
+            summary = "Auto-published item inv_1234567890abcdef with SKU COIN-10042.",
+            rawPayloadJson = "{}",
+        )
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        val event = state.recentEvents.firstOrNull { it.event_id == "evt_autopub_inv_1234567890abcdef" }
+        assertEquals(
+            "Auto-published item 1887 [Victoria] Grade:EF Double Florin with SKU COIN-10042.",
+            event?.summary,
+        )
+        assertEquals(false, event?.summary?.contains("inv_") ?: true)
+    }
+
+    @Test
     fun testDaemonPausedReflectedInDashboardState() = runTest(testDispatcher) {
         advanceUntilIdle()
         assertEquals(true, viewModel.uiState.value.isDaemonRunning)

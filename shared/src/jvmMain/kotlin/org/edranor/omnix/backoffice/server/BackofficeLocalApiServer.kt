@@ -87,7 +87,7 @@ class BackofficeLocalApiServer(
             }
             routing {
                 get("/api/v1/health") {
-                    val isPaused = repository.getSetting("sync_daemon_paused")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false
+                    val isPaused = repository.isDaemonPaused()
                     if (isPaused) {
                         call.respond(
                             HttpStatusCode.ServiceUnavailable,

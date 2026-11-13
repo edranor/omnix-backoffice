@@ -40,6 +40,7 @@ import org.edranor.omnix.backoffice.storefront.domain.ShippingRateConfig
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateOption
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontOrderRequest
+import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 import java.io.File
@@ -512,7 +513,8 @@ class FulfillmentViewModel(
 
     fun openReservationDialogForInquiry(inquiry: Storefront_inquiry) {
         if (checkIsItemReserved(inquiry)) {
-            _uiState.update { it.copy(feedbackMessage = "Item ${inquiry.sku ?: inquiry.inventory_item_id ?: "item"} is already on hold.") }
+            val displayRef = resolveInquiryDisplayRef(inquiry)
+            _uiState.update { it.copy(feedbackMessage = "Item $displayRef is already on hold.") }
             return
         }
         scope.launch {
@@ -526,10 +528,14 @@ class FulfillmentViewModel(
             } else null
 
             if (checkIsItemReserved(inquiry, itemSummary)) {
+                val holdRef = sku?.takeIf { it.isNotBlank() }
+                    ?: itemSummary?.toDerivedDescription()?.takeIf { it.isNotBlank() }
+                    ?: itemSummary?.title?.takeIf { it.isNotBlank() }
+                    ?: resolveInquiryDisplayRef(inquiry)
                 _uiState.update {
                     it.copy(
                         isSelectedInquiryReserved = true,
-                        feedbackMessage = "Item ${sku ?: itemId} is already on hold.",
+                        feedbackMessage = "Item $holdRef is already on hold.",
                     )
                 }
                 return@launch
@@ -640,23 +646,27 @@ class FulfillmentViewModel(
                 repository.updateInquiryStatus(
                     inquiryId = effectiveSourceInquiryId,
                     status = "CONVERTED_TO_HOLD",
-                    sellerReplyNotes = currentInq?.seller_reply_notes ?: "Converted to reservation $resId",
+                    sellerReplyNotes = currentInq?.seller_reply_notes ?: "Converted to reservation",
                 )
             }
 
-            val resolvedSku = sku.ifBlank { listing?.sku ?: "SKU-PENDING" }
+            val resolvedSku = sku.ifBlank {
+                listing?.sku?.takeIf { it.isNotBlank() }
+                    ?: listing?.toDerivedDescription(json)
+                    ?: "SKU-PENDING"
+            }
             repository.logSyncEvent(
                 eventId = "evt_hold_$resId",
                 timestamp = nowStr,
                 eventType = "ITEM_RESERVED",
                 inventoryItemId = inventoryItemId,
                 channel = listing?.target_channel ?: "DIRECT",
-                summary = "Placed $resolvedSku on hold ($resId) for $buyerName (£%.2f).".format(agreedPrice),
+                summary = "Placed $resolvedSku on hold for $buyerName (£%.2f).".format(agreedPrice),
             )
 
             closeReservationDialog()
             loadData()
-            _uiState.update { it.copy(feedbackMessage = "Hold $resId confirmed. Item placed on hold.") }
+            _uiState.update { it.copy(feedbackMessage = "Hold confirmed for $buyerName ($resolvedSku).") }
         }
     }
 
@@ -749,7 +759,7 @@ class FulfillmentViewModel(
                     eventType = "ITEM_SOLD",
                     inventoryItemId = item.inventory_item_id,
                     channel = listing?.target_channel ?: "DIRECT",
-                    summary = "Payment cleared for hold ${item.reservation_id} (${item.sku}): sold to ${item.buyer_name} for £%.2f.".format(item.agreed_price),
+                    summary = "Payment cleared (${item.sku}): sold to ${item.buyer_name} for £%.2f.".format(item.agreed_price),
                 )
             }
 
@@ -1043,7 +1053,7 @@ class FulfillmentViewModel(
                 eventType = "HOLD_RELEASED",
                 inventoryItemId = item.inventory_item_id,
                 channel = listing?.target_channel ?: "DIRECT",
-                summary = "Released hold ${item.reservation_id} (${item.sku}); restored to Active listing.",
+                summary = "Released hold (${item.sku}); restored to Active listing.",
             )
         }
     }
@@ -1565,5 +1575,14 @@ class FulfillmentViewModel(
             ""
         }
         return "mailto:$recipientEmail?subject=$encSub&body=$encBody"
+    }
+
+    private fun resolveInquiryDisplayRef(inquiry: Storefront_inquiry): String {
+        inquiry.sku?.takeIf { it.isNotBlank() }?.let { return it }
+        val itemId = inquiry.inventory_item_id?.takeIf { it.isNotBlank() } ?: return "item"
+        val listing = repository.getListing(itemId)
+        return listing?.sku?.takeIf { it.isNotBlank() }
+            ?: listing?.toDerivedDescription(json)
+            ?: "item"
     }
 }

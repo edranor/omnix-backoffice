@@ -20,11 +20,31 @@ package org.edranor.omnix.backoffice.database
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import java.io.File
 
+data class ManagedBackofficeDatabase(
+    val database: BackofficeDatabase,
+    val close: () -> Unit,
+)
+
 object BackofficeDatabaseFactory {
     fun createDatabase(dbFile: File): BackofficeDatabase {
         dbFile.parentFile?.mkdirs()
         val driver = JdbcSqliteDriver("jdbc:sqlite:${dbFile.absolutePath}")
         return BackofficeDatabaseManager.initializeDatabase(driver)
+    }
+
+    fun createManagedDatabase(dbFile: File): ManagedBackofficeDatabase {
+        dbFile.parentFile?.mkdirs()
+        val driver = JdbcSqliteDriver("jdbc:sqlite:${dbFile.absolutePath}")
+        val database = BackofficeDatabaseManager.initializeDatabase(driver)
+        return ManagedBackofficeDatabase(
+            database = database,
+            close = {
+                try {
+                    driver.close()
+                } catch (_: Exception) {
+                }
+            },
+        )
     }
 
     fun createInMemoryDatabase(): BackofficeDatabase {

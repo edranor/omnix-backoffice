@@ -345,9 +345,9 @@ class ReportsViewModel(
                 val categoryName = whItem?.categoryName?.takeIf { it.isNotBlank() } ?: "Coins"
                 val countryName = whItem?.countryName?.takeIf { it.isNotBlank() } ?: "Various"
                 val sku = item.sku?.takeIf { it.isNotBlank() }
-                    ?: localListing?.sku
-                    ?: whItem?.sku
-                    ?: item.inventoryItemId
+                    ?: localListing?.sku?.takeIf { it.isNotBlank() }
+                    ?: whItem?.sku?.takeIf { it.isNotBlank() }
+                    ?: "SKU-PENDING"
                 val title = whItem?.title?.takeIf { it.isNotBlank() && it != "Untitled Item" }
                     ?: item.title
 

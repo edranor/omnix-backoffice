@@ -17,9 +17,15 @@
 
 package org.edranor.omnix.backoffice.storefront
 
+import org.edranor.omnix.backoffice.storefront.domain.extractPayloadDescription
+import org.edranor.omnix.backoffice.storefront.domain.extractPayloadSku
+import org.edranor.omnix.backoffice.storefront.domain.formatActivityEventSummary
 import org.edranor.omnix.backoffice.storefront.domain.formatNumismaticTitle
+import org.edranor.omnix.backoffice.storefront.domain.toDisplayLabel
+import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 
 class SpecimenDescriptionFormatterTest {
 
@@ -61,5 +67,69 @@ class SpecimenDescriptionFormatterTest {
             "Great Britain 1944 Half Crown",
             formatNumismaticTitle("Great Britain 1944 Half Crown")
         )
+    }
+
+    @Test
+    fun testWarehouseItemToDisplayLabelUsesDerivedDescriptionBeforeSku() {
+        val fullItem = WarehouseItemSummary(
+            inventoryItemId = "inv_1234567890",
+            title = "1887 Double Florin",
+            issueYear = 1887L,
+            conditionCode = "EF",
+            status = "FOR_SALE",
+            additionalText = "Victoria",
+            sku = "COIN-10001",
+        )
+        assertEquals("1887 [Victoria] Grade:EF Double Florin", fullItem.toDisplayLabel())
+
+        val skuFallbackItem = WarehouseItemSummary(
+            inventoryItemId = "inv_1234567890",
+            title = "",
+            status = "FOR_SALE",
+        )
+        assertEquals("COIN-10002", skuFallbackItem.toDisplayLabel(fallbackSku = "COIN-10002"))
+        assertEquals("item", skuFallbackItem.toDisplayLabel())
+    }
+
+    @Test
+    fun testFormatActivityEventSummarySanitizesLegacyIds() {
+        val autoPub = formatActivityEventSummary(
+            summary = "Auto-published item inv_9876543210abcdef with SKU COIN-10009.",
+            inventoryItemId = "inv_9876543210abcdef",
+            itemDescription = "1902 Sovereign",
+            sku = "COIN-10009",
+        )
+        assertEquals("Auto-published item 1902 Sovereign with SKU COIN-10009.", autoPub)
+        assertFalse(autoPub.contains("inv_"))
+
+        val drained = formatActivityEventSummary(
+            summary = "Drained queued listing lst_abcdef1234, assigned SKU COIN-10010 and activated.",
+            sku = "COIN-10010",
+            listingId = "lst_abcdef1234",
+        )
+        assertEquals("Drained queued listing COIN-10010, assigned SKU COIN-10010 and activated.", drained)
+        assertFalse(drained.contains("lst_"))
+
+        val hold = formatActivityEventSummary(
+            summary = "Placed COIN-10011 on hold (res_99887766) for Alice (£25.00).",
+            sku = "COIN-10011",
+        )
+        assertEquals("Placed COIN-10011 on hold for Alice (£25.00).", hold)
+        assertFalse(hold.contains("res_"))
+    }
+
+    @Test
+    fun testExtractPayloadHelpers() {
+        val jsonPayload = """
+            {
+              "inventoryItemId": "inv_111",
+              "targetChannel": "DIRECT",
+              "pricing": {"askingPrice": 50.0, "currency": "GBP"},
+              "item": {"title": "Penny", "issueYear": 1911, "conditionCode": "VF"},
+              "sku": "COIN-10099"
+            }
+        """.trimIndent()
+        assertEquals("Penny 1911 Grade:VF", extractPayloadDescription(jsonPayload))
+        assertEquals("COIN-10099", extractPayloadSku(jsonPayload))
     }
 }

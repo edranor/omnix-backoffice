@@ -148,7 +148,7 @@ class SettingsViewModel(
 
     fun refreshLocalStatus() {
         scope.launch {
-            val daemonPaused = repository.getSetting("sync_daemon_paused")?.trim()?.toBooleanStrictOrNull() ?: false
+            val daemonPaused = repository.isDaemonPaused()
             val isWhAvailable = try { warehouseGateway.isAvailable() } catch (_: Exception) { false }
             val dbNames = if (isWhAvailable) {
                 try { warehouseGateway.getResolvedDatabaseNames() } catch (_: Exception) { emptyList() }
@@ -181,7 +181,7 @@ class SettingsViewModel(
             val command = autostartController?.getAutostartCommand()
             val allowZeroPrice = repository.getSetting("allow_zero_price_items")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false
             val minBundleVal = repository.getSetting("minimum_bundle_value")?.trim('\'', '"', ' ')?.toDoubleOrNull() ?: 5.00
-            val daemonPaused = repository.getSetting("sync_daemon_paused")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false
+            val daemonPaused = repository.isDaemonPaused()
 
             val detectedPrinters = documentPrinter?.getAvailablePrinters() ?: emptyList()
             val savedDocPrinter = repository.getSetting("printer_document") ?: "SYSTEM_DEFAULT"
@@ -1122,7 +1122,7 @@ class SettingsViewModel(
                             remotePrice = remote.pricing?.askingPrice,
                             localPrice = null,
                             remoteStatus = remote.status,
-                            description = "Listing on storefront is missing local inventoryItemId binding.",
+                            description = "Listing on storefront is missing a local item link.",
                         ),
                     )
                     continue
@@ -1141,7 +1141,7 @@ class SettingsViewModel(
                             remotePrice = remote.pricing?.askingPrice,
                             localPrice = null,
                             remoteStatus = remote.status,
-                            description = "Remote listing exists for itemId '$itemId', but item is not found in Omnix DB.",
+                            description = "Remote listing (${remote.sku ?: remote.item?.title ?: "unassigned"}) is not found in Omnix DB.",
                         ),
                     )
                     continue
@@ -1269,7 +1269,7 @@ class SettingsViewModel(
                         _uiState.update { current ->
                             current.copy(
                                 auditIssues = current.auditIssues.filter { it.storefrontListingId != issue.storefrontListingId },
-                                feedbackMessage = "Listing ${issue.storefrontListingId} forced inactive.",
+                                feedbackMessage = "Listing ${issue.sku?.takeIf { it.isNotBlank() } ?: issue.title} forced inactive.",
                             )
                         }
                     }
