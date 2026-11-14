@@ -307,7 +307,6 @@ private fun ConnectivitySettingsTab(
     var showRegenerateStorefrontDialog by remember { mutableStateOf(false) }
     var showRegeneratePulseDialog by remember { mutableStateOf(false) }
     val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
-    val pulseQrJson = remember { Json { encodeDefaults = true } }
 
     LaunchedEffect(state.storefrontKeyRotationCount) {
         if (state.storefrontKeyRotationCount > 0) {
@@ -872,14 +871,10 @@ private fun ConnectivitySettingsTab(
                 val hasPulseKey = state.pulseApiKey.isNotBlank()
                 val pairingPayload = remember(urlText, state.pulseApiKey, state.packingSlipHeader) {
                     if (hasPulseKey) {
-                        pulseQrJson.encodeToString(
-                            PulseQrPairingPayload.serializer(),
-                            PulseQrPairingPayload(
-                                v = 1,
-                                name = state.packingSlipHeader.ifBlank { "Omnix Storefront" },
-                                url = urlText.trim(),
-                                token = state.pulseApiKey.trim(),
-                            ),
+                        buildPulsePairingUri(
+                            name = state.packingSlipHeader.ifBlank { "Omnix Storefront" },
+                            url = urlText.trim(),
+                            token = state.pulseApiKey.trim(),
                         )
                     } else {
                         ""
@@ -888,6 +883,7 @@ private fun ConnectivitySettingsTab(
                 val qrMatrix = remember(pairingPayload) {
                     if (pairingPayload.isNotBlank()) generateQrCodeMatrix(pairingPayload, 0) else null
                 }
+                var copiedPairingLink by remember(pairingPayload) { mutableStateOf(false) }
 
                 androidx.compose.material3.AlertDialog(
                     onDismissRequest = { showPulsePairingModal = false },
@@ -903,12 +899,21 @@ private fun ConnectivitySettingsTab(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                         ) {
-                            Text(
-                                text = "Scan this QR code from the Omnix Pulse app on your iPhone or Android phone to connect live storefront telemetry using its dedicated read-only API key.",
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            )
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = "1. Open Omnix Pulse on your phone and tap Pair -> Scan QR Code (or point your phone's Camera app directly at this QR code).",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = "2. Omnix Pulse will automatically import the read-only Pulse API key and connect live telemetry.",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                             Spacer(modifier = Modifier.height(16.dp))
                             if (!hasPulseKey) {
                                 Box(
@@ -957,6 +962,7 @@ private fun ConnectivitySettingsTab(
                             OutlinedButton(
                                 onClick = {
                                     clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(pairingPayload))
+                                    copiedPairingLink = true
                                 },
                                 enabled = pairingPayload.isNotBlank(),
                                 shape = RoundedCornerShape(6.dp),
@@ -965,7 +971,7 @@ private fun ConnectivitySettingsTab(
                             ) {
                                 Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(13.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Copy Pairing JSON", fontSize = 11.sp)
+                                Text(if (copiedPairingLink) "Copied Pairing Link!" else "Copy Pairing Link", fontSize = 11.sp)
                             }
                         }
                     },
@@ -3422,5 +3428,13 @@ private fun formatKeyFingerprint(rawKey: String): String? {
         else -> "${trimmed.take(4)}_"
     }
     return "${prefix}…${trimmed.takeLast(6)}"
+}
+
+internal fun buildPulsePairingUri(name: String, url: String, token: String): String {
+    fun enc(value: String): String = java.net.URLEncoder.encode(value, Charsets.UTF_8.name())
+    val cleanName = name.trim().ifBlank { "Omnix Storefront" }
+    val cleanUrl = url.trim().removeSuffix("/")
+    val cleanToken = token.trim()
+    return "omnixpulse://pair?v=1&name=${enc(cleanName)}&url=${enc(cleanUrl)}&token=${enc(cleanToken)}"
 }
 

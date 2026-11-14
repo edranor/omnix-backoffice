@@ -604,6 +604,19 @@ class SettingsViewModelTest {
         assertTrue(viewModel.uiState.value.keyManagementMessage?.contains("Failed to regenerate Omnix Pulse API Key") == true)
     }
 
+    @Test
+    fun testBuildPulsePairingUriEncodesDeepLinkParameters() {
+        val uri = buildPulsePairingUri(
+            name = "Sample Coin Shop",
+            url = "https://store.example.com/",
+            token = "omnix_pk_abc123",
+        )
+        assertTrue(uri.startsWith("omnixpulse://pair?v=1&"))
+        assertTrue(uri.contains("name=Sample+Coin+Shop"))
+        assertTrue(uri.contains("url=https%3A%2F%2Fstore.example.com"))
+        assertTrue(uri.contains("token=omnix_pk_abc123"))
+    }
+
     private class FakeWarehouseGateway : WarehouseGateway {
         val items = mutableMapOf<String, WarehouseItemSummary>()
         var clearedAllTracking = false
