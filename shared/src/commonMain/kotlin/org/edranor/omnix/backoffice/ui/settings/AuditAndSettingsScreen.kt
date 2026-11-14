@@ -102,8 +102,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.platform.PlatformFilePicker
 import org.edranor.omnix.backoffice.storefront.domain.PluginStateDto
+import org.edranor.omnix.backoffice.storefront.domain.PulseQrPairingPayload
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixNavy
 import org.edranor.omnix.backoffice.util.QrCodeCanvas
@@ -298,6 +300,12 @@ private fun ConnectivitySettingsTab(
     var flushOrdersOnReset by remember { mutableStateOf(false) }
     var flushCustomersOnReset by remember { mutableStateOf(false) }
     var showPulsePairingModal by remember { mutableStateOf(false) }
+    var showStorefrontToken by remember { mutableStateOf(false) }
+    var showPulseApiKey by remember { mutableStateOf(false) }
+    var showRegenerateStorefrontDialog by remember { mutableStateOf(false) }
+    var showRegeneratePulseDialog by remember { mutableStateOf(false) }
+    val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
+    val pulseQrJson = remember { Json { encodeDefaults = true } }
 
     Card(
         modifier = Modifier.fillMaxSize(),
@@ -506,12 +514,144 @@ private fun ConnectivitySettingsTab(
 
             Spacer(modifier = Modifier.height(Dimens.spacingMedium))
 
-            OutlinedTextField(
-                value = tokenText,
-                onValueChange = { tokenText = it },
-                label = { Text("Sync API Bearer Token") },
-                modifier = Modifier.fillMaxWidth(0.8f),
-                singleLine = true,
+            Row(
+                modifier = Modifier.fillMaxWidth(0.92f),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = tokenText,
+                    onValueChange = { tokenText = it },
+                    label = { Text("Storefront API Key") },
+                    visualTransformation = if (showStorefrontToken) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { showStorefrontToken = !showStorefrontToken }) {
+                                Icon(
+                                    imageVector = if (showStorefrontToken) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = if (showStorefrontToken) "Hide Storefront API Key" else "Show Storefront API Key",
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(tokenText.trim()))
+                                },
+                                enabled = tokenText.isNotBlank(),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ContentCopy,
+                                    contentDescription = "Copy Storefront API Key",
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                )
+
+                Spacer(modifier = Modifier.width(Dimens.spacingSmall))
+
+                OutlinedButton(
+                    onClick = { showRegenerateStorefrontDialog = true },
+                    enabled = urlText.isNotBlank() && tokenText.isNotBlank() && !state.isRotatingStorefrontKey,
+                    modifier = Modifier.height(54.dp),
+                ) {
+                    if (state.isRotatingStorefrontKey) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Regenerating...")
+                    } else {
+                        Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Regenerate Key...")
+                    }
+                }
+            }
+
+            if (urlText.isNotBlank() && tokenText.isNotBlank()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                val storefrontSourceCaption = when (state.storefrontKeySource) {
+                    "database" -> "Active key stored encrypted in Storefront database (AES-256-GCM)"
+                    "default_dev" -> "Using Storefront default development fallback — regenerate for production"
+                    else -> "Using Storefront .env fallback"
+                }
+                Text(
+                    text = storefrontSourceCaption,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(0.92f),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = state.pulseApiKey,
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text("Omnix Pulse App API Key (Read-Only)") },
+                    placeholder = { Text("Connect to Storefront to load or generate Pulse API key", fontSize = 12.sp) },
+                    visualTransformation = if (showPulseApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { showPulseApiKey = !showPulseApiKey }) {
+                                Icon(
+                                    imageVector = if (showPulseApiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = if (showPulseApiKey) "Hide Pulse API Key" else "Show Pulse API Key",
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(state.pulseApiKey.trim()))
+                                },
+                                enabled = state.pulseApiKey.isNotBlank(),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ContentCopy,
+                                    contentDescription = "Copy Pulse API Key",
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                )
+
+                Spacer(modifier = Modifier.width(Dimens.spacingSmall))
+
+                OutlinedButton(
+                    onClick = { showRegeneratePulseDialog = true },
+                    enabled = urlText.isNotBlank() && tokenText.isNotBlank() && !state.isRotatingPulseKey,
+                    modifier = Modifier.height(54.dp),
+                ) {
+                    if (state.isRotatingPulseKey) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Regenerating...")
+                    } else {
+                        Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Regenerate Pulse Key...")
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+            val pulseSourceCaption = when (state.pulseKeySource) {
+                "database" -> "Active key stored encrypted in Storefront database (AES-256-GCM)"
+                "env" -> "Using Storefront .env fallback (PULSE_API_KEY)"
+                else -> "Not yet provisioned — connect to Storefront or click Pair / Regenerate"
+            }
+            Text(
+                text = "Scoped read-only key granting access only to live health telemetry (GET /api/v1/health). $pulseSourceCaption.",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
             Spacer(modifier = Modifier.height(Dimens.spacingMedium))
@@ -544,7 +684,7 @@ private fun ConnectivitySettingsTab(
             // Test Connection Button Row
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton(
-                    onClick = { viewModel.testStorefrontConnection() },
+                    onClick = { viewModel.testStorefrontConnection(urlText, tokenText) },
                     enabled = state.connectionStatus != "TESTING",
                 ) {
                     if (state.connectionStatus == "TESTING") {
@@ -560,8 +700,13 @@ private fun ConnectivitySettingsTab(
                 Spacer(modifier = Modifier.width(Dimens.spacingMedium))
 
                 OutlinedButton(
-                    onClick = { showPulsePairingModal = true },
-                    enabled = urlText.isNotBlank() && tokenText.isNotBlank(),
+                    onClick = {
+                        if (state.pulseApiKey.isBlank()) {
+                            viewModel.ensurePulseApiKey(urlText, tokenText)
+                        }
+                        showPulsePairingModal = true
+                    },
+                    enabled = urlText.isNotBlank() && (tokenText.isNotBlank() || state.pulseApiKey.isNotBlank()),
                 ) {
                     Icon(Icons.Outlined.QrCode, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(8.dp))
@@ -585,14 +730,92 @@ private fun ConnectivitySettingsTab(
                 }
             }
 
+            if (showRegenerateStorefrontDialog) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = {
+                        if (!state.isRotatingStorefrontKey) showRegenerateStorefrontDialog = false
+                    },
+                    title = {
+                        Text("Regenerate Storefront API Key?", fontWeight = FontWeight.Bold, color = OmnixNavy)
+                    },
+                    text = {
+                        Text(
+                            text = "This will generate a new 256-bit Storefront API Key, store it encrypted (AES-256-GCM) in the Storefront database, and automatically update this BackOffice configuration.\n\nThe previous key will stop working immediately. Any other BackOffice installations connected to this Storefront must be updated with the new key.",
+                            fontSize = 13.sp,
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                showRegenerateStorefrontDialog = false
+                                viewModel.regenerateStorefrontApiKey(urlText, tokenText)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                        ) {
+                            Text("Regenerate Storefront Key")
+                        }
+                    },
+                    dismissButton = {
+                        OutlinedButton(onClick = { showRegenerateStorefrontDialog = false }) {
+                            Text("Cancel")
+                        }
+                    },
+                )
+            }
+
+            if (showRegeneratePulseDialog) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = {
+                        if (!state.isRotatingPulseKey) showRegeneratePulseDialog = false
+                    },
+                    title = {
+                        Text("Regenerate Omnix Pulse API Key?", fontWeight = FontWeight.Bold, color = OmnixNavy)
+                    },
+                    text = {
+                        Text(
+                            text = "This will generate a new scoped read-only API key for Omnix Pulse and store it encrypted (AES-256-GCM) in the Storefront database.\n\nAll currently paired Omnix Pulse mobile apps will lose access immediately and will need to be re-paired using the updated QR code.",
+                            fontSize = 13.sp,
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                showRegeneratePulseDialog = false
+                                viewModel.regeneratePulseApiKey(urlText, tokenText)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                        ) {
+                            Text("Regenerate Pulse Key")
+                        }
+                    },
+                    dismissButton = {
+                        OutlinedButton(onClick = { showRegeneratePulseDialog = false }) {
+                            Text("Cancel")
+                        }
+                    },
+                )
+            }
+
             if (showPulsePairingModal) {
-                val pairingPayload = remember(urlText, tokenText) {
-                    """{"v":1,"name":"Omnix Storefront","url":"${urlText.trim()}","token":"${tokenText.trim()}"}"""
+                val hasPulseKey = state.pulseApiKey.isNotBlank()
+                val pairingPayload = remember(urlText, state.pulseApiKey, state.packingSlipHeader) {
+                    if (hasPulseKey) {
+                        pulseQrJson.encodeToString(
+                            PulseQrPairingPayload.serializer(),
+                            PulseQrPairingPayload(
+                                v = 1,
+                                name = state.packingSlipHeader.ifBlank { "Omnix Storefront" },
+                                url = urlText.trim(),
+                                token = state.pulseApiKey.trim(),
+                            ),
+                        )
+                    } else {
+                        ""
+                    }
                 }
                 val qrMatrix = remember(pairingPayload) {
-                    generateQrCodeMatrix(pairingPayload, 0)
+                    if (pairingPayload.isNotBlank()) generateQrCodeMatrix(pairingPayload, 0) else null
                 }
-                val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
 
                 androidx.compose.material3.AlertDialog(
                     onDismissRequest = { showPulsePairingModal = false },
@@ -609,13 +832,28 @@ private fun ConnectivitySettingsTab(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                         ) {
                             Text(
-                                text = "Scan this QR code from the Omnix Pulse app on your iPhone or Android phone to instantly connect live storefront telemetry.",
+                                text = "Scan this QR code from the Omnix Pulse app on your iPhone or Android phone to connect live storefront telemetry using its dedicated read-only API key.",
                                 fontSize = 13.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                             )
                             Spacer(modifier = Modifier.height(16.dp))
-                            if (qrMatrix != null) {
+                            if (!hasPulseKey) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(220.dp)
+                                        .background(Color(0xFFEEEEEE), RoundedCornerShape(12.dp))
+                                        .padding(16.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "Connect to Storefront first to provision a dedicated read-only Pulse API key.",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 12.sp,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                    )
+                                }
+                            } else if (qrMatrix != null) {
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
@@ -648,6 +886,7 @@ private fun ConnectivitySettingsTab(
                                 onClick = {
                                     clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(pairingPayload))
                                 },
+                                enabled = pairingPayload.isNotBlank(),
                                 shape = RoundedCornerShape(6.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                 modifier = Modifier.height(30.dp),

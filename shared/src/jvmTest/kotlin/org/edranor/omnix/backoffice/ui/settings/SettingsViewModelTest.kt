@@ -56,6 +56,11 @@ class SettingsViewModelTest {
     private lateinit var fakeAutostart: FakeAutostartController
     private lateinit var apiClient: StorefrontApiClient
     private lateinit var viewModel: SettingsViewModel
+    private var serverAdminKey = "test-token"
+    private var serverPulseKey = "pulse-initial-token"
+    private var serverAdminKeySource = "env"
+    private var serverPulseKeySource = "database"
+    private val keyRotationTargets = mutableListOf<String>()
 
     @Before
     fun setUp() {
@@ -135,6 +140,61 @@ class SettingsViewModelTest {
             }
             exchange.sendResponseHeaders(200, resp.toByteArray().size.toLong())
             exchange.responseBody.write(resp.toByteArray())
+            exchange.close()
+        }
+
+        server.createContext("/api/v1/auth/keys") { exchange ->
+            val reqBytes = exchange.requestBody.readBytes()
+            val authHeader = exchange.requestHeaders.getFirst("Authorization") ?: ""
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            if (authHeader != "Bearer $serverAdminKey") {
+                val errResp = """{"error":"Unauthorized","message":"Invalid Bearer API token"}"""
+                exchange.sendResponseHeaders(401, errResp.toByteArray().size.toLong())
+                exchange.responseBody.write(errResp.toByteArray())
+                exchange.close()
+                return@createContext
+            }
+
+            if (exchange.requestMethod == "GET") {
+                val resp = """{"pulseApiKey":"$serverPulseKey","pulseKeySource":"$serverPulseKeySource","storefrontKeySource":"$serverAdminKeySource"}"""
+                exchange.sendResponseHeaders(200, resp.toByteArray().size.toLong())
+                exchange.responseBody.write(resp.toByteArray())
+            } else if (exchange.requestMethod == "POST") {
+                val bodyStr = String(reqBytes)
+                val targetMatch = Regex(""""target"\s*:\s*"([^"]+)"""").find(bodyStr)
+                val newKeyMatch = Regex(""""newKey"\s*:\s*"([^"]+)"""").find(bodyStr)
+                val target = targetMatch?.groupValues?.get(1) ?: ""
+                val requestedKey = newKeyMatch?.groupValues?.get(1)
+                keyRotationTargets.add(target)
+
+                val resp = when (target) {
+                    "storefront" -> {
+                        val nextKey = requestedKey ?: "omnix_sk_generated_test_key_0123456789abcdef0123456789abcdef"
+                        serverAdminKey = nextKey
+                        serverAdminKeySource = "database"
+                        """{"rotated":"storefront","storefrontApiKey":"$nextKey","storefrontKeySource":"database","timestamp":"2026-11-14T08:00:00Z"}"""
+                    }
+                    "pulse" -> {
+                        val nextKey = requestedKey ?: "omnix_pk_generated_test_key_0123456789abcdef0123456789abcdef"
+                        serverPulseKey = nextKey
+                        serverPulseKeySource = "database"
+                        """{"rotated":"pulse","pulseApiKey":"$nextKey","pulseKeySource":"database","timestamp":"2026-11-14T08:00:00Z"}"""
+                    }
+                    else -> {
+                        val badResp = """{"error":"Bad Request","message":"Invalid rotation target"}"""
+                        exchange.sendResponseHeaders(400, badResp.toByteArray().size.toLong())
+                        exchange.responseBody.write(badResp.toByteArray())
+                        exchange.close()
+                        return@createContext
+                    }
+                }
+                exchange.sendResponseHeaders(200, resp.toByteArray().size.toLong())
+                exchange.responseBody.write(resp.toByteArray())
+            } else {
+                val err = """{"error":"Method Not Allowed"}"""
+                exchange.sendResponseHeaders(405, err.toByteArray().size.toLong())
+                exchange.responseBody.write(err.toByteArray())
+            }
             exchange.close()
         }
 
@@ -451,6 +511,71 @@ class SettingsViewModelTest {
         assertEquals("Sample Coin Shop", viewModel.uiState.value.packingSlipHeader)
         assertEquals("Sample Coin Shop", repository.getSetting("shipping_label_return_name"))
         assertEquals("true", repository.getSetting("shipping_label_return_enabled"))
+    }
+
+    @Test
+    fun testLoadSettingsFetchesAndCachesPulseApiKey() = runTest(testDispatcher) {
+        var attempts = 0
+        while (viewModel.uiState.value.pulseApiKey.isBlank() && attempts++ < 50) {
+            advanceUntilIdle()
+            Thread.sleep(20)
+        }
+
+        assertEquals("pulse-initial-token", viewModel.uiState.value.pulseApiKey)
+        assertEquals("pulse-initial-token", repository.getSetting("pulse_api_key"))
+        assertEquals("database", viewModel.uiState.value.pulseKeySource)
+        assertEquals("env", viewModel.uiState.value.storefrontKeySource)
+    }
+
+    @Test
+    fun testRegenerateStorefrontApiKeyUpdatesRepositoryAndState() = runTest(testDispatcher) {
+        var attempts = 0
+        while (viewModel.uiState.value.pulseApiKey.isBlank() && attempts++ < 50) {
+            advanceUntilIdle()
+            Thread.sleep(20)
+        }
+
+        viewModel.regenerateStorefrontApiKey()
+        attempts = 0
+        while ((viewModel.uiState.value.isRotatingStorefrontKey || viewModel.uiState.value.storefrontToken == "test-token") && attempts++ < 50) {
+            advanceUntilIdle()
+            Thread.sleep(20)
+        }
+
+        val newToken = viewModel.uiState.value.storefrontToken
+        assertTrue(newToken.startsWith("omnix_sk_"))
+        assertEquals(64 + "omnix_sk_".length, newToken.length)
+        assertEquals(newToken, repository.getSetting("storefront_token"))
+        assertEquals(newToken, serverAdminKey)
+        assertEquals("database", viewModel.uiState.value.storefrontKeySource)
+        assertEquals(listOf("storefront"), keyRotationTargets)
+        assertFalse(viewModel.uiState.value.isError)
+    }
+
+    @Test
+    fun testRegeneratePulseApiKeyUpdatesRepositoryAndState() = runTest(testDispatcher) {
+        var attempts = 0
+        while (viewModel.uiState.value.pulseApiKey.isBlank() && attempts++ < 50) {
+            advanceUntilIdle()
+            Thread.sleep(20)
+        }
+
+        viewModel.regeneratePulseApiKey()
+        attempts = 0
+        while ((viewModel.uiState.value.isRotatingPulseKey || viewModel.uiState.value.pulseApiKey == "pulse-initial-token") && attempts++ < 50) {
+            advanceUntilIdle()
+            Thread.sleep(20)
+        }
+
+        val newPulseKey = viewModel.uiState.value.pulseApiKey
+        assertTrue(newPulseKey.startsWith("omnix_pk_"))
+        assertEquals(64 + "omnix_pk_".length, newPulseKey.length)
+        assertEquals(newPulseKey, repository.getSetting("pulse_api_key"))
+        assertEquals(newPulseKey, serverPulseKey)
+        assertEquals("database", viewModel.uiState.value.pulseKeySource)
+        assertEquals(listOf("pulse"), keyRotationTargets)
+        assertFalse(viewModel.uiState.value.isError)
+        assertTrue(viewModel.uiState.value.feedbackMessage?.contains("re-pair") == true)
     }
 
     private class FakeWarehouseGateway : WarehouseGateway {

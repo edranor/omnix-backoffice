@@ -724,6 +724,37 @@ data class HealthResponse(
     val metrics: StorefrontHealthMetricsDto? = null,
 )
 
+@Serializable
+data class ApiKeysStatusResponse(
+    val pulseApiKey: String? = null,
+    val pulseKeySource: String = "none",
+    val storefrontKeySource: String = "env",
+)
+
+@Serializable
+data class RotateApiKeyRequest(
+    val target: String,
+    val newKey: String? = null,
+)
+
+@Serializable
+data class RotateApiKeyResponse(
+    val rotated: String,
+    val storefrontApiKey: String? = null,
+    val pulseApiKey: String? = null,
+    val storefrontKeySource: String? = null,
+    val pulseKeySource: String? = null,
+    val timestamp: String? = null,
+)
+
+@Serializable
+data class PulseQrPairingPayload(
+    val v: Int = 1,
+    val name: String = "Omnix Storefront",
+    val url: String,
+    val token: String,
+)
+
 enum class BackofficeListingStatus {
     DRAFT, QUEUED, ACTIVE, RESERVED, SOLD, ENDED, ERROR
 }

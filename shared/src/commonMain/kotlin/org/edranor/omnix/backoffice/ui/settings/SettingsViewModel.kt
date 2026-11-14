@@ -32,6 +32,7 @@ import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails
 import org.edranor.omnix.backoffice.storefront.domain.ListingPricing
 import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
 import org.edranor.omnix.backoffice.storefront.domain.EmailTemplatesConfig
+import org.edranor.omnix.backoffice.storefront.domain.ApiKeysStatusResponse
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipData
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipLineItem
 import org.edranor.omnix.backoffice.storefront.domain.PluginStateDto
@@ -41,6 +42,7 @@ import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.storefront.domain.UpdatePluginRequest
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import java.io.File
+import java.security.SecureRandom
 
 enum class AuditIssueType {
     ORPHAN_LISTING,
@@ -70,6 +72,11 @@ data class SettingsUiState(
     val connectedDatabases: List<String> = emptyList(),
     val storefrontUrl: String = "https://storefront.example.com",
     val storefrontToken: String = "",
+    val pulseApiKey: String = "",
+    val pulseKeySource: String = "none",
+    val storefrontKeySource: String = "env",
+    val isRotatingStorefrontKey: Boolean = false,
+    val isRotatingPulseKey: Boolean = false,
     val syncIntervalSeconds: Int = 30,
     val connectionStatus: String = "IDLE", // IDLE, TESTING, ONLINE, ERROR
     val connectionError: String? = null,
@@ -167,6 +174,7 @@ class SettingsViewModel(
         scope.launch {
             val url = repository.getSetting("storefront_url") ?: "https://storefront.example.com"
             val token = repository.getSetting("storefront_token") ?: ""
+            val cachedPulseKey = repository.getSetting("pulse_api_key") ?: ""
             val interval = repository.getSetting("storefront_sync_interval")?.trim('\'', '"', ' ')?.toIntOrNull() ?: 30
             val savedPath = repository.getSetting("warehouse_db_path")
             val resolved = warehouseGateway.getResolvedDatabasePath()
@@ -242,6 +250,7 @@ class SettingsViewModel(
                     isError = false,
                     storefrontUrl = url,
                     storefrontToken = token,
+                    pulseApiKey = cachedPulseKey,
                     syncIntervalSeconds = interval,
                     warehouseDbPath = dbPath,
                     isDaemonRunning = !daemonPaused,
@@ -299,8 +308,34 @@ class SettingsViewModel(
                         plugins = pluginsRes.getOrNull() ?: current.plugins,
                     )
                 }
+                fetchAndCacheApiKeys(url, token)
             }
         }
+    }
+
+    private fun generateSecureToken(prefix: String): String {
+        val bytes = ByteArray(32)
+        SecureRandom().nextBytes(bytes)
+        val hex = bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        return "$prefix$hex"
+    }
+
+    private suspend fun fetchAndCacheApiKeys(url: String, token: String): ApiKeysStatusResponse? {
+        if (url.isBlank() || token.isBlank()) return null
+        val keysStatus = apiClient.getApiKeysStatus(url.trim(), token.trim(), ensurePulseKey = true).getOrNull()
+            ?: return null
+        val fetchedPulse = keysStatus.pulseApiKey?.trim()?.takeIf { it.isNotBlank() }
+        if (fetchedPulse != null) {
+            repository.setSetting("pulse_api_key", fetchedPulse)
+        }
+        _uiState.update { current ->
+            current.copy(
+                pulseApiKey = fetchedPulse ?: current.pulseApiKey,
+                pulseKeySource = keysStatus.pulseKeySource,
+                storefrontKeySource = keysStatus.storefrontKeySource,
+            )
+        }
+        return keysStatus
     }
 
     fun savePrinterSettings(
@@ -752,7 +787,7 @@ class SettingsViewModel(
             if (url.isBlank() || token.isBlank()) {
                 _uiState.update {
                     it.copy(
-                        feedbackMessage = "Configure Storefront Base URL and Bearer Token first to query adapter capabilities.",
+                        feedbackMessage = "Configure Storefront Base URL and Storefront API Key first to query adapter capabilities.",
                         isError = true,
                     )
                 }
@@ -950,13 +985,15 @@ class SettingsViewModel(
             if (!previousUrl.isNullOrBlank() && !previousUrl.equals(cleanUrl, ignoreCase = true)) {
                 repository.setSetting("storefront_sync_cursor", "")
                 repository.setSetting("last_synced_storefront_url", "")
+                repository.setSetting("pulse_api_key", "")
+                _uiState.update { it.copy(pulseApiKey = "", pulseKeySource = "none") }
             }
 
             warehouseGateway.setDatabasePath(dbPath.trim())
             val isWhAvailable = warehouseGateway.isAvailable()
             val dbNames = if (isWhAvailable) warehouseGateway.getResolvedDatabaseNames() else emptyList()
 
-            // Push minimumBundleValue to Storefront shippingRates if connected
+            // Push minimumBundleValue to Storefront shippingRates and sync Pulse API key if connected
             if (cleanUrl.isNotBlank() && cleanToken.isNotBlank()) {
                 val sfConfigRes = apiClient.getStorefrontConfig(cleanUrl, cleanToken)
                 if (sfConfigRes.isSuccess) {
@@ -967,13 +1004,14 @@ class SettingsViewModel(
                     )
                     apiClient.updateStorefrontConfig(cleanUrl, cleanToken, updatedConfig)
                 }
+                fetchAndCacheApiKeys(cleanUrl, cleanToken)
             }
 
             // Restart orchestrator loop if daemon running (or run immediate reconcile if URL changed)
             if (_uiState.value.isDaemonRunning) {
                 orchestrator?.startSyncLoop(
-                    baseUrlProvider = { cleanUrl },
-                    tokenProvider = { cleanToken },
+                    baseUrlProvider = { repository.getSetting("storefront_url") },
+                    tokenProvider = { repository.getSetting("storefront_token") },
                     intervalMs = (intervalSeconds * 1000L),
                 )
             } else if (cleanUrl.isNotBlank() && cleanToken.isNotBlank()) {
@@ -1058,14 +1096,18 @@ class SettingsViewModel(
         }
     }
 
-    fun testStorefrontConnection() {
+    fun testStorefrontConnection(
+        urlOverride: String? = null,
+        tokenOverride: String? = null,
+    ) {
         scope.launch {
             _uiState.update { it.copy(connectionStatus = "TESTING", connectionError = null) }
-            val url = _uiState.value.storefrontUrl
-            val token = _uiState.value.storefrontToken
+            val url = (urlOverride ?: _uiState.value.storefrontUrl).trim()
+            val token = (tokenOverride ?: _uiState.value.storefrontToken).trim()
 
             val res = apiClient.getHealth(url, token)
             if (res.isSuccess) {
+                fetchAndCacheApiKeys(url, token)
                 _uiState.update {
                     it.copy(
                         connectionStatus = "ONLINE",
@@ -1081,6 +1123,128 @@ class SettingsViewModel(
                         connectionStatus = "ERROR",
                         connectionError = err,
                         feedbackMessage = "Connection test failed: $err",
+                        isError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    fun ensurePulseApiKey(
+        url: String = _uiState.value.storefrontUrl,
+        token: String = _uiState.value.storefrontToken,
+    ) {
+        scope.launch {
+            val cleanUrl = url.trim()
+            val cleanToken = token.trim()
+            if (cleanUrl.isBlank() || cleanToken.isBlank()) return@launch
+            fetchAndCacheApiKeys(cleanUrl, cleanToken)
+        }
+    }
+
+    fun regenerateStorefrontApiKey(
+        url: String = _uiState.value.storefrontUrl,
+        currentToken: String = _uiState.value.storefrontToken,
+    ) {
+        scope.launch {
+            val cleanUrl = url.trim()
+            val cleanToken = currentToken.trim()
+            if (cleanUrl.isBlank() || cleanToken.isBlank()) {
+                _uiState.update {
+                    it.copy(
+                        feedbackMessage = "Configure Storefront Base URL and current Storefront API Key first.",
+                        isError = true,
+                    )
+                }
+                return@launch
+            }
+
+            _uiState.update { it.copy(isRotatingStorefrontKey = true) }
+            val candidateKey = generateSecureToken("omnix_sk_")
+            val rotateRes = apiClient.rotateApiKey(cleanUrl, cleanToken, target = "storefront", newKey = candidateKey)
+
+            val committedKey = if (rotateRes.isSuccess) {
+                rotateRes.getOrThrow().storefrontApiKey?.trim()?.takeIf { it.isNotBlank() } ?: candidateKey
+            } else {
+                // Verify whether the server rotated the key before dropping the response
+                val probeRes = apiClient.getCapabilities(cleanUrl, candidateKey)
+                if (probeRes.isSuccess) {
+                    candidateKey
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isRotatingStorefrontKey = false,
+                            feedbackMessage = "Failed to regenerate Storefront API Key: ${rotateRes.exceptionOrNull()?.message}",
+                            isError = true,
+                        )
+                    }
+                    return@launch
+                }
+            }
+
+            repository.setSetting("storefront_url", cleanUrl)
+            repository.setSetting("storefront_token", committedKey)
+            if (_uiState.value.isDaemonRunning) {
+                orchestrator?.startSyncLoop(
+                    baseUrlProvider = { repository.getSetting("storefront_url") },
+                    tokenProvider = { repository.getSetting("storefront_token") },
+                    intervalMs = (_uiState.value.syncIntervalSeconds * 1000L),
+                )
+            }
+
+            _uiState.update {
+                it.copy(
+                    storefrontUrl = cleanUrl,
+                    storefrontToken = committedKey,
+                    storefrontKeySource = "database",
+                    connectionStatus = "ONLINE",
+                    connectionError = null,
+                    isRotatingStorefrontKey = false,
+                    feedbackMessage = "Storefront API Key regenerated, encrypted in Storefront DB, and updated in BackOffice.",
+                    isError = false,
+                )
+            }
+        }
+    }
+
+    fun regeneratePulseApiKey(
+        url: String = _uiState.value.storefrontUrl,
+        currentToken: String = _uiState.value.storefrontToken,
+    ) {
+        scope.launch {
+            val cleanUrl = url.trim()
+            val cleanToken = currentToken.trim()
+            if (cleanUrl.isBlank() || cleanToken.isBlank()) {
+                _uiState.update {
+                    it.copy(
+                        feedbackMessage = "Configure Storefront Base URL and Storefront API Key first.",
+                        isError = true,
+                    )
+                }
+                return@launch
+            }
+
+            _uiState.update { it.copy(isRotatingPulseKey = true) }
+            val candidateKey = generateSecureToken("omnix_pk_")
+            val rotateRes = apiClient.rotateApiKey(cleanUrl, cleanToken, target = "pulse", newKey = candidateKey)
+
+            if (rotateRes.isSuccess) {
+                val newPulseKey = rotateRes.getOrThrow().pulseApiKey?.trim()?.takeIf { it.isNotBlank() } ?: candidateKey
+                repository.setSetting("pulse_api_key", newPulseKey)
+                _uiState.update {
+                    it.copy(
+                        pulseApiKey = newPulseKey,
+                        pulseKeySource = "database",
+                        isRotatingPulseKey = false,
+                        feedbackMessage = "Omnix Pulse API Key regenerated. Please re-pair your Omnix Pulse mobile app(s) using the updated QR code.",
+                        isError = false,
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isRotatingPulseKey = false,
+                        feedbackMessage = "Failed to regenerate Omnix Pulse API Key: ${rotateRes.exceptionOrNull()?.message}",
                         isError = true,
                     )
                 }
@@ -1321,7 +1485,7 @@ class SettingsViewModel(
             if (baseUrl.isNullOrBlank() || token.isNullOrBlank()) {
                 _uiState.update {
                     it.copy(
-                        feedbackMessage = "Configure Storefront URL and Bearer Token before importing.",
+                        feedbackMessage = "Configure Storefront URL and Storefront API Key before importing.",
                         isError = true,
                     )
                 }

@@ -42,6 +42,7 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.edranor.omnix.backoffice.storefront.domain.ApiKeysStatusResponse
 import org.edranor.omnix.backoffice.storefront.domain.BatchListingRequest
 import org.edranor.omnix.backoffice.storefront.domain.BatchListingResponse
 import org.edranor.omnix.backoffice.storefront.domain.CapabilitiesListResponse
@@ -55,6 +56,8 @@ import org.edranor.omnix.backoffice.storefront.domain.ListingResponse
 import org.edranor.omnix.backoffice.storefront.domain.PluginStateDto
 import org.edranor.omnix.backoffice.storefront.domain.PluginsListResponse
 import org.edranor.omnix.backoffice.storefront.domain.PurgeListingsResponse
+import org.edranor.omnix.backoffice.storefront.domain.RotateApiKeyRequest
+import org.edranor.omnix.backoffice.storefront.domain.RotateApiKeyResponse
 import org.edranor.omnix.backoffice.storefront.domain.StoreCapabilities
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontConfigPayload
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontCustomerDto
@@ -833,6 +836,82 @@ class StorefrontApiClient(
                     }
                 }
                 Result.failure(IllegalStateException(errMsg))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private fun extractErrorMessage(status: HttpStatusCode, body: String): String {
+        if (body.contains("<html", ignoreCase = true) || body.contains("<!doctype", ignoreCase = true)) {
+            return if (status == HttpStatusCode.NotFound) {
+                "Endpoint not found (HTTP 404). Storefront changes may not be deployed yet."
+            } else {
+                "Server returned HTTP ${status.value} (${status.description})."
+            }
+        }
+        return try {
+            val elem = json.parseToJsonElement(body).jsonObject
+            elem["message"]?.jsonPrimitive?.content
+                ?: elem["error"]?.jsonPrimitive?.content
+                ?: "HTTP ${status.value}: ${body.take(200)}"
+        } catch (_: Exception) {
+            if (body.isBlank()) {
+                "HTTP ${status.value}: ${status.description}"
+            } else {
+                "HTTP ${status.value}: ${body.take(200)}"
+            }
+        }
+    }
+
+    suspend fun getApiKeysStatus(
+        baseUrl: String,
+        token: String,
+        ensurePulseKey: Boolean = true,
+    ): Result<ApiKeysStatusResponse> {
+        return try {
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.get("$resolvedBase/api/v1/auth/keys") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                    header(HttpHeaders.CacheControl, "no-cache")
+                    parameter("ensurePulseKey", ensurePulseKey.toString())
+                }
+            }
+            val body = response.bodyAsText()
+            if (response.status == HttpStatusCode.OK) {
+                Result.success(json.decodeFromString(ApiKeysStatusResponse.serializer(), body))
+            } else {
+                Result.failure(IllegalStateException(extractErrorMessage(response.status, body)))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun rotateApiKey(
+        baseUrl: String,
+        token: String,
+        target: String,
+        newKey: String? = null,
+    ): Result<RotateApiKeyResponse> {
+        return try {
+            val payload = json.encodeToString(
+                RotateApiKeyRequest.serializer(),
+                RotateApiKeyRequest(target = target, newKey = newKey),
+            )
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.post("$resolvedBase/api/v1/auth/keys") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                    header(HttpHeaders.CacheControl, "no-cache")
+                    contentType(ContentType.Application.Json)
+                    setBody(payload)
+                }
+            }
+            val body = response.bodyAsText()
+            if (response.status == HttpStatusCode.OK) {
+                Result.success(json.decodeFromString(RotateApiKeyResponse.serializer(), body))
+            } else {
+                Result.failure(IllegalStateException(extractErrorMessage(response.status, body)))
             }
         } catch (e: Exception) {
             Result.failure(e)
