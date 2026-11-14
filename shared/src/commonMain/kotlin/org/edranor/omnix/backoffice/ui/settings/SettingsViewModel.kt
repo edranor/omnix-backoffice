@@ -77,6 +77,10 @@ data class SettingsUiState(
     val storefrontKeySource: String = "env",
     val isRotatingStorefrontKey: Boolean = false,
     val isRotatingPulseKey: Boolean = false,
+    val keyManagementMessage: String? = null,
+    val isKeyManagementError: Boolean = false,
+    val storefrontKeyRotationCount: Int = 0,
+    val pulseKeyRotationCount: Int = 0,
     val syncIntervalSeconds: Int = 30,
     val connectionStatus: String = "IDLE", // IDLE, TESTING, ONLINE, ERROR
     val connectionError: String? = null,
@@ -248,6 +252,8 @@ class SettingsViewModel(
                 it.copy(
                     feedbackMessage = null,
                     isError = false,
+                    keyManagementMessage = null,
+                    isKeyManagementError = false,
                     storefrontUrl = url,
                     storefrontToken = token,
                     pulseApiKey = cachedPulseKey,
@@ -1150,16 +1156,25 @@ class SettingsViewModel(
             val cleanUrl = url.trim()
             val cleanToken = currentToken.trim()
             if (cleanUrl.isBlank() || cleanToken.isBlank()) {
+                val msg = "Configure Storefront Base URL and current Storefront API Key first."
                 _uiState.update {
                     it.copy(
-                        feedbackMessage = "Configure Storefront Base URL and current Storefront API Key first.",
+                        feedbackMessage = msg,
                         isError = true,
+                        keyManagementMessage = msg,
+                        isKeyManagementError = true,
                     )
                 }
                 return@launch
             }
 
-            _uiState.update { it.copy(isRotatingStorefrontKey = true) }
+            _uiState.update {
+                it.copy(
+                    isRotatingStorefrontKey = true,
+                    keyManagementMessage = null,
+                    isKeyManagementError = false,
+                )
+            }
             val candidateKey = generateSecureToken("omnix_sk_")
             val rotateRes = apiClient.rotateApiKey(cleanUrl, cleanToken, target = "storefront", newKey = candidateKey)
 
@@ -1171,11 +1186,14 @@ class SettingsViewModel(
                 if (probeRes.isSuccess) {
                     candidateKey
                 } else {
+                    val errMsg = "Failed to regenerate Storefront API Key: ${rotateRes.exceptionOrNull()?.message}"
                     _uiState.update {
                         it.copy(
                             isRotatingStorefrontKey = false,
-                            feedbackMessage = "Failed to regenerate Storefront API Key: ${rotateRes.exceptionOrNull()?.message}",
+                            feedbackMessage = errMsg,
                             isError = true,
+                            keyManagementMessage = errMsg,
+                            isKeyManagementError = true,
                         )
                     }
                     return@launch
@@ -1192,6 +1210,7 @@ class SettingsViewModel(
                 )
             }
 
+            val okMsg = "Storefront API Key regenerated, encrypted in Storefront DB, and updated in BackOffice."
             _uiState.update {
                 it.copy(
                     storefrontUrl = cleanUrl,
@@ -1200,8 +1219,11 @@ class SettingsViewModel(
                     connectionStatus = "ONLINE",
                     connectionError = null,
                     isRotatingStorefrontKey = false,
-                    feedbackMessage = "Storefront API Key regenerated, encrypted in Storefront DB, and updated in BackOffice.",
+                    storefrontKeyRotationCount = it.storefrontKeyRotationCount + 1,
+                    feedbackMessage = okMsg,
                     isError = false,
+                    keyManagementMessage = okMsg,
+                    isKeyManagementError = false,
                 )
             }
         }
@@ -1215,37 +1237,53 @@ class SettingsViewModel(
             val cleanUrl = url.trim()
             val cleanToken = currentToken.trim()
             if (cleanUrl.isBlank() || cleanToken.isBlank()) {
+                val msg = "Configure Storefront Base URL and Storefront API Key first."
                 _uiState.update {
                     it.copy(
-                        feedbackMessage = "Configure Storefront Base URL and Storefront API Key first.",
+                        feedbackMessage = msg,
                         isError = true,
+                        keyManagementMessage = msg,
+                        isKeyManagementError = true,
                     )
                 }
                 return@launch
             }
 
-            _uiState.update { it.copy(isRotatingPulseKey = true) }
+            _uiState.update {
+                it.copy(
+                    isRotatingPulseKey = true,
+                    keyManagementMessage = null,
+                    isKeyManagementError = false,
+                )
+            }
             val candidateKey = generateSecureToken("omnix_pk_")
             val rotateRes = apiClient.rotateApiKey(cleanUrl, cleanToken, target = "pulse", newKey = candidateKey)
 
             if (rotateRes.isSuccess) {
                 val newPulseKey = rotateRes.getOrThrow().pulseApiKey?.trim()?.takeIf { it.isNotBlank() } ?: candidateKey
                 repository.setSetting("pulse_api_key", newPulseKey)
+                val okMsg = "Omnix Pulse API Key regenerated. Please re-pair your Omnix Pulse mobile app(s) using the updated QR code."
                 _uiState.update {
                     it.copy(
                         pulseApiKey = newPulseKey,
                         pulseKeySource = "database",
                         isRotatingPulseKey = false,
-                        feedbackMessage = "Omnix Pulse API Key regenerated. Please re-pair your Omnix Pulse mobile app(s) using the updated QR code.",
+                        pulseKeyRotationCount = it.pulseKeyRotationCount + 1,
+                        feedbackMessage = okMsg,
                         isError = false,
+                        keyManagementMessage = okMsg,
+                        isKeyManagementError = false,
                     )
                 }
             } else {
+                val errMsg = "Failed to regenerate Omnix Pulse API Key: ${rotateRes.exceptionOrNull()?.message}"
                 _uiState.update {
                     it.copy(
                         isRotatingPulseKey = false,
-                        feedbackMessage = "Failed to regenerate Omnix Pulse API Key: ${rotateRes.exceptionOrNull()?.message}",
+                        feedbackMessage = errMsg,
                         isError = true,
+                        keyManagementMessage = errMsg,
+                        isKeyManagementError = true,
                     )
                 }
             }
@@ -1533,6 +1571,10 @@ class SettingsViewModel(
                 }
             }
         }
+    }
+
+    fun dismissKeyManagementFeedback() {
+        _uiState.update { it.copy(keyManagementMessage = null) }
     }
 
     fun dismissFeedback() {

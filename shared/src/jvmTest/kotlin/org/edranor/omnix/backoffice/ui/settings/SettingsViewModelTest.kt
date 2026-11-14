@@ -548,6 +548,9 @@ class SettingsViewModelTest {
         assertEquals(newToken, repository.getSetting("storefront_token"))
         assertEquals(newToken, serverAdminKey)
         assertEquals("database", viewModel.uiState.value.storefrontKeySource)
+        assertEquals(1, viewModel.uiState.value.storefrontKeyRotationCount)
+        assertFalse(viewModel.uiState.value.isKeyManagementError)
+        assertTrue(viewModel.uiState.value.keyManagementMessage?.contains("Storefront API Key regenerated") == true)
         assertEquals(listOf("storefront"), keyRotationTargets)
         assertFalse(viewModel.uiState.value.isError)
     }
@@ -573,9 +576,32 @@ class SettingsViewModelTest {
         assertEquals(newPulseKey, repository.getSetting("pulse_api_key"))
         assertEquals(newPulseKey, serverPulseKey)
         assertEquals("database", viewModel.uiState.value.pulseKeySource)
+        assertEquals(1, viewModel.uiState.value.pulseKeyRotationCount)
+        assertFalse(viewModel.uiState.value.isKeyManagementError)
+        assertTrue(viewModel.uiState.value.keyManagementMessage?.contains("re-pair") == true)
         assertEquals(listOf("pulse"), keyRotationTargets)
         assertFalse(viewModel.uiState.value.isError)
         assertTrue(viewModel.uiState.value.feedbackMessage?.contains("re-pair") == true)
+    }
+
+    @Test
+    fun testRegeneratePulseApiKeyFailureSurfacesInlineError() = runTest(testDispatcher) {
+        var attempts = 0
+        while (viewModel.uiState.value.pulseApiKey.isBlank() && attempts++ < 50) {
+            advanceUntilIdle()
+            Thread.sleep(20)
+        }
+
+        viewModel.regeneratePulseApiKey(currentToken = "wrong-token")
+        attempts = 0
+        while ((viewModel.uiState.value.isRotatingPulseKey || !viewModel.uiState.value.isKeyManagementError) && attempts++ < 50) {
+            advanceUntilIdle()
+            Thread.sleep(20)
+        }
+
+        assertEquals(0, viewModel.uiState.value.pulseKeyRotationCount)
+        assertTrue(viewModel.uiState.value.isKeyManagementError)
+        assertTrue(viewModel.uiState.value.keyManagementMessage?.contains("Failed to regenerate Omnix Pulse API Key") == true)
     }
 
     private class FakeWarehouseGateway : WarehouseGateway {

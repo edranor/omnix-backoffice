@@ -17,6 +17,7 @@
 
 package org.edranor.omnix.backoffice.ui.settings
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -88,6 +89,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -306,6 +308,17 @@ private fun ConnectivitySettingsTab(
     var showRegeneratePulseDialog by remember { mutableStateOf(false) }
     val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
     val pulseQrJson = remember { Json { encodeDefaults = true } }
+
+    LaunchedEffect(state.storefrontKeyRotationCount) {
+        if (state.storefrontKeyRotationCount > 0) {
+            showStorefrontToken = true
+        }
+    }
+    LaunchedEffect(state.pulseKeyRotationCount) {
+        if (state.pulseKeyRotationCount > 0) {
+            showPulseApiKey = true
+        }
+    }
 
     Card(
         modifier = Modifier.fillMaxSize(),
@@ -571,13 +584,15 @@ private fun ConnectivitySettingsTab(
 
             if (urlText.isNotBlank() && tokenText.isNotBlank()) {
                 Spacer(modifier = Modifier.height(4.dp))
+                val storefrontFingerprint = formatKeyFingerprint(tokenText)
+                val storefrontPrefix = if (storefrontFingerprint != null) "Key ID: $storefrontFingerprint — " else ""
                 val storefrontSourceCaption = when (state.storefrontKeySource) {
                     "database" -> "Active key stored encrypted in Storefront database (AES-256-GCM)"
                     "default_dev" -> "Using Storefront default development fallback — regenerate for production"
                     else -> "Using Storefront .env fallback"
                 }
                 Text(
-                    text = storefrontSourceCaption,
+                    text = "$storefrontPrefix$storefrontSourceCaption",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -643,16 +658,73 @@ private fun ConnectivitySettingsTab(
             }
 
             Spacer(modifier = Modifier.height(4.dp))
+            val pulseFingerprint = formatKeyFingerprint(state.pulseApiKey)
+            val pulsePrefix = if (pulseFingerprint != null) "Key ID: $pulseFingerprint — " else ""
             val pulseSourceCaption = when (state.pulseKeySource) {
                 "database" -> "Active key stored encrypted in Storefront database (AES-256-GCM)"
                 "env" -> "Using Storefront .env fallback (PULSE_API_KEY)"
                 else -> "Not yet provisioned — connect to Storefront or click Pair / Regenerate"
             }
             Text(
-                text = "Scoped read-only key granting access only to live health telemetry (GET /api/v1/health). $pulseSourceCaption.",
+                text = "${pulsePrefix}Scoped read-only key granting access only to live health telemetry (GET /api/v1/pulse/health). $pulseSourceCaption.",
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+
+            val keyMsg = state.keyManagementMessage
+            if (keyMsg != null) {
+                Spacer(modifier = Modifier.height(Dimens.spacingSmall))
+                val msgBg = if (state.isKeyManagementError) Color(0xFFFFEBEE) else Color(0xFFE8F5E9)
+                val msgAccent = if (state.isKeyManagementError) Color(0xFFC62828) else Color(0xFF1B5E20)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth(0.92f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(msgBg)
+                        .border(1.dp, msgAccent.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = if (state.isKeyManagementError) Icons.Outlined.Error else Icons.Outlined.CheckCircle,
+                        contentDescription = null,
+                        tint = msgAccent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = keyMsg,
+                        color = msgAccent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (!state.isKeyManagementError &&
+                        state.pulseApiKey.isNotBlank() &&
+                        keyMsg.contains("Pulse", ignoreCase = true)
+                    ) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        OutlinedButton(
+                            onClick = { showPulsePairingModal = true },
+                            border = BorderStroke(1.dp, msgAccent.copy(alpha = 0.6f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = msgAccent),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.height(30.dp),
+                        ) {
+                            Icon(Icons.Outlined.QrCode, contentDescription = null, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Show Pairing QR", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                    IconButton(
+                        onClick = { viewModel.dismissKeyManagementFeedback() },
+                        modifier = Modifier.size(22.dp),
+                    ) {
+                        Icon(Icons.Outlined.Close, contentDescription = "Dismiss", tint = msgAccent, modifier = Modifier.size(15.dp))
+                    }
+                }
+            }
 
             Spacer(modifier = Modifier.height(Dimens.spacingMedium))
 
@@ -3339,5 +3411,16 @@ private fun TemplatesLayoutTab(
             }
         }
     }
+}
+
+private fun formatKeyFingerprint(rawKey: String): String? {
+    val trimmed = rawKey.trim()
+    if (trimmed.length < 12) return null
+    val prefix = when {
+        trimmed.startsWith("omnix_sk_", ignoreCase = true) -> "omnix_sk_"
+        trimmed.startsWith("omnix_pk_", ignoreCase = true) -> "omnix_pk_"
+        else -> "${trimmed.take(4)}_"
+    }
+    return "${prefix}…${trimmed.takeLast(6)}"
 }
 
