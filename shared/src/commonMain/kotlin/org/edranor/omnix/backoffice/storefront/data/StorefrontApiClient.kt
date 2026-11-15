@@ -71,6 +71,8 @@ import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrdersResponse
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontRemoteListing
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontRemoteListingsResponse
 import org.edranor.omnix.backoffice.storefront.domain.SyncAckRequest
+import org.edranor.omnix.backoffice.storefront.domain.SyncHeartbeatRequest
+import org.edranor.omnix.backoffice.storefront.domain.SyncHeartbeatResponse
 import org.edranor.omnix.backoffice.storefront.domain.SyncUpdatesResponse
 import org.edranor.omnix.backoffice.storefront.domain.UpdatePluginRequest
 import org.edranor.omnix.backoffice.storefront.domain.UpdatePluginResponse
@@ -1002,6 +1004,32 @@ class StorefrontApiClient(
             val body = response.bodyAsText()
             if (response.status == HttpStatusCode.OK) {
                 Result.success(json.decodeFromString(RotateApiKeyResponse.serializer(), body))
+            } else {
+                Result.failure(IllegalStateException(extractErrorMessage(response.status, body)))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun postSyncHeartbeat(
+        baseUrl: String,
+        token: String,
+        request: SyncHeartbeatRequest,
+    ): Result<SyncHeartbeatResponse> {
+        return try {
+            val payload = json.encodeToString(SyncHeartbeatRequest.serializer(), request)
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.post("$resolvedBase/api/v1/sync/heartbeat") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                    header(HttpHeaders.CacheControl, "no-cache")
+                    contentType(ContentType.Application.Json)
+                    setBody(payload)
+                }
+            }
+            val body = response.bodyAsText()
+            if (response.status == HttpStatusCode.OK) {
+                Result.success(json.decodeFromString(SyncHeartbeatResponse.serializer(), body))
             } else {
                 Result.failure(IllegalStateException(extractErrorMessage(response.status, body)))
             }

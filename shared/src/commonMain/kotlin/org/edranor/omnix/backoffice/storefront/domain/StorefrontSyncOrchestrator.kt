@@ -30,6 +30,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import org.edranor.omnix.backoffice.platform.DatabaseBackupController
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
@@ -56,6 +57,7 @@ class StorefrontSyncOrchestrator(
     private val repository: BackofficeRepository,
     private val warehouseGateway: WarehouseGateway,
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.Default + kotlinx.coroutines.SupervisorJob()),
+    private val backupController: DatabaseBackupController? = null,
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -63,6 +65,7 @@ class StorefrontSyncOrchestrator(
     }
     private var syncJob: Job? = null
     private var sseJob: Job? = null
+    private var currentLoopIntervalSeconds: Int = 15
     private val syncMutex = Mutex()
     @Volatile
     private var isStopped: Boolean = false
@@ -335,6 +338,13 @@ class StorefrontSyncOrchestrator(
         }
 
         _syncGeneration.value += 1L
+        pushSyncHeartbeat(
+            baseUrl = cleanUrl,
+            token = token,
+            syncStatus = if (warnings.isEmpty()) "ok" else "error",
+            lastSummary = "Rebuilt storefront from BackOffice master ($listingsPushed listings, $customersRestored customers, $ordersRestored orders)",
+            lastError = warnings.firstOrNull(),
+        )
         return Result.success(
             MasterRestoreSummary(
                 configRestored = configRestored,
@@ -1864,6 +1874,16 @@ class StorefrontSyncOrchestrator(
             isError = syncError != null && summaryParts.isEmpty() && !isConnError,
         )
         _syncGeneration.value += 1L
+        val hasHardError = syncError != null && !isConnError
+        if (!isConnError) {
+            pushSyncHeartbeat(
+                baseUrl = cleanUrl,
+                token = token,
+                syncStatus = if (hasHardError) "error" else "ok",
+                lastSummary = finalSummary,
+                lastError = if (hasHardError) syncError else null,
+            )
+        }
         checkStorefrontPulseIntegrity(cleanUrl, token)
         Result.success(
             SyncCycleResult(
@@ -1873,6 +1893,65 @@ class StorefrontSyncOrchestrator(
                 revisionsCount = revisions,
             ),
         )
+    }
+
+    internal suspend fun pushSyncHeartbeat(
+        baseUrl: String,
+        token: String,
+        syncStatus: String = "ok",
+        lastSummary: String? = null,
+        lastError: String? = null,
+    ) {
+        try {
+            val listings = repository.getAllListings()
+            var activeCount = 0
+            var reservedCount = 0
+            var soldCount = 0
+            for (listing in listings) {
+                when (listing.listing_status.uppercase()) {
+                    "ACTIVE" -> activeCount++
+                    "RESERVED" -> reservedCount++
+                    "SOLD" -> soldCount++
+                }
+            }
+            val customersCount = repository.getAllStorefrontCustomers().size
+            val ordersCount = repository.getAllStorefrontOrders()
+                .count { !it.status.equals("CHECKOUT_LOCK", ignoreCase = true) }
+            val cmsDirty = repository.isStorefrontConfigDirty()
+            val pollIntervalSeconds = (repository.getSetting("storefront_sync_interval")?.toIntOrNull()
+                ?: currentLoopIntervalSeconds).coerceIn(5, 3600)
+            val daemonActive = repository.isDaemonServiceActive() || (syncJob?.isActive == true)
+            val lastBackupAt = try {
+                backupController?.listLocalBackups()
+                    ?.maxByOrNull { it.modifiedAtEpochMillis }
+                    ?.modifiedAtEpochMillis
+                    ?.takeIf { it > 0L }
+                    ?.let { java.time.Instant.ofEpochMilli(it).toString() }
+            } catch (_: Exception) {
+                null
+            }
+
+            apiClient.postSyncHeartbeat(
+                baseUrl = baseUrl,
+                token = token,
+                request = SyncHeartbeatRequest(
+                    syncedAt = BackofficeRepository.currentIsoTimestamp(),
+                    pollIntervalSeconds = pollIntervalSeconds,
+                    daemonActive = daemonActive,
+                    syncStatus = if (syncStatus.equals("error", ignoreCase = true)) "error" else "ok",
+                    lastSummary = lastSummary,
+                    lastError = lastError,
+                    cmsDirty = cmsDirty,
+                    activeListings = activeCount,
+                    reservedListings = reservedCount,
+                    soldListings = soldCount,
+                    customersCount = customersCount,
+                    ordersCount = ordersCount,
+                    lastBackupAt = lastBackupAt,
+                ),
+            )
+        } catch (_: Exception) {
+        }
     }
 
     suspend fun checkStorefrontPulseIntegrity(baseUrl: String, token: String) {
@@ -1918,6 +1997,7 @@ class StorefrontSyncOrchestrator(
         stopSyncLoop()
         isStopped = false
         hasReconciledThisSession = false
+        currentLoopIntervalSeconds = (intervalMs / 1000L).toInt().coerceIn(5, 3600)
         syncJob = scope.launch {
             while (isActive && !isStopped) {
                 val baseUrl = baseUrlProvider()

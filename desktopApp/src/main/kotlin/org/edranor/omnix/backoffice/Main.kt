@@ -103,6 +103,7 @@ fun main(args: Array<String>) {
         apiClient = apiClient,
         repository = repository,
         warehouseGateway = warehouseGateway,
+        backupController = backupManager,
     )
     if (repository.isDaemonServiceActive()) {
         val intervalSec = repository.getSetting("storefront_sync_interval")?.toIntOrNull() ?: 15

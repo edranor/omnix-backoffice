@@ -22,13 +22,19 @@ import com.sun.net.httpserver.HttpServer
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.database.BackofficeDatabaseManager
+import org.edranor.omnix.backoffice.platform.BackupFileInfo
+import org.edranor.omnix.backoffice.platform.BackupValidationResult
+import org.edranor.omnix.backoffice.platform.DatabaseBackupController
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.ListingImageHash
 import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails
 import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
 import org.edranor.omnix.backoffice.storefront.domain.ListingPricing
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontCustomerDto
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
+import org.edranor.omnix.backoffice.storefront.domain.SyncHeartbeatRequest
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseImageInfo
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
@@ -54,6 +60,7 @@ class StorefrontSyncOrchestratorTest {
 
     private var lastAckedCursor: String? = null
     private var lastUpdatedListingPayload: String? = null
+    private var lastHeartbeatPayload: String? = null
     private val publishedListingPayloads = mutableListOf<String>()
     private val uploadedImageHashes = mutableListOf<String>()
     private var syncUpdatesResponseOverride: String? = null
@@ -240,6 +247,16 @@ class StorefrontSyncOrchestratorTest {
             val body = exchange.requestBody.reader().readText()
             lastAckedCursor = body
             exchange.sendResponseHeaders(200, 0)
+            exchange.close()
+        }
+
+        server.createContext("/api/v1/sync/heartbeat") { exchange ->
+            lastHeartbeatPayload = exchange.requestBody.reader().readText()
+            val resp = """{"status":"ok","lastSyncedAt":"2026-11-15T12:00:00Z"}"""
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            val b = resp.toByteArray()
+            exchange.sendResponseHeaders(200, b.size.toLong())
+            exchange.responseBody.write(b)
             exchange.close()
         }
 
@@ -836,6 +853,111 @@ class StorefrontSyncOrchestratorTest {
         // Subsequent run is idempotent once images match stored payload_json
         val rev2 = orchestrator.propagateWarehouseRevisions(baseUrl, token).getOrThrow()
         assertEquals(0, rev2)
+    }
+
+    @Test
+    fun testRunSyncCyclePushesHeartbeatWithEntityCountsPollIntervalAndLastBackup() = runTest {
+        val baseUrl = "http://127.0.0.1:$port"
+        val token = "test_token"
+        syncUpdatesResponseOverride = """{"cursor":"c_hb","hasMore":false,"events":[]}"""
+        repository.setSetting("storefront_sync_interval", "45")
+        repository.upsertStorefrontCustomers(
+            listOf(
+                StorefrontCustomerDto(id = "c1", email = "a@example.com", name = "Alice"),
+                StorefrontCustomerDto(id = "c2", email = "b@example.com", name = "Bob"),
+            ),
+        )
+        repository.upsertStorefrontOrders(
+            listOf(
+                StorefrontOrderDto(
+                    id = "o1",
+                    orderNumber = "ORD-1",
+                    customerId = "c1",
+                    customerEmail = "a@example.com",
+                    customerName = "Alice",
+                    status = "PAID",
+                    paymentMethod = "STRIPE",
+                    subtotalAmount = 50.0,
+                    shippingOptionId = "uk",
+                    shippingLabel = "Royal Mail",
+                    shippingAmount = 0.0,
+                    totalAmount = 50.0,
+                    createdAt = "2026-11-15T10:00:00Z",
+                    updatedAt = "2026-11-15T10:00:00Z",
+                ),
+                StorefrontOrderDto(
+                    id = "o2",
+                    orderNumber = "ORD-2",
+                    customerId = "c2",
+                    customerEmail = "b@example.com",
+                    customerName = "Bob",
+                    status = "DISPATCHED",
+                    paymentMethod = "STRIPE",
+                    subtotalAmount = 75.0,
+                    shippingOptionId = "uk",
+                    shippingLabel = "Royal Mail",
+                    shippingAmount = 0.0,
+                    totalAmount = 75.0,
+                    createdAt = "2026-11-15T10:05:00Z",
+                    updatedAt = "2026-11-15T10:05:00Z",
+                ),
+                StorefrontOrderDto(
+                    id = "o3",
+                    orderNumber = "ORD-LOCK",
+                    customerId = "c2",
+                    customerEmail = "b@example.com",
+                    customerName = "Bob",
+                    status = "CHECKOUT_LOCK",
+                    paymentMethod = "STRIPE",
+                    subtotalAmount = 25.0,
+                    shippingOptionId = "uk",
+                    shippingLabel = "Royal Mail",
+                    shippingAmount = 0.0,
+                    totalAmount = 25.0,
+                    createdAt = "2026-11-15T10:10:00Z",
+                    updatedAt = "2026-11-15T10:10:00Z",
+                ),
+            ),
+        )
+
+        val backupEpochMs = 1_763_200_000_000L
+        val fakeBackupController = object : DatabaseBackupController {
+            override val databasePath: String = "/tmp/backoffice.db"
+            override val autoBackupDirectoryPath: String = "/tmp/backups"
+            override suspend fun createBackup(destinationPath: String) = Result.failure<BackupFileInfo>(UnsupportedOperationException())
+            override suspend fun ensureDailyAutoBackup(maxRetained: Int) = Result.success<BackupFileInfo?>(null)
+            override suspend fun createSafetySnapshot(prefix: String) = Result.failure<BackupFileInfo>(UnsupportedOperationException())
+            override suspend fun listLocalBackups(): List<BackupFileInfo> = listOf(
+                BackupFileInfo(
+                    path = "/tmp/backups/backoffice-auto-2026-11-15.db",
+                    fileName = "backoffice-auto-2026-11-15.db",
+                    sizeBytes = 65536L,
+                    modifiedAtEpochMillis = backupEpochMs,
+                    isAutomatic = true,
+                ),
+            )
+            override suspend fun validateBackupFile(backupPath: String) = Result.failure<BackupValidationResult>(UnsupportedOperationException())
+            override suspend fun restoreFromBackup(backupPath: String) = Result.failure<BackupValidationResult>(UnsupportedOperationException())
+        }
+
+        val hbOrchestrator = StorefrontSyncOrchestrator(
+            apiClient = apiClient,
+            repository = repository,
+            warehouseGateway = fakeWarehouse,
+            backupController = fakeBackupController,
+        )
+
+        hbOrchestrator.runSyncCycle(baseUrl, token).getOrThrow()
+
+        val rawPayload = lastHeartbeatPayload
+        assertNotNull(rawPayload)
+        val decoded = Json.decodeFromString(SyncHeartbeatRequest.serializer(), rawPayload)
+        assertEquals("ok", decoded.syncStatus)
+        assertEquals(45, decoded.pollIntervalSeconds)
+        assertEquals(2, decoded.activeListings)
+        assertEquals(2, decoded.customersCount)
+        assertEquals(2, decoded.ordersCount)
+        assertEquals(java.time.Instant.ofEpochMilli(backupEpochMs).toString(), decoded.lastBackupAt)
     }
 
     private class FakeWarehouseGateway : WarehouseGateway {

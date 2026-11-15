@@ -815,6 +815,7 @@ data class RestoreOrdersResponse(
     val status: String = "OK",
 )
 
+@Serializable
 data class MasterRestoreSummary(
     val configRestored: Boolean = false,
     val pluginsRestored: Int = 0,
@@ -824,4 +825,27 @@ data class MasterRestoreSummary(
     val addressesRestored: Int = 0,
     val ordersRestored: Int = 0,
     val warnings: List<String> = emptyList(),
+)
+
+@Serializable
+data class SyncHeartbeatRequest(
+    val syncedAt: String,
+    val pollIntervalSeconds: Int = 15,
+    val daemonActive: Boolean = true,
+    val syncStatus: String = "ok",
+    val lastSummary: String? = null,
+    val lastError: String? = null,
+    val cmsDirty: Boolean = false,
+    val activeListings: Int = 0,
+    val reservedListings: Int = 0,
+    val soldListings: Int = 0,
+    val customersCount: Int = 0,
+    val ordersCount: Int = 0,
+    val lastBackupAt: String? = null,
+)
+
+@Serializable
+data class SyncHeartbeatResponse(
+    val status: String = "ok",
+    val lastSyncedAt: String? = null,
 )
