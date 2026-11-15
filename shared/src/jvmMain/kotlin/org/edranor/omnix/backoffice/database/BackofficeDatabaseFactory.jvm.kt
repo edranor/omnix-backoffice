@@ -17,11 +17,13 @@
 
 package org.edranor.omnix.backoffice.database
 
+import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import java.io.File
 
 data class ManagedBackofficeDatabase(
     val database: BackofficeDatabase,
+    val driver: SqlDriver? = null,
     val close: () -> Unit,
 )
 
@@ -38,6 +40,7 @@ object BackofficeDatabaseFactory {
         val database = BackofficeDatabaseManager.initializeDatabase(driver)
         return ManagedBackofficeDatabase(
             database = database,
+            driver = driver,
             close = {
                 try {
                     driver.close()

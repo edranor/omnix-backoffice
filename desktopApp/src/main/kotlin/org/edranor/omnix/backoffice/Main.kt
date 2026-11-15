@@ -38,14 +38,18 @@ import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberTrayState
 import androidx.compose.ui.window.rememberWindowState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.launch
 import org.edranor.omnix.backoffice.database.BackofficeDatabaseFactory
 import org.edranor.omnix.backoffice.platform.AutostartManager
 import org.edranor.omnix.backoffice.platform.DaemonLifecyclePolicy
 import org.edranor.omnix.backoffice.platform.JvmPlatformFilePicker
 import org.edranor.omnix.backoffice.platform.PdfOrderSlipPrinter
+import org.edranor.omnix.backoffice.platform.SqliteDatabaseBackupManager
 import org.edranor.omnix.backoffice.platform.WindowCloseAction
 import org.edranor.omnix.backoffice.server.BackofficeLocalApiServer
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
@@ -74,6 +78,17 @@ fun main(args: Array<String>) {
     val dbFile = resolveBackofficeDbFile()
     val managedDb = BackofficeDatabaseFactory.createManagedDatabase(dbFile)
     val db = managedDb.database
+    val backupManager = managedDb.driver?.let { driver ->
+        SqliteDatabaseBackupManager(
+            dbFile = dbFile,
+            driver = driver,
+        )
+    }
+    if (backupManager != null) {
+        CoroutineScope(Dispatchers.IO).launch {
+            backupManager.ensureDailyAutoBackup(maxRetained = 14)
+        }
+    }
     val repository = BackofficeRepository(db)
     val warehouseGateway = SqliteWarehouseGateway(
         pathProvider = { repository.getSetting("warehouse_db_path") },
@@ -223,6 +238,7 @@ fun main(args: Array<String>) {
                     documentPrinter = documentPrinter,
                     autostartController = autostartManager,
                     filePicker = filePicker,
+                    backupController = backupManager,
                 )
             }
         }

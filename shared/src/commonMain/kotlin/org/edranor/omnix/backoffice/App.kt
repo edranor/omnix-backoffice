@@ -71,6 +71,7 @@ import omnix_backoffice.shared.generated.resources.Res
 import omnix_backoffice.shared.generated.resources.omnix_logo
 import org.jetbrains.compose.resources.painterResource
 import org.edranor.omnix.backoffice.platform.BackgroundServiceController
+import org.edranor.omnix.backoffice.platform.DatabaseBackupController
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
 import org.edranor.omnix.backoffice.platform.PlatformFilePicker
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
@@ -118,6 +119,7 @@ fun App(
     documentPrinter: DocumentPrinter? = null,
     autostartController: BackgroundServiceController? = null,
     filePicker: PlatformFilePicker? = null,
+    backupController: DatabaseBackupController? = null,
 ) {
     OmnixBackofficeTheme {
         var currentDestination by remember { mutableStateOf(AppNavigationDestination.DASHBOARD) }
@@ -159,9 +161,17 @@ fun App(
             } else null
         }
 
-        val settingsViewModel = remember(repository, warehouseGateway, apiClient, orchestrator, autostartController, documentPrinter) {
+        val settingsViewModel = remember(repository, warehouseGateway, apiClient, orchestrator, autostartController, documentPrinter, backupController) {
             if (repository != null && warehouseGateway != null && apiClient != null) {
-                SettingsViewModel(repository, warehouseGateway, apiClient, orchestrator, autostartController, documentPrinter)
+                SettingsViewModel(
+                    repository = repository,
+                    warehouseGateway = warehouseGateway,
+                    apiClient = apiClient,
+                    orchestrator = orchestrator,
+                    autostartController = autostartController,
+                    documentPrinter = documentPrinter,
+                    backupController = backupController,
+                )
             } else null
         }
 
@@ -483,6 +493,15 @@ fun App(
                                 AuditAndSettingsScreen(
                                     viewModel = settingsViewModel,
                                     filePicker = filePicker,
+                                    onDatabaseRestored = {
+                                        dashboardViewModel?.refresh()
+                                        fulfillmentViewModel?.loadData()
+                                        listingsViewModel?.loadData()
+                                        customersViewModel?.loadCustomers()
+                                        reportsViewModel?.refreshReports()
+                                        cmsViewModel?.loadConfig()
+                                        settingsViewModel.loadSettings(preserveFeedback = true)
+                                    },
                                 )
                             } else {
                                 PlaceholderWorkspaceScreen(

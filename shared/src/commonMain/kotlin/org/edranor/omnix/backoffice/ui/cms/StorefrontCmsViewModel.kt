@@ -408,59 +408,124 @@ class StorefrontCmsViewModel(
                 )
             }
 
-            // 2. Fetch from storefront cloud if connected
+            // 2. Hydrate from mirrored Storefront JSON snapshot if present
+            val localSnapshot = repository.getStorefrontConfigSnapshot()
+            if (localSnapshot != null) {
+                applyPayloadToState(localSnapshot)
+            }
+
+            // 3. Push dirty local edits or pull from storefront cloud if connected
             val baseUrl = repository.getSetting("storefront_url")
             val token = repository.getSetting("storefront_token")
             if (!baseUrl.isNullOrBlank() && !token.isNullOrBlank()) {
-                val res = apiClient.getStorefrontConfig(baseUrl, token)
-                if (res.isSuccess) {
-                    val remote = res.getOrThrow()
-                    _uiState.update { current ->
-                        current.copy(
-                            storeName = remote.branding.storeName,
-                            tagline = remote.branding.tagline,
-                            publicUrl = remote.branding.publicUrl ?: current.publicUrl,
-                            themePreset = remote.branding.themePreset,
-                            accentColorHex = remote.branding.accentColorHex,
-                            logoImageHash = remote.branding.logoImageHash ?: "",
-                            heroBannerImageHash = remote.branding.heroBannerImageHash ?: "",
-                            aboutHeadline = remote.aboutPage.headline,
-                            aboutMarkdown = remote.aboutPage.bodyMarkdown,
-                            termsHeadline = remote.termsPage.headline,
-                            termsMarkdown = remote.termsPage.termsMarkdown,
-                            shippingAndReturnsMarkdown = remote.termsPage.shippingAndReturnsMarkdown,
-                            requireTermsAcknowledgement = remote.termsPage.requireTermsAcknowledgementOnInquiry,
-                            shippingRateOptions = remote.shippingRates?.options?.takeIf { it.isNotEmpty() } ?: current.shippingRateOptions,
-                            shippingUkRate = remote.shippingRates?.ukRate ?: current.shippingUkRate,
-                            shippingEuropeRate = remote.shippingRates?.europeRate ?: current.shippingEuropeRate,
-                            shippingRowRate = remote.shippingRates?.restOfWorldRate ?: current.shippingRowRate,
-                            restrictedDestinationNotice = remote.shippingRates?.restrictedDestinationNotice ?: current.restrictedDestinationNotice,
-                            enableStripe = remote.paymentMethods?.enableStripe ?: current.enableStripe,
-                            enablePaypal = remote.paymentMethods?.enablePaypal ?: current.enablePaypal,
-                            enableInvoice = remote.paymentMethods?.enableInvoice ?: current.enableInvoice,
-                            paypalEnvironment = remote.paymentMethods?.paypalEnvironment ?: current.paypalEnvironment,
-                            paypalClientId = remote.paymentMethods?.paypalClientId ?: current.paypalClientId,
-                            paypalClientSecret = remote.paymentMethods?.paypalClientSecret ?: current.paypalClientSecret,
-                            stripePublishableKey = remote.paymentMethods?.stripePublishableKey ?: current.stripePublishableKey,
-                            stripeSecretKey = remote.paymentMethods?.stripeSecretKey ?: current.stripeSecretKey,
-                            smtpHost = remote.smtpConfig?.host ?: current.smtpHost,
-                            smtpPort = remote.smtpConfig?.port?.toString() ?: current.smtpPort,
-                            smtpSecure = remote.smtpConfig?.secure ?: current.smtpSecure,
-                            smtpUser = remote.smtpConfig?.user ?: current.smtpUser,
-                            smtpPass = remote.smtpConfig?.pass ?: current.smtpPass,
-                            smtpFrom = remote.smtpConfig?.from ?: current.smtpFrom,
-                            contactHeadline = remote.contactPage.headline,
-                            contactMarkdown = remote.contactPage.bodyMarkdown,
-                            publicEmail = remote.contactPage.publicEmail ?: "",
-                            locationSummary = remote.contactPage.locationSummary ?: "",
-                            enableInquiryForm = remote.contactPage.enableGeneralInquiryForm,
-                            priceBands = remote.priceBands ?: current.priceBands,
-                        )
+                if (repository.isStorefrontConfigDirty() && localSnapshot != null) {
+                    val pushRes = apiClient.updateStorefrontConfig(baseUrl, token, localSnapshot)
+                    if (pushRes.isSuccess) {
+                        repository.setStorefrontConfigDirty(false)
+                    }
+                } else {
+                    val res = apiClient.getStorefrontConfig(baseUrl, token)
+                    if (res.isSuccess) {
+                        val remote = res.getOrThrow()
+                        val isRemoteFactoryDefault = remote.branding.storeName == "Omnix Storefront" &&
+                            remote.aboutPage.bodyMarkdown.isBlank() &&
+                            remote.termsPage.termsMarkdown.isBlank()
+                        val isLocalCustomized = localSnapshot != null && (
+                            localSnapshot.branding.storeName != "Omnix Storefront" ||
+                                localSnapshot.aboutPage.bodyMarkdown.isNotBlank() ||
+                                localSnapshot.termsPage.termsMarkdown.isNotBlank()
+                            )
+                        if (!isRemoteFactoryDefault || !isLocalCustomized) {
+                            repository.saveStorefrontConfigSnapshot(remote)
+                            applyPayloadToState(remote)
+                            cacheMissingCmsAssets(baseUrl, remote)
+                        }
                     }
                 }
             }
 
             _uiState.update { it.copy(isLoading = false) }
+        }
+    }
+
+    private fun applyPayloadToState(remote: StorefrontConfigPayload) {
+        _uiState.update { current ->
+            current.copy(
+                storeName = remote.branding.storeName,
+                tagline = remote.branding.tagline,
+                publicUrl = remote.branding.publicUrl ?: current.publicUrl,
+                themePreset = remote.branding.themePreset,
+                accentColorHex = remote.branding.accentColorHex,
+                logoImageHash = remote.branding.logoImageHash ?: "",
+                heroBannerImageHash = remote.branding.heroBannerImageHash ?: "",
+                aboutHeadline = remote.aboutPage.headline,
+                aboutMarkdown = remote.aboutPage.bodyMarkdown,
+                termsHeadline = remote.termsPage.headline,
+                termsMarkdown = remote.termsPage.termsMarkdown,
+                shippingAndReturnsMarkdown = remote.termsPage.shippingAndReturnsMarkdown,
+                requireTermsAcknowledgement = remote.termsPage.requireTermsAcknowledgementOnInquiry,
+                shippingRateOptions = remote.shippingRates?.options?.takeIf { it.isNotEmpty() } ?: current.shippingRateOptions,
+                shippingUkRate = remote.shippingRates?.ukRate ?: current.shippingUkRate,
+                shippingEuropeRate = remote.shippingRates?.europeRate ?: current.shippingEuropeRate,
+                shippingRowRate = remote.shippingRates?.restOfWorldRate ?: current.shippingRowRate,
+                restrictedDestinationNotice = remote.shippingRates?.restrictedDestinationNotice ?: current.restrictedDestinationNotice,
+                enableStripe = remote.paymentMethods?.enableStripe ?: current.enableStripe,
+                enablePaypal = remote.paymentMethods?.enablePaypal ?: current.enablePaypal,
+                enableInvoice = remote.paymentMethods?.enableInvoice ?: current.enableInvoice,
+                paypalEnvironment = remote.paymentMethods?.paypalEnvironment ?: current.paypalEnvironment,
+                paypalClientId = remote.paymentMethods?.paypalClientId ?: current.paypalClientId,
+                paypalClientSecret = remote.paymentMethods?.paypalClientSecret ?: current.paypalClientSecret,
+                stripePublishableKey = remote.paymentMethods?.stripePublishableKey ?: current.stripePublishableKey,
+                stripeSecretKey = remote.paymentMethods?.stripeSecretKey ?: current.stripeSecretKey,
+                smtpHost = remote.smtpConfig?.host ?: current.smtpHost,
+                smtpPort = remote.smtpConfig?.port?.toString() ?: current.smtpPort,
+                smtpSecure = remote.smtpConfig?.secure ?: current.smtpSecure,
+                smtpUser = remote.smtpConfig?.user ?: current.smtpUser,
+                smtpPass = remote.smtpConfig?.pass ?: current.smtpPass,
+                smtpFrom = remote.smtpConfig?.from ?: current.smtpFrom,
+                contactHeadline = remote.contactPage.headline,
+                contactMarkdown = remote.contactPage.bodyMarkdown,
+                publicEmail = remote.contactPage.publicEmail ?: "",
+                locationSummary = remote.contactPage.locationSummary ?: "",
+                enableInquiryForm = remote.contactPage.enableGeneralInquiryForm,
+                priceBands = remote.priceBands ?: current.priceBands,
+            )
+        }
+    }
+
+    private suspend fun cacheMissingCmsAssets(
+        baseUrl: String,
+        payload: StorefrontConfigPayload,
+    ) {
+        val hashes = linkedSetOf<String>()
+        fun addHash(raw: String?) {
+            val cleaned = raw?.trim()
+                ?.removePrefix("/api/v1/images/")
+                ?.substringBefore("?")
+                ?.trim()
+                ?: return
+            if (cleaned.length >= 16 && !cleaned.contains('/')) {
+                hashes.add(cleaned)
+            }
+        }
+        addHash(payload.branding.logoImageHash)
+        addHash(payload.branding.heroBannerImageHash)
+        val regex = Regex("/api/v1/images/([A-Za-z0-9_-]{16,128})")
+        listOf(
+            payload.aboutPage.bodyMarkdown,
+            payload.termsPage.termsMarkdown,
+            payload.termsPage.shippingAndReturnsMarkdown,
+            payload.contactPage.bodyMarkdown,
+        ).forEach { md ->
+            regex.findAll(md).forEach { addHash(it.groupValues[1]) }
+        }
+        for (hash in hashes) {
+            if (repository.getCmsAssetBytes(hash) == null) {
+                val bytes = apiClient.fetchImageBytes(baseUrl, hash).getOrNull()
+                if (bytes != null && bytes.isNotEmpty()) {
+                    repository.saveCmsAsset(hash = hash, data = bytes)
+                }
+            }
         }
     }
 
@@ -568,12 +633,16 @@ class StorefrontCmsViewModel(
                 ),
             )
 
+            // Always persist full CMS payload snapshot locally (Single Source of Truth)
+            repository.saveStorefrontConfigSnapshot(payload)
+
             // 2. Publish to remote Storefront if reachable
             val baseUrl = repository.getSetting("storefront_url")
             val token = repository.getSetting("storefront_token")
             return if (!baseUrl.isNullOrBlank() && !token.isNullOrBlank()) {
                 val res = apiClient.updateStorefrontConfig(baseUrl, token, payload)
                 if (res.isSuccess) {
+                    repository.setStorefrontConfigDirty(false)
                     _uiState.update {
                         it.copy(
                             isSaving = false,
@@ -583,6 +652,7 @@ class StorefrontCmsViewModel(
                     }
                     Result.success(Unit)
                 } else {
+                    repository.setStorefrontConfigDirty(true)
                     val err = res.exceptionOrNull()?.message ?: "Remote sync failed"
                     _uiState.update {
                         it.copy(
@@ -594,6 +664,7 @@ class StorefrontCmsViewModel(
                     Result.failure(res.exceptionOrNull() ?: IllegalStateException(err))
                 }
             } else {
+                repository.setStorefrontConfigDirty(true)
                 _uiState.update {
                     it.copy(
                         isSaving = false,
@@ -677,10 +748,24 @@ class StorefrontCmsViewModel(
         if (key.isEmpty()) return null
         imageCache[key]?.let { return it }
 
+        val cleanHash = key.removePrefix("/api/v1/images/").substringBefore("?").trim()
+        if (cleanHash.isNotEmpty()) {
+            val localAsset = repository.getCmsAssetBytes(cleanHash)
+            if (localAsset != null && localAsset.isNotEmpty()) {
+                imageCache[key] = localAsset
+                imageCache[cleanHash] = localAsset
+                imageCache["/api/v1/images/$cleanHash"] = localAsset
+                return localAsset
+            }
+        }
+
         val baseUrl = repository.getSetting("storefront_url")?.takeIf { it.isNotBlank() } ?: "http://localhost:5173"
         val fetched = apiClient.fetchImageBytes(baseUrl, key).getOrNull()
         if (fetched != null && fetched.isNotEmpty()) {
             imageCache[key] = fetched
+            if (cleanHash.length >= 16 && !cleanHash.contains('/')) {
+                repository.saveCmsAsset(hash = cleanHash, data = fetched)
+            }
             return fetched
         }
 
@@ -751,7 +836,8 @@ class StorefrontCmsViewModel(
                 val mimeType = detectMimeType(file.name)
                 val imagePath = "/api/v1/images/$hash"
 
-                // Cache immediately for instant live preview
+                // Persist locally in BackOffice DB + memory cache immediately
+                repository.saveCmsAsset(hash = hash, contentType = mimeType, data = bytes)
                 imageCache[imagePath] = bytes
                 imageCache[hash] = bytes
 
@@ -860,6 +946,7 @@ class StorefrontCmsViewModel(
                 val bytes = file.readBytes()
                 val hash = computeSha256Hex(bytes)
                 val mimeType = detectMimeType(file.name)
+                repository.saveCmsAsset(hash = hash, contentType = mimeType, data = bytes)
                 imageCache[hash] = bytes
                 imageCache["/api/v1/images/$hash"] = bytes
 

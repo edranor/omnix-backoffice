@@ -247,4 +247,62 @@ class ReportsViewModelTest {
         val taxHtml = vm.generatePrintableReportHtml()
         assertTrue(taxHtml.contains("Tax / VAT"))
     }
+
+    @Test
+    fun testOfflineOrderReportingUsesMirroredStorefrontOrdersWithTax() = runTest {
+        // Disconnect Storefront URL/token so ReportsViewModel must rely purely on backoffice.db mirror
+        repository.setSetting("storefront_url", "")
+        repository.setSetting("storefront_token", "")
+        repository.upsertStorefrontOrders(
+            listOf(
+                org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto(
+                    id = "ord_mirrored_1",
+                    orderNumber = "ORD-OFFLINE-77",
+                    customerId = "cust_77",
+                    customerEmail = "offline@example.com",
+                    customerName = "Offline Collector",
+                    status = "DISPATCHED",
+                    paymentMethod = "STRIPE",
+                    subtotalAmount = 120.00,
+                    shippingOptionId = "uk_signed",
+                    shippingLabel = "Royal Mail Signed For",
+                    shippingAmount = 6.50,
+                    taxAmount = 24.00,
+                    taxLabel = "UK VAT (20%)",
+                    totalAmount = 150.50,
+                    currency = "GBP",
+                    createdAt = "2026-11-10T10:00:00Z",
+                    updatedAt = "2026-11-10T10:00:00Z",
+                    items = listOf(
+                        org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto(
+                            id = "oi_m_1",
+                            orderId = "ord_mirrored_1",
+                            inventoryItemId = "inv_1",
+                            sku = "COIN-001",
+                            title = "1887 Victoria Crown",
+                            price = 120.00,
+                            currency = "GBP",
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        val vm = ReportsViewModel(
+            repository = repository,
+            warehouseGateway = fakeWarehouse,
+            apiClient = apiClient,
+            documentPrinter = null,
+            scope = CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Unconfined),
+        )
+        vm.toggleColumn(ReportColumn.TAX_AMOUNT)
+
+        val state = vm.uiState.value
+        val mirroredRow = kotlin.test.assertNotNull(
+            state.filteredLineItems.firstOrNull { it.orderNumber == "ORD-OFFLINE-77" },
+            "Offline mirrored order should appear in reports without Storefront network",
+        )
+        assertEquals(24.00, mirroredRow.allocatedTax, 0.001)
+        assertEquals("UK VAT (20%)", mirroredRow.taxLabel)
+    }
 }

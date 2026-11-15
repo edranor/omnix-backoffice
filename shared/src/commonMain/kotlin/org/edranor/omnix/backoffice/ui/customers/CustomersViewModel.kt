@@ -67,6 +67,24 @@ class CustomersViewModel(
     val uiState: StateFlow<CustomersUiState> = _uiState.asStateFlow()
 
     init {
+        try {
+            val cached = repository.getAllStorefrontCustomers()
+            if (cached.isNotEmpty()) {
+                applyCustomersList(cached)
+            }
+            val cachedOrders = repository.getAllStorefrontOrders()
+            if (cachedOrders.isNotEmpty()) {
+                val baseUrl = repository.getSetting("storefront_url") ?: ""
+                val mergedOrders = mergeWithLocalAndArchiveOrders(cachedOrders, baseUrl)
+                _uiState.update { current ->
+                    current.copy(
+                        orders = mergedOrders,
+                        selectedCustomerOrders = filterOrdersForCustomer(mergedOrders, current.selectedCustomer),
+                    )
+                }
+            }
+        } catch (_: Exception) {
+        }
         if (orchestrator != null) {
             scope.launch {
                 orchestrator.customers.collect { syncedCustomers ->
@@ -79,20 +97,42 @@ class CustomersViewModel(
 
     fun loadCustomers() {
         scope.launch {
+            val localCustomers = repository.getAllStorefrontCustomers()
+            if (localCustomers.isNotEmpty()) {
+                applyCustomersList(localCustomers)
+            }
             val baseUrl = repository.getSetting("storefront_url")
             val token = repository.getSetting("storefront_token")
             if (baseUrl.isNullOrBlank() || token.isNullOrBlank()) {
+                val mergedOfflineOrders = mergeWithLocalAndArchiveOrders(
+                    repository.getAllStorefrontOrders(),
+                    baseUrl.orEmpty(),
+                )
+                _uiState.update { current ->
+                    current.copy(
+                        isLoading = false,
+                        orders = mergedOfflineOrders,
+                        selectedCustomerOrders = filterOrdersForCustomer(mergedOfflineOrders, current.selectedCustomer),
+                    )
+                }
                 return@launch
             }
             _uiState.update { it.copy(isLoading = true) }
             val res = if (orchestrator != null) {
                 orchestrator.refreshCustomers(baseUrl, token)
             } else {
-                apiClient.getCustomers(baseUrl, token)
+                apiClient.getCustomers(baseUrl, token).also { r ->
+                    if (r.isSuccess) {
+                        repository.upsertStorefrontCustomers(r.getOrThrow())
+                    }
+                }
             }
             val ordersRes = apiClient.getOrders(baseUrl, token)
-            val remoteOrders = ordersRes.getOrNull().orEmpty()
-            val mergedOrders = mergeWithLocalAndArchiveOrders(remoteOrders, baseUrl)
+            if (ordersRes.isSuccess) {
+                repository.upsertStorefrontOrders(ordersRes.getOrThrow())
+            }
+            val mirroredOrders = repository.getAllStorefrontOrders()
+            val mergedOrders = mergeWithLocalAndArchiveOrders(mirroredOrders, baseUrl)
             _uiState.update { current ->
                 current.copy(
                     orders = mergedOrders,
@@ -100,14 +140,23 @@ class CustomersViewModel(
                 )
             }
             if (res.isSuccess) {
-                applyCustomersList(res.getOrThrow())
+                val refreshed = repository.getAllStorefrontCustomers().ifEmpty { res.getOrThrow() }
+                applyCustomersList(refreshed)
                 _uiState.update { it.copy(isLoading = false) }
             } else {
+                val fallbackCustomers = repository.getAllStorefrontCustomers()
+                if (fallbackCustomers.isNotEmpty()) {
+                    applyCustomersList(fallbackCustomers)
+                }
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        feedbackMessage = "Could not load customers: ${res.exceptionOrNull()?.message}",
-                        isError = true,
+                        feedbackMessage = if (fallbackCustomers.isEmpty()) {
+                            "Could not load customers: ${res.exceptionOrNull()?.message}"
+                        } else {
+                            "Showing ${fallbackCustomers.size} cached customer(s) — Storefront unreachable."
+                        },
+                        isError = fallbackCustomers.isEmpty(),
                     )
                 }
             }
@@ -333,6 +382,14 @@ class CustomersViewModel(
                 ),
             )
             if (res.isSuccess) {
+                repository.upsertStorefrontCustomers(
+                    listOf(
+                        customer.copy(
+                            invoiceApproved = approved,
+                            invoiceRequested = if (!approved) false else customer.invoiceRequested,
+                        ),
+                    ),
+                )
                 loadCustomers()
                 _uiState.update {
                     it.copy(
@@ -373,6 +430,7 @@ class CustomersViewModel(
                 ),
             )
             if (res.isSuccess) {
+                repository.upsertStorefrontCustomers(listOf(customer.copy(status = newStatus)))
                 loadCustomers()
                 _uiState.update {
                     it.copy(
@@ -410,6 +468,7 @@ class CustomersViewModel(
                 ),
             )
             if (res.isSuccess) {
+                repository.upsertStorefrontCustomers(listOf(customer.copy(notes = notes)))
                 loadCustomers()
                 _uiState.update {
                     it.copy(

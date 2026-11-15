@@ -617,6 +617,226 @@ class SettingsViewModelTest {
         assertTrue(uri.contains("token=omnix_pk_abc123"))
     }
 
+    @Test
+    fun testRebuildStorefrontFromLocalMasterPushesAllMirroredState() = runTest(testDispatcher) {
+        val uploadedCmsAssets = mutableMapOf<String, ByteArray>()
+        var restoredConfigBody: String? = null
+        val restoredPluginBodies = mutableListOf<String>()
+        val pushedListingsBodies = mutableListOf<String>()
+        var restoredCustomersBody: String? = null
+        var restoredOrdersBody: String? = null
+
+        val rebuildServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val rebuildPort = rebuildServer.address.port
+
+        rebuildServer.createContext("/api/v1/health") { exchange ->
+            val resp = """{"status":"ok","version":"1.0.0"}"""
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, resp.toByteArray().size.toLong())
+            exchange.responseBody.write(resp.toByteArray())
+            exchange.close()
+        }
+        rebuildServer.createContext("/api/v1/images/check") { exchange ->
+            exchange.requestBody.readBytes()
+            val resp = """{"missing":["cms_logo_hash_123456"]}"""
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, resp.toByteArray().size.toLong())
+            exchange.responseBody.write(resp.toByteArray())
+            exchange.close()
+        }
+        rebuildServer.createContext("/api/v1/images") { exchange ->
+            val hash = exchange.requestHeaders.getFirst("X-Image-Hash")
+                ?.takeIf { it.isNotBlank() }
+                ?: exchange.requestURI.path.substringAfterLast("/")
+            uploadedCmsAssets[hash] = exchange.requestBody.readBytes()
+            val resp = """{"hash":"$hash","status":"UPLOADED"}"""
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, resp.toByteArray().size.toLong())
+            exchange.responseBody.write(resp.toByteArray())
+            exchange.close()
+        }
+        rebuildServer.createContext("/api/v1/storefront") { exchange ->
+            val reqBody = exchange.requestBody.readBytes().decodeToString()
+            val resp = if (exchange.requestMethod.equals("GET", ignoreCase = true)) {
+                restoredConfigBody ?: """{"branding":{"storeName":"Rebuilt Sovereign Store","logoImageHash":"cms_logo_hash_123456"},"contactPage":{},"termsPage":{}}"""
+            } else {
+                restoredConfigBody = reqBody
+                reqBody.ifBlank { """{"branding":{"storeName":"Rebuilt Sovereign Store","logoImageHash":"cms_logo_hash_123456"},"contactPage":{},"termsPage":{}}""" }
+            }
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, resp.toByteArray().size.toLong())
+            exchange.responseBody.write(resp.toByteArray())
+            exchange.close()
+        }
+        rebuildServer.createContext("/api/v1/plugins") { exchange ->
+            restoredPluginBodies.add(exchange.requestBody.readBytes().decodeToString())
+            val resp = """{"success":true,"plugin":{"pluginId":"flat_uk_shipping","pluginType":"SHIPPING","name":"Flat UK","isEnabled":true,"isDefault":true}}"""
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, resp.toByteArray().size.toLong())
+            exchange.responseBody.write(resp.toByteArray())
+            exchange.close()
+        }
+        rebuildServer.createContext("/api/v1/listings") { exchange ->
+            val path = exchange.requestURI.path
+            val body = exchange.requestBody.readBytes().decodeToString()
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            val resp = when {
+                exchange.requestMethod == "GET" -> """{"listings":[]}"""
+                path.endsWith("/batch") -> {
+                    pushedListingsBodies.add(body)
+                    """{"total":1,"successful":1,"failed":0,"results":[{"storefrontListingId":"sf_rebuilt_1","inventoryItemId":"item_coin_1","sku":"COIN-10001","status":"ACTIVE"}],"errors":[]}"""
+                }
+                else -> {
+                    pushedListingsBodies.add(body)
+                    """{"storefrontListingId":"sf_rebuilt_1","inventoryItemId":"item_coin_1","sku":"COIN-10001","status":"ACTIVE"}"""
+                }
+            }
+            exchange.sendResponseHeaders(200, resp.toByteArray().size.toLong())
+            exchange.responseBody.write(resp.toByteArray())
+            exchange.close()
+        }
+        rebuildServer.createContext("/api/v1/customers") { exchange ->
+            val method = exchange.requestMethod
+            val body = exchange.requestBody.readBytes().decodeToString()
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            val resp = if (method == "POST") {
+                restoredCustomersBody = body
+                """{"upsertedCount":1,"addressCount":1,"status":"OK"}"""
+            } else {
+                """{"customers":[]}"""
+            }
+            exchange.sendResponseHeaders(200, resp.toByteArray().size.toLong())
+            exchange.responseBody.write(resp.toByteArray())
+            exchange.close()
+        }
+        rebuildServer.createContext("/api/v1/orders") { exchange ->
+            val method = exchange.requestMethod
+            val body = exchange.requestBody.readBytes().decodeToString()
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            val resp = if (method == "POST") {
+                restoredOrdersBody = body
+                """{"upsertedCount":1,"itemCount":1,"status":"OK"}"""
+            } else {
+                """{"orders":[]}"""
+            }
+            exchange.sendResponseHeaders(200, resp.toByteArray().size.toLong())
+            exchange.responseBody.write(resp.toByteArray())
+            exchange.close()
+        }
+        rebuildServer.start()
+
+        try {
+            repository.setSetting("storefront_url", "http://127.0.0.1:$rebuildPort")
+            repository.setSetting("storefront_token", "test-token")
+            repository.saveCmsAsset("cms_logo_hash_123456", "image/png", byteArrayOf(7, 8, 9, 10))
+            repository.saveStorefrontConfigSnapshot(
+                org.edranor.omnix.backoffice.storefront.domain.StorefrontConfigPayload(
+                    branding = org.edranor.omnix.backoffice.storefront.domain.StorefrontBranding(
+                        storeName = "Rebuilt Sovereign Store",
+                        logoImageHash = "cms_logo_hash_123456",
+                    ),
+                    contactPage = org.edranor.omnix.backoffice.storefront.domain.StorefrontContactPage(),
+                    termsPage = org.edranor.omnix.backoffice.storefront.domain.StorefrontTermsPage(),
+                ),
+            )
+            repository.savePluginsSnapshot(
+                listOf(
+                    org.edranor.omnix.backoffice.storefront.domain.PluginStateDto(
+                        pluginId = "flat_uk_shipping",
+                        pluginType = "SHIPPING",
+                        name = "Flat UK",
+                        isEnabled = true,
+                        isDefault = true,
+                    ),
+                ),
+            )
+            repository.saveListing(
+                inventoryItemId = "item_coin_1",
+                storefrontListingId = "sf_local_1",
+                sku = "COIN-10001",
+                targetChannel = "DIRECT",
+                listingStatus = "ACTIVE",
+                askingPrice = 120.0,
+                currency = "GBP",
+                payloadJson = "{}",
+            )
+            repository.upsertStorefrontCustomers(
+                listOf(
+                    org.edranor.omnix.backoffice.storefront.domain.StorefrontCustomerDto(
+                        id = "cust_r_1",
+                        email = "buyer@example.com",
+                        name = "Bob Buyer",
+                        passwordHash = "scrypt:s1:h1",
+                        addresses = listOf(
+                            org.edranor.omnix.backoffice.storefront.domain.StorefrontCustomerAddressDto(
+                                id = "addr_r_1",
+                                customerId = "cust_r_1",
+                                recipientName = "Bob Buyer",
+                                line1 = "42 Mint St",
+                                city = "York",
+                                postcode = "YO1 7AA",
+                            ),
+                        ),
+                    ),
+                ),
+            )
+            repository.upsertStorefrontOrders(
+                listOf(
+                    org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto(
+                        id = "ord_r_1",
+                        orderNumber = "ORD-REBUILD-1",
+                        customerId = "cust_r_1",
+                        customerEmail = "buyer@example.com",
+                        customerName = "Bob Buyer",
+                        status = "DISPATCHED",
+                        paymentMethod = "STRIPE",
+                        subtotalAmount = 120.0,
+                        shippingOptionId = "uk",
+                        shippingLabel = "Royal Mail",
+                        shippingAmount = 5.0,
+                        taxAmount = 24.0,
+                        taxLabel = "UK VAT",
+                        totalAmount = 149.0,
+                        createdAt = "2026-11-01T12:00:00Z",
+                        updatedAt = "2026-11-01T12:00:00Z",
+                        items = listOf(
+                            org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto(
+                                id = "oi_r_1",
+                                orderId = "ord_r_1",
+                                inventoryItemId = "item_coin_1",
+                                sku = "COIN-10001",
+                                title = "1887 Double Florin",
+                                price = 120.0,
+                            ),
+                        ),
+                    ),
+                ),
+            )
+
+            viewModel.rebuildStorefrontFromLocalMaster()
+            var attempts = 0
+            while ((viewModel.uiState.value.isRebuildingStorefront || viewModel.uiState.value.feedbackMessage == null || viewModel.uiState.value.feedbackMessage?.contains("Rebuilding") == true) && attempts++ < 80) {
+                advanceUntilIdle()
+                Thread.sleep(25)
+            }
+
+            assertFalse(viewModel.uiState.value.isError, "Rebuild failed: ${viewModel.uiState.value.feedbackMessage}")
+            assertTrue(uploadedCmsAssets.containsKey("cms_logo_hash_123456"))
+            val configBody = restoredConfigBody
+            assertTrue(configBody != null && configBody.contains("Rebuilt Sovereign Store"))
+            assertEquals(1, restoredPluginBodies.size)
+            assertTrue(pushedListingsBodies.isNotEmpty())
+            val customersBody = restoredCustomersBody
+            assertTrue(customersBody != null && customersBody.contains("scrypt:s1:h1"))
+            assertTrue(customersBody.contains("YO1 7AA"))
+            val ordersBody = restoredOrdersBody
+            assertTrue(ordersBody != null && ordersBody.contains("ORD-REBUILD-1"))
+            assertTrue(ordersBody.contains("UK VAT"))
+        } finally {
+            rebuildServer.stop(0)
+        }
+    }
+
     private class FakeWarehouseGateway : WarehouseGateway {
         val items = mutableMapOf<String, WarehouseItemSummary>()
         var clearedAllTracking = false

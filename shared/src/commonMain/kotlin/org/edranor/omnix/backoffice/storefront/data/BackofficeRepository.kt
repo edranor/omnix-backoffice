@@ -20,18 +20,28 @@ package org.edranor.omnix.backoffice.storefront.data
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.database.BackofficeDatabase
+import org.edranor.omnix.backoffice.database.Storefront_cms_asset
+import org.edranor.omnix.backoffice.database.Storefront_customer
 import org.edranor.omnix.backoffice.database.Storefront_inquiry
 import org.edranor.omnix.backoffice.database.Storefront_listing
+import org.edranor.omnix.backoffice.database.Storefront_order
 import org.edranor.omnix.backoffice.database.Storefront_reservation
 import org.edranor.omnix.backoffice.database.Sync_event_log
+import org.edranor.omnix.backoffice.storefront.domain.PluginStateDto
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateConfig
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateOption
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontConfigPayload
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontCustomerAddressDto
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontCustomerDto
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto
 
 class BackofficeRepository(
     private val db: BackofficeDatabase,
 ) {
     private val queries = db.backofficeDatabaseQueries
     private val json = Json { ignoreUnknownKeys = true }
+    private val encodeJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     fun transaction(block: () -> Unit) {
         db.transaction {
@@ -165,7 +175,13 @@ class BackofficeRepository(
             queries.deleteAllInquiries()
             queries.deleteAllListings()
             queries.deleteAllSyncEvents()
+            queries.clearStorefrontCustomers()
+            queries.clearStorefrontOrders()
+            queries.clearStorefrontCmsAssets()
             queries.setSetting("storefront_sync_cursor", "")
+            queries.setSetting("storefront_config_json", "")
+            queries.setSetting("storefront_plugins_json", "")
+            queries.setSetting("storefront_config_dirty", "false")
         }
     }
 
@@ -411,5 +427,285 @@ class BackofficeRepository(
     fun setShippingRateOptions(options: List<ShippingRateOption>) {
         val encoded = json.encodeToString(ListSerializer(ShippingRateOption.serializer()), options)
         setSetting("shipping_rate_options_json", encoded)
+    }
+
+    // =========================================================================
+    // Storefront Customer Mirror
+    // =========================================================================
+
+    fun upsertStorefrontCustomers(
+        customers: List<StorefrontCustomerDto>,
+        syncedAt: Long = System.currentTimeMillis(),
+    ) {
+        if (customers.isEmpty()) return
+        db.transaction {
+            for (cust in customers) {
+                val existingHash = queries.getStorefrontCustomerById(cust.id)
+                    .executeAsOneOrNull()
+                    ?.password_hash
+                val resolvedHash = cust.passwordHash?.takeIf { it.isNotBlank() } ?: existingHash
+                val addressesJson = encodeJson.encodeToString(
+                    ListSerializer(StorefrontCustomerAddressDto.serializer()),
+                    cust.addresses,
+                )
+                queries.upsertStorefrontCustomer(
+                    id = cust.id,
+                    email = cust.email.trim().lowercase(),
+                    name = cust.name,
+                    phone = cust.phone,
+                    password_hash = resolvedHash,
+                    email_verified = if (cust.emailVerified) 1L else 0L,
+                    status = cust.status,
+                    invoice_requested = if (cust.invoiceRequested) 1L else 0L,
+                    invoice_requested_at = cust.invoiceRequestedAt,
+                    invoice_approved = if (cust.invoiceApproved) 1L else 0L,
+                    invoice_approved_at = cust.invoiceApprovedAt,
+                    abandoned_lock_count = cust.abandonedLockCount.toLong(),
+                    notes = cust.notes,
+                    order_count = cust.orderCount.toLong(),
+                    paid_order_count = cust.paidOrderCount.toLong(),
+                    total_spent = cust.totalSpent,
+                    addresses_json = addressesJson,
+                    created_at = cust.createdAt,
+                    updated_at = cust.updatedAt,
+                    synced_at = syncedAt,
+                )
+            }
+        }
+    }
+
+    fun getAllStorefrontCustomers(): List<StorefrontCustomerDto> {
+        return queries.getAllStorefrontCustomers().executeAsList().map(::toCustomerDto)
+    }
+
+    fun countStorefrontCustomers(): Long {
+        return queries.countStorefrontCustomers().executeAsOne()
+    }
+
+    fun deleteStorefrontCustomer(customerId: String) {
+        queries.deleteStorefrontCustomerById(customerId)
+    }
+
+    private fun toCustomerDto(row: Storefront_customer): StorefrontCustomerDto {
+        val addrs = try {
+            if (row.addresses_json.isBlank()) {
+                emptyList()
+            } else {
+                json.decodeFromString(
+                    ListSerializer(StorefrontCustomerAddressDto.serializer()),
+                    row.addresses_json,
+                )
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        return StorefrontCustomerDto(
+            id = row.id,
+            email = row.email,
+            name = row.name,
+            phone = row.phone,
+            passwordHash = row.password_hash,
+            emailVerified = row.email_verified != 0L,
+            status = row.status,
+            invoiceRequested = row.invoice_requested != 0L,
+            invoiceRequestedAt = row.invoice_requested_at,
+            invoiceApproved = row.invoice_approved != 0L,
+            invoiceApprovedAt = row.invoice_approved_at,
+            abandonedLockCount = row.abandoned_lock_count.toInt(),
+            notes = row.notes,
+            orderCount = row.order_count.toInt(),
+            paidOrderCount = row.paid_order_count.toInt(),
+            totalSpent = row.total_spent,
+            addresses = addrs,
+            createdAt = row.created_at,
+            updatedAt = row.updated_at,
+        )
+    }
+
+    // =========================================================================
+    // Storefront Order Mirror
+    // =========================================================================
+
+    fun upsertStorefrontOrders(
+        orders: List<StorefrontOrderDto>,
+        syncedAt: Long = System.currentTimeMillis(),
+    ) {
+        if (orders.isEmpty()) return
+        db.transaction {
+            for (ord in orders) {
+                val itemsJson = encodeJson.encodeToString(
+                    ListSerializer(StorefrontOrderItemDto.serializer()),
+                    ord.items,
+                )
+                queries.upsertStorefrontOrder(
+                    id = ord.id,
+                    order_number = ord.orderNumber,
+                    customer_id = ord.customerId,
+                    customer_email = ord.customerEmail,
+                    customer_name = ord.customerName,
+                    status = ord.status,
+                    payment_method = ord.paymentMethod,
+                    payment_reference = ord.paymentReference,
+                    subtotal_amount = ord.subtotalAmount,
+                    shipping_option_id = ord.shippingOptionId,
+                    shipping_label = ord.shippingLabel,
+                    shipping_amount = ord.shippingAmount,
+                    tax_amount = ord.taxAmount,
+                    tax_label = ord.taxLabel,
+                    total_amount = ord.totalAmount,
+                    currency = ord.currency,
+                    shipping_address_json = ord.shippingAddressJson,
+                    customer_note = ord.customerNote,
+                    invoice_sent_at = ord.invoiceSentAt,
+                    paid_at = ord.paidAt,
+                    dispatched_at = ord.dispatchedAt,
+                    tracking_number = ord.trackingNumber,
+                    expires_at = ord.expiresAt,
+                    items_json = itemsJson,
+                    created_at = ord.createdAt,
+                    updated_at = ord.updatedAt,
+                    synced_at = syncedAt,
+                )
+            }
+        }
+    }
+
+    fun getAllStorefrontOrders(): List<StorefrontOrderDto> {
+        return queries.getAllStorefrontOrders().executeAsList().map(::toOrderDto)
+    }
+
+    fun getStorefrontOrdersByCustomer(customerId: String): List<StorefrontOrderDto> {
+        return queries.getStorefrontOrdersByCustomer(customerId).executeAsList().map(::toOrderDto)
+    }
+
+    fun countStorefrontOrders(): Long {
+        return queries.countStorefrontOrders().executeAsOne()
+    }
+
+    fun deleteStorefrontOrder(orderId: String) {
+        queries.deleteStorefrontOrderById(orderId)
+    }
+
+    private fun toOrderDto(row: Storefront_order): StorefrontOrderDto {
+        val items = try {
+            if (row.items_json.isBlank()) {
+                emptyList()
+            } else {
+                json.decodeFromString(
+                    ListSerializer(StorefrontOrderItemDto.serializer()),
+                    row.items_json,
+                )
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        return StorefrontOrderDto(
+            id = row.id,
+            orderNumber = row.order_number,
+            customerId = row.customer_id,
+            customerEmail = row.customer_email,
+            customerName = row.customer_name,
+            status = row.status,
+            paymentMethod = row.payment_method,
+            paymentReference = row.payment_reference,
+            subtotalAmount = row.subtotal_amount,
+            shippingOptionId = row.shipping_option_id,
+            shippingLabel = row.shipping_label,
+            shippingAmount = row.shipping_amount,
+            taxAmount = row.tax_amount,
+            taxLabel = row.tax_label,
+            totalAmount = row.total_amount,
+            currency = row.currency,
+            shippingAddressJson = row.shipping_address_json,
+            customerNote = row.customer_note,
+            invoiceSentAt = row.invoice_sent_at,
+            paidAt = row.paid_at,
+            dispatchedAt = row.dispatched_at,
+            trackingNumber = row.tracking_number,
+            expiresAt = row.expires_at,
+            createdAt = row.created_at,
+            updatedAt = row.updated_at,
+            items = items,
+        )
+    }
+
+    // =========================================================================
+    // Storefront CMS Config, Plugins & Binary Assets Mirror
+    // =========================================================================
+
+    fun getRawSetting(key: String): String? {
+        return queries.getSetting(key).executeAsOneOrNull()?.trim()
+    }
+
+    fun saveStorefrontConfigSnapshot(payload: StorefrontConfigPayload) {
+        val encoded = encodeJson.encodeToString(StorefrontConfigPayload.serializer(), payload)
+        queries.setSetting("storefront_config_json", encoded)
+    }
+
+    fun getStorefrontConfigSnapshot(): StorefrontConfigPayload? {
+        val raw = getRawSetting("storefront_config_json")
+        if (raw.isNullOrBlank()) return null
+        return try {
+            json.decodeFromString(StorefrontConfigPayload.serializer(), raw)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun savePluginsSnapshot(plugins: List<PluginStateDto>) {
+        val encoded = encodeJson.encodeToString(ListSerializer(PluginStateDto.serializer()), plugins)
+        queries.setSetting("storefront_plugins_json", encoded)
+    }
+
+    fun getPluginsSnapshot(): List<PluginStateDto> {
+        val raw = getRawSetting("storefront_plugins_json")
+        if (raw.isNullOrBlank()) return emptyList()
+        return try {
+            json.decodeFromString(ListSerializer(PluginStateDto.serializer()), raw)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun isStorefrontConfigDirty(): Boolean {
+        return getSetting("storefront_config_dirty")?.equals("true", ignoreCase = true) == true
+    }
+
+    fun setStorefrontConfigDirty(dirty: Boolean) {
+        setSetting("storefront_config_dirty", if (dirty) "true" else "false")
+    }
+
+    fun saveCmsAsset(
+        hash: String,
+        contentType: String = "image/jpeg",
+        data: ByteArray,
+        updatedAt: Long = System.currentTimeMillis(),
+    ) {
+        queries.upsertStorefrontCmsAsset(
+            hash = hash,
+            content_type = contentType,
+            data = data,
+            updated_at = updatedAt,
+        )
+    }
+
+    fun getCmsAsset(hash: String): Storefront_cms_asset? {
+        return queries.getStorefrontCmsAsset(hash).executeAsOneOrNull()
+    }
+
+    fun getCmsAssetBytes(hash: String): ByteArray? {
+        return queries.getStorefrontCmsAsset(hash).executeAsOneOrNull()?.data_
+    }
+
+    fun listCmsAssets(): List<Storefront_cms_asset> {
+        return queries.listStorefrontCmsAssets().executeAsList()
+    }
+
+    fun listCmsAssetHashes(): List<String> {
+        return queries.listStorefrontCmsAssetHashes().executeAsList()
+    }
+
+    fun countCmsAssets(): Long {
+        return queries.countStorefrontCmsAssets().executeAsOne()
     }
 }

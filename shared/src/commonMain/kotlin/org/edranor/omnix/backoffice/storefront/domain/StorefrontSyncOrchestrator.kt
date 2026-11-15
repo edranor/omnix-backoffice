@@ -79,6 +79,22 @@ class StorefrontSyncOrchestrator(
     val syncProgress: kotlinx.coroutines.flow.StateFlow<SyncProgressState> = _syncProgress
     private val _customers = kotlinx.coroutines.flow.MutableStateFlow<List<StorefrontCustomerDto>>(emptyList())
     val customers: kotlinx.coroutines.flow.StateFlow<List<StorefrontCustomerDto>> = _customers
+    private val _orders = kotlinx.coroutines.flow.MutableStateFlow<List<StorefrontOrderDto>>(emptyList())
+    val orders: kotlinx.coroutines.flow.StateFlow<List<StorefrontOrderDto>> = _orders
+
+    init {
+        try {
+            _customers.value = repository.getAllStorefrontCustomers()
+            _orders.value = repository.getAllStorefrontOrders()
+        } catch (_: Exception) {
+        }
+    }
+
+    fun reloadLocalMirrors() {
+        _customers.value = repository.getAllStorefrontCustomers()
+        _orders.value = repository.getAllStorefrontOrders()
+        _syncGeneration.value += 1L
+    }
 
     private fun updateProgress(
         phase: String,
@@ -102,9 +118,235 @@ class StorefrontSyncOrchestrator(
     ): Result<List<StorefrontCustomerDto>> {
         val res = apiClient.getCustomers(baseUrl, token)
         if (res.isSuccess) {
-            _customers.value = res.getOrThrow()
+            val remote = res.getOrThrow()
+            repository.upsertStorefrontCustomers(remote)
+            val merged = repository.getAllStorefrontCustomers()
+            _customers.value = merged
+            return Result.success(merged)
         }
         return res
+    }
+
+    suspend fun refreshOrders(
+        baseUrl: String,
+        token: String,
+    ): Result<List<StorefrontOrderDto>> {
+        val res = apiClient.getOrders(baseUrl, token)
+        if (res.isSuccess) {
+            val remote = res.getOrThrow()
+            repository.upsertStorefrontOrders(remote)
+            val merged = repository.getAllStorefrontOrders()
+            _orders.value = merged
+            return Result.success(merged)
+        }
+        return res
+    }
+
+    internal fun extractCmsImageHashes(payload: StorefrontConfigPayload): Set<String> {
+        val hashes = linkedSetOf<String>()
+        fun addNormalized(raw: String?) {
+            val cleaned = raw?.trim()
+                ?.removePrefix("/api/v1/images/")
+                ?.substringBefore("?")
+                ?.trim()
+                ?: return
+            if (cleaned.isNotBlank() && !cleaned.contains('/')) {
+                hashes.add(cleaned)
+            }
+        }
+        addNormalized(payload.branding.logoImageHash)
+        addNormalized(payload.branding.heroBannerImageHash)
+        val regex = Regex("/api/v1/images/([A-Za-z0-9_-]{16,128})")
+        listOf(
+            payload.aboutPage.bodyMarkdown,
+            payload.termsPage.termsMarkdown,
+            payload.termsPage.shippingAndReturnsMarkdown,
+            payload.contactPage.bodyMarkdown,
+        ).forEach { md ->
+            regex.findAll(md).forEach { m ->
+                addNormalized(m.groupValues[1])
+            }
+        }
+        return hashes
+    }
+
+    suspend fun pullStorefrontConfigIfNeeded(
+        baseUrl: String,
+        token: String,
+    ) {
+        if (repository.isStorefrontConfigDirty()) {
+            val localCfg = repository.getStorefrontConfigSnapshot()
+            if (localCfg != null) {
+                val pushRes = apiClient.updateStorefrontConfig(baseUrl, token, localCfg)
+                if (pushRes.isSuccess) {
+                    repository.setStorefrontConfigDirty(false)
+                }
+            }
+        } else {
+            val cfgRes = apiClient.getStorefrontConfig(baseUrl, token)
+            if (cfgRes.isSuccess) {
+                val remoteCfg = cfgRes.getOrThrow()
+                val existing = repository.getStorefrontConfigSnapshot()
+                val isRemoteFactoryDefault = remoteCfg.branding.storeName == "Omnix Storefront" &&
+                    remoteCfg.aboutPage.bodyMarkdown.isBlank() &&
+                    remoteCfg.termsPage.termsMarkdown.isBlank()
+                val isLocalCustomized = existing != null && (
+                    existing.branding.storeName != "Omnix Storefront" ||
+                        existing.aboutPage.bodyMarkdown.isNotBlank() ||
+                        existing.termsPage.termsMarkdown.isNotBlank()
+                    )
+                val activeCfg = if (isRemoteFactoryDefault && isLocalCustomized) {
+                    existing!!
+                } else {
+                    repository.saveStorefrontConfigSnapshot(remoteCfg)
+                    remoteCfg
+                }
+                for (hash in extractCmsImageHashes(activeCfg)) {
+                    if (repository.getCmsAssetBytes(hash) == null) {
+                        val bytes = apiClient.fetchImageBytes(baseUrl, hash).getOrNull()
+                        if (bytes != null && bytes.isNotEmpty()) {
+                            repository.saveCmsAsset(hash = hash, data = bytes)
+                        }
+                    }
+                }
+            }
+        }
+
+        val pluginsRes = apiClient.getPlugins(baseUrl, token)
+        if (pluginsRes.isSuccess) {
+            val plugins = pluginsRes.getOrThrow()
+            if (repository.getPluginsSnapshot().isEmpty() || plugins.any { it.isEnabled || it.config != null }) {
+                repository.savePluginsSnapshot(plugins)
+            }
+        }
+    }
+
+    suspend fun restoreStorefrontFromLocalMaster(
+        baseUrl: String,
+        token: String,
+    ): Result<MasterRestoreSummary> {
+        val rawUrl = baseUrl.trim().removeSuffix("/")
+        val cleanUrl = apiClient.resolveBaseUrl(rawUrl)
+        val healthRes = apiClient.getHealth(cleanUrl, token)
+        if (healthRes.isFailure) {
+            return Result.failure(
+                healthRes.exceptionOrNull()
+                    ?: IllegalStateException("Storefront unreachable at $cleanUrl"),
+            )
+        }
+
+        val warnings = mutableListOf<String>()
+
+        // 1. Upload missing CMS binary assets
+        var cmsAssetsUploaded = 0
+        val assets = repository.listCmsAssets()
+        if (assets.isNotEmpty()) {
+            val hashes = assets.map { it.hash }
+            val missingHashes = apiClient.checkImages(cleanUrl, token, hashes).getOrDefault(hashes).toSet()
+            for (asset in assets) {
+                if (asset.hash in missingHashes) {
+                    val upRes = apiClient.uploadImage(
+                        baseUrl = cleanUrl,
+                        token = token,
+                        hash = asset.hash,
+                        bytes = asset.data_,
+                        mimeType = asset.content_type,
+                    )
+                    if (upRes.isSuccess) {
+                        cmsAssetsUploaded++
+                    } else {
+                        warnings.add("CMS image ${asset.hash.take(12)} upload failed: ${upRes.exceptionOrNull()?.message}")
+                    }
+                }
+            }
+        }
+
+        // 2. Restore Storefront CMS configuration & branding
+        var configRestored = false
+        val savedCfg = repository.getStorefrontConfigSnapshot()
+        if (savedCfg != null) {
+            val cfgRes = apiClient.updateStorefrontConfig(cleanUrl, token, savedCfg)
+            if (cfgRes.isSuccess) {
+                configRestored = true
+                repository.setStorefrontConfigDirty(false)
+            } else {
+                warnings.add("Storefront config push failed: ${cfgRes.exceptionOrNull()?.message}")
+            }
+        }
+
+        // 3. Restore shipping & tax plugin states
+        var pluginsRestored = 0
+        val savedPlugins = repository.getPluginsSnapshot()
+        for (plugin in savedPlugins) {
+            val pRes = apiClient.updatePlugin(
+                baseUrl = cleanUrl,
+                token = token,
+                request = UpdatePluginRequest(
+                    pluginId = plugin.pluginId,
+                    isEnabled = plugin.isEnabled,
+                    isDefault = plugin.isDefault,
+                    config = plugin.config,
+                ),
+            )
+            if (pRes.isSuccess) {
+                pluginsRestored++
+            } else {
+                warnings.add("Plugin '${plugin.pluginId}' restore failed: ${pRes.exceptionOrNull()?.message}")
+            }
+        }
+
+        // 4. Push local active/reserved/queued catalog listings + warehouse images
+        val warehouseItems = if (warehouseGateway.isAvailable()) {
+            try { warehouseGateway.getItemsForSale() } catch (_: Exception) { emptyList() }
+        } else emptyList()
+        val recRes = reconcileCatalog(cleanUrl, token, warehouseItems)
+        var listingsPushed = recRes.getOrDefault(0)
+        if (recRes.isFailure) {
+            warnings.add("Catalog restore warning: ${recRes.exceptionOrNull()?.message}")
+        }
+        val stagedRes = publishStagedWarehouseItems(cleanUrl, token, warehouseItems)
+        listingsPushed += stagedRes.getOrDefault(0)
+
+        // 5. Restore customer accounts, password hashes & delivery addresses
+        var customersRestored = 0
+        var addressesRestored = 0
+        val localCustomers = repository.getAllStorefrontCustomers()
+        if (localCustomers.isNotEmpty()) {
+            val custRes = apiClient.restoreCustomers(cleanUrl, token, localCustomers)
+            if (custRes.isSuccess) {
+                val r = custRes.getOrThrow()
+                customersRestored = r.upsertedCount
+                addressesRestored = r.addressCount
+            } else {
+                warnings.add("Customers restore failed: ${custRes.exceptionOrNull()?.message}")
+            }
+        }
+
+        // 6. Restore order history & line items
+        var ordersRestored = 0
+        val localOrders = repository.getAllStorefrontOrders()
+        if (localOrders.isNotEmpty()) {
+            val ordRes = apiClient.restoreOrders(cleanUrl, token, localOrders)
+            if (ordRes.isSuccess) {
+                ordersRestored = ordRes.getOrThrow().upsertedCount
+            } else {
+                warnings.add("Orders restore failed: ${ordRes.exceptionOrNull()?.message}")
+            }
+        }
+
+        _syncGeneration.value += 1L
+        return Result.success(
+            MasterRestoreSummary(
+                configRestored = configRestored,
+                pluginsRestored = pluginsRestored,
+                cmsAssetsUploaded = cmsAssetsUploaded,
+                listingsQueued = listingsPushed,
+                customersRestored = customersRestored,
+                addressesRestored = addressesRestored,
+                ordersRestored = ordersRestored,
+                warnings = warnings,
+            ),
+        )
     }
 
     suspend fun drainHoldingQueue(
@@ -1545,6 +1787,7 @@ class StorefrontSyncOrchestrator(
 
         try {
             refreshCustomers(cleanUrl, token)
+            refreshOrders(cleanUrl, token)
         } catch (_: Exception) {
         }
 
@@ -1558,6 +1801,10 @@ class StorefrontSyncOrchestrator(
             !hasReconciledThisSession ||
             repository.getAllListings().isEmpty()
         val reconciled = if (shouldReconcile) {
+            try {
+                pullStorefrontConfigIfNeeded(cleanUrl, token)
+            } catch (_: Exception) {
+            }
             val recRes = reconcileCatalog(cleanUrl, token, warehouseItems)
             val resolvedUrl = apiClient.resolveBaseUrl(cleanUrl)
             if (resolvedUrl != cleanUrl) {
@@ -1584,6 +1831,7 @@ class StorefrontSyncOrchestrator(
         val revisions = propagateWarehouseRevisions(cleanUrl, token, warehouseItems).getOrDefault(0)
         try {
             refreshCustomers(cleanUrl, token)
+            refreshOrders(cleanUrl, token)
         } catch (_: Exception) {
         }
 

@@ -52,6 +52,47 @@ class JvmPlatformFilePicker : PlatformFilePicker {
         return File(dir, file).absolutePath
     }
 
+    override fun pickSaveDatabaseFile(
+        title: String,
+        suggestedFileName: String,
+        initialPath: String?,
+    ): String? {
+        val dialog = FileDialog(null as Frame?, title, FileDialog.SAVE)
+        if (!initialPath.isNullOrBlank()) {
+            val userHome = System.getProperty("user.home") ?: ""
+            val expanded = when {
+                initialPath.startsWith("~/") -> userHome + initialPath.removePrefix("~")
+                initialPath == "~" -> userHome
+                else -> initialPath
+            }
+            try {
+                val f = File(expanded)
+                val targetDir = if (f.isDirectory) f else f.parentFile
+                if (targetDir != null && targetDir.exists()) {
+                    dialog.directory = targetDir.absolutePath
+                }
+            } catch (_: Exception) {
+            }
+        }
+        dialog.file = suggestedFileName
+        dialog.setFilenameFilter { _, name ->
+            name.endsWith(".db", ignoreCase = true) || name.endsWith(".sqlite", ignoreCase = true)
+        }
+        dialog.isVisible = true
+
+        val chosenFile = dialog.file ?: return null
+        val chosenDir = dialog.directory ?: return null
+        val normalized = if (
+            chosenFile.endsWith(".db", ignoreCase = true) ||
+            chosenFile.endsWith(".sqlite", ignoreCase = true)
+        ) {
+            chosenFile
+        } else {
+            "$chosenFile.db"
+        }
+        return File(chosenDir, normalized).absolutePath
+    }
+
     override fun pickDatabaseFolder(title: String, initialPath: String?): String? {
         return try {
             val chooser = javax.swing.JFileChooser().apply {

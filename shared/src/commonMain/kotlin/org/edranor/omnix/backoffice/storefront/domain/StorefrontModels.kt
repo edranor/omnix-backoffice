@@ -419,6 +419,7 @@ data class StorefrontCustomerDto(
     val email: String,
     val name: String = "",
     val phone: String? = null,
+    val passwordHash: String? = null,
     val emailVerified: Boolean = false,
     val status: String = "ACTIVE",
     val invoiceRequested: Boolean = false,
@@ -789,3 +790,38 @@ enum class StorefrontNotificationType {
     WARNING,
     ERROR,
 }
+
+@Serializable
+data class RestoreCustomersRequest(
+    val customers: List<StorefrontCustomerDto>,
+)
+
+@Serializable
+data class RestoreCustomersResponse(
+    val upsertedCount: Int = 0,
+    val addressCount: Int = 0,
+    val status: String = "OK",
+)
+
+@Serializable
+data class RestoreOrdersRequest(
+    val orders: List<StorefrontOrderDto>,
+)
+
+@Serializable
+data class RestoreOrdersResponse(
+    val upsertedCount: Int = 0,
+    val itemCount: Int = 0,
+    val status: String = "OK",
+)
+
+data class MasterRestoreSummary(
+    val configRestored: Boolean = false,
+    val pluginsRestored: Int = 0,
+    val cmsAssetsUploaded: Int = 0,
+    val listingsQueued: Int = 0,
+    val customersRestored: Int = 0,
+    val addressesRestored: Int = 0,
+    val ordersRestored: Int = 0,
+    val warnings: List<String> = emptyList(),
+)

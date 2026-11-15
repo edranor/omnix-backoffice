@@ -117,6 +117,7 @@ import org.edranor.omnix.backoffice.util.generateQrCodeMatrix
 fun AuditAndSettingsScreen(
     viewModel: SettingsViewModel,
     filePicker: PlatformFilePicker? = null,
+    onDatabaseRestored: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsState()
     var selectedTab by remember { mutableStateOf(0) }
@@ -276,7 +277,13 @@ fun AuditAndSettingsScreen(
 
         // Content
         when (selectedTab) {
-            0 -> ConnectivitySettingsTab(state, viewModel, filePicker)
+            0 -> ConnectivitySettingsTab(
+                state = state,
+                viewModel = viewModel,
+                filePicker = filePicker,
+                onResetComplete = onDatabaseRestored,
+                onDatabaseRestored = onDatabaseRestored,
+            )
             1 -> SalesChannelsTab(state, viewModel)
             2 -> PublishingPoliciesTab(state, viewModel)
             3 -> PrintersHardwareTab(state, viewModel)
@@ -292,6 +299,7 @@ private fun ConnectivitySettingsTab(
     viewModel: SettingsViewModel,
     filePicker: PlatformFilePicker? = null,
     onResetComplete: (() -> Unit)? = null,
+    onDatabaseRestored: (() -> Unit)? = null,
 ) {
     var urlText by remember(state.storefrontUrl) { mutableStateOf(state.storefrontUrl) }
     var tokenText by remember(state.storefrontToken) { mutableStateOf(state.storefrontToken) }
@@ -306,6 +314,8 @@ private fun ConnectivitySettingsTab(
     var showPulseApiKey by remember { mutableStateOf(false) }
     var showRegenerateStorefrontDialog by remember { mutableStateOf(false) }
     var showRegeneratePulseDialog by remember { mutableStateOf(false) }
+    var pendingRestoreBackupPath by remember { mutableStateOf<String?>(null) }
+    var showRebuildStorefrontDialog by remember { mutableStateOf(false) }
     val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
 
     LaunchedEffect(state.storefrontKeyRotationCount) {
@@ -981,6 +991,259 @@ private fun ConnectivitySettingsTab(
                             colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
                         ) {
                             Text("Close")
+                        }
+                    },
+                )
+            }
+
+            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
+            HorizontalDivider()
+            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
+
+            // Section 3B: BackOffice Master Database Backup & Disaster Recovery
+            Text(
+                text = "BackOffice Master Backup & Disaster Recovery",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = OmnixNavy,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "BackOffice is the Single Source of Truth and continuously mirrors customers, password hashes, orders, CMS configuration, and CMS images alongside your listings. Back up only backoffice.db locally.",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = buildString {
+                    append("Mirrored locally: ${state.mirroredCustomerCount} customer(s)")
+                    append(" • ${state.mirroredOrderCount} order(s)")
+                    append(" • ${state.mirroredCmsAssetCount} CMS image(s)")
+                    append(" • CMS Snapshot: ${if (state.hasStorefrontConfigSnapshot) "Ready" else "Not pulled yet"}")
+                },
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = OmnixNavy,
+            )
+            if (state.databasePath.isNotBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Active DB: ${state.databasePath}  |  Auto-Backups: ${state.autoBackupDirPath}",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Button(
+                    onClick = {
+                        val dest = filePicker?.pickSaveDatabaseFile(
+                            title = "Export Verified BackOffice Backup",
+                            suggestedFileName = "backoffice-backup.db",
+                            initialPath = state.autoBackupDirPath.ifBlank { null },
+                        )
+                        if (!dest.isNullOrBlank()) {
+                            viewModel.exportDatabaseBackup(dest)
+                        }
+                    },
+                    enabled = !state.isBackingUpDatabase && !state.isRestoringDatabase,
+                    colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                ) {
+                    if (state.isBackingUpDatabase) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                    } else {
+                        Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Export Backup...")
+                }
+
+                OutlinedButton(
+                    onClick = { viewModel.createQuickLocalSnapshot() },
+                    enabled = !state.isBackingUpDatabase && !state.isRestoringDatabase,
+                ) {
+                    Icon(Icons.Outlined.Storage, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Quick Snapshot")
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        val src = filePicker?.pickDatabaseFile(
+                            title = "Select BackOffice Backup to Restore",
+                            initialPath = state.autoBackupDirPath.ifBlank { null },
+                        )
+                        if (!src.isNullOrBlank()) {
+                            pendingRestoreBackupPath = src
+                        }
+                    },
+                    enabled = !state.isBackingUpDatabase && !state.isRestoringDatabase,
+                ) {
+                    if (state.isRestoringDatabase) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Restore Backup...")
+                }
+
+                OutlinedButton(
+                    onClick = { showRebuildStorefrontDialog = true },
+                    enabled = !state.isRebuildingStorefront && !state.isRestoringDatabase,
+                ) {
+                    if (state.isRebuildingStorefront) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Outlined.CloudSync, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Rebuild Storefront from Master")
+                }
+            }
+
+            if (state.localBackups.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "Recent Automatic & Local Snapshots (rolling daily backups retained up to 14 days)",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                        .padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    state.localBackups.take(6).forEach { backup ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = backup.fileName,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Text(
+                                    text = "${if (backup.isAutomatic) "Daily Auto" else "Manual / Safety"} • ${backup.sizeBytes / 1024} KB",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { pendingRestoreBackupPath = backup.path },
+                                enabled = !state.isRestoringDatabase && !state.isBackingUpDatabase,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                modifier = Modifier.height(30.dp),
+                            ) {
+                                Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Restore", fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            pendingRestoreBackupPath?.let { chosenBackup ->
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { pendingRestoreBackupPath = null },
+                    title = {
+                        Text(
+                            text = "Confirm Live Database Restore",
+                            fontWeight = FontWeight.Bold,
+                            color = OmnixNavy,
+                        )
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Restore BackOffice database contents from:\n$chosenBackup",
+                                fontSize = 13.sp,
+                            )
+                            Text(
+                                text = "An automatic pre-restore safety snapshot of your current live database will be saved first, and backup integrity will be verified before any rows are replaced.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                val path = chosenBackup
+                                pendingRestoreBackupPath = null
+                                viewModel.restoreDatabaseFromBackup(
+                                    backupPath = path,
+                                    onRestored = onDatabaseRestored,
+                                )
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                        ) {
+                            Text("Verify & Restore")
+                        }
+                    },
+                    dismissButton = {
+                        OutlinedButton(onClick = { pendingRestoreBackupPath = null }) {
+                            Text("Cancel")
+                        }
+                    },
+                )
+            }
+
+            if (showRebuildStorefrontDialog) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { showRebuildStorefrontDialog = false },
+                    title = {
+                        Text(
+                            text = "Rebuild Storefront from Local Master",
+                            fontWeight = FontWeight.Bold,
+                            color = OmnixNavy,
+                        )
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Push your complete local BackOffice master copy onto the connected Storefront (${urlText.ifBlank { state.storefrontUrl }}):",
+                                fontSize = 13.sp,
+                            )
+                            Text(
+                                text = "• CMS branding, Markdown pages, SMTP/payment settings & ${state.mirroredCmsAssetCount} CMS image(s)\n" +
+                                    "• Shipping & tax plugin configurations\n" +
+                                    "• Active & reserved catalog listings + warehouse photos\n" +
+                                    "• ${state.mirroredCustomerCount} customer account(s) (with login password hashes & saved addresses)\n" +
+                                    "• ${state.mirroredOrderCount} order(s) (with tax & line items)",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                showRebuildStorefrontDialog = false
+                                viewModel.rebuildStorefrontFromLocalMaster(onRebuilt = onDatabaseRestored)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                        ) {
+                            Text("Rebuild Storefront")
+                        }
+                    },
+                    dismissButton = {
+                        OutlinedButton(onClick = { showRebuildStorefrontDialog = false }) {
+                            Text("Cancel")
                         }
                     },
                 )

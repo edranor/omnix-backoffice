@@ -422,3 +422,165 @@ INSERT OR REPLACE INTO backoffice_settings (key, value) VALUES (:key, :value);
 
 getAllSettings:
 SELECT * FROM backoffice_settings;
+
+-- =============================================================================
+-- 8. Storefront Customer Mirror (Single Source of Truth)
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS storefront_customer (
+    id TEXT NOT NULL PRIMARY KEY,
+    email TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    phone TEXT,
+    password_hash TEXT,
+    email_verified INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'ACTIVE',
+    invoice_requested INTEGER NOT NULL DEFAULT 0,
+    invoice_requested_at TEXT,
+    invoice_approved INTEGER NOT NULL DEFAULT 0,
+    invoice_approved_at TEXT,
+    abandoned_lock_count INTEGER NOT NULL DEFAULT 0,
+    notes TEXT,
+    order_count INTEGER NOT NULL DEFAULT 0,
+    paid_order_count INTEGER NOT NULL DEFAULT 0,
+    total_spent REAL NOT NULL DEFAULT 0.0,
+    addresses_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT '',
+    synced_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_storefront_customer_email ON storefront_customer(email);
+
+upsertStorefrontCustomer:
+INSERT OR REPLACE INTO storefront_customer (
+    id, email, name, phone, password_hash, email_verified, status,
+    invoice_requested, invoice_requested_at, invoice_approved, invoice_approved_at,
+    abandoned_lock_count, notes, order_count, paid_order_count, total_spent,
+    addresses_json, created_at, updated_at, synced_at
+) VALUES (
+    :id, :email, :name, :phone, :password_hash, :email_verified, :status,
+    :invoice_requested, :invoice_requested_at, :invoice_approved, :invoice_approved_at,
+    :abandoned_lock_count, :notes, :order_count, :paid_order_count, :total_spent,
+    :addresses_json, :created_at, :updated_at, :synced_at
+);
+
+getAllStorefrontCustomers:
+SELECT * FROM storefront_customer
+ORDER BY LOWER(CASE WHEN TRIM(name) != '' THEN name ELSE email END) ASC;
+
+getStorefrontCustomerById:
+SELECT * FROM storefront_customer WHERE id = :id;
+
+countStorefrontCustomers:
+SELECT COUNT(*) FROM storefront_customer;
+
+deleteStorefrontCustomerById:
+DELETE FROM storefront_customer WHERE id = :id;
+
+clearStorefrontCustomers:
+DELETE FROM storefront_customer;
+
+-- =============================================================================
+-- 9. Storefront Order Mirror (Full financial, tax, shipping & line-item mirror)
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS storefront_order (
+    id TEXT NOT NULL PRIMARY KEY,
+    order_number TEXT NOT NULL,
+    customer_id TEXT NOT NULL,
+    customer_email TEXT NOT NULL,
+    customer_name TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL,
+    payment_method TEXT NOT NULL,
+    payment_reference TEXT,
+    subtotal_amount REAL NOT NULL DEFAULT 0.0,
+    shipping_option_id TEXT NOT NULL DEFAULT '',
+    shipping_label TEXT NOT NULL DEFAULT '',
+    shipping_amount REAL NOT NULL DEFAULT 0.0,
+    tax_amount REAL NOT NULL DEFAULT 0.0,
+    tax_label TEXT,
+    total_amount REAL NOT NULL DEFAULT 0.0,
+    currency TEXT NOT NULL DEFAULT 'GBP',
+    shipping_address_json TEXT NOT NULL DEFAULT '{}',
+    customer_note TEXT,
+    invoice_sent_at TEXT,
+    paid_at TEXT,
+    dispatched_at TEXT,
+    tracking_number TEXT,
+    expires_at TEXT,
+    items_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    synced_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_storefront_order_number ON storefront_order(order_number);
+CREATE INDEX IF NOT EXISTS idx_storefront_order_customer ON storefront_order(customer_id);
+
+upsertStorefrontOrder:
+INSERT OR REPLACE INTO storefront_order (
+    id, order_number, customer_id, customer_email, customer_name,
+    status, payment_method, payment_reference, subtotal_amount,
+    shipping_option_id, shipping_label, shipping_amount,
+    tax_amount, tax_label, total_amount, currency,
+    shipping_address_json, customer_note, invoice_sent_at,
+    paid_at, dispatched_at, tracking_number, expires_at,
+    items_json, created_at, updated_at, synced_at
+) VALUES (
+    :id, :order_number, :customer_id, :customer_email, :customer_name,
+    :status, :payment_method, :payment_reference, :subtotal_amount,
+    :shipping_option_id, :shipping_label, :shipping_amount,
+    :tax_amount, :tax_label, :total_amount, :currency,
+    :shipping_address_json, :customer_note, :invoice_sent_at,
+    :paid_at, :dispatched_at, :tracking_number, :expires_at,
+    :items_json, :created_at, :updated_at, :synced_at
+);
+
+getAllStorefrontOrders:
+SELECT * FROM storefront_order ORDER BY created_at DESC;
+
+getStorefrontOrdersByCustomer:
+SELECT * FROM storefront_order WHERE customer_id = :customer_id ORDER BY created_at DESC;
+
+countStorefrontOrders:
+SELECT COUNT(*) FROM storefront_order;
+
+deleteStorefrontOrderById:
+DELETE FROM storefront_order WHERE id = :id;
+
+clearStorefrontOrders:
+DELETE FROM storefront_order;
+
+-- =============================================================================
+-- 10. Storefront CMS Assets (Logos, banners & inline Markdown images)
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS storefront_cms_asset (
+    hash TEXT NOT NULL PRIMARY KEY,
+    content_type TEXT NOT NULL DEFAULT 'image/jpeg',
+    data BLOB NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+upsertStorefrontCmsAsset:
+INSERT OR REPLACE INTO storefront_cms_asset (hash, content_type, data, updated_at)
+VALUES (:hash, :content_type, :data, :updated_at);
+
+getStorefrontCmsAsset:
+SELECT * FROM storefront_cms_asset WHERE hash = :hash;
+
+listStorefrontCmsAssets:
+SELECT * FROM storefront_cms_asset ORDER BY updated_at DESC;
+
+listStorefrontCmsAssetHashes:
+SELECT hash FROM storefront_cms_asset;
+
+countStorefrontCmsAssets:
+SELECT COUNT(*) FROM storefront_cms_asset;
+
+deleteStorefrontCmsAsset:
+DELETE FROM storefront_cms_asset WHERE hash = :hash;
+
+clearStorefrontCmsAssets:
+DELETE FROM storefront_cms_asset;

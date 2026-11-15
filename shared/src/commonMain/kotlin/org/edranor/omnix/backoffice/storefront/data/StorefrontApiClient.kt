@@ -56,6 +56,10 @@ import org.edranor.omnix.backoffice.storefront.domain.ListingResponse
 import org.edranor.omnix.backoffice.storefront.domain.PluginStateDto
 import org.edranor.omnix.backoffice.storefront.domain.PluginsListResponse
 import org.edranor.omnix.backoffice.storefront.domain.PurgeListingsResponse
+import org.edranor.omnix.backoffice.storefront.domain.RestoreCustomersRequest
+import org.edranor.omnix.backoffice.storefront.domain.RestoreCustomersResponse
+import org.edranor.omnix.backoffice.storefront.domain.RestoreOrdersRequest
+import org.edranor.omnix.backoffice.storefront.domain.RestoreOrdersResponse
 import org.edranor.omnix.backoffice.storefront.domain.RotateApiKeyRequest
 import org.edranor.omnix.backoffice.storefront.domain.RotateApiKeyResponse
 import org.edranor.omnix.backoffice.storefront.domain.StoreCapabilities
@@ -665,6 +669,94 @@ class StorefrontApiClient(
             } else {
                 Result.failure(IllegalStateException("Update order failed with HTTP ${response.status.value}: ${response.bodyAsText()}"))
             }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun restoreCustomers(
+        baseUrl: String,
+        token: String,
+        customers: List<StorefrontCustomerDto>,
+    ): Result<RestoreCustomersResponse> {
+        if (customers.isEmpty()) {
+            return Result.success(RestoreCustomersResponse(upsertedCount = 0, addressCount = 0, status = "OK"))
+        }
+        return try {
+            var totalUpserted = 0
+            var totalAddresses = 0
+            for (chunk in customers.chunked(50)) {
+                val bodyStr = json.encodeToString(
+                    RestoreCustomersRequest.serializer(),
+                    RestoreCustomersRequest(customers = chunk),
+                )
+                val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                    client.post("$resolvedBase/api/v1/customers") {
+                        header(HttpHeaders.Authorization, "Bearer $token")
+                        contentType(ContentType.Application.Json)
+                        setBody(bodyStr)
+                    }
+                }
+                if (response.status != HttpStatusCode.OK && response.status != HttpStatusCode.Created) {
+                    return Result.failure(
+                        IllegalStateException("Restore customers failed with HTTP ${response.status.value}: ${response.bodyAsText()}"),
+                    )
+                }
+                val parsed = json.decodeFromString(RestoreCustomersResponse.serializer(), response.bodyAsText())
+                totalUpserted += parsed.upsertedCount
+                totalAddresses += parsed.addressCount
+            }
+            Result.success(
+                RestoreCustomersResponse(
+                    upsertedCount = totalUpserted,
+                    addressCount = totalAddresses,
+                    status = "OK",
+                ),
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun restoreOrders(
+        baseUrl: String,
+        token: String,
+        orders: List<StorefrontOrderDto>,
+    ): Result<RestoreOrdersResponse> {
+        if (orders.isEmpty()) {
+            return Result.success(RestoreOrdersResponse(upsertedCount = 0, itemCount = 0, status = "OK"))
+        }
+        return try {
+            var totalUpserted = 0
+            var totalItems = 0
+            for (chunk in orders.chunked(50)) {
+                val bodyStr = json.encodeToString(
+                    RestoreOrdersRequest.serializer(),
+                    RestoreOrdersRequest(orders = chunk),
+                )
+                val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                    client.post("$resolvedBase/api/v1/orders") {
+                        header(HttpHeaders.Authorization, "Bearer $token")
+                        contentType(ContentType.Application.Json)
+                        setBody(bodyStr)
+                    }
+                }
+                if (response.status != HttpStatusCode.OK && response.status != HttpStatusCode.Created) {
+                    return Result.failure(
+                        IllegalStateException("Restore orders failed with HTTP ${response.status.value}: ${response.bodyAsText()}"),
+                    )
+                }
+                val parsed = json.decodeFromString(RestoreOrdersResponse.serializer(), response.bodyAsText())
+                totalUpserted += parsed.upsertedCount
+                totalItems += parsed.itemCount
+            }
+            Result.success(
+                RestoreOrdersResponse(
+                    upsertedCount = totalUpserted,
+                    itemCount = totalItems,
+                    status = "OK",
+                ),
+            )
         } catch (e: Exception) {
             Result.failure(e)
         }

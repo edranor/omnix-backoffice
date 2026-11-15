@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.edranor.omnix.backoffice.platform.BackgroundServiceController
+import org.edranor.omnix.backoffice.platform.BackupFileInfo
+import org.edranor.omnix.backoffice.platform.DatabaseBackupController
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
@@ -139,6 +141,17 @@ data class SettingsUiState(
     // Listings & Archive Preferences
     val showSoldListingsTab: Boolean = false,
     val listingsArchiveWindow: String = "90", // "30", "60", "90", "365", "ALL"
+    // Local Database Backup & Disaster Recovery
+    val databasePath: String = "",
+    val autoBackupDirPath: String = "",
+    val localBackups: List<BackupFileInfo> = emptyList(),
+    val mirroredCustomerCount: Long = 0L,
+    val mirroredOrderCount: Long = 0L,
+    val mirroredCmsAssetCount: Long = 0L,
+    val hasStorefrontConfigSnapshot: Boolean = false,
+    val isBackingUpDatabase: Boolean = false,
+    val isRestoringDatabase: Boolean = false,
+    val isRebuildingStorefront: Boolean = false,
 )
 
 class SettingsViewModel(
@@ -149,6 +162,7 @@ class SettingsViewModel(
     private val autostartController: BackgroundServiceController? = null,
     private val documentPrinter: DocumentPrinter? = null,
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.Default),
+    private val backupController: DatabaseBackupController? = null,
 ) {
     private val _uiState = MutableStateFlow(SettingsUiState())
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
@@ -164,17 +178,27 @@ class SettingsViewModel(
             val dbNames = if (isWhAvailable) {
                 try { warehouseGateway.getResolvedDatabaseNames() } catch (_: Exception) { emptyList() }
             } else emptyList()
+            val backups = try { backupController?.listLocalBackups().orEmpty() } catch (_: Exception) { emptyList() }
+            val custCount = try { repository.countStorefrontCustomers() } catch (_: Exception) { 0L }
+            val ordCount = try { repository.countStorefrontOrders() } catch (_: Exception) { 0L }
+            val assetCount = try { repository.countCmsAssets() } catch (_: Exception) { 0L }
+            val hasCfg = try { repository.getStorefrontConfigSnapshot() != null } catch (_: Exception) { false }
             _uiState.update {
                 it.copy(
                     isDaemonRunning = !daemonPaused,
                     isWarehouseConnected = isWhAvailable,
                     connectedDatabases = dbNames,
+                    localBackups = backups,
+                    mirroredCustomerCount = custCount,
+                    mirroredOrderCount = ordCount,
+                    mirroredCmsAssetCount = assetCount,
+                    hasStorefrontConfigSnapshot = hasCfg,
                 )
             }
         }
     }
 
-    fun loadSettings() {
+    fun loadSettings(preserveFeedback: Boolean = false) {
         scope.launch {
             val url = repository.getSetting("storefront_url") ?: "https://storefront.example.com"
             val token = repository.getSetting("storefront_token") ?: ""
@@ -247,11 +271,17 @@ class SettingsViewModel(
 
             val showSold = repository.getSetting("listings_show_sold_tab")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false
             val archiveWindow = repository.getSetting("listings_archive_window")?.trim('\'', '"', ' ') ?: "90"
+            val backups = try { backupController?.listLocalBackups().orEmpty() } catch (_: Exception) { emptyList() }
+            val cachedPlugins = try { repository.getPluginsSnapshot() } catch (_: Exception) { emptyList() }
+            val custCount = try { repository.countStorefrontCustomers() } catch (_: Exception) { 0L }
+            val ordCount = try { repository.countStorefrontOrders() } catch (_: Exception) { 0L }
+            val assetCount = try { repository.countCmsAssets() } catch (_: Exception) { 0L }
+            val hasCfg = try { repository.getStorefrontConfigSnapshot() != null } catch (_: Exception) { false }
 
             _uiState.update {
                 it.copy(
-                    feedbackMessage = null,
-                    isError = false,
+                    feedbackMessage = if (preserveFeedback) it.feedbackMessage else null,
+                    isError = if (preserveFeedback) it.isError else false,
                     keyManagementMessage = null,
                     isKeyManagementError = false,
                     storefrontUrl = url,
@@ -302,16 +332,28 @@ class SettingsViewModel(
                     emailEnquiryBody = emEnqBody,
                     showSoldListingsTab = showSold,
                     listingsArchiveWindow = archiveWindow,
+                    plugins = cachedPlugins.ifEmpty { it.plugins },
+                    databasePath = backupController?.databasePath ?: "",
+                    autoBackupDirPath = backupController?.autoBackupDirectoryPath ?: "",
+                    localBackups = backups,
+                    mirroredCustomerCount = custCount,
+                    mirroredOrderCount = ordCount,
+                    mirroredCmsAssetCount = assetCount,
+                    hasStorefrontConfigSnapshot = hasCfg,
                 )
             }
 
             if (url.isNotBlank() && token.isNotBlank()) {
                 val capsRes = apiClient.getCapabilities(url, token)
                 val pluginsRes = apiClient.getPlugins(url, token)
+                val remotePlugins = pluginsRes.getOrNull()
+                if (remotePlugins != null && (cachedPlugins.isEmpty() || remotePlugins.any { it.isEnabled || it.config != null })) {
+                    repository.savePluginsSnapshot(remotePlugins)
+                }
                 _uiState.update { current ->
                     current.copy(
                         adapterCapabilities = capsRes.getOrNull() ?: current.adapterCapabilities,
-                        plugins = pluginsRes.getOrNull() ?: current.plugins,
+                        plugins = remotePlugins ?: current.plugins,
                     )
                 }
                 fetchAndCacheApiKeys(url, token)
@@ -589,15 +631,23 @@ class SettingsViewModel(
 
     fun loadPlugins() {
         scope.launch {
+            val cached = try { repository.getPluginsSnapshot() } catch (_: Exception) { emptyList() }
+            if (cached.isNotEmpty()) {
+                _uiState.update { it.copy(plugins = cached) }
+            }
             val url = repository.getSetting("storefront_url") ?: ""
             val token = repository.getSetting("storefront_token") ?: ""
             if (url.isNotBlank() && token.isNotBlank()) {
                 _uiState.update { it.copy(isLoadingPlugins = true) }
                 val pluginsRes = apiClient.getPlugins(url, token)
+                val remotePlugins = pluginsRes.getOrNull()
+                if (remotePlugins != null) {
+                    repository.savePluginsSnapshot(remotePlugins)
+                }
                 _uiState.update {
                     it.copy(
                         isLoadingPlugins = false,
-                        plugins = pluginsRes.getOrNull() ?: it.plugins,
+                        plugins = remotePlugins ?: it.plugins,
                     )
                 }
             }
@@ -622,10 +672,14 @@ class SettingsViewModel(
             )
             if (res.isSuccess) {
                 val pluginsRes = apiClient.getPlugins(url, token)
+                val updatedPlugins = pluginsRes.getOrNull()
+                if (updatedPlugins != null) {
+                    repository.savePluginsSnapshot(updatedPlugins)
+                }
                 _uiState.update {
                     it.copy(
                         isSavingPlugin = false,
-                        plugins = pluginsRes.getOrNull() ?: it.plugins,
+                        plugins = updatedPlugins ?: it.plugins,
                         feedbackMessage = "Active plugin switched to ${res.getOrNull()?.name ?: pluginId}.",
                         isError = false,
                     )
@@ -662,10 +716,14 @@ class SettingsViewModel(
             )
             if (res.isSuccess) {
                 val pluginsRes = apiClient.getPlugins(url, token)
+                val updatedPlugins = pluginsRes.getOrNull()
+                if (updatedPlugins != null) {
+                    repository.savePluginsSnapshot(updatedPlugins)
+                }
                 _uiState.update {
                     it.copy(
                         isSavingPlugin = false,
-                        plugins = pluginsRes.getOrNull() ?: it.plugins,
+                        plugins = updatedPlugins ?: it.plugins,
                         feedbackMessage = "Saved configuration for ${res.getOrNull()?.name ?: pluginId}.",
                         isError = false,
                     )
@@ -1059,6 +1117,10 @@ class SettingsViewModel(
                 )
             }
             orchestrator?.stopSyncLoopAndAwait()
+            try {
+                backupController?.createSafetySnapshot("backoffice-pre-reset")
+            } catch (_: Exception) {
+            }
             val url = _uiState.value.storefrontUrl
             val token = _uiState.value.storefrontToken
             var remoteCleared = 0
@@ -1579,5 +1641,212 @@ class SettingsViewModel(
 
     fun dismissFeedback() {
         _uiState.update { it.copy(feedbackMessage = null) }
+    }
+
+    fun exportDatabaseBackup(destinationPath: String) {
+        val controller = backupController ?: run {
+            _uiState.update {
+                it.copy(
+                    feedbackMessage = "Local backup manager is unavailable in this environment.",
+                    isError = true,
+                )
+            }
+            return
+        }
+        scope.launch {
+            _uiState.update {
+                it.copy(
+                    isBackingUpDatabase = true,
+                    feedbackMessage = "Creating verified SQLite backup...",
+                    isError = false,
+                )
+            }
+            val res = controller.createBackup(destinationPath)
+            val backups = controller.listLocalBackups()
+            if (res.isSuccess) {
+                val info = res.getOrThrow()
+                _uiState.update {
+                    it.copy(
+                        isBackingUpDatabase = false,
+                        localBackups = backups,
+                        feedbackMessage = "Database backup saved to ${info.path} (${info.sizeBytes / 1024} KB).",
+                        isError = false,
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isBackingUpDatabase = false,
+                        localBackups = backups,
+                        feedbackMessage = "Database backup failed: ${res.exceptionOrNull()?.message}",
+                        isError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    fun createQuickLocalSnapshot() {
+        val controller = backupController ?: run {
+            _uiState.update {
+                it.copy(
+                    feedbackMessage = "Local backup manager is unavailable in this environment.",
+                    isError = true,
+                )
+            }
+            return
+        }
+        scope.launch {
+            _uiState.update {
+                it.copy(
+                    isBackingUpDatabase = true,
+                    feedbackMessage = "Creating local snapshot in ${controller.autoBackupDirectoryPath}...",
+                    isError = false,
+                )
+            }
+            val res = controller.createSafetySnapshot("backoffice-manual")
+            val backups = controller.listLocalBackups()
+            if (res.isSuccess) {
+                val info = res.getOrThrow()
+                _uiState.update {
+                    it.copy(
+                        isBackingUpDatabase = false,
+                        localBackups = backups,
+                        feedbackMessage = "Snapshot created: ${info.fileName} (${info.sizeBytes / 1024} KB).",
+                        isError = false,
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isBackingUpDatabase = false,
+                        localBackups = backups,
+                        feedbackMessage = "Snapshot creation failed: ${res.exceptionOrNull()?.message}",
+                        isError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    fun restoreDatabaseFromBackup(
+        backupPath: String,
+        onRestored: (() -> Unit)? = null,
+    ) {
+        val controller = backupController ?: run {
+            _uiState.update {
+                it.copy(
+                    feedbackMessage = "Local backup manager is unavailable in this environment.",
+                    isError = true,
+                )
+            }
+            return
+        }
+        scope.launch {
+            _uiState.update {
+                it.copy(
+                    isRestoringDatabase = true,
+                    feedbackMessage = "Validating & restoring backoffice.db from backup (safety snapshot will be created first)...",
+                    isError = false,
+                )
+            }
+            val res = controller.restoreFromBackup(backupPath)
+            if (res.isSuccess) {
+                val stats = res.getOrThrow()
+                orchestrator?.reloadLocalMirrors()
+                val backups = controller.listLocalBackups()
+                val custCount = try { repository.countStorefrontCustomers() } catch (_: Exception) { stats.customerCount }
+                val ordCount = try { repository.countStorefrontOrders() } catch (_: Exception) { stats.orderCount }
+                val assetCount = try { repository.countCmsAssets() } catch (_: Exception) { stats.assetCount }
+                val hasCfg = try { repository.getStorefrontConfigSnapshot() != null } catch (_: Exception) { false }
+                _uiState.update {
+                    it.copy(
+                        isRestoringDatabase = false,
+                        localBackups = backups,
+                        mirroredCustomerCount = custCount,
+                        mirroredOrderCount = ordCount,
+                        mirroredCmsAssetCount = assetCount,
+                        hasStorefrontConfigSnapshot = hasCfg,
+                        feedbackMessage = "Database restored! (${stats.listingCount} listings, $custCount customers, $ordCount orders, $assetCount CMS assets). Safety snapshot captured.",
+                        isError = false,
+                    )
+                }
+                onRestored?.invoke()
+            } else {
+                val backups = try { controller.listLocalBackups() } catch (_: Exception) { emptyList() }
+                _uiState.update {
+                    it.copy(
+                        isRestoringDatabase = false,
+                        localBackups = backups,
+                        feedbackMessage = "Database restore failed: ${res.exceptionOrNull()?.message}",
+                        isError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    fun rebuildStorefrontFromLocalMaster(
+        onRebuilt: (() -> Unit)? = null,
+    ) {
+        scope.launch {
+            val url = (repository.getSetting("storefront_url") ?: _uiState.value.storefrontUrl).trim()
+            val token = (repository.getSetting("storefront_token") ?: _uiState.value.storefrontToken).trim()
+            if (url.isBlank() || token.isBlank()) {
+                _uiState.update {
+                    it.copy(
+                        feedbackMessage = "Configure Storefront URL and Storefront API Key before rebuilding Storefront.",
+                        isError = true,
+                    )
+                }
+                return@launch
+            }
+
+            _uiState.update {
+                it.copy(
+                    isRebuildingStorefront = true,
+                    feedbackMessage = "Rebuilding remote Storefront from BackOffice master database...",
+                    isError = false,
+                )
+            }
+
+            val activeOrchestrator = orchestrator ?: StorefrontSyncOrchestrator(
+                apiClient = apiClient,
+                repository = repository,
+                warehouseGateway = warehouseGateway,
+                scope = scope,
+            )
+            val res = activeOrchestrator.restoreStorefrontFromLocalMaster(url, token)
+            if (res.isSuccess) {
+                val s = res.getOrThrow()
+                val warnNote = if (s.warnings.isNotEmpty()) {
+                    " Warnings: ${s.warnings.joinToString("; ")}"
+                } else ""
+                _uiState.update {
+                    it.copy(
+                        isRebuildingStorefront = false,
+                        feedbackMessage = buildString {
+                            append("Storefront rebuild complete: ")
+                            append(if (s.configRestored) "CMS config restored, " else "")
+                            append("${s.cmsAssetsUploaded} CMS image(s) uploaded, ")
+                            append("${s.pluginsRestored} plugin(s) restored, ")
+                            append("${s.listingsQueued} listing(s) pushed, ")
+                            append("${s.customersRestored} customer(s) (${s.addressesRestored} addresses), ")
+                            append("${s.ordersRestored} order(s).$warnNote")
+                        },
+                        isError = s.warnings.isNotEmpty(),
+                    )
+                }
+                onRebuilt?.invoke()
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isRebuildingStorefront = false,
+                        feedbackMessage = "Storefront rebuild failed: ${res.exceptionOrNull()?.message}",
+                        isError = true,
+                    )
+                }
+            }
+        }
     }
 }

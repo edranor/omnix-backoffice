@@ -167,4 +167,32 @@ class StorefrontCmsViewModelTest {
         assertTrue(receivedPayloadJson!!.contains("Omnix Classic Coins"))
         assertFalse(viewModel.uiState.value.isError)
     }
+
+    @Test
+    fun testOfflineCmsSnapshotDirtyFlagAndLocalImagePreviewFallback() = runTest(testDispatcher) {
+        // Seed local CMS asset and disconnect Storefront
+        val hash = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4"
+        val pngBytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+        repository.saveCmsAsset(hash = hash, contentType = "image/png", data = pngBytes)
+        repository.setSetting("storefront_url", "")
+        repository.setSetting("storefront_token", "")
+
+        viewModel.updateBranding(storeName = "Offline Heritage Coins")
+        viewModel.updateAboutPage(markdown = "Story with local image ![/api/v1/images/$hash](/api/v1/images/$hash)")
+        viewModel.saveAndPublish()
+        var attempts = 0
+        while (!repository.isStorefrontConfigDirty() && attempts++ < 50) {
+            advanceUntilIdle()
+            Thread.sleep(20)
+        }
+
+        // Dirty flag set because Storefront was unreachable
+        assertTrue(repository.isStorefrontConfigDirty())
+        val savedSnapshot = repository.getStorefrontConfigSnapshot()
+        assertTrue(savedSnapshot?.branding?.storeName == "Offline Heritage Coins")
+
+        // Preview image served straight from backoffice.db storefront_cms_asset offline
+        val loadedBytes = viewModel.loadPreviewImageBytes("/api/v1/images/$hash")
+        assertTrue(loadedBytes != null && loadedBytes.contentEquals(pngBytes))
+    }
 }

@@ -92,9 +92,13 @@ class ReportsViewModel(
                 val token = repository.getSetting("storefront_token") ?: ""
 
                 val remoteOrders = if (baseUrl.isNotBlank() && token.isNotBlank()) {
-                    apiClient.getOrders(baseUrl, token).getOrDefault(emptyList())
+                    val fetched = apiClient.getOrders(baseUrl, token).getOrNull()
+                    if (!fetched.isNullOrEmpty()) {
+                        repository.upsertStorefrontOrders(fetched)
+                    }
+                    repository.getAllStorefrontOrders()
                 } else {
-                    emptyList()
+                    repository.getAllStorefrontOrders()
                 }
 
                 val unifiedOrders = gatherCompletedOrders(remoteOrders, baseUrl)
