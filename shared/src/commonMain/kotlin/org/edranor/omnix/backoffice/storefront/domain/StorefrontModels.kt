@@ -653,11 +653,44 @@ data class ZeroResultSearchDto(
 )
 
 @Serializable
+data class SyncEntityCountsDto(
+    val activeListings: Int = 0,
+    val reservedListings: Int = 0,
+    val soldListings: Int = 0,
+    val customersCount: Int = 0,
+    val ordersCount: Int = 0,
+)
+
+@Serializable
+data class BackofficeSyncMetricsDto(
+    val status: String = "never_synced",
+    val daemonOnline: Boolean = false,
+    val daemonEnabled: Boolean = false,
+    val lastSyncedAt: String? = null,
+    val ageSeconds: Long? = null,
+    val pollIntervalSeconds: Int = 15,
+    val lastSummary: String? = null,
+    val lastError: String? = null,
+    val unacknowledgedEvents: Int = 0,
+    val unpulledOrdersCount: Int = 0,
+    val unpulledCustomersCount: Int = 0,
+    val queuedListingsCount: Int = 0,
+    val cmsDirty: Boolean = false,
+    val parityOk: Boolean = true,
+    val driftSummary: String? = null,
+    val storefrontCounts: SyncEntityCountsDto = SyncEntityCountsDto(),
+    val backofficeCounts: SyncEntityCountsDto? = null,
+    val lastBackupAt: String? = null,
+    val lastBackupAgeSeconds: Long? = null,
+)
+
+@Serializable
 data class StorefrontHealthMetricsDto(
     val actionQueue: ActionQueueMetricsDto = ActionQueueMetricsDto(),
     val shopFloor: ShopFloorMetricsDto = ShopFloorMetricsDto(),
     val catalog: CatalogPulseMetricsDto = CatalogPulseMetricsDto(),
     val integrity: SystemIntegrityMetricsDto = SystemIntegrityMetricsDto(),
+    val backofficeSync: BackofficeSyncMetricsDto? = null,
     val topZeroSearches: List<ZeroResultSearchDto> = emptyList(),
     val cachedAt: String? = null,
 )

@@ -542,6 +542,10 @@ fun App(
                         customersViewModel?.loadCustomers()
                         currentDestination = AppNavigationDestination.CUSTOMERS
                     },
+                    onNavigateToSettings = {
+                        settingsViewModel?.refreshLocalStatus()
+                        currentDestination = AppNavigationDestination.SETTINGS
+                    },
                 )
             }
         }

@@ -11,6 +11,7 @@ import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.BundleItemSummary
 import org.edranor.omnix.backoffice.storefront.domain.InquiryDetails
 import org.edranor.omnix.backoffice.storefront.domain.OcfArchiveParser
+import org.edranor.omnix.backoffice.storefront.domain.OcfDocument
 import org.edranor.omnix.backoffice.storefront.domain.PaymentMethodConfig
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontAboutPage
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontBranding
@@ -18,11 +19,20 @@ import org.edranor.omnix.backoffice.storefront.domain.StorefrontConfigPayload
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontContactPage
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontCustomerAddressDto
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontCustomerDto
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontNotification
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontNotificationType
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontTermsPage
 import org.edranor.omnix.backoffice.storefront.domain.SyncEvent
 import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontCustomerRequest
 import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontOrderRequest
 import org.edranor.omnix.backoffice.ui.customers.CustomersUiState
+import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
+import org.edranor.omnix.backoffice.warehouse.WarehouseImageInfo
+import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
+import org.edranor.omnix.backoffice.warehouse.WarehouseTrackingUpdate
 import java.net.InetSocketAddress
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -834,5 +844,393 @@ class CustomerAndOrderSyncTest {
         val order = repo.getAllStorefrontOrders().single()
         assertEquals("ord_legacy_101", order.id)
         assertEquals("ORD-101", order.orderNumber)
+    }
+
+    @Test
+    fun `StorefrontApiClient importOcfArchive preserves blank-email offline orders across chunked uploads`() = runTest {
+        val padding = "x".repeat(12_500)
+        val ordersJson = (1..18).joinToString(",") { idx ->
+            val isOffline = idx > 16
+            val custId = if (isOffline) "cust_legacy_unassigned" else "cust_ocf_alice"
+            val custEmail = if (isOffline) "" else "alice@example.co.uk"
+            val custName = if (isOffline) "Offline / Direct Sale" else "Alice Collector"
+            """
+            {
+              "id": "ord_legacy_$idx",
+              "orderNumber": "ORD-$idx",
+              "customerId": "$custId",
+              "customerEmail": "$custEmail",
+              "customerName": "$custName",
+              "status": "DISPATCHED",
+              "paymentMethod": "CASH",
+              "totalAmount": 10.0,
+              "currency": "GBP",
+              "customerNote": "$padding",
+              "items": []
+            }
+            """.trimIndent()
+        }
+        val largeOcfJson = """
+            {
+              "format": "omnix_common_v1",
+              "customers": [
+                { "id": "cust_ocf_alice", "name": "Alice Collector", "email": "alice@example.co.uk" }
+              ],
+              "orders": [$ordersJson]
+            }
+        """.trimIndent()
+        assertTrue(largeOcfJson.length > 200_000)
+
+        val uploadedOrderNumbers = mutableListOf<String>()
+        val uploadedOfflineOrders = mutableListOf<Pair<String, String>>()
+        var chunkCount = 0
+
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/api/v1/migration/ocf") { ex ->
+            val reqText = ex.requestBody.readBytes().decodeToString()
+            val chunkDoc = json.decodeFromString(OcfDocument.serializer(), reqText)
+            chunkCount++
+            for (o in chunkDoc.orders) {
+                val num = o.orderNumber.orEmpty()
+                uploadedOrderNumbers.add(num)
+                if (o.customerEmail.isBlank()) {
+                    uploadedOfflineOrders.add(num to o.customerId.orEmpty())
+                }
+            }
+            val resp = """{"status":"IMPORTED","format":"omnix_common_v1","importedCustomers":${chunkDoc.customers.size},"importedOrders":${chunkDoc.orders.size},"importedItems":0,"updatedPages":false}"""
+            ex.responseHeaders.add("Content-Type", "application/json")
+            val b = resp.toByteArray()
+            ex.sendResponseHeaders(200, b.size.toLong())
+            ex.responseBody.write(b)
+            ex.close()
+        }
+        server.start()
+        try {
+            val client = StorefrontApiClient()
+            val res = client.importOcfArchive("http://127.0.0.1:${server.address.port}", "tok", largeOcfJson)
+            assertTrue(res.isSuccess, "Expected chunked OCF upload to succeed: ${res.exceptionOrNull()?.message}")
+            assertEquals(2, chunkCount)
+            assertEquals(18, uploadedOrderNumbers.size)
+            assertEquals(18, res.getOrThrow().importedOrders)
+            assertEquals(
+                listOf("ORD-17" to "cust_legacy_unassigned", "ORD-18" to "cust_legacy_unassigned"),
+                uploadedOfflineOrders,
+            )
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `StorefrontSyncOrchestrator refreshOrders and refreshCustomers push missing local master records including blank-email offline orders`() = runTest {
+        val repo = createInMemoryRepository()
+        val offlineWarehouse = object : WarehouseGateway {
+            override suspend fun isAvailable(): Boolean = false
+            override suspend fun getItemById(inventoryItemId: String): WarehouseItemSummary? = null
+            override suspend fun getItemsForSale(): List<WarehouseItemSummary> = emptyList()
+            override suspend fun getImagesForItem(inventoryItemId: String): List<WarehouseImageInfo> = emptyList()
+            override suspend fun getImageBytes(hash: String): ByteArray? = null
+            override suspend fun markItemStatus(inventoryItemId: String, status: String): Boolean = false
+            override suspend fun markItemSold(inventoryItemId: String, soldPrice: Double?, soldDate: String, soldTo: String?): Boolean = false
+            override suspend fun markItemReserved(inventoryItemId: String): Boolean = false
+            override suspend fun markItemActive(inventoryItemId: String): Boolean = false
+            override suspend fun addProvenanceNote(inventoryItemId: String, note: String, title: String?): Boolean = false
+            override suspend fun updateStorefrontTracking(
+                inventoryItemId: String,
+                storefrontListingId: String?,
+                sku: String?,
+                status: String,
+                askingPrice: Double?,
+                showcaseUrl: String?,
+                lastErrorMessage: String?,
+            ): Boolean = false
+            override suspend fun updateStorefrontTrackingBatch(items: List<WarehouseTrackingUpdate>): Int = 0
+        }
+
+        val remoteCust = StorefrontCustomerDto(
+            id = "cust_1",
+            email = "alice@example.co.uk",
+            name = "Alice",
+            createdAt = "2026-01-01T00:00:00Z",
+            updatedAt = "2026-01-01T00:00:00Z",
+        )
+        val localMissingCust = StorefrontCustomerDto(
+            id = "cust_2",
+            email = "bob@example.co.uk",
+            name = "Bob",
+            createdAt = "2026-01-02T00:00:00Z",
+            updatedAt = "2026-01-02T00:00:00Z",
+        )
+        repo.upsertStorefrontCustomers(listOf(remoteCust, localMissingCust))
+
+        val remoteOrd = StorefrontOrderDto(
+            id = "ord_1",
+            orderNumber = "ORD-1",
+            customerId = "cust_1",
+            customerEmail = "alice@example.co.uk",
+            customerName = "Alice",
+            status = "DISPATCHED",
+            paymentMethod = "STRIPE",
+            subtotalAmount = 20.0,
+            shippingOptionId = "uk",
+            shippingLabel = "UK",
+            shippingAmount = 2.0,
+            totalAmount = 22.0,
+            createdAt = "2026-01-01T10:00:00Z",
+            updatedAt = "2026-01-01T10:00:00Z",
+        )
+        val localOfflineOrd = StorefrontOrderDto(
+            id = "ord_off",
+            orderNumber = "ORD-OFF",
+            customerId = "cust_legacy_unassigned",
+            customerEmail = "",
+            customerName = "Offline / Direct Sale",
+            status = "DISPATCHED",
+            paymentMethod = "CASH",
+            subtotalAmount = 30.0,
+            shippingOptionId = "uk",
+            shippingLabel = "None",
+            shippingAmount = 0.0,
+            totalAmount = 30.0,
+            createdAt = "2026-01-02T10:00:00Z",
+            updatedAt = "2026-01-02T10:00:00Z",
+            items = listOf(
+                StorefrontOrderItemDto(
+                    id = "oi_off_1",
+                    orderId = "ord_off",
+                    inventoryItemId = "legacy_100",
+                    sku = "100",
+                    title = "Offline Coin",
+                    price = 30.0,
+                ),
+            ),
+        )
+        val localLockOrd = StorefrontOrderDto(
+            id = "ord_lock",
+            orderNumber = "ORD-LOCK",
+            customerId = "cust_1",
+            customerEmail = "alice@example.co.uk",
+            customerName = "Alice",
+            status = "CHECKOUT_LOCK",
+            paymentMethod = "STRIPE",
+            subtotalAmount = 15.0,
+            shippingOptionId = "uk",
+            shippingLabel = "UK",
+            shippingAmount = 0.0,
+            totalAmount = 15.0,
+            createdAt = "2026-01-03T10:00:00Z",
+            updatedAt = "2026-01-03T10:00:00Z",
+        )
+        repo.upsertStorefrontOrders(listOf(remoteOrd, localOfflineOrd, localLockOrd))
+
+        val postedCustomerBodies = mutableListOf<String>()
+        val postedOrderBodies = mutableListOf<String>()
+
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/api/v1/customers") { ex ->
+            ex.responseHeaders.add("Content-Type", "application/json")
+            val resp = if (ex.requestMethod == "POST") {
+                postedCustomerBodies.add(ex.requestBody.readBytes().decodeToString())
+                """{"upsertedCount":1,"addressCount":0,"status":"OK"}"""
+            } else {
+                ex.requestBody.readBytes()
+                """{"customers":[{"id":"cust_1","email":"alice@example.co.uk","name":"Alice","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}]}"""
+            }
+            val b = resp.toByteArray()
+            ex.sendResponseHeaders(200, b.size.toLong())
+            ex.responseBody.write(b)
+            ex.close()
+        }
+        server.createContext("/api/v1/orders") { ex ->
+            ex.responseHeaders.add("Content-Type", "application/json")
+            val resp = if (ex.requestMethod == "POST") {
+                postedOrderBodies.add(ex.requestBody.readBytes().decodeToString())
+                """{"upsertedCount":1,"itemCount":1,"status":"OK"}"""
+            } else {
+                ex.requestBody.readBytes()
+                """{"orders":[{"id":"ord_1","orderNumber":"ORD-1","customerId":"cust_1","customerEmail":"alice@example.co.uk","customerName":"Alice","status":"DISPATCHED","paymentMethod":"STRIPE","subtotalAmount":20.0,"shippingOptionId":"uk","shippingLabel":"UK","shippingAmount":2.0,"totalAmount":22.0,"createdAt":"2026-01-01T10:00:00Z","updatedAt":"2026-01-01T10:00:00Z"}]}"""
+            }
+            val b = resp.toByteArray()
+            ex.sendResponseHeaders(200, b.size.toLong())
+            ex.responseBody.write(b)
+            ex.close()
+        }
+        server.start()
+        try {
+            val baseUrl = "http://127.0.0.1:${server.address.port}"
+            val orchestrator = StorefrontSyncOrchestrator(StorefrontApiClient(), repo, offlineWarehouse)
+
+            val custRes = orchestrator.refreshCustomers(baseUrl, "tok")
+            assertTrue(custRes.isSuccess)
+            assertEquals(1, postedCustomerBodies.size)
+            assertTrue(postedCustomerBodies.single().contains("bob@example.co.uk"))
+            assertFalse(postedCustomerBodies.single().contains("alice@example.co.uk"))
+            assertEquals(2L, repo.countStorefrontCustomers())
+
+            val ordRes = orchestrator.refreshOrders(baseUrl, "tok")
+            assertTrue(ordRes.isSuccess)
+            assertEquals(1, postedOrderBodies.size)
+            assertTrue(postedOrderBodies.single().contains("ORD-OFF"))
+            assertTrue(postedOrderBodies.single().contains("cust_legacy_unassigned"))
+            assertFalse(postedOrderBodies.single().contains("ORD-1"))
+            assertFalse(postedOrderBodies.single().contains("ORD-LOCK"))
+            assertEquals(3L, repo.countStorefrontOrders())
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `checkStorefrontPulseIntegrity deserializes backofficeSync and alerts once per parity drift state`() = runTest {
+        val repo = createInMemoryRepository()
+        val offlineWarehouse = object : WarehouseGateway {
+            override suspend fun isAvailable(): Boolean = false
+            override suspend fun getItemById(inventoryItemId: String): WarehouseItemSummary? = null
+            override suspend fun getItemsForSale(): List<WarehouseItemSummary> = emptyList()
+            override suspend fun getImagesForItem(inventoryItemId: String): List<WarehouseImageInfo> = emptyList()
+            override suspend fun getImageBytes(hash: String): ByteArray? = null
+            override suspend fun markItemStatus(inventoryItemId: String, status: String): Boolean = false
+            override suspend fun markItemSold(inventoryItemId: String, soldPrice: Double?, soldDate: String, soldTo: String?): Boolean = false
+            override suspend fun markItemReserved(inventoryItemId: String): Boolean = false
+            override suspend fun markItemActive(inventoryItemId: String): Boolean = false
+            override suspend fun addProvenanceNote(inventoryItemId: String, note: String, title: String?): Boolean = false
+            override suspend fun updateStorefrontTracking(
+                inventoryItemId: String,
+                storefrontListingId: String?,
+                sku: String?,
+                status: String,
+                askingPrice: Double?,
+                showcaseUrl: String?,
+                lastErrorMessage: String?,
+            ): Boolean = false
+            override suspend fun updateStorefrontTrackingBatch(items: List<WarehouseTrackingUpdate>): Int = 0
+        }
+
+        val driftHealthJson = """
+            {
+              "status": "ok",
+              "healthStatus": "ok",
+              "version": "1.0.0",
+              "listingCount": 100,
+              "metrics": {
+                "backofficeSync": {
+                  "status": "drift_detected",
+                  "daemonOnline": true,
+                  "daemonEnabled": true,
+                  "pollIntervalSeconds": 15,
+                  "unacknowledgedEvents": 0,
+                  "unpulledOrdersCount": 0,
+                  "unpulledCustomersCount": 0,
+                  "queuedListingsCount": 0,
+                  "cmsDirty": false,
+                  "parityOk": false,
+                  "driftSummary": "orders SF 779 vs BO 797",
+                  "storefrontCounts": {
+                    "activeListings": 100,
+                    "reservedListings": 0,
+                    "soldListings": 50,
+                    "customersCount": 152,
+                    "ordersCount": 779
+                  },
+                  "backofficeCounts": {
+                    "activeListings": 100,
+                    "reservedListings": 0,
+                    "soldListings": 50,
+                    "customersCount": 152,
+                    "ordersCount": 797
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+
+        val inSyncHealthJson = """
+            {
+              "status": "ok",
+              "healthStatus": "ok",
+              "version": "1.0.0",
+              "listingCount": 100,
+              "metrics": {
+                "backofficeSync": {
+                  "status": "in_sync",
+                  "daemonOnline": true,
+                  "daemonEnabled": true,
+                  "pollIntervalSeconds": 15,
+                  "unacknowledgedEvents": 0,
+                  "unpulledOrdersCount": 0,
+                  "unpulledCustomersCount": 0,
+                  "queuedListingsCount": 0,
+                  "cmsDirty": false,
+                  "parityOk": true,
+                  "driftSummary": null,
+                  "storefrontCounts": {
+                    "activeListings": 100,
+                    "reservedListings": 0,
+                    "soldListings": 50,
+                    "customersCount": 152,
+                    "ordersCount": 797
+                  },
+                  "backofficeCounts": {
+                    "activeListings": 100,
+                    "reservedListings": 0,
+                    "soldListings": 50,
+                    "customersCount": 152,
+                    "ordersCount": 797
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+
+        var healthPayload = driftHealthJson
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/api/v1/health") { ex ->
+            ex.requestBody.readBytes()
+            ex.responseHeaders.add("Content-Type", "application/json")
+            val b = healthPayload.toByteArray()
+            ex.sendResponseHeaders(200, b.size.toLong())
+            ex.responseBody.write(b)
+            ex.close()
+        }
+        server.start()
+        try {
+            val baseUrl = "http://127.0.0.1:${server.address.port}"
+            val apiClient = StorefrontApiClient()
+
+            val parsedHealth = apiClient.getHealth(baseUrl, "tok").getOrThrow()
+            val syncDto = parsedHealth.metrics?.backofficeSync
+            assertNotNull(syncDto)
+            assertEquals("drift_detected", syncDto.status)
+            assertFalse(syncDto.parityOk)
+            assertEquals("orders SF 779 vs BO 797", syncDto.driftSummary)
+            assertEquals(779, syncDto.storefrontCounts.ordersCount)
+            assertEquals(797, syncDto.backofficeCounts?.ordersCount)
+
+            val alerts = mutableListOf<StorefrontNotification>()
+            val orchestrator = StorefrontSyncOrchestrator(apiClient, repo, offlineWarehouse).apply {
+                onNotification = { alerts.add(it) }
+            }
+
+            // Same drift reported twice -> deduplicated to 1 alert
+            orchestrator.checkStorefrontPulseIntegrity(baseUrl, "tok", force = true)
+            orchestrator.checkStorefrontPulseIntegrity(baseUrl, "tok", force = true)
+            assertEquals(1, alerts.size)
+            assertEquals("Storefront Parity Drift", alerts.single().title)
+            assertEquals("orders SF 779 vs BO 797", alerts.single().message)
+            assertEquals(StorefrontNotificationType.WARNING, alerts.single().type)
+
+            // Drift clears -> resets alert state without emitting a new notification
+            healthPayload = inSyncHealthJson
+            orchestrator.checkStorefrontPulseIntegrity(baseUrl, "tok", force = true)
+            assertEquals(1, alerts.size)
+
+            // Drift recurs with the same message -> alerts a second time
+            healthPayload = driftHealthJson
+            orchestrator.checkStorefrontPulseIntegrity(baseUrl, "tok", force = true)
+            assertEquals(2, alerts.size)
+            assertEquals("orders SF 779 vs BO 797", alerts.last().message)
+        } finally {
+            server.stop(0)
+        }
     }
 }

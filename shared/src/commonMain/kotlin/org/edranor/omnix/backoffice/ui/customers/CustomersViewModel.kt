@@ -333,6 +333,7 @@ class CustomersViewModel(
                     saveConfig = { repository.saveStorefrontConfigSnapshot(it) },
                 )
                 val parsed = mirrorSummary.parsed
+                orchestrator?.reloadLocalMirrors()
                 repository.setSetting("ocf_import_path", file.absolutePath)
 
                 val baseUrl = repository.getSetting("storefront_url")?.trim().orEmpty()
@@ -356,6 +357,12 @@ class CustomersViewModel(
                     }
 
                     val summary = remoteRes.getOrThrow()
+                    orchestrator?.pushSyncHeartbeat(
+                        baseUrl = baseUrl,
+                        token = token,
+                        syncStatus = "ok",
+                        lastSummary = "Imported OCF archive",
+                    )
                     _uiState.update {
                         it.copy(
                             isImportingArchive = false,

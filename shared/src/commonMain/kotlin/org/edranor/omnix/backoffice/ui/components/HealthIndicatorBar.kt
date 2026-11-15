@@ -68,6 +68,7 @@ fun HealthIndicatorBar(
     onNavigateToFulfillment: (() -> Unit)? = null,
     onNavigateToInquiries: (() -> Unit)? = null,
     onNavigateToCustomers: (() -> Unit)? = null,
+    onNavigateToSettings: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var pulseExpanded by remember { mutableStateOf(false) }
@@ -75,6 +76,10 @@ fun HealthIndicatorBar(
     val isDegraded = isStorefrontConnected && (
         storefrontHealth?.healthStatus == "degraded" ||
             metrics?.integrity?.overallStatus == "degraded"
+        )
+    val hasParityDrift = isStorefrontConnected && (
+        metrics?.backofficeSync?.status == "drift_detected" ||
+            metrics?.backofficeSync?.status == "sync_error"
         )
 
     Surface(
@@ -92,6 +97,7 @@ fun HealthIndicatorBar(
                     onNavigateToFulfillment = onNavigateToFulfillment,
                     onNavigateToInquiries = onNavigateToInquiries,
                     onNavigateToCustomers = onNavigateToCustomers,
+                    onNavigateToSettings = onNavigateToSettings,
                 )
             }
 
@@ -127,7 +133,7 @@ fun HealthIndicatorBar(
                     StatusPill(
                         text = storefrontLabel,
                         active = isStorefrontConnected,
-                        warning = isDegraded,
+                        warning = isDegraded || hasParityDrift,
                         onClick = if (isStorefrontConnected && metrics != null) {
                             { pulseExpanded = !pulseExpanded }
                         } else null,
@@ -135,6 +141,19 @@ fun HealthIndicatorBar(
 
                     // Tier 1 Ambient High-Signal Badges (only shown when non-zero)
                     if (isStorefrontConnected && metrics != null) {
+                        if (metrics.backofficeSync?.status == "drift_detected") {
+                            val driftBadgeText = metrics.backofficeSync.driftSummary
+                                ?.takeIf { it.isNotBlank() }
+                                ?.let { "⚠️ Parity Drift: $it" }
+                                ?: "⚠️ Parity Drift"
+                            AmbientActionBadge(
+                                text = driftBadgeText,
+                                bgColor = Color(0xFFFFEBEE),
+                                borderColor = Color(0xFFEF9A9A),
+                                textColor = Color(0xFFC62828),
+                                onClick = { pulseExpanded = true },
+                            )
+                        }
                         if (metrics.shopFloor.activeCheckoutLocks > 0) {
                             AmbientActionBadge(
                                 text = "🔒 ${metrics.shopFloor.activeCheckoutLocks} in checkout",
@@ -224,6 +243,7 @@ private fun StorefrontPulseDrawer(
     onNavigateToFulfillment: (() -> Unit)?,
     onNavigateToInquiries: (() -> Unit)?,
     onNavigateToCustomers: (() -> Unit)?,
+    onNavigateToSettings: (() -> Unit)?,
 ) {
     Column(
         modifier = Modifier
@@ -239,7 +259,9 @@ private fun StorefrontPulseDrawer(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 StatusDot(
                     active = true,
-                    warning = metrics.integrity.overallStatus == "degraded",
+                    warning = metrics.integrity.overallStatus == "degraded" ||
+                        metrics.backofficeSync?.status == "drift_detected" ||
+                        metrics.backofficeSync?.status == "sync_error",
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
@@ -351,6 +373,73 @@ private fun StorefrontPulseDrawer(
                 PulseMetricRow(
                     label = "💾 Storefront Storage",
                     value = "${metrics.integrity.storage.totalStorageMb} MB (${metrics.integrity.storage.imageCount} imgs)",
+                )
+            }
+
+            metrics.backofficeSync?.let { sync ->
+                PulseSectionCard(
+                    title = "4. MASTER PARITY",
+                    modifier = Modifier.weight(1f),
+                ) {
+                    val syncStatusLabel = when (sync.status) {
+                        "in_sync" -> "✅ In Sync"
+                        "pending_sync" -> "⏳ Pending Sync"
+                        "drift_detected" -> "🔴 Parity Drift"
+                        "sync_error" -> "🔴 Sync Error"
+                        "offline" -> "⚪ Offline"
+                        else -> "⚪ Unsynced"
+                    }
+                    val sf = sync.storefrontCounts
+                    val bo = sync.backofficeCounts
+                    PulseMetricRow(
+                        label = "🔄 Sync Status",
+                        value = syncStatusLabel,
+                        highlight = sync.status == "pending_sync",
+                        isWarning = sync.status == "drift_detected" || sync.status == "sync_error",
+                        onClick = onNavigateToSettings,
+                    )
+                    PulseMetricRow(
+                        label = "🏷️ Active Listings",
+                        value = "SF ${sf.activeListings} / BO ${bo?.activeListings ?: "—"}",
+                        isWarning = bo != null && sf.activeListings != bo.activeListings,
+                    )
+                    PulseMetricRow(
+                        label = "🤝 Reserved / Sold",
+                        value = "SF ${sf.reservedListings}/${sf.soldListings} · BO ${bo?.reservedListings ?: "—"}/${bo?.soldListings ?: "—"}",
+                        isWarning = bo != null && (sf.reservedListings != bo.reservedListings || sf.soldListings != bo.soldListings),
+                    )
+                    PulseMetricRow(
+                        label = "🧾 Orders / Collectors",
+                        value = "SF ${sf.ordersCount}/${sf.customersCount} · BO ${bo?.ordersCount ?: "—"}/${bo?.customersCount ?: "—"}",
+                        isWarning = bo != null && (sf.ordersCount != bo.ordersCount || sf.customersCount != bo.customersCount),
+                        onClick = onNavigateToCustomers,
+                    )
+                }
+            }
+        }
+
+        val syncMetrics = metrics.backofficeSync
+        if (syncMetrics != null && (!syncMetrics.driftSummary.isNullOrBlank() || !syncMetrics.lastError.isNullOrBlank())) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(0xFFFFEBEE))
+                    .border(1.dp, Color(0xFFEF9A9A), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (!syncMetrics.driftSummary.isNullOrBlank()) "⚠️ Parity Drift Detected: " else "🔴 Sync Error: ",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFFC62828),
+                )
+                Text(
+                    text = syncMetrics.driftSummary?.takeIf { it.isNotBlank() } ?: syncMetrics.lastError.orEmpty(),
+                    fontSize = 11.sp,
+                    color = Color(0xFFB71C1C),
                 )
             }
         }

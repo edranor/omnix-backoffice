@@ -77,6 +77,7 @@ class StorefrontSyncOrchestrator(
     private var hasDoneFirstPulseCheck = false
     private var lastEmailErrorAlertCount = 0
     private var lastMissingImagesAlerted = 0
+    private var lastDriftSummaryAlerted: String? = null
     private val _syncGeneration = kotlinx.coroutines.flow.MutableStateFlow(0L)
     val syncGeneration: kotlinx.coroutines.flow.StateFlow<Long> = _syncGeneration
     private val _syncProgress = kotlinx.coroutines.flow.MutableStateFlow(SyncProgressState())
@@ -125,6 +126,21 @@ class StorefrontSyncOrchestrator(
             val remote = res.getOrThrow()
             repository.upsertStorefrontCustomers(remote)
             val merged = repository.getAllStorefrontCustomers()
+            val remoteIds = remote.map { it.id }.toSet()
+            val remoteEmails = remote
+                .mapNotNull { it.email.trim().lowercase().takeIf(String::isNotEmpty) }
+                .toSet()
+            val missingOnRemote = merged.filter { local ->
+                local.email.isNotBlank() &&
+                    local.id !in remoteIds &&
+                    local.email.trim().lowercase() !in remoteEmails
+            }
+            if (missingOnRemote.isNotEmpty()) {
+                try {
+                    apiClient.restoreCustomers(baseUrl, token, missingOnRemote)
+                } catch (_: Exception) {
+                }
+            }
             _customers.value = merged
             return Result.success(merged)
         }
@@ -140,6 +156,21 @@ class StorefrontSyncOrchestrator(
             val remote = res.getOrThrow()
             repository.upsertStorefrontOrders(remote)
             val merged = repository.getAllStorefrontOrders()
+            val remoteIds = remote.map { it.id }.toSet()
+            val remoteOrderNumbers = remote
+                .mapNotNull { it.orderNumber.trim().takeIf(String::isNotEmpty) }
+                .toSet()
+            val missingOnRemote = merged.filter { local ->
+                !local.status.equals("CHECKOUT_LOCK", ignoreCase = true) &&
+                    local.id !in remoteIds &&
+                    (local.orderNumber.isBlank() || local.orderNumber.trim() !in remoteOrderNumbers)
+            }
+            if (missingOnRemote.isNotEmpty()) {
+                try {
+                    apiClient.restoreOrders(baseUrl, token, missingOnRemote)
+                } catch (_: Exception) {
+                }
+            }
             _orders.value = merged
             return Result.success(merged)
         }
@@ -1874,7 +1905,6 @@ class StorefrontSyncOrchestrator(
             lastSummary = finalSummary,
             isError = syncError != null && summaryParts.isEmpty() && !isConnError,
         )
-        _syncGeneration.value += 1L
         maybeRunScheduledAutoBackup()
         val hasHardError = syncError != null && !isConnError
         if (!isConnError) {
@@ -1884,8 +1914,10 @@ class StorefrontSyncOrchestrator(
                 syncStatus = if (hasHardError) "error" else "ok",
                 lastSummary = finalSummary,
                 lastError = if (hasHardError) syncError else null,
+                notifyGeneration = false,
             )
         }
+        _syncGeneration.value += 1L
         checkStorefrontPulseIntegrity(cleanUrl, token)
         Result.success(
             SyncCycleResult(
@@ -1928,6 +1960,7 @@ class StorefrontSyncOrchestrator(
         syncStatus: String = "ok",
         lastSummary: String? = null,
         lastError: String? = null,
+        notifyGeneration: Boolean = true,
     ) {
         try {
             val listings = repository.getAllListings()
@@ -1958,7 +1991,7 @@ class StorefrontSyncOrchestrator(
                 null
             }
 
-            apiClient.postSyncHeartbeat(
+            val res = apiClient.postSyncHeartbeat(
                 baseUrl = baseUrl,
                 token = token,
                 request = SyncHeartbeatRequest(
@@ -1977,12 +2010,19 @@ class StorefrontSyncOrchestrator(
                     lastBackupAt = lastBackupAt,
                 ),
             )
+            if (res.isSuccess && notifyGeneration) {
+                _syncGeneration.value += 1L
+            }
         } catch (_: Exception) {
         }
     }
 
-    suspend fun checkStorefrontPulseIntegrity(baseUrl: String, token: String) {
-        if (hasDoneFirstPulseCheck && lastPulseCheckTime.elapsedNow().inWholeSeconds < 30) return
+    suspend fun checkStorefrontPulseIntegrity(
+        baseUrl: String,
+        token: String,
+        force: Boolean = false,
+    ) {
+        if (!force && hasDoneFirstPulseCheck && lastPulseCheckTime.elapsedNow().inWholeSeconds < 30) return
         hasDoneFirstPulseCheck = true
         lastPulseCheckTime = kotlin.time.TimeSource.Monotonic.markNow()
         try {
@@ -2009,6 +2049,23 @@ class StorefrontSyncOrchestrator(
                                 type = StorefrontNotificationType.WARNING,
                             )
                         )
+                    }
+                    val syncMetrics = metrics.backofficeSync
+                    if (syncMetrics?.status == "drift_detected") {
+                        val summary = syncMetrics.driftSummary?.takeIf { it.isNotBlank() }
+                            ?: "Storefront and BackOffice entity counts differ."
+                        if (summary != lastDriftSummaryAlerted) {
+                            lastDriftSummaryAlerted = summary
+                            onNotification?.invoke(
+                                StorefrontNotification(
+                                    title = "Storefront Parity Drift",
+                                    message = summary,
+                                    type = StorefrontNotificationType.WARNING,
+                                )
+                            )
+                        }
+                    } else if (syncMetrics != null) {
+                        lastDriftSummaryAlerted = null
                     }
                 }
             }

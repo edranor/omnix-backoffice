@@ -805,13 +805,13 @@ class StorefrontApiClient(
             } catch (_: Exception) {
                 null
             }
-            val validOrders = parsed?.orders?.filter { it.customerEmail.isNotBlank() }.orEmpty()
-            if (parsed != null && validOrders.size > 15) {
+            val allOrders = parsed?.orders.orEmpty()
+            if (parsed != null && allOrders.size > 15) {
                 var totalCust = 0
                 var totalOrd = 0
                 var totalItems = 0
                 var anyPagesUpdated = false
-                val chunks = validOrders.chunked(15)
+                val chunks = allOrders.chunked(15)
                 for ((idx, chunk) in chunks.withIndex()) {
                     val chunkPayload = OcfDocument(
                         format = parsed.format ?: "omnix_common_v1",

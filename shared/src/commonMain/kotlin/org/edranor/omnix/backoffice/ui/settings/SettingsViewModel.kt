@@ -1683,6 +1683,7 @@ class SettingsViewModel(
                     saveConfig = { repository.saveStorefrontConfigSnapshot(it) },
                 )
                 val parsed = mirrorSummary.parsed
+                orchestrator?.reloadLocalMirrors()
                 repository.setSetting("ocf_import_path", file.absolutePath)
 
                 val custCount = repository.countStorefrontCustomers()
@@ -1710,6 +1711,12 @@ class SettingsViewModel(
                         return@launch
                     }
                     val summary = remoteRes.getOrThrow()
+                    orchestrator?.pushSyncHeartbeat(
+                        baseUrl = baseUrl,
+                        token = token,
+                        syncStatus = "ok",
+                        lastSummary = "Imported OCF archive",
+                    )
                     val pageSuffix = if (summary.updatedPages || mirrorSummary.updatedLocalPages) ", updated CMS pages" else ""
                     _uiState.update {
                         it.copy(

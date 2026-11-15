@@ -527,9 +527,59 @@ private fun StorefrontPulseBanner(
                         isWarning = !emailOk,
                     )
 
+                    metrics.backofficeSync?.let { sync ->
+                        val parityLabel = when (sync.status) {
+                            "in_sync" -> "In Sync"
+                            "pending_sync" -> "Pending"
+                            "drift_detected" -> "Drift"
+                            "sync_error" -> "Sync Error"
+                            "offline" -> "Offline"
+                            else -> "Unsynced"
+                        }
+                        PulseChip(
+                            label = "Parity",
+                            value = parityLabel,
+                            isAlert = sync.status == "pending_sync" || sync.status == "offline" || sync.status == "never_synced",
+                            isWarning = sync.status == "drift_detected" || sync.status == "sync_error",
+                        )
+                    }
+
                     PulseChip(
                         label = "Storage",
                         value = "${metrics.integrity.storage.totalStorageMb} MB",
+                    )
+                }
+            }
+
+            val sync = metrics.backofficeSync
+            if (sync != null && (sync.status == "drift_detected" || (!sync.parityOk && !sync.driftSummary.isNullOrBlank()))) {
+                val sf = sync.storefrontCounts
+                val bo = sync.backofficeCounts
+                val countsText = if (bo != null) {
+                    "  •  Orders/Collectors: SF ${sf.ordersCount}/${sf.customersCount} vs BO ${bo.ordersCount}/${bo.customersCount}  •  Listings (A/R/S): SF ${sf.activeListings}/${sf.reservedListings}/${sf.soldListings} vs BO ${bo.activeListings}/${bo.reservedListings}/${bo.soldListings}"
+                } else {
+                    ""
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFFFFEBEE), RoundedCornerShape(6.dp))
+                        .border(1.dp, Color(0xFFEF9A9A), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Parity Drift Detected: ",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFC62828),
+                    )
+                    Text(
+                        text = (sync.driftSummary?.takeIf { it.isNotBlank() } ?: "Entity count mismatch") + countsText,
+                        fontSize = 11.sp,
+                        color = Color(0xFFB71C1C),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
