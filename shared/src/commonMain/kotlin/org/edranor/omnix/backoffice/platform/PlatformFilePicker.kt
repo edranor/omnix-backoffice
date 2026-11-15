@@ -26,4 +26,7 @@ interface PlatformFilePicker {
     ): String? = null
     fun pickDatabaseFolder(title: String = "Select Omnix Databases Folder", initialPath: String? = null): String? = null
     fun pickImageFile(title: String = "Select Image", initialPath: String? = null): String? = null
+    fun pickJsonFile(title: String = "Select OCF JSON File", initialPath: String? = null): String? = null
+    fun pickDirectory(title: String = "Select Folder", initialPath: String? = null): String? =
+        pickDatabaseFolder(title, initialPath)
 }

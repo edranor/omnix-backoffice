@@ -440,17 +440,24 @@ class BackofficeRepository(
         if (customers.isEmpty()) return
         db.transaction {
             for (cust in customers) {
-                val existingHash = queries.getStorefrontCustomerById(cust.id)
-                    .executeAsOneOrNull()
-                    ?.password_hash
+                val cleanEmail = cust.email.trim().lowercase()
+                val existingHash = (
+                    queries.getStorefrontCustomerById(cust.id).executeAsOneOrNull()
+                        ?: cleanEmail.takeIf { it.isNotBlank() }?.let {
+                            queries.getStorefrontCustomerByEmail(it).executeAsOneOrNull()
+                        }
+                )?.password_hash
                 val resolvedHash = cust.passwordHash?.takeIf { it.isNotBlank() } ?: existingHash
+                if (cleanEmail.isNotBlank()) {
+                    queries.deleteStorefrontCustomerByEmailExceptId(email = cleanEmail, keepId = cust.id)
+                }
                 val addressesJson = encodeJson.encodeToString(
                     ListSerializer(StorefrontCustomerAddressDto.serializer()),
                     cust.addresses,
                 )
                 queries.upsertStorefrontCustomer(
                     id = cust.id,
-                    email = cust.email.trim().lowercase(),
+                    email = cleanEmail,
                     name = cust.name,
                     phone = cust.phone,
                     password_hash = resolvedHash,
@@ -533,6 +540,9 @@ class BackofficeRepository(
         if (orders.isEmpty()) return
         db.transaction {
             for (ord in orders) {
+                if (ord.orderNumber.isNotBlank()) {
+                    queries.deleteStorefrontOrderByNumberExceptId(orderNumber = ord.orderNumber, keepId = ord.id)
+                }
                 val itemsJson = encodeJson.encodeToString(
                     ListSerializer(StorefrontOrderItemDto.serializer()),
                     ord.items,

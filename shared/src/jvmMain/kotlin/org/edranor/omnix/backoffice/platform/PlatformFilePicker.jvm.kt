@@ -158,4 +158,34 @@ class JvmPlatformFilePicker : PlatformFilePicker {
         val dir = dialog.directory ?: return null
         return File(dir, file).absolutePath
     }
+
+    override fun pickJsonFile(title: String, initialPath: String?): String? {
+        val dialog = FileDialog(null as Frame?, title, FileDialog.LOAD)
+        if (!initialPath.isNullOrBlank()) {
+            val userHome = System.getProperty("user.home") ?: ""
+            val expanded = when {
+                initialPath.startsWith("~/") -> userHome + initialPath.removePrefix("~")
+                initialPath == "~" -> userHome
+                else -> initialPath
+            }
+            try {
+                val f = File(expanded)
+                if (f.exists()) {
+                    dialog.directory = if (f.isDirectory) f.absolutePath else f.parent
+                    if (!f.isDirectory) dialog.file = f.name
+                }
+            } catch (_: Exception) {}
+        }
+        dialog.setFilenameFilter { _, name ->
+            name.lowercase().endsWith(".json")
+        }
+        dialog.isVisible = true
+
+        val file = dialog.file ?: return null
+        val dir = dialog.directory ?: return null
+        return File(dir, file).absolutePath
+    }
+
+    override fun pickDirectory(title: String, initialPath: String?): String? =
+        pickDatabaseFolder(title, initialPath)
 }

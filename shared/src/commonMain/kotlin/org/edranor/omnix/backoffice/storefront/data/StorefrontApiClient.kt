@@ -46,9 +46,10 @@ import org.edranor.omnix.backoffice.storefront.domain.ApiKeysStatusResponse
 import org.edranor.omnix.backoffice.storefront.domain.BatchListingRequest
 import org.edranor.omnix.backoffice.storefront.domain.BatchListingResponse
 import org.edranor.omnix.backoffice.storefront.domain.CapabilitiesListResponse
-import org.edranor.omnix.backoffice.storefront.domain.DrupalArchivePayload
-import org.edranor.omnix.backoffice.storefront.domain.DrupalMigrationResponse
 import org.edranor.omnix.backoffice.storefront.domain.HealthResponse
+import org.edranor.omnix.backoffice.storefront.domain.OcfArchiveParser
+import org.edranor.omnix.backoffice.storefront.domain.OcfDocument
+import org.edranor.omnix.backoffice.storefront.domain.OcfMigrationResponse
 import org.edranor.omnix.backoffice.storefront.domain.ImagesCheckRequest
 import org.edranor.omnix.backoffice.storefront.domain.ImagesCheckResponse
 import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
@@ -764,16 +765,43 @@ class StorefrontApiClient(
         }
     }
 
-    suspend fun importDrupalArchive(
+    private suspend fun postOcfChunkWithFallback(
+        baseUrl: String,
+        token: String,
+        body: String,
+    ): HttpResponse {
+        val primary = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+            client.post("$resolvedBase/api/v1/migration/ocf") {
+                header(HttpHeaders.Authorization, "Bearer $token")
+                contentType(ContentType.Application.Json)
+                setBody(body)
+            }
+        }
+        if (primary.status != HttpStatusCode.NotFound) {
+            return primary
+        }
+        // Fallback for older Storefront instances that only expose the legacy endpoint
+        return executeWithRedirectRetry(baseUrl) { resolvedBase ->
+            client.post("$resolvedBase/api/v1/migration/drupal") {
+                header(HttpHeaders.Authorization, "Bearer $token")
+                contentType(ContentType.Application.Json)
+                setBody(body)
+            }
+        }
+    }
+
+    suspend fun importOcfArchive(
         baseUrl: String,
         token: String,
         rawJson: String,
-    ): Result<DrupalMigrationResponse> {
+    ): Result<OcfMigrationResponse> {
         return try {
             val parsed = try {
                 if (rawJson.length > 200_000) {
-                    json.decodeFromString(DrupalArchivePayload.serializer(), rawJson)
-                } else null
+                    OcfArchiveParser.parse(rawJson)
+                } else {
+                    null
+                }
             } catch (_: Exception) {
                 null
             }
@@ -782,54 +810,51 @@ class StorefrontApiClient(
                 var totalCust = 0
                 var totalOrd = 0
                 var totalItems = 0
+                var anyPagesUpdated = false
                 val chunks = validOrders.chunked(15)
                 for ((idx, chunk) in chunks.withIndex()) {
-                    val chunkPayload = DrupalArchivePayload(
+                    val chunkPayload = OcfDocument(
+                        format = parsed.format ?: "omnix_common_v1",
+                        version = parsed.version ?: "1.0",
                         source = parsed.source,
-                        version = parsed.version,
+                        exportedAt = parsed.exportedAt,
+                        items = if (idx == 0) parsed.items else emptyList(),
                         customers = if (idx == 0) parsed.customers.filter { it.email.isNotBlank() } else emptyList(),
                         orders = chunk,
+                        pages = if (idx == 0) parsed.pages else null,
                     )
-                    val chunkBody = json.encodeToString(DrupalArchivePayload.serializer(), chunkPayload)
-                    val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
-                        client.post("$resolvedBase/api/v1/migration/drupal") {
-                            header(HttpHeaders.Authorization, "Bearer $token")
-                            contentType(ContentType.Application.Json)
-                            setBody(chunkBody)
-                        }
-                    }
+                    val chunkBody = json.encodeToString(OcfDocument.serializer(), chunkPayload)
+                    val response = postOcfChunkWithFallback(baseUrl, token, chunkBody)
                     if (response.status != HttpStatusCode.OK && response.status != HttpStatusCode.Created) {
                         return Result.failure(
-                            IllegalStateException("Drupal archive import failed with HTTP ${response.status.value}: ${response.bodyAsText()}"),
+                            IllegalStateException("OCF import failed with HTTP ${response.status.value}: ${response.bodyAsText()}"),
                         )
                     }
-                    val resObj = json.decodeFromString(DrupalMigrationResponse.serializer(), response.bodyAsText())
+                    val resObj = json.decodeFromString(OcfMigrationResponse.serializer(), response.bodyAsText())
                     totalCust += resObj.importedCustomers
                     totalOrd += resObj.importedOrders
                     totalItems += resObj.importedItems
+                    anyPagesUpdated = anyPagesUpdated || resObj.updatedPages
                 }
                 return Result.success(
-                    DrupalMigrationResponse(
+                    OcfMigrationResponse(
                         status = "IMPORTED",
+                        format = parsed.format ?: "omnix_common_v1",
                         importedCustomers = totalCust,
                         importedOrders = totalOrd,
                         importedItems = totalItems,
+                        updatedPages = anyPagesUpdated,
                     ),
                 )
             }
 
-            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
-                client.post("$resolvedBase/api/v1/migration/drupal") {
-                    header(HttpHeaders.Authorization, "Bearer $token")
-                    contentType(ContentType.Application.Json)
-                    setBody(rawJson)
-                }
-            }
+            val response = postOcfChunkWithFallback(baseUrl, token, rawJson)
             if (response.status == HttpStatusCode.OK || response.status == HttpStatusCode.Created) {
-                val bodyText = response.bodyAsText()
-                Result.success(json.decodeFromString(DrupalMigrationResponse.serializer(), bodyText))
+                Result.success(json.decodeFromString(OcfMigrationResponse.serializer(), response.bodyAsText()))
             } else {
-                Result.failure(IllegalStateException("Drupal archive import failed with HTTP ${response.status.value}: ${response.bodyAsText()}"))
+                Result.failure(
+                    IllegalStateException("OCF import failed with HTTP ${response.status.value}: ${response.bodyAsText()}"),
+                )
             }
         } catch (e: Exception) {
             Result.failure(e)

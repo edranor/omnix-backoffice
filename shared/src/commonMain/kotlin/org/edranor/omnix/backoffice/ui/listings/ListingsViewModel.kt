@@ -28,9 +28,10 @@ import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.database.Storefront_listing
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import kotlinx.serialization.json.contentOrNull
 import org.edranor.omnix.backoffice.storefront.domain.ChannelPolicy
-import org.edranor.omnix.backoffice.storefront.domain.DrupalArchivePayload
 import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails
+import org.edranor.omnix.backoffice.storefront.domain.OcfArchiveParser
 import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
 import org.edranor.omnix.backoffice.storefront.domain.ListingPricing
 import org.edranor.omnix.backoffice.storefront.domain.SkuGenerator
@@ -211,14 +212,21 @@ class ListingsViewModel(
                     rawRefBySku[res.sku.uppercase()] = ref
                 }
             }
-            val archiveFile = java.io.File("/home/example/PhpstormProjects/coins/export/coinsonabudget_backoffice_orders.json")
-            if (archiveFile.exists() && archiveFile.isFile) {
+            val archivePath = repository.getSetting("ocf_import_path")?.takeIf { it.isNotBlank() }
+                ?: repository.getSetting("drupal_archive_orders_path")?.takeIf { it.isNotBlank() }
+            val archiveFile = archivePath?.let { java.io.File(it) }
+            if (archiveFile != null && archiveFile.exists() && archiveFile.isFile) {
                 try {
-                    val archive = json.decodeFromString(DrupalArchivePayload.serializer(), archiveFile.readText())
+                    val archive = OcfArchiveParser.parse(archiveFile.readText())
                     for (ord in archive.orders) {
-                        val ref = ord.orderReference.ifBlank { "DRUPAL-${ord.orderId}" }
+                        val rawOrderId = ord.orderId?.contentOrNull?.takeIf { it.isNotBlank() }
+                        val ref = ord.orderNumber?.takeIf { it.isNotBlank() }
+                            ?: ord.orderReference?.takeIf { it.isNotBlank() }
+                            ?: rawOrderId?.let { "LEGACY-$it" }
+                            ?: ord.id?.takeIf { it.isNotBlank() }
+                            ?: continue
                         for (item in ord.items) {
-                            val refItemId = item.referenceItemId?.takeIf { it.isNotBlank() }
+                            val refItemId = (item.inventoryItemId ?: item.referenceItemId)?.takeIf { it.isNotBlank() }
                             if (refItemId != null && !rawRefByItemId.containsKey(refItemId)) {
                                 rawRefByItemId[refItemId] = ref
                             }

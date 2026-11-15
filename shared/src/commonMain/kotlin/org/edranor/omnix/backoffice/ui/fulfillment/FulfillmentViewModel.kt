@@ -29,9 +29,10 @@ import org.edranor.omnix.backoffice.database.Storefront_inquiry
 import org.edranor.omnix.backoffice.database.Storefront_reservation
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
+import kotlinx.serialization.json.contentOrNull
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
-import org.edranor.omnix.backoffice.storefront.domain.DrupalArchivePayload
 import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails
+import org.edranor.omnix.backoffice.storefront.domain.OcfArchiveParser
 import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
 import org.edranor.omnix.backoffice.storefront.domain.ListingPricing
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipData
@@ -359,38 +360,51 @@ class FulfillmentViewModel(
             }
         }
 
-        val archiveFile = File("/home/example/PhpstormProjects/coins/export/coinsonabudget_backoffice_orders.json")
-        if (archiveFile.exists() && archiveFile.isFile) {
+        val archivePath = repository.getSetting("ocf_import_path")?.takeIf { it.isNotBlank() }
+            ?: repository.getSetting("drupal_archive_orders_path")?.takeIf { it.isNotBlank() }
+        val archiveFile = archivePath?.let { File(it) }
+        if (archiveFile != null && archiveFile.exists() && archiveFile.isFile) {
             try {
-                val archive = json.decodeFromString(DrupalArchivePayload.serializer(), archiveFile.readText())
+                val archive = OcfArchiveParser.parse(archiveFile.readText())
                 for (ord in archive.orders) {
                     if (ord.customerEmail.isBlank()) continue
-                    val orderRef = ord.orderReference.ifBlank { "DRUPAL-${ord.orderId}" }
+                    val rawOrderId = ord.orderId?.contentOrNull?.takeIf { it.isNotBlank() }
+                    val orderRef = ord.orderNumber?.takeIf { it.isNotBlank() }
+                        ?: ord.orderReference?.takeIf { it.isNotBlank() }
+                        ?: rawOrderId?.let { "LEGACY-$it" }
+                        ?: ord.id?.takeIf { it.isNotBlank() }
+                        ?: continue
                     val normRef = orderRef.trim().removePrefix("REF-").uppercase()
                     if (normRef in existingRefs) continue
                     existingRefs.add(normRef)
+                    val ordKey = rawOrderId ?: ord.id ?: orderRef.replace(Regex("[^A-Za-z0-9_-]"), "_")
+                    val orderDate = ord.createdAt?.takeIf { it.isNotBlank() }
+                        ?: ord.orderDate?.takeIf { it.isNotBlank() }
+                        ?: ""
                     val items = ord.items
                     items.forEachIndexed { idx, item ->
                         result.add(
                             Storefront_reservation(
-                                reservation_id = if (idx == 0) "res_drupal_${ord.orderId}" else "res_drupal_${ord.orderId}_${idx + 1}",
-                                inventory_item_id = item.referenceItemId ?: "drupal_${item.drupalNid ?: idx}",
-                                storefront_listing_id = null,
+                                reservation_id = if (idx == 0) "res_ocf_$ordKey" else "res_ocf_${ordKey}_${idx + 1}",
+                                inventory_item_id = item.inventoryItemId
+                                    ?: item.referenceItemId
+                                    ?: "ocf_${item.drupalNid?.contentOrNull ?: idx}",
+                                storefront_listing_id = item.listingId,
                                 sku = item.sku?.takeIf { it.isNotBlank() } ?: "ARCHIVE-${idx + 1}",
                                 item_title = item.title,
                                 buyer_name = ord.customerName.ifBlank { ord.customerEmail },
                                 buyer_email = ord.customerEmail.trim(),
                                 buyer_postal_address = null,
-                                payment_method = "ARCHIVE",
-                                agreed_price = item.soldPrice,
-                                postage_amount = 0.0,
+                                payment_method = ord.paymentMethod.ifBlank { "ARCHIVE" },
+                                agreed_price = item.resolvedPrice(),
+                                postage_amount = if (idx == 0) ord.shippingAmount else 0.0,
                                 currency = item.currency.ifBlank { ord.currency },
                                 payment_reference = orderRef,
                                 status = "PAID_SOLD",
-                                reserved_at = ord.orderDate,
-                                hold_expires_at = ord.orderDate,
-                                completed_at = ord.orderDate,
-                                notes = "Drupal Historical Order $orderRef [Dispatched]",
+                                reserved_at = orderDate,
+                                hold_expires_at = orderDate,
+                                completed_at = ord.dispatchedAt ?: ord.paidAt ?: orderDate,
+                                notes = "Archived Order $orderRef [Dispatched]",
                                 source_inquiry_id = null,
                             ),
                         )

@@ -359,6 +359,8 @@ private fun CustomerListRow(
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             if (isBlocked) {
                 SmallBadge("BLOCKED", Color(0xFFC62828), Color(0xFFFFEBEE))
+            } else if (customer.status.equals("LEGACY_UNCLAIMED", ignoreCase = true)) {
+                SmallBadge("UNCLAIMED", Color(0xFFE65100), Color(0xFFFFF3E0))
             } else if (customer.emailVerified) {
                 SmallBadge("VERIFIED", Color(0xFF2E7D32), Color(0xFFE8F5E9))
             } else {
@@ -713,7 +715,7 @@ private fun CustomerDetailPane(
         HorizontalDivider()
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Customer Order History (Live + Archived Drupal Orders)
+        // Customer Order History (Live + Imported/Archived Orders)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Icon(Icons.Outlined.ReceiptLong, contentDescription = null, tint = OmnixNavy, modifier = Modifier.size(18.dp))
             Text(

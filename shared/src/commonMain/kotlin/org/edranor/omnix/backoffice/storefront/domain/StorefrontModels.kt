@@ -514,59 +514,6 @@ data class UpdateStorefrontOrderRequest(
 )
 
 @Serializable
-data class DrupalMigrationCustomer(
-    val id: String? = null,
-    val name: String = "",
-    val email: String = "",
-    val orderCount: Int = 1,
-    val totalSpend: Double = 0.0,
-)
-
-@Serializable
-data class DrupalMigrationOrderItem(
-    val referenceItemId: String? = null,
-    val sku: String? = null,
-    val drupalNid: Long? = null,
-    val title: String = "Archived Coin",
-    val country: String? = null,
-    val denomination: String? = null,
-    val issueYear: kotlinx.serialization.json.JsonElement? = null,
-    val conditionGrade: String? = null,
-    val soldPrice: Double = 0.0,
-    val currency: String = "GBP",
-)
-
-@Serializable
-data class DrupalMigrationOrder(
-    val orderId: Long = 0L,
-    val orderReference: String = "",
-    val status: String = "COMPLETED",
-    val customerName: String = "Archived Customer",
-    val customerEmail: String = "",
-    val orderDate: String = "",
-    val currency: String = "GBP",
-    val totalAmount: Double = 0.0,
-    val itemCount: Int = 0,
-    val items: List<DrupalMigrationOrderItem> = emptyList(),
-)
-
-@Serializable
-data class DrupalArchivePayload(
-    val source: String? = null,
-    val version: String? = null,
-    val customers: List<DrupalMigrationCustomer> = emptyList(),
-    val orders: List<DrupalMigrationOrder> = emptyList(),
-)
-
-@Serializable
-data class DrupalMigrationResponse(
-    val status: String = "IMPORTED",
-    val importedCustomers: Int = 0,
-    val importedOrders: Int = 0,
-    val importedItems: Int = 0,
-)
-
-@Serializable
 data class SyncEvent(
     val eventId: String,
     val timestamp: String,

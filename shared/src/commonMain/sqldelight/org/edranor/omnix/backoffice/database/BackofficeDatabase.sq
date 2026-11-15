@@ -472,6 +472,12 @@ ORDER BY LOWER(CASE WHEN TRIM(name) != '' THEN name ELSE email END) ASC;
 getStorefrontCustomerById:
 SELECT * FROM storefront_customer WHERE id = :id;
 
+getStorefrontCustomerByEmail:
+SELECT * FROM storefront_customer WHERE LOWER(email) = LOWER(:email) LIMIT 1;
+
+deleteStorefrontCustomerByEmailExceptId:
+DELETE FROM storefront_customer WHERE LOWER(email) = LOWER(:email) AND id != :keepId;
+
 countStorefrontCustomers:
 SELECT COUNT(*) FROM storefront_customer;
 
@@ -548,6 +554,9 @@ SELECT COUNT(*) FROM storefront_order;
 
 deleteStorefrontOrderById:
 DELETE FROM storefront_order WHERE id = :id;
+
+deleteStorefrontOrderByNumberExceptId:
+DELETE FROM storefront_order WHERE order_number = :orderNumber AND id != :keepId;
 
 clearStorefrontOrders:
 DELETE FROM storefront_order;

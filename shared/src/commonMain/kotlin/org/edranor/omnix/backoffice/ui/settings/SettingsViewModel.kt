@@ -24,6 +24,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.edranor.omnix.backoffice.export.ShopDataExporter
+import org.edranor.omnix.backoffice.export.ShopExportOptions
 import org.edranor.omnix.backoffice.platform.BackgroundServiceController
 import org.edranor.omnix.backoffice.platform.BackupFileInfo
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
@@ -35,6 +37,7 @@ import org.edranor.omnix.backoffice.storefront.domain.ListingPricing
 import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
 import org.edranor.omnix.backoffice.storefront.domain.EmailTemplatesConfig
 import org.edranor.omnix.backoffice.storefront.domain.ApiKeysStatusResponse
+import org.edranor.omnix.backoffice.storefront.domain.OcfArchiveParser
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipData
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipLineItem
 import org.edranor.omnix.backoffice.storefront.domain.PluginStateDto
@@ -42,6 +45,7 @@ import org.edranor.omnix.backoffice.storefront.domain.ShippingRateConfig
 import org.edranor.omnix.backoffice.storefront.domain.StoreCapabilities
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.storefront.domain.UpdatePluginRequest
+import org.edranor.omnix.backoffice.storefront.domain.expandUserHomePath
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import java.io.File
 import java.security.SecureRandom
@@ -133,7 +137,11 @@ data class SettingsUiState(
     val emailEnquirySubject: String = "Re: [{sku}] {itemTitle}",
     val emailEnquiryBody: String = "Hello {customerName},\n\nThank you for contacting {storeName} regarding {itemTitle} ({sku}).\n\n\n\nBest regards,\n{storeName}",
     val isImportingArchive: Boolean = false,
-    val drupalArchivePath: String = "/home/example/IdeaProjects/omnix-storefront/drupal_archive.json",
+    val ocfImportPath: String = "",
+    val shopExportPath: String = "",
+    val shopExportIncludeImages: Boolean = false,
+    val shopExportCreateZip: Boolean = false,
+    val isExportingShopData: Boolean = false,
     // Plugins (Shipping & Tax)
     val plugins: List<PluginStateDto> = emptyList(),
     val isLoadingPlugins: Boolean = false,
@@ -290,6 +298,11 @@ class SettingsViewModel(
             val ordCount = try { repository.countStorefrontOrders() } catch (_: Exception) { 0L }
             val assetCount = try { repository.countCmsAssets() } catch (_: Exception) { 0L }
             val hasCfg = try { repository.getStorefrontConfigSnapshot() != null } catch (_: Exception) { false }
+            val savedOcfImportPath = repository.getSetting("ocf_import_path")?.takeIf { it.isNotBlank() }
+                ?: repository.getSetting("drupal_archive_orders_path")?.takeIf { it.isNotBlank() }
+                ?: ""
+            val savedShopExportPath = repository.getSetting("shop_export_path")?.takeIf { it.isNotBlank() }
+                ?: ""
 
             _uiState.update {
                 it.copy(
@@ -358,6 +371,8 @@ class SettingsViewModel(
                     mirroredOrderCount = ordCount,
                     mirroredCmsAssetCount = assetCount,
                     hasStorefrontConfigSnapshot = hasCfg,
+                    ocfImportPath = savedOcfImportPath,
+                    shopExportPath = savedShopExportPath,
                 )
             }
 
@@ -1615,30 +1630,31 @@ class SettingsViewModel(
         }
     }
 
-    fun updateDrupalArchivePath(path: String) {
-        _uiState.update { it.copy(drupalArchivePath = path) }
+    fun updateOcfImportPath(path: String) {
+        _uiState.update { it.copy(ocfImportPath = path) }
     }
 
-    fun importDrupalArchive(customPath: String? = null, onImported: (() -> Unit)? = null) {
-        scope.launch {
-            val targetPath = (customPath ?: _uiState.value.drupalArchivePath).trim()
-            val file = File(targetPath)
-            if (!file.exists() || !file.isFile) {
-                _uiState.update {
-                    it.copy(
-                        feedbackMessage = "Drupal archive file not found at: $targetPath",
-                        isError = true,
-                    )
-                }
-                return@launch
-            }
+    fun updateShopExportPath(path: String) {
+        _uiState.update { it.copy(shopExportPath = path) }
+    }
 
-            val baseUrl = repository.getSetting("storefront_url")
-            val token = repository.getSetting("storefront_token")
-            if (baseUrl.isNullOrBlank() || token.isNullOrBlank()) {
+    fun setShopExportIncludeImages(include: Boolean) {
+        _uiState.update { it.copy(shopExportIncludeImages = include) }
+    }
+
+    fun setShopExportCreateZip(createZip: Boolean) {
+        _uiState.update { it.copy(shopExportCreateZip = createZip) }
+    }
+
+    fun importOcfArchive(customPath: String? = null, onImported: (() -> Unit)? = null) {
+        scope.launch {
+            val rawInput = (customPath ?: _uiState.value.ocfImportPath).trim()
+            val targetPath = expandUserHomePath(rawInput)
+            val file = File(targetPath)
+            if (targetPath.isBlank() || !file.exists() || !file.isFile) {
                 _uiState.update {
                     it.copy(
-                        feedbackMessage = "Configure Storefront URL and Storefront API Key before importing.",
+                        feedbackMessage = "OCF import file not found at: ${targetPath.ifBlank { "(none)" }}",
                         isError = true,
                     )
                 }
@@ -1648,39 +1664,134 @@ class SettingsViewModel(
             _uiState.update {
                 it.copy(
                     isImportingArchive = true,
-                    feedbackMessage = "Importing Drupal historical customers & orders...",
+                    ocfImportPath = file.absolutePath,
+                    feedbackMessage = "Importing Omnix Common Format (OCF) commerce data...",
                     isError = false,
                 )
             }
 
             try {
                 val rawJson = file.readText()
-                val remoteRes = apiClient.importDrupalArchive(baseUrl, token, rawJson)
-                if (remoteRes.isFailure) {
+                val existingListingsBySku = repository.getAllListings().associateBy { it.sku }
+                val mirrorSummary = OcfArchiveParser.applyToLocalMirror(
+                    rawJson = rawJson,
+                    warehouseGateway = warehouseGateway,
+                    existingListingsBySku = existingListingsBySku,
+                    existingConfig = repository.getStorefrontConfigSnapshot(),
+                    upsertCustomers = { repository.upsertStorefrontCustomers(it) },
+                    upsertOrders = { repository.upsertStorefrontOrders(it) },
+                    saveConfig = { repository.saveStorefrontConfigSnapshot(it) },
+                )
+                val parsed = mirrorSummary.parsed
+                repository.setSetting("ocf_import_path", file.absolutePath)
+
+                val custCount = repository.countStorefrontCustomers()
+                val ordCount = repository.countStorefrontOrders()
+
+                val baseUrl = repository.getSetting("storefront_url")?.trim().orEmpty()
+                val token = repository.getSetting("storefront_token")?.trim().orEmpty()
+                val canPushRemote = baseUrl.isNotBlank() &&
+                    !baseUrl.contains("example.com", ignoreCase = true) &&
+                    token.isNotBlank()
+
+                if (canPushRemote) {
+                    val remoteRes = apiClient.importOcfArchive(baseUrl, token, rawJson)
+                    if (remoteRes.isFailure) {
+                        _uiState.update {
+                            it.copy(
+                                isImportingArchive = false,
+                                mirroredCustomerCount = custCount,
+                                mirroredOrderCount = ordCount,
+                                feedbackMessage = "Imported +${parsed.customers.size} customer(s) and +${parsed.orders.size} order(s) into local BackOffice mirror, but Storefront push failed: ${remoteRes.exceptionOrNull()?.message}",
+                                isError = false,
+                            )
+                        }
+                        onImported?.invoke()
+                        return@launch
+                    }
+                    val summary = remoteRes.getOrThrow()
+                    val pageSuffix = if (summary.updatedPages || mirrorSummary.updatedLocalPages) ", updated CMS pages" else ""
                     _uiState.update {
                         it.copy(
                             isImportingArchive = false,
-                            feedbackMessage = "Storefront import failed: ${remoteRes.exceptionOrNull()?.message}",
-                            isError = true,
+                            mirroredCustomerCount = custCount,
+                            mirroredOrderCount = ordCount,
+                            feedbackMessage = "OCF imported! Local mirror: +${parsed.customers.size} customer(s), +${parsed.orders.size} order(s). Storefront: +${summary.importedCustomers} customer(s), +${summary.importedOrders} order(s) (${summary.importedItems} items)$pageSuffix.",
+                            isError = false,
                         )
                     }
-                    return@launch
-                }
-
-                val summary = remoteRes.getOrThrow()
-                _uiState.update {
-                    it.copy(
-                        isImportingArchive = false,
-                        feedbackMessage = "Drupal archive imported! Storefront: +${summary.importedCustomers} customers (Pay by Invoice pre-approved), +${summary.importedOrders} orders (${summary.importedItems} items).",
-                        isError = false,
-                    )
+                } else {
+                    val pageSuffix = if (mirrorSummary.updatedLocalPages) ", updated local CMS pages" else ""
+                    _uiState.update {
+                        it.copy(
+                            isImportingArchive = false,
+                            mirroredCustomerCount = custCount,
+                            mirroredOrderCount = ordCount,
+                            feedbackMessage = "OCF imported offline into local BackOffice mirror (+${parsed.customers.size} customer(s), +${parsed.orders.size} order(s)$pageSuffix).",
+                            isError = false,
+                        )
+                    }
                 }
                 onImported?.invoke()
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
                         isImportingArchive = false,
-                        feedbackMessage = "Failed to import Drupal archive: ${e.message}",
+                        feedbackMessage = "Failed to import OCF archive: ${e.message}",
+                        isError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    fun exportShopData(customDirectory: String? = null) {
+        scope.launch {
+            val rawDir = (customDirectory ?: _uiState.value.shopExportPath).trim()
+            val expandedDir = expandUserHomePath(rawDir)
+            if (expandedDir.isBlank()) {
+                _uiState.update {
+                    it.copy(
+                        feedbackMessage = "Choose an export destination folder before exporting shop data.",
+                        isError = true,
+                    )
+                }
+                return@launch
+            }
+
+            val stateSnapshot = _uiState.value
+            _uiState.update {
+                it.copy(
+                    isExportingShopData = true,
+                    shopExportPath = expandedDir,
+                    feedbackMessage = "Exporting Open Shop Data (OCF, CSVs, and Markdown pages)...",
+                    isError = false,
+                )
+            }
+
+            try {
+                val exporter = ShopDataExporter(repository = repository, warehouseGateway = warehouseGateway)
+                val result = exporter.export(
+                    ShopExportOptions(
+                        outputDirectory = expandedDir,
+                        includeImages = stateSnapshot.shopExportIncludeImages,
+                        createZipArchive = stateSnapshot.shopExportCreateZip,
+                    ),
+                )
+                repository.setSetting("shop_export_path", expandedDir)
+                val imgPart = if (result.imageCount > 0) ", ${result.imageCount} image(s)" else ""
+                _uiState.update {
+                    it.copy(
+                        isExportingShopData = false,
+                        feedbackMessage = "Open Shop Data exported to ${result.outputPath} (${result.productCount} item(s), ${result.customerCount} customer(s), ${result.orderCount} order(s), ${result.pageCount} page(s)$imgPart).",
+                        isError = false,
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isExportingShopData = false,
+                        feedbackMessage = "Failed to export shop data: ${e.message}",
                         isError = true,
                     )
                 }
@@ -1694,16 +1805,6 @@ class SettingsViewModel(
 
     fun dismissFeedback() {
         _uiState.update { it.copy(feedbackMessage = null) }
-    }
-
-    private fun expandUserHomePath(raw: String): String {
-        val trimmed = raw.trim()
-        val userHome = System.getProperty("user.home") ?: ""
-        return when {
-            trimmed == "~" -> userHome
-            trimmed.startsWith("~/") || trimmed.startsWith("~\\") -> userHome + trimmed.substring(1)
-            else -> trimmed
-        }
     }
 
     private fun applyAutoBackupConfiguration(

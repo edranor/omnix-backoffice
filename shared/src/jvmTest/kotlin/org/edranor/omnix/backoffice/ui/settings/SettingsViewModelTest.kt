@@ -944,6 +944,115 @@ class SettingsViewModelTest {
         }
     }
 
+    @Test
+    fun `importOcfArchive works offline into local mirror and exportShopData writes open bundle`() = runTest(testDispatcher) {
+        val tempRoot = java.nio.file.Files.createTempDirectory("settings-ocf-export-test").toFile()
+        try {
+            // Configure unpushed/offline environment and existing CMS config snapshot
+            repository.setSetting("storefront_url", "")
+            repository.setSetting("storefront_token", "")
+            repository.saveStorefrontConfigSnapshot(
+                org.edranor.omnix.backoffice.storefront.domain.StorefrontConfigPayload(
+                    branding = org.edranor.omnix.backoffice.storefront.domain.StorefrontBranding(
+                        storeName = "Offline Collector Shop",
+                    ),
+                    aboutPage = org.edranor.omnix.backoffice.storefront.domain.StorefrontAboutPage(
+                        headline = "Original Headline",
+                        bodyMarkdown = "Original about",
+                    ),
+                    contactPage = org.edranor.omnix.backoffice.storefront.domain.StorefrontContactPage(
+                        publicEmail = "old@shop.example",
+                    ),
+                    termsPage = org.edranor.omnix.backoffice.storefront.domain.StorefrontTermsPage(
+                        termsMarkdown = "Original terms",
+                    ),
+                ),
+            )
+
+            val ocfFile = java.io.File(tempRoot, "shop_import.json")
+            ocfFile.writeText(
+                """
+                {
+                  "format": "omnix_common_v1",
+                  "version": "1.0",
+                  "items": [
+                    {
+                      "sku": "COIN-10001",
+                      "title": "1887 Double Florin",
+                      "status": "SOLD",
+                      "price": 120.0
+                    }
+                  ],
+                  "customers": [
+                    {
+                      "email": "mirror.buyer@example.com",
+                      "name": "Mirror Buyer",
+                      "invoiceApproved": true
+                    }
+                  ],
+                  "orders": [
+                    {
+                      "orderNumber": "ORD-OFFLINE-1",
+                      "customerEmail": "mirror.buyer@example.com",
+                      "customerName": "Mirror Buyer",
+                      "totalAmount": 120.0,
+                      "currency": "GBP",
+                      "items": [
+                        {
+                          "sku": "COIN-10001",
+                          "title": "1887 Double Florin",
+                          "price": 120.0,
+                          "currency": "GBP"
+                        }
+                      ]
+                    }
+                  ],
+                  "pages": {
+                    "about": {
+                      "headline": "Updated Offline Headline",
+                      "bodyMarkdown": "Updated about body"
+                    }
+                  }
+                }
+                """.trimIndent(),
+            )
+
+            viewModel.updateOcfImportPath(ocfFile.absolutePath)
+            var callbackFired = false
+            viewModel.importOcfArchive(onImported = { callbackFired = true })
+            advanceUntilIdle()
+
+            assertTrue(callbackFired)
+            assertFalse(viewModel.uiState.value.isError)
+            assertFalse(viewModel.uiState.value.isImportingArchive)
+            assertEquals(ocfFile.absolutePath, repository.getSetting("ocf_import_path"))
+            assertEquals(1L, repository.countStorefrontCustomers())
+            assertEquals(1L, repository.countStorefrontOrders())
+            assertEquals(
+                "Updated Offline Headline",
+                repository.getStorefrontConfigSnapshot()?.aboutPage?.headline,
+            )
+
+            val exportDest = java.io.File(tempRoot, "exports")
+            viewModel.updateShopExportPath(exportDest.absolutePath)
+            viewModel.setShopExportIncludeImages(false)
+            viewModel.setShopExportCreateZip(false)
+            viewModel.exportShopData()
+            advanceUntilIdle()
+
+            assertFalse(viewModel.uiState.value.isError)
+            assertFalse(viewModel.uiState.value.isExportingShopData)
+            assertEquals(exportDest.absolutePath, repository.getSetting("shop_export_path"))
+            val exportedBundles = exportDest.listFiles()?.filter { it.isDirectory }.orEmpty()
+            assertEquals(1, exportedBundles.size)
+            assertTrue(java.io.File(exportedBundles.single(), "ocf_shop_export.json").exists())
+            assertTrue(java.io.File(exportedBundles.single(), "customers.csv").exists())
+            assertTrue(java.io.File(exportedBundles.single(), "orders.csv").exists())
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
     private class FakeWarehouseGateway : WarehouseGateway {
         val items = mutableMapOf<String, WarehouseItemSummary>()
         var clearedAllTracking = false
