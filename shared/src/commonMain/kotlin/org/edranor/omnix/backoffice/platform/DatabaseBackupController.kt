@@ -37,8 +37,15 @@ data class BackupValidationResult(
 interface DatabaseBackupController {
     val databasePath: String
     val autoBackupDirectoryPath: String
+    val defaultAutoBackupDirectoryPath: String
+        get() = autoBackupDirectoryPath
+    fun setAutoBackupDirectory(directoryPath: String?) {}
     suspend fun createBackup(destinationPath: String): Result<BackupFileInfo>
     suspend fun ensureDailyAutoBackup(maxRetained: Int = 14): Result<BackupFileInfo?>
+    suspend fun ensureScheduledAutoBackup(
+        intervalHours: Int = 24,
+        maxRetained: Int = 14,
+    ): Result<BackupFileInfo?> = ensureDailyAutoBackup(maxRetained)
     suspend fun createSafetySnapshot(prefix: String = "backoffice-safety"): Result<BackupFileInfo>
     suspend fun listLocalBackups(): List<BackupFileInfo>
     suspend fun validateBackupFile(backupPath: String): Result<BackupValidationResult>

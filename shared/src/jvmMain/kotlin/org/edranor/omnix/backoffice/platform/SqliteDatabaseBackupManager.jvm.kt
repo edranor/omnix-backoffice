@@ -40,35 +40,87 @@ class SqliteDatabaseBackupManager(
 ) : DatabaseBackupController {
 
     private val lock = Any()
+    private val defaultBackupDir: File = backupDir
+    @Volatile
+    private var activeBackupDir: File = backupDir
 
     override val databasePath: String
         get() = dbFile.absolutePath
 
     override val autoBackupDirectoryPath: String
-        get() = backupDir.absolutePath
+        get() = activeBackupDir.absolutePath
+
+    override val defaultAutoBackupDirectoryPath: String
+        get() = defaultBackupDir.absolutePath
+
+    override fun setAutoBackupDirectory(directoryPath: String?) {
+        synchronized(lock) {
+            val trimmed = directoryPath?.trim().orEmpty()
+            if (trimmed.isEmpty()) {
+                activeBackupDir = defaultBackupDir
+                return
+            }
+            val candidate = File(expandUserHome(trimmed))
+            if (candidate.exists() && !candidate.isDirectory) {
+                throw IllegalArgumentException("Auto-backup path must be a directory: ${candidate.absolutePath}")
+            }
+            activeBackupDir = candidate
+        }
+    }
 
     override suspend fun createBackup(destinationPath: String): Result<BackupFileInfo> =
         withContext(Dispatchers.IO) {
             synchronized(lock) {
-                createBackupSync(File(destinationPath.trim()))
+                createBackupSync(File(expandUserHome(destinationPath.trim())))
             }
         }
 
     override suspend fun ensureDailyAutoBackup(maxRetained: Int): Result<BackupFileInfo?> =
+        ensureScheduledAutoBackup(intervalHours = 24, maxRetained = maxRetained)
+
+    override suspend fun ensureScheduledAutoBackup(
+        intervalHours: Int,
+        maxRetained: Int,
+    ): Result<BackupFileInfo?> =
         withContext(Dispatchers.IO) {
             synchronized(lock) {
                 try {
-                    backupDir.mkdirs()
+                    val dir = activeBackupDir
+                    dir.mkdirs()
+                    val cleanHours = intervalHours.coerceIn(1, 720)
+                    val cleanRetained = maxRetained.coerceAtLeast(1)
+                    val existingAuto = listAutoBackupFiles(dir)
+                    val nowMs = System.currentTimeMillis()
                     val todayTag = LocalDate.now().format(DateTimeFormatter.ISO_LOCAL_DATE)
-                    val todayFile = File(backupDir, "backoffice-auto-$todayTag.db")
-                    val created: BackupFileInfo? = if (!todayFile.exists()) {
-                        val res = createBackupSync(todayFile)
+
+                    val targetFile: File? = if (cleanHours == 24) {
+                        val hasToday = existingAuto.any {
+                            it.name.startsWith("backoffice-auto-$todayTag", ignoreCase = true)
+                        }
+                        if (!hasToday) File(dir, "backoffice-auto-$todayTag.db") else null
+                    } else {
+                        val newestMs = existingAuto.maxOfOrNull { it.lastModified() } ?: 0L
+                        val due = existingAuto.isEmpty() || (nowMs - newestMs) >= cleanHours.toLong() * 3_600_000L
+                        if (!due) {
+                            null
+                        } else if (
+                            cleanHours >= 24 &&
+                            existingAuto.none { it.name.equals("backoffice-auto-$todayTag.db", ignoreCase = true) }
+                        ) {
+                            File(dir, "backoffice-auto-$todayTag.db")
+                        } else {
+                            File(dir, "backoffice-auto-${AUTO_TIMESTAMP_FORMATTER.format(Instant.ofEpochMilli(nowMs))}.db")
+                        }
+                    }
+
+                    val created: BackupFileInfo? = if (targetFile != null) {
+                        val res = createBackupSync(targetFile)
                         if (res.isFailure) return@synchronized Result.failure(res.exceptionOrNull()!!)
                         res.getOrNull()
                     } else {
                         null
                     }
-                    pruneOldAutoBackups(maxRetained.coerceAtLeast(1))
+                    pruneOldAutoBackups(dir, cleanRetained)
                     Result.success(created)
                 } catch (e: Exception) {
                     Result.failure(e)
@@ -79,11 +131,12 @@ class SqliteDatabaseBackupManager(
     override suspend fun createSafetySnapshot(prefix: String): Result<BackupFileInfo> =
         withContext(Dispatchers.IO) {
             synchronized(lock) {
-                backupDir.mkdirs()
+                val dir = activeBackupDir
+                dir.mkdirs()
                 val safePrefix = prefix.trim().ifBlank { "backoffice-safety" }
                     .replace(Regex("[^A-Za-z0-9._-]"), "-")
                 val stamp = SNAPSHOT_FORMATTER.format(Instant.now())
-                val dest = File(backupDir, "$safePrefix-$stamp.db")
+                val dest = File(dir, "$safePrefix-$stamp.db")
                 createBackupSync(dest)
             }
         }
@@ -91,8 +144,9 @@ class SqliteDatabaseBackupManager(
     override suspend fun listLocalBackups(): List<BackupFileInfo> =
         withContext(Dispatchers.IO) {
             synchronized(lock) {
-                if (!backupDir.exists() || !backupDir.isDirectory) return@synchronized emptyList()
-                backupDir.listFiles()
+                val dir = activeBackupDir
+                if (!dir.exists() || !dir.isDirectory) return@synchronized emptyList()
+                dir.listFiles()
                     ?.filter { it.isFile && it.name.endsWith(".db", ignoreCase = true) }
                     ?.sortedByDescending { it.lastModified() }
                     ?.map(::toBackupFileInfo)
@@ -227,10 +281,10 @@ class SqliteDatabaseBackupManager(
             }
 
             // Always capture a safety snapshot before mutating the live database
-            val safetyRes = backupDir.mkdirs().let {
-                val stamp = SNAPSHOT_FORMATTER.format(Instant.now())
-                createBackupSync(File(backupDir, "backoffice-pre-restore-$stamp.db"))
-            }
+            val safetyDir = activeBackupDir
+            safetyDir.mkdirs()
+            val stamp = SNAPSHOT_FORMATTER.format(Instant.now())
+            val safetyRes = createBackupSync(File(safetyDir, "backoffice-pre-restore-$stamp.db"))
             if (safetyRes.isFailure) {
                 return Result.failure(
                     IllegalStateException(
@@ -340,19 +394,35 @@ class SqliteDatabaseBackupManager(
         }
     }
 
-    private fun pruneOldAutoBackups(maxRetained: Int) {
-        val autoFiles = backupDir.listFiles()
+    private fun listAutoBackupFiles(dir: File): List<File> =
+        dir.listFiles()
             ?.filter {
                 it.isFile &&
                     it.name.startsWith("backoffice-auto-", ignoreCase = true) &&
                     it.name.endsWith(".db", ignoreCase = true)
             }
-            ?.sortedByDescending { it.name }
-            ?: return
+            .orEmpty()
+
+    private fun pruneOldAutoBackups(dir: File, maxRetained: Int) {
+        val autoFiles = listAutoBackupFiles(dir)
+            .sortedWith(
+                compareByDescending<File> { it.name.lowercase() }
+                    .thenByDescending { it.lastModified() },
+            )
         if (autoFiles.size > maxRetained) {
             for (old in autoFiles.drop(maxRetained)) {
                 old.delete()
             }
+        }
+    }
+
+    private fun expandUserHome(raw: String): String {
+        val trimmed = raw.trim()
+        val userHome = System.getProperty("user.home") ?: ""
+        return when {
+            trimmed == "~" -> userHome
+            trimmed.startsWith("~/") || trimmed.startsWith("~\\") -> userHome + trimmed.substring(1)
+            else -> trimmed
         }
     }
 
@@ -375,5 +445,7 @@ class SqliteDatabaseBackupManager(
         private val SQLITE_MAGIC_HEADER = "SQLite format 3\u0000".encodeToByteArray()
         private val SNAPSHOT_FORMATTER: DateTimeFormatter =
             DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS").withZone(ZoneId.systemDefault())
+        private val AUTO_TIMESTAMP_FORMATTER: DateTimeFormatter =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss").withZone(ZoneId.systemDefault())
     }
 }

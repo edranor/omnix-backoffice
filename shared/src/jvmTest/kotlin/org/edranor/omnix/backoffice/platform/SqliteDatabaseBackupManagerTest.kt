@@ -284,4 +284,42 @@ class SqliteDatabaseBackupManagerTest {
         assertFalse(File(backupDir, "backoffice-auto-2025-01-01.db").exists())
         assertFalse(File(backupDir, "backoffice-auto-2025-01-05.db").exists())
     }
+
+    @Test
+    fun testCustomAutoBackupDirectoryAndScheduledIntervalAndRetention() = runTest {
+        seedRichState()
+        val customDir = File(tempDir, "custom-nas-backups")
+        assertEquals(backupDir.absolutePath, manager.defaultAutoBackupDirectoryPath)
+
+        manager.setAutoBackupDirectory(customDir.absolutePath)
+        assertEquals(customDir.absolutePath, manager.autoBackupDirectoryPath)
+
+        val firstRes = manager.ensureScheduledAutoBackup(intervalHours = 6, maxRetained = 2)
+        assertTrue(firstRes.isSuccess)
+        val firstCreated = firstRes.getOrNull()
+        assertNotNull(firstCreated)
+        assertEquals(customDir.absolutePath, File(firstCreated.path).parentFile.absolutePath)
+
+        // Within the 6h interval window, a second call does not create another file
+        val secondRes = manager.ensureScheduledAutoBackup(intervalHours = 6, maxRetained = 2)
+        assertTrue(secondRes.isSuccess)
+        assertEquals(null, secondRes.getOrNull())
+
+        // Simulate the latest backup being 7 hours old with extra older auto-backups -> prunes to 2
+        val createdFile = File(firstCreated.path)
+        createdFile.setLastModified(System.currentTimeMillis() - (7L * 3_600_000L))
+        File(customDir, "backoffice-auto-2025-01-01.db").writeBytes(ByteArray(128))
+        File(customDir, "backoffice-auto-2025-01-02.db").writeBytes(ByteArray(128))
+
+        val thirdRes = manager.ensureScheduledAutoBackup(intervalHours = 6, maxRetained = 2)
+        assertTrue(thirdRes.isSuccess)
+        val remainingAuto = customDir.listFiles()
+            ?.filter { it.name.startsWith("backoffice-auto-") && it.name.endsWith(".db") }
+            .orEmpty()
+        assertEquals(2, remainingAuto.size)
+
+        // Passing null/blank resets back to default backupDir
+        manager.setAutoBackupDirectory("")
+        assertEquals(backupDir.absolutePath, manager.autoBackupDirectoryPath)
+    }
 }

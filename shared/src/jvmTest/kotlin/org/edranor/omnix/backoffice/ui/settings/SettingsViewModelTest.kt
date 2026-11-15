@@ -837,6 +837,113 @@ class SettingsViewModelTest {
         }
     }
 
+    @Test
+    fun testAutoBackupSettingsPersistenceAndControllerUpdate() = runTest(testDispatcher) {
+        val tempRoot = java.nio.file.Files.createTempDirectory("settings-autobackup-test").toFile()
+        try {
+            val regularFile = java.io.File(tempRoot, "not-a-directory.db").apply { writeText("x") }
+            val customDir = java.io.File(tempRoot, "nas-share")
+            var currentDir = java.io.File(tempRoot, "default-backups").absolutePath
+            val defaultDir = currentDir
+            var scheduledCalls = 0
+            var lastInterval = -1
+            var lastMaxRetained = -1
+
+            val fakeBackup = object : org.edranor.omnix.backoffice.platform.DatabaseBackupController {
+                override val databasePath: String = java.io.File(tempRoot, "backoffice.db").absolutePath
+                override val autoBackupDirectoryPath: String get() = currentDir
+                override val defaultAutoBackupDirectoryPath: String = defaultDir
+                override fun setAutoBackupDirectory(directoryPath: String?) {
+                    currentDir = if (directoryPath.isNullOrBlank()) defaultDir else directoryPath
+                }
+                override suspend fun createBackup(destinationPath: String) =
+                    Result.failure<org.edranor.omnix.backoffice.platform.BackupFileInfo>(UnsupportedOperationException())
+                override suspend fun ensureDailyAutoBackup(maxRetained: Int) =
+                    ensureScheduledAutoBackup(24, maxRetained)
+                override suspend fun ensureScheduledAutoBackup(intervalHours: Int, maxRetained: Int):
+                    Result<org.edranor.omnix.backoffice.platform.BackupFileInfo?> {
+                    scheduledCalls++
+                    lastInterval = intervalHours
+                    lastMaxRetained = maxRetained
+                    return Result.success(
+                        org.edranor.omnix.backoffice.platform.BackupFileInfo(
+                            path = java.io.File(currentDir, "backoffice-auto-2026-11-15.db").absolutePath,
+                            fileName = "backoffice-auto-2026-11-15.db",
+                            sizeBytes = 65536L,
+                            modifiedAtEpochMillis = 1_763_200_000_000L,
+                            isAutomatic = true,
+                        ),
+                    )
+                }
+                override suspend fun createSafetySnapshot(prefix: String) =
+                    Result.failure<org.edranor.omnix.backoffice.platform.BackupFileInfo>(UnsupportedOperationException())
+                override suspend fun listLocalBackups() = emptyList<org.edranor.omnix.backoffice.platform.BackupFileInfo>()
+                override suspend fun validateBackupFile(backupPath: String) =
+                    Result.failure<org.edranor.omnix.backoffice.platform.BackupValidationResult>(UnsupportedOperationException())
+                override suspend fun restoreFromBackup(backupPath: String) =
+                    Result.failure<org.edranor.omnix.backoffice.platform.BackupValidationResult>(UnsupportedOperationException())
+            }
+
+            val backupVm = SettingsViewModel(
+                repository = repository,
+                warehouseGateway = fakeWarehouse,
+                apiClient = apiClient,
+                orchestrator = null,
+                autostartController = fakeAutostart,
+                scope = kotlinx.coroutines.CoroutineScope(testDispatcher),
+                backupController = fakeBackup,
+            )
+            advanceUntilIdle()
+
+            // Regular file path must be rejected without clobbering settings
+            backupVm.saveAutoBackupSettings(
+                enabled = true,
+                customDirectory = regularFile.absolutePath,
+                intervalHours = 12,
+                maxRetained = 30,
+            )
+            advanceUntilIdle()
+            assertTrue(backupVm.uiState.value.isError)
+            assertEquals(0, scheduledCalls)
+
+            // Valid custom folder, 12h interval, 30 retention triggers scheduled check
+            backupVm.saveAutoBackupSettings(
+                enabled = true,
+                customDirectory = customDir.absolutePath,
+                intervalHours = 12,
+                maxRetained = 30,
+            )
+            advanceUntilIdle()
+            assertFalse(backupVm.uiState.value.isError)
+            assertEquals(customDir.absolutePath, currentDir)
+            assertEquals(1, scheduledCalls)
+            assertEquals(12, lastInterval)
+            assertEquals(30, lastMaxRetained)
+            assertEquals("true", repository.getSetting("auto_backup_enabled"))
+            assertEquals(customDir.absolutePath, repository.getSetting("auto_backup_dir"))
+            assertEquals("12", repository.getSetting("auto_backup_interval_hours"))
+            assertEquals("30", repository.getSetting("auto_backup_max_retained"))
+
+            // Disabling skips ensureScheduledAutoBackup and persists disabled flag
+            backupVm.saveAutoBackupSettings(
+                enabled = false,
+                customDirectory = "",
+                intervalHours = 168,
+                maxRetained = 60,
+            )
+            advanceUntilIdle()
+            assertFalse(backupVm.uiState.value.isError)
+            assertEquals(defaultDir, currentDir)
+            assertEquals(1, scheduledCalls)
+            assertEquals("false", repository.getSetting("auto_backup_enabled"))
+            assertEquals("", repository.getSetting("auto_backup_dir"))
+            assertEquals("168", repository.getSetting("auto_backup_interval_hours"))
+            assertEquals("60", repository.getSetting("auto_backup_max_retained"))
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
     private class FakeWarehouseGateway : WarehouseGateway {
         val items = mutableMapOf<String, WarehouseItemSummary>()
         var clearedAllTracking = false

@@ -78,6 +78,7 @@ fun main(args: Array<String>) {
     val dbFile = resolveBackofficeDbFile()
     val managedDb = BackofficeDatabaseFactory.createManagedDatabase(dbFile)
     val db = managedDb.database
+    val repository = BackofficeRepository(db)
     val backupManager = managedDb.driver?.let { driver ->
         SqliteDatabaseBackupManager(
             dbFile = dbFile,
@@ -85,11 +86,28 @@ fun main(args: Array<String>) {
         )
     }
     if (backupManager != null) {
-        CoroutineScope(Dispatchers.IO).launch {
-            backupManager.ensureDailyAutoBackup(maxRetained = 14)
+        try {
+            backupManager.setAutoBackupDirectory(repository.getSetting("auto_backup_dir"))
+        } catch (_: Exception) {
+        }
+        val autoBackupEnabled = repository.getSetting("auto_backup_enabled")
+            ?.trim()
+            ?.toBooleanStrictOrNull() ?: true
+        val autoBackupHours = (repository.getSetting("auto_backup_interval_hours")
+            ?.trim()
+            ?.toIntOrNull() ?: 24).coerceIn(1, 720)
+        val autoBackupRetained = (repository.getSetting("auto_backup_max_retained")
+            ?.trim()
+            ?.toIntOrNull() ?: 14).coerceIn(1, 365)
+        if (autoBackupEnabled) {
+            CoroutineScope(Dispatchers.IO).launch {
+                backupManager.ensureScheduledAutoBackup(
+                    intervalHours = autoBackupHours,
+                    maxRetained = autoBackupRetained,
+                )
+            }
         }
     }
-    val repository = BackofficeRepository(db)
     val warehouseGateway = SqliteWarehouseGateway(
         pathProvider = { repository.getSetting("warehouse_db_path") },
     )

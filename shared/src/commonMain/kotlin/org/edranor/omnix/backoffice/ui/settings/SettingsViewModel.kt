@@ -144,6 +144,11 @@ data class SettingsUiState(
     // Local Database Backup & Disaster Recovery
     val databasePath: String = "",
     val autoBackupDirPath: String = "",
+    val defaultAutoBackupDirPath: String = "",
+    val autoBackupEnabled: Boolean = true,
+    val customAutoBackupDir: String = "",
+    val autoBackupIntervalHours: Int = 24,
+    val autoBackupMaxRetained: Int = 14,
     val localBackups: List<BackupFileInfo> = emptyList(),
     val mirroredCustomerCount: Long = 0L,
     val mirroredOrderCount: Long = 0L,
@@ -271,6 +276,14 @@ class SettingsViewModel(
 
             val showSold = repository.getSetting("listings_show_sold_tab")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false
             val archiveWindow = repository.getSetting("listings_archive_window")?.trim('\'', '"', ' ') ?: "90"
+            val autoBackupEnabled = repository.getSetting("auto_backup_enabled")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: true
+            val customAutoBackupDir = repository.getSetting("auto_backup_dir")?.trim() ?: ""
+            val autoBackupIntervalHours = (repository.getSetting("auto_backup_interval_hours")?.trim('\'', '"', ' ')?.toIntOrNull() ?: 24).coerceIn(1, 720)
+            val autoBackupMaxRetained = (repository.getSetting("auto_backup_max_retained")?.trim('\'', '"', ' ')?.toIntOrNull() ?: 14).coerceIn(1, 365)
+            try {
+                backupController?.setAutoBackupDirectory(customAutoBackupDir.ifBlank { null })
+            } catch (_: Exception) {
+            }
             val backups = try { backupController?.listLocalBackups().orEmpty() } catch (_: Exception) { emptyList() }
             val cachedPlugins = try { repository.getPluginsSnapshot() } catch (_: Exception) { emptyList() }
             val custCount = try { repository.countStorefrontCustomers() } catch (_: Exception) { 0L }
@@ -335,6 +348,11 @@ class SettingsViewModel(
                     plugins = cachedPlugins.ifEmpty { it.plugins },
                     databasePath = backupController?.databasePath ?: "",
                     autoBackupDirPath = backupController?.autoBackupDirectoryPath ?: "",
+                    defaultAutoBackupDirPath = backupController?.defaultAutoBackupDirectoryPath ?: "",
+                    autoBackupEnabled = autoBackupEnabled,
+                    customAutoBackupDir = customAutoBackupDir,
+                    autoBackupIntervalHours = autoBackupIntervalHours,
+                    autoBackupMaxRetained = autoBackupMaxRetained,
                     localBackups = backups,
                     mirroredCustomerCount = custCount,
                     mirroredOrderCount = ordCount,
@@ -1033,11 +1051,37 @@ class SettingsViewModel(
         intervalSeconds: Int,
         dbPath: String,
         minimumBundleValue: Double = _uiState.value.minimumBundleValue,
+        autoBackupEnabled: Boolean = _uiState.value.autoBackupEnabled,
+        customAutoBackupDir: String = _uiState.value.customAutoBackupDir,
+        autoBackupIntervalHours: Int = _uiState.value.autoBackupIntervalHours,
+        autoBackupMaxRetained: Int = _uiState.value.autoBackupMaxRetained,
         onSaved: (() -> Unit)? = null,
     ) {
         scope.launch {
             val cleanUrl = url.trim()
             val cleanToken = token.trim()
+            val cleanAutoDir = customAutoBackupDir.trim()
+            val cleanAutoHours = autoBackupIntervalHours.coerceIn(1, 720)
+            val cleanAutoRetained = autoBackupMaxRetained.coerceIn(1, 365)
+            val backupConfigError = try {
+                applyAutoBackupConfiguration(
+                    enabled = autoBackupEnabled,
+                    customDirectory = cleanAutoDir,
+                    intervalHours = cleanAutoHours,
+                    maxRetained = cleanAutoRetained,
+                )
+            } catch (e: Exception) {
+                e.message ?: "Invalid auto-backup folder."
+            }
+            if (backupConfigError != null) {
+                _uiState.update {
+                    it.copy(
+                        feedbackMessage = backupConfigError,
+                        isError = true,
+                    )
+                }
+                return@launch
+            }
             val previousUrl = repository.getSetting("storefront_url")?.trim()
             val cleanBundle = minimumBundleValue.coerceAtLeast(0.0)
             repository.setSetting("storefront_url", cleanUrl)
@@ -1084,6 +1128,8 @@ class SettingsViewModel(
                 } catch (_: Exception) {}
             }
 
+            val backups = try { backupController?.listLocalBackups().orEmpty() } catch (_: Exception) { emptyList() }
+            val resolvedBackupDir = backupController?.autoBackupDirectoryPath ?: _uiState.value.autoBackupDirPath
             _uiState.update {
                 it.copy(
                     storefrontUrl = url.trim(),
@@ -1093,6 +1139,13 @@ class SettingsViewModel(
                     minimumBundleValue = cleanBundle,
                     isWarehouseConnected = isWhAvailable,
                     connectedDatabases = dbNames,
+                    autoBackupEnabled = autoBackupEnabled,
+                    customAutoBackupDir = cleanAutoDir,
+                    autoBackupDirPath = resolvedBackupDir,
+                    defaultAutoBackupDirPath = backupController?.defaultAutoBackupDirectoryPath ?: it.defaultAutoBackupDirPath,
+                    autoBackupIntervalHours = cleanAutoHours,
+                    autoBackupMaxRetained = cleanAutoRetained,
+                    localBackups = backups,
                     feedbackMessage = "Settings saved successfully.",
                     isError = false,
                 )
@@ -1641,6 +1694,107 @@ class SettingsViewModel(
 
     fun dismissFeedback() {
         _uiState.update { it.copy(feedbackMessage = null) }
+    }
+
+    private fun expandUserHomePath(raw: String): String {
+        val trimmed = raw.trim()
+        val userHome = System.getProperty("user.home") ?: ""
+        return when {
+            trimmed == "~" -> userHome
+            trimmed.startsWith("~/") || trimmed.startsWith("~\\") -> userHome + trimmed.substring(1)
+            else -> trimmed
+        }
+    }
+
+    private fun applyAutoBackupConfiguration(
+        enabled: Boolean,
+        customDirectory: String,
+        intervalHours: Int,
+        maxRetained: Int,
+    ): String? {
+        val cleanDir = customDirectory.trim()
+        if (cleanDir.isNotEmpty()) {
+            val candidate = File(expandUserHomePath(cleanDir))
+            if (candidate.exists() && !candidate.isDirectory) {
+                return "Auto-backup destination must be a folder, not a file."
+            }
+        }
+        val cleanHours = intervalHours.coerceIn(1, 720)
+        val cleanRetained = maxRetained.coerceIn(1, 365)
+        repository.setSetting("auto_backup_enabled", enabled.toString())
+        repository.setSetting("auto_backup_dir", cleanDir)
+        repository.setSetting("auto_backup_interval_hours", cleanHours.toString())
+        repository.setSetting("auto_backup_max_retained", cleanRetained.toString())
+        backupController?.setAutoBackupDirectory(cleanDir.ifBlank { null })
+        return null
+    }
+
+    fun saveAutoBackupSettings(
+        enabled: Boolean,
+        customDirectory: String,
+        intervalHours: Int,
+        maxRetained: Int,
+        runIfDue: Boolean = true,
+    ) {
+        scope.launch {
+            val cleanDir = customDirectory.trim()
+            val cleanHours = intervalHours.coerceIn(1, 720)
+            val cleanRetained = maxRetained.coerceIn(1, 365)
+            val validationError = try {
+                applyAutoBackupConfiguration(
+                    enabled = enabled,
+                    customDirectory = cleanDir,
+                    intervalHours = cleanHours,
+                    maxRetained = cleanRetained,
+                )
+            } catch (e: Exception) {
+                e.message ?: "Invalid auto-backup folder."
+            }
+            if (validationError != null) {
+                _uiState.update {
+                    it.copy(
+                        feedbackMessage = validationError,
+                        isError = true,
+                    )
+                }
+                return@launch
+            }
+
+            var createdBackupName: String? = null
+            var backupError: String? = null
+            if (enabled && runIfDue && backupController != null) {
+                val res = backupController.ensureScheduledAutoBackup(
+                    intervalHours = cleanHours,
+                    maxRetained = cleanRetained,
+                )
+                if (res.isSuccess) {
+                    createdBackupName = res.getOrNull()?.fileName
+                } else {
+                    backupError = res.exceptionOrNull()?.message
+                }
+            }
+            val backups = try { backupController?.listLocalBackups().orEmpty() } catch (_: Exception) { emptyList() }
+            val resolvedDir = backupController?.autoBackupDirectoryPath ?: _uiState.value.autoBackupDirPath
+            val msg = when {
+                backupError != null -> "Auto-backup settings saved, but backup failed: $backupError"
+                !enabled -> "Automatic scheduled backups disabled."
+                createdBackupName != null -> "Auto-backup settings saved ($resolvedDir). Created $createdBackupName."
+                else -> "Auto-backup settings saved ($resolvedDir)."
+            }
+            _uiState.update {
+                it.copy(
+                    autoBackupEnabled = enabled,
+                    customAutoBackupDir = cleanDir,
+                    autoBackupDirPath = resolvedDir,
+                    defaultAutoBackupDirPath = backupController?.defaultAutoBackupDirectoryPath ?: it.defaultAutoBackupDirPath,
+                    autoBackupIntervalHours = cleanHours,
+                    autoBackupMaxRetained = cleanRetained,
+                    localBackups = backups,
+                    feedbackMessage = msg,
+                    isError = backupError != null,
+                )
+            }
+        }
     }
 
     fun exportDatabaseBackup(destinationPath: String) {

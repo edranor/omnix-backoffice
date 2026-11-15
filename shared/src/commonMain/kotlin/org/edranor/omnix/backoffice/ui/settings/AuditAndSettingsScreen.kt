@@ -305,6 +305,10 @@ private fun ConnectivitySettingsTab(
     var tokenText by remember(state.storefrontToken) { mutableStateOf(state.storefrontToken) }
     var dbPathText by remember(state.warehouseDbPath) { mutableStateOf(state.warehouseDbPath) }
     var intervalSec by remember(state.syncIntervalSeconds) { mutableStateOf(state.syncIntervalSeconds) }
+    var autoBackupEnabled by remember(state.autoBackupEnabled) { mutableStateOf(state.autoBackupEnabled) }
+    var autoBackupDirText by remember(state.customAutoBackupDir) { mutableStateOf(state.customAutoBackupDir) }
+    var autoBackupIntervalHours by remember(state.autoBackupIntervalHours) { mutableStateOf(state.autoBackupIntervalHours) }
+    var autoBackupMaxRetained by remember(state.autoBackupMaxRetained) { mutableStateOf(state.autoBackupMaxRetained) }
     var showResetDialog by remember { mutableStateOf(false) }
     var confirmResetText by remember { mutableStateOf("") }
     var flushOrdersOnReset by remember { mutableStateOf(false) }
@@ -1035,6 +1039,176 @@ private fun ConnectivitySettingsTab(
             }
             Spacer(modifier = Modifier.height(Dimens.spacingMedium))
 
+            // Scheduled Auto-Backup Configuration Panel
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Automatic Scheduled Backups",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = OmnixNavy,
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Creates WAL-safe verified SQLite backups automatically on startup and during background daemon sync.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = autoBackupEnabled,
+                        onCheckedChange = { enabled ->
+                            autoBackupEnabled = enabled
+                            viewModel.saveAutoBackupSettings(
+                                enabled = enabled,
+                                customDirectory = autoBackupDirText,
+                                intervalHours = autoBackupIntervalHours,
+                                maxRetained = autoBackupMaxRetained,
+                            )
+                        },
+                        colors = SwitchDefaults.colors(checkedThumbColor = OmnixNavy),
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = autoBackupDirText,
+                        onValueChange = { autoBackupDirText = it },
+                        label = { Text("Auto-Backup Destination Folder (blank uses default)") },
+                        placeholder = {
+                            if (state.defaultAutoBackupDirPath.isNotBlank()) {
+                                Text(state.defaultAutoBackupDirPath, fontSize = 12.sp)
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                    )
+
+                    if (filePicker != null) {
+                        OutlinedButton(
+                            onClick = {
+                                val initial = autoBackupDirText.trim()
+                                    .ifBlank { state.autoBackupDirPath.ifBlank { null } }
+                                val picked = filePicker.pickDatabaseFolder(
+                                    title = "Select Auto-Backup Folder",
+                                    initialPath = initial,
+                                )
+                                if (!picked.isNullOrBlank()) {
+                                    autoBackupDirText = picked
+                                    viewModel.saveAutoBackupSettings(
+                                        enabled = autoBackupEnabled,
+                                        customDirectory = picked,
+                                        intervalHours = autoBackupIntervalHours,
+                                        maxRetained = autoBackupMaxRetained,
+                                    )
+                                }
+                            },
+                            modifier = Modifier.height(54.dp),
+                        ) {
+                            Icon(Icons.Outlined.Folder, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Pick Folder")
+                        }
+                    }
+
+                    if (autoBackupDirText.trim() != state.customAutoBackupDir) {
+                        Button(
+                            onClick = {
+                                val cleaned = autoBackupDirText.trim()
+                                autoBackupDirText = cleaned
+                                viewModel.saveAutoBackupSettings(
+                                    enabled = autoBackupEnabled,
+                                    customDirectory = cleaned,
+                                    intervalHours = autoBackupIntervalHours,
+                                    maxRetained = autoBackupMaxRetained,
+                                )
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                            modifier = Modifier.height(54.dp),
+                        ) {
+                            Text("Apply Folder")
+                        }
+                    }
+
+                    if (autoBackupDirText.isNotBlank() || state.customAutoBackupDir.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = {
+                                autoBackupDirText = ""
+                                viewModel.saveAutoBackupSettings(
+                                    enabled = autoBackupEnabled,
+                                    customDirectory = "",
+                                    intervalHours = autoBackupIntervalHours,
+                                    maxRetained = autoBackupMaxRetained,
+                                )
+                            },
+                            modifier = Modifier.height(54.dp),
+                        ) {
+                            Text("Reset Default")
+                        }
+                    }
+                }
+
+                AutoBackupOptionRow(
+                    label = "Backup Frequency",
+                    options = listOf(
+                        6 to "Every 6 Hours",
+                        12 to "Every 12 Hours",
+                        24 to "Daily (Default)",
+                        168 to "Weekly",
+                    ),
+                    selected = autoBackupIntervalHours,
+                    enabled = autoBackupEnabled,
+                    onSelect = { hours ->
+                        autoBackupIntervalHours = hours
+                        viewModel.saveAutoBackupSettings(
+                            enabled = autoBackupEnabled,
+                            customDirectory = autoBackupDirText,
+                            intervalHours = hours,
+                            maxRetained = autoBackupMaxRetained,
+                        )
+                    },
+                )
+
+                AutoBackupOptionRow(
+                    label = "Auto-Backup Retention",
+                    options = listOf(
+                        7 to "Keep 7",
+                        14 to "Keep 14 (Default)",
+                        30 to "Keep 30",
+                        60 to "Keep 60",
+                    ),
+                    selected = autoBackupMaxRetained,
+                    enabled = autoBackupEnabled,
+                    onSelect = { retained ->
+                        autoBackupMaxRetained = retained
+                        viewModel.saveAutoBackupSettings(
+                            enabled = autoBackupEnabled,
+                            customDirectory = autoBackupDirText,
+                            intervalHours = autoBackupIntervalHours,
+                            maxRetained = retained,
+                        )
+                    },
+                )
+            }
+
+            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1109,8 +1283,13 @@ private fun ConnectivitySettingsTab(
 
             if (state.localBackups.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(12.dp))
+                val retentionSummary = if (state.autoBackupEnabled) {
+                    "auto-backup every ${state.autoBackupIntervalHours}h, retaining up to ${state.autoBackupMaxRetained}"
+                } else {
+                    "automatic backups paused"
+                }
                 Text(
-                    text = "Recent Automatic & Local Snapshots (rolling daily backups retained up to 14 days)",
+                    text = "Recent Automatic & Local Snapshots ($retentionSummary)",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1495,6 +1674,10 @@ private fun ConnectivitySettingsTab(
                             token = tokenText,
                             intervalSeconds = intervalSec,
                             dbPath = dbPathText,
+                            autoBackupEnabled = autoBackupEnabled,
+                            customAutoBackupDir = autoBackupDirText,
+                            autoBackupIntervalHours = autoBackupIntervalHours,
+                            autoBackupMaxRetained = autoBackupMaxRetained,
                             onSaved = onResetComplete,
                         )
                     },
@@ -3676,6 +3859,50 @@ private fun TemplatesLayoutTab(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> AutoBackupOptionRow(
+    label: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    enabled: Boolean,
+    onSelect: (T) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(text = label, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, color = OmnixNavy)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEach { (value, text) ->
+                val isSelected = selected == value
+                val bg = if (isSelected) {
+                    if (enabled) OmnixNavy else OmnixNavy.copy(alpha = 0.45f)
+                } else {
+                    MaterialTheme.colorScheme.surface
+                }
+                val fg = if (isSelected) {
+                    Color.White
+                } else if (enabled) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(bg)
+                        .clickable { onSelect(value) }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                ) {
+                    Text(
+                        text = text,
+                        color = fg,
+                        fontSize = 12.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                    )
                 }
             }
         }

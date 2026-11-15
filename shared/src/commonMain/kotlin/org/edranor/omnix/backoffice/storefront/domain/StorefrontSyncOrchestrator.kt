@@ -66,6 +66,7 @@ class StorefrontSyncOrchestrator(
     private var syncJob: Job? = null
     private var sseJob: Job? = null
     private var currentLoopIntervalSeconds: Int = 15
+    private var lastAutoBackupCheckMark: kotlin.time.TimeMark? = null
     private val syncMutex = Mutex()
     @Volatile
     private var isStopped: Boolean = false
@@ -1874,6 +1875,7 @@ class StorefrontSyncOrchestrator(
             isError = syncError != null && summaryParts.isEmpty() && !isConnError,
         )
         _syncGeneration.value += 1L
+        maybeRunScheduledAutoBackup()
         val hasHardError = syncError != null && !isConnError
         if (!isConnError) {
             pushSyncHeartbeat(
@@ -1893,6 +1895,31 @@ class StorefrontSyncOrchestrator(
                 revisionsCount = revisions,
             ),
         )
+    }
+
+    private suspend fun maybeRunScheduledAutoBackup() {
+        val controller = backupController ?: return
+        val lastCheck = lastAutoBackupCheckMark
+        if (lastCheck != null && lastCheck.elapsedNow().inWholeMinutes < 15) return
+        lastAutoBackupCheckMark = kotlin.time.TimeSource.Monotonic.markNow()
+        try {
+            val enabled = repository.getSetting("auto_backup_enabled")
+                ?.trim()
+                ?.toBooleanStrictOrNull() ?: true
+            controller.setAutoBackupDirectory(repository.getSetting("auto_backup_dir"))
+            if (!enabled) return
+            val intervalHours = (repository.getSetting("auto_backup_interval_hours")
+                ?.trim()
+                ?.toIntOrNull() ?: 24).coerceIn(1, 720)
+            val maxRetained = (repository.getSetting("auto_backup_max_retained")
+                ?.trim()
+                ?.toIntOrNull() ?: 14).coerceIn(1, 365)
+            controller.ensureScheduledAutoBackup(
+                intervalHours = intervalHours,
+                maxRetained = maxRetained,
+            )
+        } catch (_: Exception) {
+        }
     }
 
     internal suspend fun pushSyncHeartbeat(
