@@ -23,27 +23,54 @@ import java.io.File
 
 class JvmPlatformFilePicker : PlatformFilePicker {
 
+    private fun expandHome(raw: String): String {
+        val userHome = System.getProperty("user.home") ?: ""
+        return when {
+            raw.startsWith("~/") -> userHome + raw.removePrefix("~")
+            raw == "~" -> userHome
+            else -> raw
+        }
+    }
+
+    private fun configureDialogInitialPath(dialog: FileDialog, initialPath: String?, forSave: Boolean) {
+        if (initialPath.isNullOrBlank()) return
+        try {
+            val f = File(expandHome(initialPath))
+            if (forSave) {
+                val targetDir = if (f.isDirectory) f else f.parentFile
+                if (targetDir != null && targetDir.exists()) {
+                    dialog.directory = targetDir.absolutePath
+                }
+            } else if (f.exists()) {
+                dialog.directory = if (f.isDirectory) f.absolutePath else f.parent
+                if (!f.isDirectory) dialog.file = f.name
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     override fun pickDatabaseFile(title: String, initialPath: String?): String? {
         val dialog = FileDialog(null as Frame?, title, FileDialog.LOAD)
-        if (!initialPath.isNullOrBlank()) {
-            val userHome = System.getProperty("user.home") ?: ""
-            val expanded = if (initialPath.startsWith("~/")) {
-                userHome + initialPath.removePrefix("~")
-            } else if (initialPath == "~") {
-                userHome
-            } else {
-                initialPath
-            }
-            try {
-                val f = File(expanded)
-                if (f.exists()) {
-                    dialog.directory = if (f.isDirectory) f.absolutePath else f.parent
-                    if (!f.isDirectory) dialog.file = f.name
-                }
-            } catch (_: Exception) {}
-        }
+        configureDialogInitialPath(dialog, initialPath, forSave = false)
         dialog.setFilenameFilter { _, name ->
             name.endsWith(".db", ignoreCase = true) || name.endsWith(".sqlite", ignoreCase = true)
+        }
+        dialog.isVisible = true
+
+        val file = dialog.file ?: return null
+        val dir = dialog.directory ?: return null
+        return File(dir, file).absolutePath
+    }
+
+    override fun pickBackupFile(title: String, initialPath: String?): String? {
+        val dialog = FileDialog(null as Frame?, title, FileDialog.LOAD)
+        configureDialogInitialPath(dialog, initialPath, forSave = false)
+        dialog.setFilenameFilter { _, name ->
+            val lower = name.lowercase()
+            lower.endsWith(".omnixbak") ||
+                lower.endsWith(".db") ||
+                lower.endsWith(".sqlite") ||
+                lower.endsWith(".zip")
         }
         dialog.isVisible = true
 
@@ -56,41 +83,43 @@ class JvmPlatformFilePicker : PlatformFilePicker {
         title: String,
         suggestedFileName: String,
         initialPath: String?,
+    ): String? = pickSaveFile(
+        title = title,
+        suggestedFileName = suggestedFileName,
+        allowedExtensions = listOf("db", "sqlite"),
+        initialPath = initialPath,
+    )
+
+    override fun pickSaveFile(
+        title: String,
+        suggestedFileName: String,
+        allowedExtensions: List<String>,
+        initialPath: String?,
     ): String? {
+        val normalizedExts = allowedExtensions
+            .map { "." + it.trim().trimStart('.').lowercase() }
+            .filter { it.length > 1 }
+            .distinct()
         val dialog = FileDialog(null as Frame?, title, FileDialog.SAVE)
-        if (!initialPath.isNullOrBlank()) {
-            val userHome = System.getProperty("user.home") ?: ""
-            val expanded = when {
-                initialPath.startsWith("~/") -> userHome + initialPath.removePrefix("~")
-                initialPath == "~" -> userHome
-                else -> initialPath
-            }
-            try {
-                val f = File(expanded)
-                val targetDir = if (f.isDirectory) f else f.parentFile
-                if (targetDir != null && targetDir.exists()) {
-                    dialog.directory = targetDir.absolutePath
-                }
-            } catch (_: Exception) {
-            }
-        }
+        configureDialogInitialPath(dialog, initialPath, forSave = true)
         dialog.file = suggestedFileName
-        dialog.setFilenameFilter { _, name ->
-            name.endsWith(".db", ignoreCase = true) || name.endsWith(".sqlite", ignoreCase = true)
+        if (normalizedExts.isNotEmpty()) {
+            dialog.setFilenameFilter { _, name ->
+                val lower = name.lowercase()
+                normalizedExts.any { lower.endsWith(it) }
+            }
         }
         dialog.isVisible = true
 
         val chosenFile = dialog.file ?: return null
         val chosenDir = dialog.directory ?: return null
-        val normalized = if (
-            chosenFile.endsWith(".db", ignoreCase = true) ||
-            chosenFile.endsWith(".sqlite", ignoreCase = true)
-        ) {
+        val lowerChosen = chosenFile.lowercase()
+        val finalName = if (normalizedExts.isEmpty() || normalizedExts.any { lowerChosen.endsWith(it) }) {
             chosenFile
         } else {
-            "$chosenFile.db"
+            "$chosenFile${normalizedExts.first()}"
         }
-        return File(chosenDir, normalized).absolutePath
+        return File(chosenDir, finalName).absolutePath
     }
 
     override fun pickDatabaseFolder(title: String, initialPath: String?): String? {

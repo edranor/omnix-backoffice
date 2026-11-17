@@ -19,11 +19,19 @@ package org.edranor.omnix.backoffice.platform
 
 interface PlatformFilePicker {
     fun pickDatabaseFile(title: String = "Select Omnix Database", initialPath: String? = null): String?
+    fun pickBackupFile(title: String = "Select BackOffice Backup", initialPath: String? = null): String? =
+        pickDatabaseFile(title, initialPath)
     fun pickSaveDatabaseFile(
         title: String = "Export BackOffice Backup",
         suggestedFileName: String = "backoffice-backup.db",
         initialPath: String? = null,
     ): String? = null
+    fun pickSaveFile(
+        title: String = "Save File",
+        suggestedFileName: String,
+        allowedExtensions: List<String>,
+        initialPath: String? = null,
+    ): String? = pickSaveDatabaseFile(title, suggestedFileName, initialPath)
     fun pickDatabaseFolder(title: String = "Select Omnix Databases Folder", initialPath: String? = null): String? = null
     fun pickImageFile(title: String = "Select Image", initialPath: String? = null): String? = null
     fun pickJsonFile(title: String = "Select OCF JSON File", initialPath: String? = null): String? = null

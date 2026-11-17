@@ -30,6 +30,7 @@ import org.edranor.omnix.backoffice.storefront.domain.StorefrontCustomerDto
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontTermsPage
+import org.edranor.omnix.backoffice.warehouse.SqliteWarehouseGateway
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -286,8 +287,23 @@ class SqliteDatabaseBackupManagerTest {
     }
 
     @Test
+    fun testCustomAutoBackupDirectoryRequiresEncryption() = runTest {
+        seedRichState()
+        val customDir = File(tempDir, "custom-offsite-unencrypted")
+        manager.setAutoBackupDirectory(customDir.absolutePath)
+
+        val res = manager.ensureScheduledAutoBackup(intervalHours = 24, maxRetained = 14)
+        assertTrue(res.isFailure, "Custom off-site directory must fail when encryption is not configured")
+        assertTrue(res.exceptionOrNull()?.message?.contains("encryption", ignoreCase = true) == true)
+    }
+
+    @Test
     fun testCustomAutoBackupDirectoryAndScheduledIntervalAndRetention() = runTest {
         seedRichState()
+        val phrase = "amber-falcon-crown-mint-harbor-velvet-4821"
+        val encCfg = OmnixBackupCrypto.generateKeyConfig(phrase.toCharArray(), kdfIterations = 100_000)
+        manager.setEncryptionConfig(encCfg)
+
         val customDir = File(tempDir, "custom-nas-backups")
         assertEquals(backupDir.absolutePath, manager.defaultAutoBackupDirectoryPath)
 
@@ -295,9 +311,11 @@ class SqliteDatabaseBackupManagerTest {
         assertEquals(customDir.absolutePath, manager.autoBackupDirectoryPath)
 
         val firstRes = manager.ensureScheduledAutoBackup(intervalHours = 6, maxRetained = 2)
-        assertTrue(firstRes.isSuccess)
+        assertTrue(firstRes.isSuccess, "Encrypted custom auto-backup failed: ${firstRes.exceptionOrNull()}")
         val firstCreated = firstRes.getOrNull()
         assertNotNull(firstCreated)
+        assertTrue(firstCreated.isEncrypted)
+        assertTrue(firstCreated.fileName.endsWith(".omnixbak"))
         assertEquals(customDir.absolutePath, File(firstCreated.path).parentFile.absolutePath)
 
         // Within the 6h interval window, a second call does not create another file
@@ -308,18 +326,253 @@ class SqliteDatabaseBackupManagerTest {
         // Simulate the latest backup being 7 hours old with extra older auto-backups -> prunes to 2
         val createdFile = File(firstCreated.path)
         createdFile.setLastModified(System.currentTimeMillis() - (7L * 3_600_000L))
-        File(customDir, "backoffice-auto-2025-01-01.db").writeBytes(ByteArray(128))
-        File(customDir, "backoffice-auto-2025-01-02.db").writeBytes(ByteArray(128))
+        File(customDir, "backoffice-auto-2025-01-01.omnixbak").writeBytes(ByteArray(128))
+        File(customDir, "backoffice-auto-2025-01-02.omnixbak").writeBytes(ByteArray(128))
 
         val thirdRes = manager.ensureScheduledAutoBackup(intervalHours = 6, maxRetained = 2)
         assertTrue(thirdRes.isSuccess)
         val remainingAuto = customDir.listFiles()
-            ?.filter { it.name.startsWith("backoffice-auto-") && it.name.endsWith(".db") }
+            ?.filter { it.name.startsWith("backoffice-auto-") && it.name.endsWith(".omnixbak") }
             .orEmpty()
         assertEquals(2, remainingAuto.size)
 
         // Passing null/blank resets back to default backupDir
         manager.setAutoBackupDirectory("")
         assertEquals(backupDir.absolutePath, manager.autoBackupDirectoryPath)
+    }
+
+    @Test
+    fun testDisconnectedExternalDriveFallsBackLocallyAndCatchesUpOnReconnect() = runTest {
+        seedRichState()
+        val phrase = "cedar-compass-opal-ledger-7341"
+        val encCfg = OmnixBackupCrypto.generateKeyConfig(phrase.toCharArray(), kdfIterations = 100_000)
+
+        val usbDir = File(tempDir, "usb-drive-backups")
+        var usbReachable = false
+
+        val usbManager = SqliteDatabaseBackupManager(
+            dbFile = dbFile,
+            driver = managedDb.driver!!,
+            backupDir = backupDir,
+            fileStoreIdProvider = { file ->
+                if (file.absolutePath.startsWith(usbDir.absolutePath)) "USB_VOLUME" else "LOCAL_SSD"
+            },
+            directoryReachabilityProbe = { dir ->
+                if (dir.absolutePath.startsWith(usbDir.absolutePath)) usbReachable else true
+            },
+        )
+        usbManager.setEncryptionConfig(encCfg)
+        usbManager.setAutoBackupDirectory(usbDir.absolutePath)
+
+        // While unplugged, writes encrypted fallback snapshot into default backupDir without failing
+        val offlineRes = usbManager.ensureScheduledAutoBackup(intervalHours = 24, maxRetained = 14)
+        assertTrue(offlineRes.isSuccess, "Disconnected fallback should succeed: ${offlineRes.exceptionOrNull()}")
+        val fallbackCreated = offlineRes.getOrNull()
+        assertNotNull(fallbackCreated)
+        assertTrue(fallbackCreated.isEncrypted)
+        assertEquals(backupDir.absolutePath, File(fallbackCreated.path).parentFile.absolutePath)
+        assertFalse(usbDir.exists())
+
+        val disconnectedHealth = usbManager.computeBackupHealth()
+        assertEquals("DISCONNECTED", disconnectedHealth.offPcStatus)
+
+        // Reconnect USB drive -> auto-catchup copies latest encrypted .omnixbak to usbDir
+        usbReachable = true
+        val reconnectRes = usbManager.ensureScheduledAutoBackup(intervalHours = 24, maxRetained = 14)
+        assertTrue(reconnectRes.isSuccess, "Reconnect catch-up failed: ${reconnectRes.exceptionOrNull()}")
+        val syncedOnUsb = usbDir.listFiles()?.filter { it.name.endsWith(".omnixbak") }.orEmpty()
+        assertEquals(1, syncedOnUsb.size)
+        assertEquals(fallbackCreated.fileName, syncedOnUsb.single().name)
+
+        val onlineHealth = usbManager.computeBackupHealth()
+        assertEquals("GREEN", onlineHealth.offPcStatus)
+    }
+
+    @Test
+    fun testFullSuiteEncryptedBackupAndDualRestoreWithFreshMachineKeyRecovery() = runTest {
+        seedRichState()
+        val whDir = File(tempDir, "warehouse-live").apply { mkdirs() }
+        val whDbFile = File(whDir, "coins.db")
+        DriverManager.getConnection("jdbc:sqlite:${whDbFile.absolutePath}").use { conn ->
+            conn.createStatement().use { stmt ->
+                stmt.execute("PRAGMA journal_mode = WAL;")
+                stmt.execute("CREATE TABLE coin_catalog (id TEXT PRIMARY KEY, title TEXT NOT NULL);")
+                stmt.execute("INSERT INTO coin_catalog (id, title) VALUES ('c1', '1887 Double Florin');")
+            }
+        }
+        val whGateway = SqliteWarehouseGateway(explicitDatabasePath = whDbFile.absolutePath)
+
+        val phrase = "harbor-emerald-lantern-scroll-9102"
+        val encCfg = OmnixBackupCrypto.generateKeyConfig(phrase.toCharArray(), kdfIterations = 100_000)
+
+        val suiteManager = SqliteDatabaseBackupManager(
+            dbFile = dbFile,
+            driver = managedDb.driver!!,
+            backupDir = backupDir,
+            warehouseGateway = whGateway,
+        )
+        suiteManager.setEncryptionConfig(encCfg)
+
+        val suiteArchive = File(tempDir, "fair-suite.omnixbak")
+        val createRes = suiteManager.createBackup(
+            destinationPath = suiteArchive.absolutePath,
+            encrypt = true,
+            includeWarehouseDatabases = true,
+        )
+        assertTrue(createRes.isSuccess, "Suite backup creation failed: ${createRes.exceptionOrNull()}")
+        val info = createRes.getOrThrow()
+        assertTrue(info.isEncrypted)
+        assertEquals("FULL_SUITE", info.bundleType)
+        assertEquals(listOf("coins.db"), info.warehouseDbNames)
+
+        // Validate header without passphrase
+        val headerVal = suiteManager.validateBackupFile(suiteArchive.absolutePath).getOrThrow()
+        assertTrue(headerVal.isValid)
+        assertTrue(headerVal.requiresPassphrase)
+        assertEquals("FULL_SUITE", headerVal.bundleType)
+        assertEquals(listOf("coins.db"), headerVal.warehouseDbNames)
+
+        // Simulate fresh machine DB without local encryption config or data
+        val freshDir = File(tempDir, "fresh-machine").apply { mkdirs() }
+        val freshDbFile = File(freshDir, "backoffice.db")
+        val freshManaged = BackofficeDatabaseFactory.createManagedDatabase(freshDbFile)
+        val freshRepo = BackofficeRepository(freshManaged.database)
+        val freshWhDir = File(freshDir, "OmnixDatabases").apply { mkdirs() }
+        val preExistingWh = File(freshWhDir, "coins.db")
+        DriverManager.getConnection("jdbc:sqlite:${preExistingWh.absolutePath}").use { conn ->
+            conn.createStatement().use { stmt ->
+                stmt.execute("CREATE TABLE stale (x TEXT);")
+                stmt.execute("INSERT INTO stale (x) VALUES ('old');")
+            }
+        }
+
+        try {
+            val freshManager = SqliteDatabaseBackupManager(
+                dbFile = freshDbFile,
+                driver = freshManaged.driver!!,
+                backupDir = File(freshDir, "backups"),
+            )
+            // Wrong passphrase fails
+            val badRestore = freshManager.restoreFromBackup(
+                backupPath = suiteArchive.absolutePath,
+                passphrase = "wrong-passphrase".toCharArray(),
+                restoreWarehouseDatabases = true,
+                warehouseRestoreTargetDir = freshWhDir.absolutePath,
+            )
+            assertTrue(badRestore.isFailure)
+
+            // Correct passphrase restores both BackOffice and Warehouse DB + recovers encryption config
+            val goodRestore = freshManager.restoreFromBackup(
+                backupPath = suiteArchive.absolutePath,
+                passphrase = phrase.toCharArray(),
+                restoreWarehouseDatabases = true,
+                warehouseRestoreTargetDir = freshWhDir.absolutePath,
+            )
+            assertTrue(goodRestore.isSuccess, "Suite restore failed: ${goodRestore.exceptionOrNull()}")
+            val restoreStats = goodRestore.getOrThrow()
+            assertEquals("FULL_SUITE", restoreStats.bundleType)
+            assertEquals(1, restoreStats.restoredWarehouseFiles.size)
+            assertNotNull(restoreStats.recoveredEncryptionConfig)
+            assertEquals(encCfg.keyFingerprint, restoreStats.recoveredEncryptionConfig.keyFingerprint)
+
+            assertNotNull(freshRepo.getListing("inv_coin_1"))
+            assertEquals(1L, freshRepo.countStorefrontCustomers())
+
+            // Verify restored warehouse DB contains original coin row
+            DriverManager.getConnection("jdbc:sqlite:${preExistingWh.absolutePath}").use { conn ->
+                conn.createStatement().use { stmt ->
+                    stmt.executeQuery("SELECT title FROM coin_catalog WHERE id = 'c1';").use { rs ->
+                        assertTrue(rs.next())
+                        assertEquals("1887 Double Florin", rs.getString(1))
+                    }
+                }
+            }
+        } finally {
+            freshManaged.close()
+        }
+    }
+
+    @Test
+    fun testStorageTopologyClassificationAndSplitBackupHealth() = runTest {
+        seedRichState()
+        val extDir = File(tempDir, "usb-mount")
+        val topoManager = SqliteDatabaseBackupManager(
+            dbFile = dbFile,
+            driver = managedDb.driver!!,
+            backupDir = backupDir,
+            fileStoreIdProvider = { f ->
+                if (f.absolutePath.startsWith(extDir.absolutePath)) "EXT_DISK" else "ROOT_DISK"
+            },
+            directoryReachabilityProbe = { true },
+        )
+
+        assertEquals(BackupStorageTopology.DEFAULT_LOCAL_APPDATA, topoManager.classifyDirectoryTopology(null))
+        assertEquals(
+            BackupStorageTopology.CLOUD_SYNCED_FOLDER,
+            topoManager.classifyDirectoryTopology(File(tempDir, "OneDrive/OmnixBackups").absolutePath),
+        )
+        assertEquals(
+            BackupStorageTopology.SEPARATE_OR_REMOVABLE_VOLUME,
+            topoManager.classifyDirectoryTopology(extDir.absolutePath),
+        )
+        assertEquals(
+            BackupStorageTopology.SAME_VOLUME_LOCAL,
+            topoManager.classifyDirectoryTopology(File(tempDir, "local-copy").absolutePath),
+        )
+
+        // Default local snapshot only -> local OK, off-PC AMBER
+        assertTrue(topoManager.createSafetySnapshot("backoffice-manual").isSuccess)
+        val localOnlyHealth = topoManager.computeBackupHealth()
+        assertEquals("OK", localOnlyHealth.localSnapshotStatus)
+        assertEquals("AMBER", localOnlyHealth.offPcStatus)
+
+        // Recent Storefront Vault upload turns off-PC health GREEN
+        val vaultHealth = topoManager.computeBackupHealth(vaultLastUploadedEpochMs = System.currentTimeMillis())
+        assertEquals("GREEN", vaultHealth.offPcStatus)
+    }
+
+    @Test
+    fun testDefaultUnencryptedAutoBackupIgnoresWarehouseSuiteBundling() = runTest {
+        seedRichState()
+        val whDir = File(tempDir, "wh-dbs").apply { mkdirs() }
+        val whDbFile = File(whDir, "stamps.db")
+        DriverManager.getConnection("jdbc:sqlite:${whDbFile.absolutePath}").use { conn ->
+            conn.createStatement().use { stmt ->
+                stmt.execute("CREATE TABLE stamp_catalog (id TEXT PRIMARY KEY);")
+                stmt.execute("INSERT INTO stamp_catalog (id) VALUES ('s1');")
+            }
+        }
+        val whGateway = SqliteWarehouseGateway(explicitDatabasePath = whDbFile.absolutePath)
+        val guardManager = SqliteDatabaseBackupManager(
+            dbFile = dbFile,
+            driver = managedDb.driver!!,
+            backupDir = backupDir,
+            warehouseGateway = whGateway,
+        )
+
+        val autoRes = guardManager.ensureScheduledAutoBackup(
+            intervalHours = 24,
+            maxRetained = 14,
+            includeWarehouseDatabases = true,
+        )
+        assertTrue(autoRes.isSuccess, "Default unencrypted auto-backup failed: ${autoRes.exceptionOrNull()}")
+        val info = autoRes.getOrNull()
+        assertNotNull(info)
+        assertTrue(info.fileName.endsWith(".db"))
+        assertFalse(info.isEncrypted)
+        assertEquals("BACKOFFICE_ONLY", info.bundleType)
+
+        val createdFile = File(info.path)
+        assertFalse(OmnixBackupCrypto.isZipFile(createdFile))
+        val valRes = guardManager.validateBackupFile(createdFile.absolutePath).getOrThrow()
+        assertTrue(valRes.isValid)
+
+        val invalidSuiteToDb = guardManager.createBackup(
+            destinationPath = File(tempDir, "invalid-suite.db").absolutePath,
+            encrypt = false,
+            includeWarehouseDatabases = true,
+        )
+        assertTrue(invalidSuiteToDb.isFailure)
+        assertTrue(invalidSuiteToDb.exceptionOrNull()?.message?.contains(".zip", ignoreCase = true) == true)
     }
 }

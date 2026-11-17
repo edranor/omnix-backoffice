@@ -27,9 +27,17 @@ import kotlinx.coroutines.launch
 import org.edranor.omnix.backoffice.export.ShopDataExporter
 import org.edranor.omnix.backoffice.export.ShopExportOptions
 import org.edranor.omnix.backoffice.platform.BackgroundServiceController
+import org.edranor.omnix.backoffice.platform.BackupEncryptionConfig
 import org.edranor.omnix.backoffice.platform.BackupFileInfo
+import org.edranor.omnix.backoffice.platform.BackupHealthSummary
+import org.edranor.omnix.backoffice.platform.BackupRecoverySheetData
+import org.edranor.omnix.backoffice.platform.BackupStorageTopology
+import org.edranor.omnix.backoffice.platform.BackupValidationResult
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
+import org.edranor.omnix.backoffice.platform.createBackupEncryptionConfig
+import org.edranor.omnix.backoffice.platform.generateBackupRecoveryPassphrase
+import org.edranor.omnix.backoffice.platform.sha256Hex
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails
@@ -45,10 +53,13 @@ import org.edranor.omnix.backoffice.storefront.domain.ShippingRateConfig
 import org.edranor.omnix.backoffice.storefront.domain.StoreCapabilities
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.storefront.domain.UpdatePluginRequest
+import org.edranor.omnix.backoffice.storefront.domain.VaultSnapshotStatusDto
 import org.edranor.omnix.backoffice.storefront.domain.expandUserHomePath
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import java.io.File
+import java.nio.file.Files
 import java.security.SecureRandom
+import java.time.LocalDate
 
 enum class AuditIssueType {
     ORPHAN_LISTING,
@@ -66,6 +77,34 @@ data class AuditIssue(
     val localPrice: Double?,
     val remoteStatus: String,
     val description: String,
+)
+
+sealed class PendingBackupEncryptionAction {
+    data class SaveAutoBackup(
+        val enabled: Boolean,
+        val customDirectory: String,
+        val intervalHours: Int,
+        val maxRetained: Int,
+        val runIfDue: Boolean,
+    ) : PendingBackupEncryptionAction()
+
+    data object EnableStorefrontVault : PendingBackupEncryptionAction()
+
+    data class ExportEncryptedBackup(
+        val destinationPath: String,
+        val includeWarehouseDatabases: Boolean,
+    ) : PendingBackupEncryptionAction()
+}
+
+data class UnencryptedExportWarningState(
+    val destinationPath: String,
+    val includeWarehouseDatabases: Boolean,
+    val topology: BackupStorageTopology,
+)
+
+data class PendingRestoreInspection(
+    val backupPath: String,
+    val validation: BackupValidationResult,
 )
 
 data class SettingsUiState(
@@ -165,6 +204,25 @@ data class SettingsUiState(
     val isBackingUpDatabase: Boolean = false,
     val isRestoringDatabase: Boolean = false,
     val isRebuildingStorefront: Boolean = false,
+    // Tiered Backup Encryption, Topology & Zero-Knowledge Storefront Vault
+    val isBackupEncryptionConfigured: Boolean = false,
+    val backupKeyFingerprint: String? = null,
+    val encryptLocalSnapshots: Boolean = false,
+    val includeWarehouseInAutoBackups: Boolean = false,
+    val backupHealth: BackupHealthSummary = BackupHealthSummary(),
+    val showEncryptionSetupPrompt: Boolean = false,
+    val suggestedRecoveryPassphrase: String = "",
+    val pendingEncryptionAction: PendingBackupEncryptionAction? = null,
+    val pendingUnencryptedExportWarning: UnencryptedExportWarningState? = null,
+    val pendingRestoreInspection: PendingRestoreInspection? = null,
+    val isInspectingRestoreBackup: Boolean = false,
+    val isSettingUpEncryption: Boolean = false,
+    val isGeneratingRecoverySheet: Boolean = false,
+    val storefrontVaultEnabled: Boolean = false,
+    val storefrontVaultLastUploadedEpochMs: Long? = null,
+    val isUploadingToVault: Boolean = false,
+    val isRestoringFromVault: Boolean = false,
+    val storefrontVaultRemoteStatus: VaultSnapshotStatusDto? = null,
 )
 
 class SettingsViewModel(
@@ -184,6 +242,31 @@ class SettingsViewModel(
         loadSettings()
     }
 
+    private suspend fun computeCurrentBackupHealth(): BackupHealthSummary {
+        return try {
+            backupController?.computeBackupHealth(
+                lastExternalEncryptedEpochMs = repository.getLastExternalEncryptedBackupEpochMs(),
+                vaultLastUploadedEpochMs = repository.getVaultLastUploadedEpochMs(),
+            ) ?: BackupHealthSummary(
+                isEncryptionConfigured = repository.loadBackupEncryptionConfig() != null,
+            )
+        } catch (_: Exception) {
+            BackupHealthSummary(
+                isEncryptionConfigured = repository.loadBackupEncryptionConfig() != null,
+            )
+        }
+    }
+
+    private fun isLeavingDefaultBackupDir(cleanDir: String): Boolean {
+        if (cleanDir.isBlank()) return false
+        val defaultPath = backupController?.defaultAutoBackupDirectoryPath?.takeIf { it.isNotBlank() } ?: return true
+        return try {
+            File(expandUserHomePath(cleanDir)).canonicalFile != File(defaultPath).canonicalFile
+        } catch (_: Exception) {
+            cleanDir != defaultPath
+        }
+    }
+
     fun refreshLocalStatus() {
         scope.launch {
             val daemonPaused = repository.isDaemonPaused()
@@ -191,7 +274,10 @@ class SettingsViewModel(
             val dbNames = if (isWhAvailable) {
                 try { warehouseGateway.getResolvedDatabaseNames() } catch (_: Exception) { emptyList() }
             } else emptyList()
+            val encCfg = try { repository.loadBackupEncryptionConfig() } catch (_: Exception) { null }
+            backupController?.setEncryptionConfig(encCfg)
             val backups = try { backupController?.listLocalBackups().orEmpty() } catch (_: Exception) { emptyList() }
+            val backupHealth = computeCurrentBackupHealth()
             val custCount = try { repository.countStorefrontCustomers() } catch (_: Exception) { 0L }
             val ordCount = try { repository.countStorefrontOrders() } catch (_: Exception) { 0L }
             val assetCount = try { repository.countCmsAssets() } catch (_: Exception) { 0L }
@@ -202,6 +288,10 @@ class SettingsViewModel(
                     isWarehouseConnected = isWhAvailable,
                     connectedDatabases = dbNames,
                     localBackups = backups,
+                    isBackupEncryptionConfigured = encCfg != null,
+                    backupKeyFingerprint = encCfg?.keyFingerprint,
+                    encryptLocalSnapshots = encCfg?.encryptLocalSnapshots ?: false,
+                    backupHealth = backupHealth,
                     mirroredCustomerCount = custCount,
                     mirroredOrderCount = ordCount,
                     mirroredCmsAssetCount = assetCount,
@@ -213,184 +303,203 @@ class SettingsViewModel(
 
     fun loadSettings(preserveFeedback: Boolean = false) {
         scope.launch {
-            val url = repository.getSetting("storefront_url") ?: "https://storefront.example.com"
-            val token = repository.getSetting("storefront_token") ?: ""
-            val cachedPulseKey = repository.getSetting("pulse_api_key") ?: ""
-            val interval = repository.getSetting("storefront_sync_interval")?.trim('\'', '"', ' ')?.toIntOrNull() ?: 30
-            val savedPath = repository.getSetting("warehouse_db_path")
-            val resolved = warehouseGateway.getResolvedDatabasePath()
-            val dbPath = savedPath?.takeIf { it.isNotBlank() } ?: resolved ?: "~/.local/share/omnix/omnix.db"
+            executeLoadSettings(preserveFeedback = preserveFeedback)
+        }
+    }
 
-            warehouseGateway.setDatabasePath(dbPath)
-            val isWhAvailable = warehouseGateway.isAvailable()
-            val dbNames = if (isWhAvailable) warehouseGateway.getResolvedDatabaseNames() else emptyList()
+    private suspend fun executeLoadSettings(preserveFeedback: Boolean = false) {
+        val url = repository.getSetting("storefront_url") ?: "https://storefront.example.com"
+        val token = repository.getSetting("storefront_token") ?: ""
+        val cachedPulseKey = repository.getSetting("pulse_api_key") ?: ""
+        val interval = repository.getSetting("storefront_sync_interval")?.trim('\'', '"', ' ')?.toIntOrNull() ?: 30
+        val savedPath = repository.getSetting("warehouse_db_path")
+        val resolved = warehouseGateway.getResolvedDatabasePath()
+        val dbPath = savedPath?.takeIf { it.isNotBlank() } ?: resolved ?: "~/.local/share/omnix/omnix.db"
 
-            val autostartSupported = autostartController?.isAutostartSupported ?: false
-            val autostartEnabled = autostartController?.isAutostartEnabled() ?: false
-            val command = autostartController?.getAutostartCommand()
-            val allowZeroPrice = repository.getSetting("allow_zero_price_items")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false
-            val minBundleVal = repository.getSetting("minimum_bundle_value")?.trim('\'', '"', ' ')?.toDoubleOrNull() ?: 5.00
-            val daemonPaused = repository.isDaemonPaused()
+        warehouseGateway.setDatabasePath(dbPath)
+        val isWhAvailable = warehouseGateway.isAvailable()
+        val dbNames = if (isWhAvailable) warehouseGateway.getResolvedDatabaseNames() else emptyList()
 
-            val detectedPrinters = documentPrinter?.getAvailablePrinters() ?: emptyList()
-            val savedDocPrinter = repository.getSetting("printer_document") ?: "SYSTEM_DEFAULT"
-            val savedLabelPrinter = repository.getSetting("printer_label") ?: "SYSTEM_DEFAULT"
-            val savedOutputMode = repository.getSetting("print_output_mode") ?: "VIEWER"
+        val autostartSupported = autostartController?.isAutostartSupported ?: false
+        val autostartEnabled = autostartController?.isAutostartEnabled() ?: false
+        val command = autostartController?.getAutostartCommand()
+        val allowZeroPrice = repository.getSetting("allow_zero_price_items")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false
+        val minBundleVal = repository.getSetting("minimum_bundle_value")?.trim('\'', '"', ' ')?.toDoubleOrNull() ?: 5.00
+        val daemonPaused = repository.isDaemonPaused()
 
-            val returnEnabled = repository.getSetting("shipping_label_return_enabled")?.toBooleanStrictOrNull() ?: true
-            val returnName = repository.getSetting("shipping_label_return_name")?.takeIf { it.isNotBlank() }
-                ?: repository.getSetting("storefront_name") ?: "Sample Coin Shop"
-            val returnAddr = repository.getSetting("shipping_label_return_address")?.takeIf { it.isNotBlank() }
-                ?: repository.getSetting("seller_postal_address") ?: "14 Sample Street, Sample Lane\nExample Town, Suffolk, EX1 1AA\nUnited Kingdom"
-            val labelFooter = repository.getSetting("shipping_label_footer_note") ?: "FRAGILE — PLEASE DO NOT BEND"
-            val printRef = repository.getSetting("shipping_label_print_order_ref")?.toBooleanStrictOrNull() ?: true
+        val detectedPrinters = documentPrinter?.getAvailablePrinters() ?: emptyList()
+        val savedDocPrinter = repository.getSetting("printer_document") ?: "SYSTEM_DEFAULT"
+        val savedLabelPrinter = repository.getSetting("printer_label") ?: "SYSTEM_DEFAULT"
+        val savedOutputMode = repository.getSetting("print_output_mode") ?: "VIEWER"
 
-            val slipHdr = repository.getSetting("packing_slip_header")?.takeIf { it.isNotBlank() }
-                ?: repository.getSetting("storefront_name") ?: "Sample Coin Shop"
-            val slipTag = repository.getSetting("packing_slip_tagline")?.takeIf { it.isNotBlank() }
-                ?: repository.getSetting("storefront_tagline") ?: "Affordable Coins and More"
-            val slipInstr = repository.getSetting("packing_slip_instructions")?.takeIf { it.isNotBlank() }
-                ?: repository.getSetting("seller_payment_instructions")
-                ?: "Cheques and postal orders should be made payable to S. Seller. Please quote order reference on the reverse."
-            val slipFoot = repository.getSetting("packing_slip_footer_note")
-                ?: "Thank you for collecting with us! 14-day no-quibble return privilege on original holders."
-            val remitHoldsOnly = repository.getSetting("packing_slip_remittance_holds_only")?.toBooleanStrictOrNull() ?: true
-            val showTaxOnSlip = repository.getSetting("packing_slip_show_tax")?.toBooleanStrictOrNull() ?: false
+        val returnEnabled = repository.getSetting("shipping_label_return_enabled")?.toBooleanStrictOrNull() ?: true
+        val returnName = repository.getSetting("shipping_label_return_name")?.takeIf { it.isNotBlank() }
+            ?: repository.getSetting("storefront_name") ?: "Sample Coin Shop"
+        val returnAddr = repository.getSetting("shipping_label_return_address")?.takeIf { it.isNotBlank() }
+            ?: repository.getSetting("seller_postal_address") ?: "14 Sample Street, Sample Lane\nExample Town, Suffolk, EX1 1AA\nUnited Kingdom"
+        val labelFooter = repository.getSetting("shipping_label_footer_note") ?: "FRAGILE — PLEASE DO NOT BEND"
+        val printRef = repository.getSetting("shipping_label_print_order_ref")?.toBooleanStrictOrNull() ?: true
 
-            val emDispSub = repository.getSetting("template_email_dispatched_subject") ?: "{storeName} — Order {orderNumber} Dispatched"
-            val emDispBody = repository.getSetting("template_email_dispatched_body")
-                ?: "Hello {customerName},\n\nGreat news! Your order {orderNumber} has been dispatched via {shippingMethod}.{trackingInfo}\n\nThank you for collecting with {storeName}!"
-            val emInvSub = repository.getSetting("template_email_invoice_subject") ?: "{storeName} — Invoice Order Received ({orderNumber})"
-            val emInvBody = repository.getSetting("template_email_invoice_body")
-                ?: "Hello {customerName},\n\nThank you for your order {orderNumber} ({itemCount} item(s), Total: £{totalAmount}).\n\nYour items are reserved while we prepare and send your invoice.\n\nBest regards,\n{storeName}"
-            val emPaySub = repository.getSetting("template_email_payment_subject") ?: "{storeName} — Payment Confirmed for Order {orderNumber}"
-            val emPayBody = repository.getSetting("template_email_payment_body")
-                ?: "Hello {customerName},\n\nWe have received your {paymentMethod} payment of £{totalAmount} for Order {orderNumber}.\n\nYour items are now being prepared for dispatch to:\n{shippingAddress}\n\nBest regards,\n{storeName}"
-            val emEnqSub = repository.getSetting("template_email_enquiry_subject") ?: "Re: [{sku}] {itemTitle}"
-            val emEnqBody = repository.getSetting("template_email_enquiry_body")
-                ?: "Hello {customerName},\n\nThank you for contacting {storeName} regarding {itemTitle} ({sku}).\n\n\n\nBest regards,\n{storeName}"
+        val slipHdr = repository.getSetting("packing_slip_header")?.takeIf { it.isNotBlank() }
+            ?: repository.getSetting("storefront_name") ?: "Sample Coin Shop"
+        val slipTag = repository.getSetting("packing_slip_tagline")?.takeIf { it.isNotBlank() }
+            ?: repository.getSetting("storefront_tagline") ?: "Affordable Coins and More"
+        val slipInstr = repository.getSetting("packing_slip_instructions")?.takeIf { it.isNotBlank() }
+            ?: repository.getSetting("seller_payment_instructions")
+            ?: "Cheques and postal orders should be made payable to S. Seller. Please quote order reference on the reverse."
+        val slipFoot = repository.getSetting("packing_slip_footer_note")
+            ?: "Thank you for collecting with us! 14-day no-quibble return privilege on original holders."
+        val remitHoldsOnly = repository.getSetting("packing_slip_remittance_holds_only")?.toBooleanStrictOrNull() ?: true
+        val showTaxOnSlip = repository.getSetting("packing_slip_show_tax")?.toBooleanStrictOrNull() ?: false
 
-            val savedInvoicePrinter = repository.getSetting("printer_invoice") ?: "SYSTEM_DEFAULT"
-            val invPrefix = repository.getSetting("invoice_prefix") ?: "INV-"
-            val invDueDays = repository.getSetting("invoice_due_days")?.toIntOrNull() ?: 7
-            val invVat = repository.getSetting("invoice_vat_number") ?: ""
-            val invBankName = repository.getSetting("invoice_bank_name") ?: ""
-            val invBankAccName = repository.getSetting("invoice_bank_account_name") ?: ""
-            val invBankSort = repository.getSetting("invoice_bank_sort_code") ?: ""
-            val invBankAccNo = repository.getSetting("invoice_bank_account_number") ?: ""
-            val invBankIban = repository.getSetting("invoice_bank_iban") ?: ""
-            val invFoot = repository.getSetting("invoice_footer_note")
-                ?: "Payment due within 7 days. Please quote invoice number as payment reference."
+        val emDispSub = repository.getSetting("template_email_dispatched_subject") ?: "{storeName} — Order {orderNumber} Dispatched"
+        val emDispBody = repository.getSetting("template_email_dispatched_body")
+            ?: "Hello {customerName},\n\nGreat news! Your order {orderNumber} has been dispatched via {shippingMethod}.{trackingInfo}\n\nThank you for collecting with {storeName}!"
+        val emInvSub = repository.getSetting("template_email_invoice_subject") ?: "{storeName} — Invoice Order Received ({orderNumber})"
+        val emInvBody = repository.getSetting("template_email_invoice_body")
+            ?: "Hello {customerName},\n\nThank you for your order {orderNumber} ({itemCount} item(s), Total: £{totalAmount}).\n\nYour items are reserved while we prepare and send your invoice.\n\nBest regards,\n{storeName}"
+        val emPaySub = repository.getSetting("template_email_payment_subject") ?: "{storeName} — Payment Confirmed for Order {orderNumber}"
+        val emPayBody = repository.getSetting("template_email_payment_body")
+            ?: "Hello {customerName},\n\nWe have received your {paymentMethod} payment of £{totalAmount} for Order {orderNumber}.\n\nYour items are now being prepared for dispatch to:\n{shippingAddress}\n\nBest regards,\n{storeName}"
+        val emEnqSub = repository.getSetting("template_email_enquiry_subject") ?: "Re: [{sku}] {itemTitle}"
+        val emEnqBody = repository.getSetting("template_email_enquiry_body")
+            ?: "Hello {customerName},\n\nThank you for contacting {storeName} regarding {itemTitle} ({sku}).\n\n\n\nBest regards,\n{storeName}"
 
-            val showSold = repository.getSetting("listings_show_sold_tab")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false
-            val archiveWindow = repository.getSetting("listings_archive_window")?.trim('\'', '"', ' ') ?: "90"
-            val autoBackupEnabled = repository.getSetting("auto_backup_enabled")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: true
-            val customAutoBackupDir = repository.getSetting("auto_backup_dir")?.trim() ?: ""
-            val autoBackupIntervalHours = (repository.getSetting("auto_backup_interval_hours")?.trim('\'', '"', ' ')?.toIntOrNull() ?: 24).coerceIn(1, 720)
-            val autoBackupMaxRetained = (repository.getSetting("auto_backup_max_retained")?.trim('\'', '"', ' ')?.toIntOrNull() ?: 14).coerceIn(1, 365)
-            try {
-                backupController?.setAutoBackupDirectory(customAutoBackupDir.ifBlank { null })
-            } catch (_: Exception) {
+        val savedInvoicePrinter = repository.getSetting("printer_invoice") ?: "SYSTEM_DEFAULT"
+        val invPrefix = repository.getSetting("invoice_prefix") ?: "INV-"
+        val invDueDays = repository.getSetting("invoice_due_days")?.toIntOrNull() ?: 7
+        val invVat = repository.getSetting("invoice_vat_number") ?: ""
+        val invBankName = repository.getSetting("invoice_bank_name") ?: ""
+        val invBankAccName = repository.getSetting("invoice_bank_account_name") ?: ""
+        val invBankSort = repository.getSetting("invoice_bank_sort_code") ?: ""
+        val invBankAccNo = repository.getSetting("invoice_bank_account_number") ?: ""
+        val invBankIban = repository.getSetting("invoice_bank_iban") ?: ""
+        val invFoot = repository.getSetting("invoice_footer_note")
+            ?: "Payment due within 7 days. Please quote invoice number as payment reference."
+
+        val showSold = repository.getSetting("listings_show_sold_tab")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false
+        val archiveWindow = repository.getSetting("listings_archive_window")?.trim('\'', '"', ' ') ?: "90"
+        val autoBackupEnabled = repository.getSetting("auto_backup_enabled")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: true
+        val customAutoBackupDir = repository.getSetting("auto_backup_dir")?.trim() ?: ""
+        val autoBackupIntervalHours = (repository.getSetting("auto_backup_interval_hours")?.trim('\'', '"', ' ')?.toIntOrNull() ?: 24).coerceIn(1, 720)
+        val autoBackupMaxRetained = (repository.getSetting("auto_backup_max_retained")?.trim('\'', '"', ' ')?.toIntOrNull() ?: 14).coerceIn(1, 365)
+        val encCfg = try { repository.loadBackupEncryptionConfig() } catch (_: Exception) { null }
+        backupController?.setEncryptionConfig(encCfg)
+        val includeWarehouseInAuto = try { repository.isBackupIncludeWarehouseEnabled() } catch (_: Exception) { false }
+        val vaultEnabled = try { repository.isStorefrontVaultEnabled() } catch (_: Exception) { false }
+        val vaultLastUploadedMs = try { repository.getVaultLastUploadedEpochMs() } catch (_: Exception) { null }
+        try {
+            backupController?.setAutoBackupDirectory(customAutoBackupDir.ifBlank { null })
+        } catch (_: Exception) {
+        }
+        val backups = try { backupController?.listLocalBackups().orEmpty() } catch (_: Exception) { emptyList() }
+        val backupHealth = computeCurrentBackupHealth()
+        val cachedPlugins = try { repository.getPluginsSnapshot() } catch (_: Exception) { emptyList() }
+        val custCount = try { repository.countStorefrontCustomers() } catch (_: Exception) { 0L }
+        val ordCount = try { repository.countStorefrontOrders() } catch (_: Exception) { 0L }
+        val assetCount = try { repository.countCmsAssets() } catch (_: Exception) { 0L }
+        val hasCfg = try { repository.getStorefrontConfigSnapshot() != null } catch (_: Exception) { false }
+        val savedOcfImportPath = repository.getSetting("ocf_import_path")?.takeIf { it.isNotBlank() }
+            ?: repository.getSetting("drupal_archive_orders_path")?.takeIf { it.isNotBlank() }
+            ?: ""
+        val savedShopExportPath = repository.getSetting("shop_export_path")?.takeIf { it.isNotBlank() }
+            ?: ""
+
+        _uiState.update {
+            it.copy(
+                feedbackMessage = if (preserveFeedback) it.feedbackMessage else null,
+                isError = if (preserveFeedback) it.isError else false,
+                keyManagementMessage = null,
+                isKeyManagementError = false,
+                storefrontUrl = url,
+                storefrontToken = token,
+                pulseApiKey = cachedPulseKey,
+                syncIntervalSeconds = interval,
+                warehouseDbPath = dbPath,
+                isDaemonRunning = !daemonPaused,
+                isAutostartSupported = autostartSupported,
+                isAutostartEnabled = autostartEnabled,
+                autostartCommand = command,
+                isWarehouseConnected = isWhAvailable,
+                connectedDatabases = dbNames,
+                allowZeroPriceItems = allowZeroPrice,
+                minimumBundleValue = minBundleVal,
+                availablePrinters = detectedPrinters,
+                documentPrinter = savedDocPrinter,
+                labelPrinter = savedLabelPrinter,
+                printerInvoice = savedInvoicePrinter,
+                invoicePrefix = invPrefix,
+                invoiceDueDays = invDueDays,
+                invoiceVatNumber = invVat,
+                invoiceBankName = invBankName,
+                invoiceBankAccountName = invBankAccName,
+                invoiceBankSortCode = invBankSort,
+                invoiceBankAccountNumber = invBankAccNo,
+                invoiceBankIban = invBankIban,
+                invoiceFooterNote = invFoot,
+                printOutputMode = savedOutputMode,
+                shippingLabelReturnEnabled = returnEnabled,
+                shippingLabelReturnName = returnName,
+                shippingLabelReturnAddress = returnAddr,
+                shippingLabelFooterNote = labelFooter,
+                shippingLabelPrintOrderRef = printRef,
+                packingSlipHeader = slipHdr,
+                packingSlipTagline = slipTag,
+                packingSlipInstructions = slipInstr,
+                packingSlipFooterNote = slipFoot,
+                packingSlipRemittanceForHoldsOnly = remitHoldsOnly,
+                packingSlipShowTax = showTaxOnSlip,
+                emailDispatchedSubject = emDispSub,
+                emailDispatchedBody = emDispBody,
+                emailInvoiceSubject = emInvSub,
+                emailInvoiceBody = emInvBody,
+                emailPaymentSubject = emPaySub,
+                emailPaymentBody = emPayBody,
+                emailEnquirySubject = emEnqSub,
+                emailEnquiryBody = emEnqBody,
+                showSoldListingsTab = showSold,
+                listingsArchiveWindow = archiveWindow,
+                plugins = cachedPlugins.ifEmpty { it.plugins },
+                databasePath = backupController?.databasePath ?: "",
+                autoBackupDirPath = backupController?.autoBackupDirectoryPath ?: "",
+                defaultAutoBackupDirPath = backupController?.defaultAutoBackupDirectoryPath ?: "",
+                autoBackupEnabled = autoBackupEnabled,
+                customAutoBackupDir = customAutoBackupDir,
+                autoBackupIntervalHours = autoBackupIntervalHours,
+                autoBackupMaxRetained = autoBackupMaxRetained,
+                localBackups = backups,
+                isBackupEncryptionConfigured = encCfg != null,
+                backupKeyFingerprint = encCfg?.keyFingerprint,
+                encryptLocalSnapshots = encCfg?.encryptLocalSnapshots ?: false,
+                includeWarehouseInAutoBackups = includeWarehouseInAuto,
+                backupHealth = backupHealth,
+                storefrontVaultEnabled = vaultEnabled,
+                storefrontVaultLastUploadedEpochMs = vaultLastUploadedMs,
+                mirroredCustomerCount = custCount,
+                mirroredOrderCount = ordCount,
+                mirroredCmsAssetCount = assetCount,
+                hasStorefrontConfigSnapshot = hasCfg,
+                ocfImportPath = savedOcfImportPath,
+                shopExportPath = savedShopExportPath,
+            )
+        }
+
+        if (url.isNotBlank() && token.isNotBlank()) {
+            val capsRes = apiClient.getCapabilities(url, token)
+            val pluginsRes = apiClient.getPlugins(url, token)
+            val vaultStatusRes = apiClient.getVaultStatus(url, token)
+            val remotePlugins = pluginsRes.getOrNull()
+            if (remotePlugins != null && (cachedPlugins.isEmpty() || remotePlugins.any { it.isEnabled || it.config != null })) {
+                repository.savePluginsSnapshot(remotePlugins)
             }
-            val backups = try { backupController?.listLocalBackups().orEmpty() } catch (_: Exception) { emptyList() }
-            val cachedPlugins = try { repository.getPluginsSnapshot() } catch (_: Exception) { emptyList() }
-            val custCount = try { repository.countStorefrontCustomers() } catch (_: Exception) { 0L }
-            val ordCount = try { repository.countStorefrontOrders() } catch (_: Exception) { 0L }
-            val assetCount = try { repository.countCmsAssets() } catch (_: Exception) { 0L }
-            val hasCfg = try { repository.getStorefrontConfigSnapshot() != null } catch (_: Exception) { false }
-            val savedOcfImportPath = repository.getSetting("ocf_import_path")?.takeIf { it.isNotBlank() }
-                ?: repository.getSetting("drupal_archive_orders_path")?.takeIf { it.isNotBlank() }
-                ?: ""
-            val savedShopExportPath = repository.getSetting("shop_export_path")?.takeIf { it.isNotBlank() }
-                ?: ""
-
-            _uiState.update {
-                it.copy(
-                    feedbackMessage = if (preserveFeedback) it.feedbackMessage else null,
-                    isError = if (preserveFeedback) it.isError else false,
-                    keyManagementMessage = null,
-                    isKeyManagementError = false,
-                    storefrontUrl = url,
-                    storefrontToken = token,
-                    pulseApiKey = cachedPulseKey,
-                    syncIntervalSeconds = interval,
-                    warehouseDbPath = dbPath,
-                    isDaemonRunning = !daemonPaused,
-                    isAutostartSupported = autostartSupported,
-                    isAutostartEnabled = autostartEnabled,
-                    autostartCommand = command,
-                    isWarehouseConnected = isWhAvailable,
-                    connectedDatabases = dbNames,
-                    allowZeroPriceItems = allowZeroPrice,
-                    minimumBundleValue = minBundleVal,
-                    availablePrinters = detectedPrinters,
-                    documentPrinter = savedDocPrinter,
-                    labelPrinter = savedLabelPrinter,
-                    printerInvoice = savedInvoicePrinter,
-                    invoicePrefix = invPrefix,
-                    invoiceDueDays = invDueDays,
-                    invoiceVatNumber = invVat,
-                    invoiceBankName = invBankName,
-                    invoiceBankAccountName = invBankAccName,
-                    invoiceBankSortCode = invBankSort,
-                    invoiceBankAccountNumber = invBankAccNo,
-                    invoiceBankIban = invBankIban,
-                    invoiceFooterNote = invFoot,
-                    printOutputMode = savedOutputMode,
-                    shippingLabelReturnEnabled = returnEnabled,
-                    shippingLabelReturnName = returnName,
-                    shippingLabelReturnAddress = returnAddr,
-                    shippingLabelFooterNote = labelFooter,
-                    shippingLabelPrintOrderRef = printRef,
-                    packingSlipHeader = slipHdr,
-                    packingSlipTagline = slipTag,
-                    packingSlipInstructions = slipInstr,
-                    packingSlipFooterNote = slipFoot,
-                    packingSlipRemittanceForHoldsOnly = remitHoldsOnly,
-                    packingSlipShowTax = showTaxOnSlip,
-                    emailDispatchedSubject = emDispSub,
-                    emailDispatchedBody = emDispBody,
-                    emailInvoiceSubject = emInvSub,
-                    emailInvoiceBody = emInvBody,
-                    emailPaymentSubject = emPaySub,
-                    emailPaymentBody = emPayBody,
-                    emailEnquirySubject = emEnqSub,
-                    emailEnquiryBody = emEnqBody,
-                    showSoldListingsTab = showSold,
-                    listingsArchiveWindow = archiveWindow,
-                    plugins = cachedPlugins.ifEmpty { it.plugins },
-                    databasePath = backupController?.databasePath ?: "",
-                    autoBackupDirPath = backupController?.autoBackupDirectoryPath ?: "",
-                    defaultAutoBackupDirPath = backupController?.defaultAutoBackupDirectoryPath ?: "",
-                    autoBackupEnabled = autoBackupEnabled,
-                    customAutoBackupDir = customAutoBackupDir,
-                    autoBackupIntervalHours = autoBackupIntervalHours,
-                    autoBackupMaxRetained = autoBackupMaxRetained,
-                    localBackups = backups,
-                    mirroredCustomerCount = custCount,
-                    mirroredOrderCount = ordCount,
-                    mirroredCmsAssetCount = assetCount,
-                    hasStorefrontConfigSnapshot = hasCfg,
-                    ocfImportPath = savedOcfImportPath,
-                    shopExportPath = savedShopExportPath,
+            _uiState.update { current ->
+                current.copy(
+                    adapterCapabilities = capsRes.getOrNull() ?: current.adapterCapabilities,
+                    plugins = remotePlugins ?: current.plugins,
+                    storefrontVaultRemoteStatus = vaultStatusRes.getOrNull() ?: current.storefrontVaultRemoteStatus,
                 )
             }
-
-            if (url.isNotBlank() && token.isNotBlank()) {
-                val capsRes = apiClient.getCapabilities(url, token)
-                val pluginsRes = apiClient.getPlugins(url, token)
-                val remotePlugins = pluginsRes.getOrNull()
-                if (remotePlugins != null && (cachedPlugins.isEmpty() || remotePlugins.any { it.isEnabled || it.config != null })) {
-                    repository.savePluginsSnapshot(remotePlugins)
-                }
-                _uiState.update { current ->
-                    current.copy(
-                        adapterCapabilities = capsRes.getOrNull() ?: current.adapterCapabilities,
-                        plugins = remotePlugins ?: current.plugins,
-                    )
-                }
-                fetchAndCacheApiKeys(url, token)
-            }
+            fetchAndCacheApiKeys(url, token)
         }
     }
 
@@ -1078,6 +1187,24 @@ class SettingsViewModel(
             val cleanAutoDir = customAutoBackupDir.trim()
             val cleanAutoHours = autoBackupIntervalHours.coerceIn(1, 720)
             val cleanAutoRetained = autoBackupMaxRetained.coerceIn(1, 365)
+            if (autoBackupEnabled && isLeavingDefaultBackupDir(cleanAutoDir) && repository.loadBackupEncryptionConfig() == null) {
+                _uiState.update {
+                    it.copy(
+                        showEncryptionSetupPrompt = true,
+                        suggestedRecoveryPassphrase = generateBackupRecoveryPassphrase(),
+                        pendingEncryptionAction = PendingBackupEncryptionAction.SaveAutoBackup(
+                            enabled = autoBackupEnabled,
+                            customDirectory = cleanAutoDir,
+                            intervalHours = cleanAutoHours,
+                            maxRetained = cleanAutoRetained,
+                            runIfDue = true,
+                        ),
+                        feedbackMessage = "Automated backups outside the private app-data folder require backup encryption. Set up your Recovery Passphrase to continue.",
+                        isError = true,
+                    )
+                }
+                return@launch
+            }
             val backupConfigError = try {
                 applyAutoBackupConfiguration(
                     enabled = autoBackupEnabled,
@@ -1145,6 +1272,7 @@ class SettingsViewModel(
 
             val backups = try { backupController?.listLocalBackups().orEmpty() } catch (_: Exception) { emptyList() }
             val resolvedBackupDir = backupController?.autoBackupDirectoryPath ?: _uiState.value.autoBackupDirPath
+            val backupHealth = computeCurrentBackupHealth()
             _uiState.update {
                 it.copy(
                     storefrontUrl = url.trim(),
@@ -1161,6 +1289,7 @@ class SettingsViewModel(
                     autoBackupIntervalHours = cleanAutoHours,
                     autoBackupMaxRetained = cleanAutoRetained,
                     localBackups = backups,
+                    backupHealth = backupHealth,
                     feedbackMessage = "Settings saved successfully.",
                     isError = false,
                 )
@@ -1837,6 +1966,227 @@ class SettingsViewModel(
         return null
     }
 
+    fun openEncryptionSetupPrompt() {
+        _uiState.update {
+            it.copy(
+                showEncryptionSetupPrompt = true,
+                suggestedRecoveryPassphrase = generateBackupRecoveryPassphrase(),
+                pendingEncryptionAction = null,
+            )
+        }
+    }
+
+    fun dismissEncryptionSetupPrompt() {
+        _uiState.update {
+            it.copy(
+                showEncryptionSetupPrompt = false,
+                pendingEncryptionAction = null,
+            )
+        }
+    }
+
+    fun suggestRecoveryPassphrase() {
+        _uiState.update {
+            it.copy(suggestedRecoveryPassphrase = generateBackupRecoveryPassphrase())
+        }
+    }
+
+    fun setupBackupEncryption(
+        passphrase: String,
+        encryptLocalSnapshots: Boolean = _uiState.value.encryptLocalSnapshots,
+        kdfIterations: Int = 600_000,
+        onConfigured: (() -> Unit)? = null,
+    ) {
+        val trimmedChars = passphrase.trim().toCharArray()
+        if (trimmedChars.size < 8) {
+            trimmedChars.fill('\u0000')
+            _uiState.update {
+                it.copy(
+                    feedbackMessage = "Recovery Passphrase must be at least 8 characters long.",
+                    isError = true,
+                )
+            }
+            return
+        }
+        scope.launch {
+            _uiState.update { it.copy(isSettingUpEncryption = true) }
+            try {
+                val cfg = createBackupEncryptionConfig(
+                    passphrase = trimmedChars,
+                    encryptLocalSnapshots = encryptLocalSnapshots,
+                    kdfIterations = kdfIterations,
+                )
+                repository.saveBackupEncryptionConfig(cfg)
+                backupController?.setEncryptionConfig(cfg)
+
+                val pending = _uiState.value.pendingEncryptionAction
+                _uiState.update {
+                    it.copy(
+                        isSettingUpEncryption = false,
+                        isBackupEncryptionConfigured = true,
+                        backupKeyFingerprint = cfg.keyFingerprint,
+                        encryptLocalSnapshots = cfg.encryptLocalSnapshots,
+                        showEncryptionSetupPrompt = false,
+                        pendingEncryptionAction = null,
+                    )
+                }
+
+                when (pending) {
+                    is PendingBackupEncryptionAction.SaveAutoBackup -> {
+                        executeSaveAutoBackupSettings(
+                            enabled = pending.enabled,
+                            customDirectory = pending.customDirectory,
+                            intervalHours = pending.intervalHours,
+                            maxRetained = pending.maxRetained,
+                            runIfDue = pending.runIfDue,
+                        )
+                    }
+                    is PendingBackupEncryptionAction.EnableStorefrontVault -> {
+                        executeSetStorefrontVaultEnabled(true)
+                    }
+                    is PendingBackupEncryptionAction.ExportEncryptedBackup -> {
+                        val normalizedDest = ensureOmnixBakExtension(pending.destinationPath)
+                        executeExportDatabaseBackup(
+                            destinationPath = normalizedDest,
+                            encrypt = true,
+                            includeWarehouseDatabases = pending.includeWarehouseDatabases,
+                            forceUnencrypted = false,
+                        )
+                    }
+                    null -> {
+                        val health = computeCurrentBackupHealth()
+                        val backups = try { backupController?.listLocalBackups().orEmpty() } catch (_: Exception) { emptyList() }
+                        _uiState.update {
+                            it.copy(
+                                localBackups = backups,
+                                backupHealth = health,
+                                feedbackMessage = "Backup encryption configured (Key ID ${cfg.keyFingerprint}). Print or save your Emergency Recovery Sheet!",
+                                isError = false,
+                            )
+                        }
+                    }
+                }
+                onConfigured?.invoke()
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isSettingUpEncryption = false,
+                        feedbackMessage = "Failed to set up backup encryption: ${e.message}",
+                        isError = true,
+                    )
+                }
+            } finally {
+                trimmedChars.fill('\u0000')
+            }
+        }
+    }
+
+    fun generateEmergencyRecoverySheet(
+        outputPath: String? = null,
+        passphraseToPrint: String? = null,
+    ) {
+        val printer = documentPrinter ?: run {
+            _uiState.update {
+                it.copy(
+                    feedbackMessage = "PDF printer is unavailable in this environment.",
+                    isError = true,
+                )
+            }
+            return
+        }
+        val cfg = repository.loadBackupEncryptionConfig() ?: run {
+            _uiState.update {
+                it.copy(
+                    feedbackMessage = "Set up backup encryption first before printing an Emergency Recovery Sheet.",
+                    isError = true,
+                )
+            }
+            return
+        }
+        scope.launch {
+            _uiState.update { it.copy(isGeneratingRecoverySheet = true) }
+            val sheetData = BackupRecoverySheetData(
+                storeName = _uiState.value.packingSlipHeader.ifBlank { "Omnix BackOffice" },
+                storefrontUrl = repository.getSetting("storefront_url") ?: _uiState.value.storefrontUrl,
+                keyFingerprint = cfg.keyFingerprint,
+                createdDate = LocalDate.now().toString(),
+                recoveryPassphrase = passphraseToPrint?.trim()?.takeIf { it.isNotEmpty() },
+            )
+            val ok = printer.generateEmergencyRecoverySheetPdf(
+                data = sheetData,
+                outputPath = outputPath,
+            )
+            _uiState.update {
+                it.copy(
+                    isGeneratingRecoverySheet = false,
+                    feedbackMessage = if (ok) {
+                        if (!outputPath.isNullOrBlank()) {
+                            "Emergency Recovery Sheet saved to $outputPath (Key ID ${cfg.keyFingerprint})."
+                        } else {
+                            "Emergency Recovery Sheet generated (Key ID ${cfg.keyFingerprint})."
+                        }
+                    } else {
+                        "Failed to generate Emergency Recovery Sheet PDF."
+                    },
+                    isError = !ok,
+                )
+            }
+        }
+    }
+
+    fun setEncryptLocalSnapshots(enabled: Boolean) {
+        scope.launch {
+            val existing = repository.loadBackupEncryptionConfig()
+            if (enabled && existing == null) {
+                _uiState.update {
+                    it.copy(
+                        showEncryptionSetupPrompt = true,
+                        suggestedRecoveryPassphrase = generateBackupRecoveryPassphrase(),
+                        feedbackMessage = "Set up a Recovery Passphrase first to encrypt local snapshots.",
+                        isError = true,
+                    )
+                }
+                return@launch
+            }
+            repository.setEncryptLocalSnapshots(enabled)
+            if (existing != null) {
+                val updated = existing.copy(encryptLocalSnapshots = enabled)
+                repository.saveBackupEncryptionConfig(updated)
+                backupController?.setEncryptionConfig(updated)
+            }
+            val health = computeCurrentBackupHealth()
+            _uiState.update {
+                it.copy(
+                    encryptLocalSnapshots = enabled,
+                    backupHealth = health,
+                    feedbackMessage = if (enabled) {
+                        "Local app-data snapshots will also be encrypted (.omnixbak)."
+                    } else {
+                        "Local app-data snapshots will use owner-only SQLite (.db); off-site auto-backups stay encrypted."
+                    },
+                    isError = false,
+                )
+            }
+        }
+    }
+
+    fun setIncludeWarehouseInAutoBackups(enabled: Boolean) {
+        scope.launch {
+            repository.setBackupIncludeWarehouseEnabled(enabled)
+            _uiState.update {
+                it.copy(
+                    includeWarehouseInAutoBackups = enabled,
+                    feedbackMessage = if (enabled) {
+                        "Scheduled off-PC backups will bundle connected Omnix collection databases."
+                    } else {
+                        "Scheduled off-PC backups will include only backoffice.db."
+                    },
+                    isError = false,
+                )
+            }
+        }
+    }
+
     fun saveAutoBackupSettings(
         enabled: Boolean,
         customDirectory: String,
@@ -1845,68 +2195,143 @@ class SettingsViewModel(
         runIfDue: Boolean = true,
     ) {
         scope.launch {
-            val cleanDir = customDirectory.trim()
-            val cleanHours = intervalHours.coerceIn(1, 720)
-            val cleanRetained = maxRetained.coerceIn(1, 365)
-            val validationError = try {
-                applyAutoBackupConfiguration(
-                    enabled = enabled,
-                    customDirectory = cleanDir,
-                    intervalHours = cleanHours,
-                    maxRetained = cleanRetained,
-                )
-            } catch (e: Exception) {
-                e.message ?: "Invalid auto-backup folder."
-            }
-            if (validationError != null) {
-                _uiState.update {
-                    it.copy(
-                        feedbackMessage = validationError,
-                        isError = true,
-                    )
-                }
-                return@launch
-            }
-
-            var createdBackupName: String? = null
-            var backupError: String? = null
-            if (enabled && runIfDue && backupController != null) {
-                val res = backupController.ensureScheduledAutoBackup(
-                    intervalHours = cleanHours,
-                    maxRetained = cleanRetained,
-                )
-                if (res.isSuccess) {
-                    createdBackupName = res.getOrNull()?.fileName
-                } else {
-                    backupError = res.exceptionOrNull()?.message
-                }
-            }
-            val backups = try { backupController?.listLocalBackups().orEmpty() } catch (_: Exception) { emptyList() }
-            val resolvedDir = backupController?.autoBackupDirectoryPath ?: _uiState.value.autoBackupDirPath
-            val msg = when {
-                backupError != null -> "Auto-backup settings saved, but backup failed: $backupError"
-                !enabled -> "Automatic scheduled backups disabled."
-                createdBackupName != null -> "Auto-backup settings saved ($resolvedDir). Created $createdBackupName."
-                else -> "Auto-backup settings saved ($resolvedDir)."
-            }
-            _uiState.update {
-                it.copy(
-                    autoBackupEnabled = enabled,
-                    customAutoBackupDir = cleanDir,
-                    autoBackupDirPath = resolvedDir,
-                    defaultAutoBackupDirPath = backupController?.defaultAutoBackupDirectoryPath ?: it.defaultAutoBackupDirPath,
-                    autoBackupIntervalHours = cleanHours,
-                    autoBackupMaxRetained = cleanRetained,
-                    localBackups = backups,
-                    feedbackMessage = msg,
-                    isError = backupError != null,
-                )
-            }
+            executeSaveAutoBackupSettings(
+                enabled = enabled,
+                customDirectory = customDirectory,
+                intervalHours = intervalHours,
+                maxRetained = maxRetained,
+                runIfDue = runIfDue,
+            )
         }
     }
 
-    fun exportDatabaseBackup(destinationPath: String) {
-        val controller = backupController ?: run {
+    private suspend fun executeSaveAutoBackupSettings(
+        enabled: Boolean,
+        customDirectory: String,
+        intervalHours: Int,
+        maxRetained: Int,
+        runIfDue: Boolean,
+    ) {
+        val cleanDir = customDirectory.trim()
+        val cleanHours = intervalHours.coerceIn(1, 720)
+        val cleanRetained = maxRetained.coerceIn(1, 365)
+
+        if (cleanDir.isNotEmpty()) {
+            val candidate = File(expandUserHomePath(cleanDir))
+            if (candidate.exists() && !candidate.isDirectory) {
+                _uiState.update {
+                    it.copy(
+                        feedbackMessage = "Auto-backup destination must be a folder, not a file.",
+                        isError = true,
+                    )
+                }
+                return
+            }
+        }
+
+        val encCfg = repository.loadBackupEncryptionConfig()
+        backupController?.setEncryptionConfig(encCfg)
+
+        if (enabled && isLeavingDefaultBackupDir(cleanDir) && encCfg == null) {
+            _uiState.update {
+                it.copy(
+                    showEncryptionSetupPrompt = true,
+                    suggestedRecoveryPassphrase = generateBackupRecoveryPassphrase(),
+                    pendingEncryptionAction = PendingBackupEncryptionAction.SaveAutoBackup(
+                        enabled = enabled,
+                        customDirectory = cleanDir,
+                        intervalHours = cleanHours,
+                        maxRetained = cleanRetained,
+                        runIfDue = runIfDue,
+                    ),
+                    feedbackMessage = "Automated backups outside the private app-data folder require backup encryption. Set up your Recovery Passphrase to continue.",
+                    isError = true,
+                )
+            }
+            return
+        }
+
+        val validationError = try {
+            applyAutoBackupConfiguration(
+                enabled = enabled,
+                customDirectory = cleanDir,
+                intervalHours = cleanHours,
+                maxRetained = cleanRetained,
+            )
+        } catch (e: Exception) {
+            e.message ?: "Invalid auto-backup folder."
+        }
+        if (validationError != null) {
+            _uiState.update {
+                it.copy(
+                    feedbackMessage = validationError,
+                    isError = true,
+                )
+            }
+            return
+        }
+
+        var createdBackup: BackupFileInfo? = null
+        var backupError: String? = null
+        val includeWarehouse = repository.isBackupIncludeWarehouseEnabled()
+        if (enabled && runIfDue && backupController != null) {
+            val res = backupController.ensureScheduledAutoBackup(
+                intervalHours = cleanHours,
+                maxRetained = cleanRetained,
+                includeWarehouseDatabases = includeWarehouse,
+            )
+            if (res.isSuccess) {
+                createdBackup = res.getOrNull()
+                if (createdBackup != null && createdBackup.isEncrypted) {
+                    val topo = backupController.classifyDirectoryTopology(cleanDir.ifBlank { null })
+                    if (
+                        topo == BackupStorageTopology.CLOUD_SYNCED_FOLDER ||
+                        topo == BackupStorageTopology.SEPARATE_OR_REMOVABLE_VOLUME
+                    ) {
+                        val writtenParent = File(createdBackup.path).parentFile?.canonicalFile
+                        val defaultParent = backupController.defaultAutoBackupDirectoryPath
+                            .takeIf { it.isNotBlank() }?.let { File(it).canonicalFile }
+                        if (writtenParent != null && writtenParent != defaultParent) {
+                            repository.recordExternalEncryptedBackupEpochMs(createdBackup.modifiedAtEpochMillis)
+                        }
+                    }
+                }
+            } else {
+                backupError = res.exceptionOrNull()?.message
+            }
+        }
+        val backups = try { backupController?.listLocalBackups().orEmpty() } catch (_: Exception) { emptyList() }
+        val resolvedDir = backupController?.autoBackupDirectoryPath ?: _uiState.value.autoBackupDirPath
+        val health = computeCurrentBackupHealth()
+        val msg = when {
+            backupError != null -> "Auto-backup settings saved, but backup failed: $backupError"
+            !enabled -> "Automatic scheduled backups disabled."
+            createdBackup != null -> "Auto-backup settings saved ($resolvedDir). Created ${createdBackup.fileName}."
+            else -> "Auto-backup settings saved ($resolvedDir)."
+        }
+        _uiState.update {
+            it.copy(
+                autoBackupEnabled = enabled,
+                customAutoBackupDir = cleanDir,
+                autoBackupDirPath = resolvedDir,
+                defaultAutoBackupDirPath = backupController?.defaultAutoBackupDirectoryPath ?: it.defaultAutoBackupDirPath,
+                autoBackupIntervalHours = cleanHours,
+                autoBackupMaxRetained = cleanRetained,
+                localBackups = backups,
+                backupHealth = health,
+                feedbackMessage = msg,
+                isError = backupError != null,
+            )
+        }
+    }
+
+    fun exportDatabaseBackup(
+        destinationPath: String,
+        encrypt: Boolean = _uiState.value.isBackupEncryptionConfigured,
+        includeWarehouseDatabases: Boolean = false,
+        forceUnencrypted: Boolean = false,
+    ) {
+        if (backupController == null) {
             _uiState.update {
                 it.copy(
                     feedbackMessage = "Local backup manager is unavailable in this environment.",
@@ -1916,35 +2341,150 @@ class SettingsViewModel(
             return
         }
         scope.launch {
+            executeExportDatabaseBackup(
+                destinationPath = destinationPath,
+                encrypt = encrypt,
+                includeWarehouseDatabases = includeWarehouseDatabases,
+                forceUnencrypted = forceUnencrypted,
+            )
+        }
+    }
+
+    private suspend fun executeExportDatabaseBackup(
+        destinationPath: String,
+        encrypt: Boolean,
+        includeWarehouseDatabases: Boolean,
+        forceUnencrypted: Boolean,
+    ) {
+        val controller = backupController ?: return
+        val expandedPath = expandUserHomePath(destinationPath.trim())
+        if (expandedPath.isBlank()) {
             _uiState.update {
                 it.copy(
-                    isBackingUpDatabase = true,
-                    feedbackMessage = "Creating verified SQLite backup...",
+                    feedbackMessage = "Backup destination path cannot be blank.",
+                    isError = true,
+                )
+            }
+            return
+        }
+
+        if (!encrypt && !forceUnencrypted) {
+            val topo = controller.classifyExportPathTopology(expandedPath)
+            if (
+                topo == BackupStorageTopology.CLOUD_SYNCED_FOLDER ||
+                topo == BackupStorageTopology.SEPARATE_OR_REMOVABLE_VOLUME
+            ) {
+                _uiState.update {
+                    it.copy(
+                        pendingUnencryptedExportWarning = UnencryptedExportWarningState(
+                            destinationPath = expandedPath,
+                            includeWarehouseDatabases = includeWarehouseDatabases,
+                            topology = topo,
+                        ),
+                    )
+                }
+                return
+            }
+        }
+
+        val encCfg = repository.loadBackupEncryptionConfig()
+        controller.setEncryptionConfig(encCfg)
+        if (encrypt && encCfg == null) {
+            _uiState.update {
+                it.copy(
+                    showEncryptionSetupPrompt = true,
+                    suggestedRecoveryPassphrase = generateBackupRecoveryPassphrase(),
+                    pendingEncryptionAction = PendingBackupEncryptionAction.ExportEncryptedBackup(
+                        destinationPath = expandedPath,
+                        includeWarehouseDatabases = includeWarehouseDatabases,
+                    ),
+                    feedbackMessage = "Set up backup encryption to export an encrypted .omnixbak archive.",
+                    isError = true,
+                )
+            }
+            return
+        }
+
+        _uiState.update {
+            it.copy(
+                pendingUnencryptedExportWarning = null,
+                isBackingUpDatabase = true,
+                feedbackMessage = if (encrypt) {
+                    "Creating encrypted .omnixbak backup archive..."
+                } else {
+                    "Creating verified SQLite backup..."
+                },
+                isError = false,
+            )
+        }
+
+        val res = controller.createBackup(
+            destinationPath = expandedPath,
+            encrypt = encrypt,
+            includeWarehouseDatabases = includeWarehouseDatabases,
+        )
+        val backups = controller.listLocalBackups()
+        if (res.isSuccess) {
+            val info = res.getOrThrow()
+            if (info.isEncrypted) {
+                val topo = controller.classifyExportPathTopology(info.path)
+                if (
+                    topo == BackupStorageTopology.CLOUD_SYNCED_FOLDER ||
+                    topo == BackupStorageTopology.SEPARATE_OR_REMOVABLE_VOLUME
+                ) {
+                    repository.recordExternalEncryptedBackupEpochMs(info.modifiedAtEpochMillis)
+                }
+            }
+            val health = computeCurrentBackupHealth()
+            _uiState.update {
+                it.copy(
+                    isBackingUpDatabase = false,
+                    localBackups = backups,
+                    backupHealth = health,
+                    feedbackMessage = "Database backup saved to ${info.path} (${info.sizeBytes / 1024} KB)${if (info.isEncrypted) " [Encrypted .omnixbak]" else ""}.",
                     isError = false,
                 )
             }
-            val res = controller.createBackup(destinationPath)
-            val backups = controller.listLocalBackups()
-            if (res.isSuccess) {
-                val info = res.getOrThrow()
-                _uiState.update {
-                    it.copy(
-                        isBackingUpDatabase = false,
-                        localBackups = backups,
-                        feedbackMessage = "Database backup saved to ${info.path} (${info.sizeBytes / 1024} KB).",
-                        isError = false,
-                    )
-                }
-            } else {
-                _uiState.update {
-                    it.copy(
-                        isBackingUpDatabase = false,
-                        localBackups = backups,
-                        feedbackMessage = "Database backup failed: ${res.exceptionOrNull()?.message}",
-                        isError = true,
-                    )
-                }
+        } else {
+            _uiState.update {
+                it.copy(
+                    isBackingUpDatabase = false,
+                    localBackups = backups,
+                    feedbackMessage = "Database backup failed: ${res.exceptionOrNull()?.message}",
+                    isError = true,
+                )
             }
+        }
+    }
+
+    fun dismissUnencryptedExportWarning() {
+        _uiState.update { it.copy(pendingUnencryptedExportWarning = null) }
+    }
+
+    fun proceedWithEncryptionFromExportWarning() {
+        val warning = _uiState.value.pendingUnencryptedExportWarning ?: return
+        val omxPath = ensureOmnixBakExtension(warning.destinationPath)
+        _uiState.update {
+            it.copy(
+                pendingUnencryptedExportWarning = null,
+                showEncryptionSetupPrompt = true,
+                suggestedRecoveryPassphrase = generateBackupRecoveryPassphrase(),
+                pendingEncryptionAction = PendingBackupEncryptionAction.ExportEncryptedBackup(
+                    destinationPath = omxPath,
+                    includeWarehouseDatabases = warning.includeWarehouseDatabases,
+                ),
+            )
+        }
+    }
+
+    private fun ensureOmnixBakExtension(path: String): String {
+        val lower = path.lowercase()
+        return when {
+            lower.endsWith(".omnixbak") -> path
+            lower.endsWith(".db") -> path.dropLast(3) + ".omnixbak"
+            lower.endsWith(".sqlite") -> path.dropLast(7) + ".omnixbak"
+            lower.endsWith(".zip") -> path.dropLast(4) + ".omnixbak"
+            else -> "$path.omnixbak"
         }
     }
 
@@ -1968,12 +2508,14 @@ class SettingsViewModel(
             }
             val res = controller.createSafetySnapshot("backoffice-manual")
             val backups = controller.listLocalBackups()
+            val health = computeCurrentBackupHealth()
             if (res.isSuccess) {
                 val info = res.getOrThrow()
                 _uiState.update {
                     it.copy(
                         isBackingUpDatabase = false,
                         localBackups = backups,
+                        backupHealth = health,
                         feedbackMessage = "Snapshot created: ${info.fileName} (${info.sizeBytes / 1024} KB).",
                         isError = false,
                     )
@@ -1983,6 +2525,7 @@ class SettingsViewModel(
                     it.copy(
                         isBackingUpDatabase = false,
                         localBackups = backups,
+                        backupHealth = health,
                         feedbackMessage = "Snapshot creation failed: ${res.exceptionOrNull()?.message}",
                         isError = true,
                     )
@@ -1991,8 +2534,61 @@ class SettingsViewModel(
         }
     }
 
+    fun prepareRestoreBackup(backupPath: String) {
+        val controller = backupController ?: run {
+            _uiState.update {
+                it.copy(
+                    feedbackMessage = "Local backup manager is unavailable in this environment.",
+                    isError = true,
+                )
+            }
+            return
+        }
+        scope.launch {
+            _uiState.update { it.copy(isInspectingRestoreBackup = true) }
+            val valRes = controller.validateBackupFile(backupPath)
+            if (valRes.isSuccess) {
+                val validation = valRes.getOrThrow()
+                if (validation.isValid) {
+                    _uiState.update {
+                        it.copy(
+                            isInspectingRestoreBackup = false,
+                            pendingRestoreInspection = PendingRestoreInspection(
+                                backupPath = backupPath,
+                                validation = validation,
+                            ),
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isInspectingRestoreBackup = false,
+                            feedbackMessage = "Invalid backup file: ${validation.message}",
+                            isError = true,
+                        )
+                    }
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        isInspectingRestoreBackup = false,
+                        feedbackMessage = "Could not read backup file: ${valRes.exceptionOrNull()?.message}",
+                        isError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissPendingRestore() {
+        _uiState.update { it.copy(pendingRestoreInspection = null) }
+    }
+
     fun restoreDatabaseFromBackup(
         backupPath: String,
+        passphrase: String? = null,
+        restoreWarehouseDatabases: Boolean = false,
+        warehouseRestoreTargetDir: String? = null,
         onRestored: (() -> Unit)? = null,
     ) {
         val controller = backupController ?: run {
@@ -2012,24 +2608,48 @@ class SettingsViewModel(
                     isError = false,
                 )
             }
-            val res = controller.restoreFromBackup(backupPath)
+            val passphraseChars = passphrase?.takeIf { it.isNotEmpty() }?.toCharArray()
+            val res = try {
+                controller.restoreFromBackup(
+                    backupPath = backupPath,
+                    passphrase = passphraseChars,
+                    restoreWarehouseDatabases = restoreWarehouseDatabases,
+                    warehouseRestoreTargetDir = warehouseRestoreTargetDir,
+                )
+            } finally {
+                passphraseChars?.fill('\u0000')
+            }
             if (res.isSuccess) {
                 val stats = res.getOrThrow()
+                if (stats.recoveredEncryptionConfig != null && repository.loadBackupEncryptionConfig() == null) {
+                    repository.saveBackupEncryptionConfig(stats.recoveredEncryptionConfig)
+                    controller.setEncryptionConfig(stats.recoveredEncryptionConfig)
+                }
+                val activeCfg = repository.loadBackupEncryptionConfig()
                 orchestrator?.reloadLocalMirrors()
                 val backups = controller.listLocalBackups()
+                val health = computeCurrentBackupHealth()
                 val custCount = try { repository.countStorefrontCustomers() } catch (_: Exception) { stats.customerCount }
                 val ordCount = try { repository.countStorefrontOrders() } catch (_: Exception) { stats.orderCount }
                 val assetCount = try { repository.countCmsAssets() } catch (_: Exception) { stats.assetCount }
                 val hasCfg = try { repository.getStorefrontConfigSnapshot() != null } catch (_: Exception) { false }
+                val whNote = if (stats.restoredWarehouseFiles.isNotEmpty()) {
+                    " Restored ${stats.restoredWarehouseFiles.size} Omnix warehouse DB(s)."
+                } else ""
+                executeLoadSettings(preserveFeedback = true)
                 _uiState.update {
                     it.copy(
                         isRestoringDatabase = false,
+                        pendingRestoreInspection = null,
                         localBackups = backups,
+                        backupHealth = health,
+                        isBackupEncryptionConfigured = activeCfg != null,
+                        backupKeyFingerprint = activeCfg?.keyFingerprint,
                         mirroredCustomerCount = custCount,
                         mirroredOrderCount = ordCount,
                         mirroredCmsAssetCount = assetCount,
                         hasStorefrontConfigSnapshot = hasCfg,
-                        feedbackMessage = "Database restored! (${stats.listingCount} listings, $custCount customers, $ordCount orders, $assetCount CMS assets). Safety snapshot captured.",
+                        feedbackMessage = "Database restored! (${stats.listingCount} listings, $custCount customers, $ordCount orders, $assetCount CMS assets).$whNote Safety snapshot captured.",
                         isError = false,
                     )
                 }
@@ -2044,6 +2664,247 @@ class SettingsViewModel(
                         isError = true,
                     )
                 }
+            }
+        }
+    }
+
+    fun setStorefrontVaultEnabled(enabled: Boolean) {
+        scope.launch {
+            executeSetStorefrontVaultEnabled(enabled)
+        }
+    }
+
+    private suspend fun executeSetStorefrontVaultEnabled(enabled: Boolean) {
+        val encCfg = repository.loadBackupEncryptionConfig()
+        if (enabled && encCfg == null) {
+            _uiState.update {
+                it.copy(
+                    showEncryptionSetupPrompt = true,
+                    suggestedRecoveryPassphrase = generateBackupRecoveryPassphrase(),
+                    pendingEncryptionAction = PendingBackupEncryptionAction.EnableStorefrontVault,
+                    feedbackMessage = "Zero-Knowledge Storefront Vault requires client-side backup encryption. Set up your Recovery Passphrase first.",
+                    isError = true,
+                )
+            }
+            return
+        }
+        repository.setStorefrontVaultEnabled(enabled)
+        val health = computeCurrentBackupHealth()
+        _uiState.update {
+            it.copy(
+                storefrontVaultEnabled = enabled,
+                backupHealth = health,
+                feedbackMessage = if (enabled) {
+                    "Zero-Knowledge Storefront Vault enabled (encrypted client-side before upload)."
+                } else {
+                    "Zero-Knowledge Storefront Vault uploads paused."
+                },
+                isError = false,
+            )
+        }
+    }
+
+    fun uploadToStorefrontVaultNow() {
+        val controller = backupController ?: run {
+            _uiState.update {
+                it.copy(
+                    feedbackMessage = "Local backup manager is unavailable in this environment.",
+                    isError = true,
+                )
+            }
+            return
+        }
+        scope.launch {
+            val url = (repository.getSetting("storefront_url") ?: _uiState.value.storefrontUrl).trim()
+            val token = (repository.getSetting("storefront_token") ?: _uiState.value.storefrontToken).trim()
+            if (url.isBlank() || token.isBlank()) {
+                _uiState.update {
+                    it.copy(
+                        feedbackMessage = "Configure Storefront URL and Storefront API Key before uploading to Storefront Vault.",
+                        isError = true,
+                    )
+                }
+                return@launch
+            }
+            val encCfg = repository.loadBackupEncryptionConfig()
+            if (encCfg == null) {
+                _uiState.update {
+                    it.copy(
+                        showEncryptionSetupPrompt = true,
+                        suggestedRecoveryPassphrase = generateBackupRecoveryPassphrase(),
+                        feedbackMessage = "Storefront Vault unconditionally requires client-side encryption. Set up your Recovery Passphrase first.",
+                        isError = true,
+                    )
+                }
+                return@launch
+            }
+            controller.setEncryptionConfig(encCfg)
+
+            _uiState.update {
+                it.copy(
+                    isUploadingToVault = true,
+                    feedbackMessage = "Encrypting backoffice.db locally (.omnixbak) and uploading to Storefront Vault...",
+                    isError = false,
+                )
+            }
+
+            val tempVault = Files.createTempFile("omnix-vault-manual-", ".omnixbak").toFile()
+            try {
+                val snapRes = controller.createBackup(
+                    destinationPath = tempVault.absolutePath,
+                    encrypt = true,
+                    includeWarehouseDatabases = false,
+                )
+                if (snapRes.isFailure) {
+                    _uiState.update {
+                        it.copy(
+                            isUploadingToVault = false,
+                            feedbackMessage = "Failed to encrypt backup for Vault: ${snapRes.exceptionOrNull()?.message}",
+                            isError = true,
+                        )
+                    }
+                    return@launch
+                }
+                val bytes = tempVault.readBytes()
+                val sha = sha256Hex(bytes)
+                val upRes = apiClient.uploadVaultBackup(
+                    baseUrl = url,
+                    token = token,
+                    encryptedBytes = bytes,
+                    sha256Hex = sha,
+                    keyFingerprint = encCfg.keyFingerprint,
+                )
+                if (upRes.isSuccess) {
+                    val nowMs = System.currentTimeMillis()
+                    repository.recordVaultLastUploadedEpochMs(nowMs)
+                    repository.recordExternalEncryptedBackupEpochMs(nowMs)
+                    val remoteStatus = apiClient.getVaultStatus(url, token).getOrNull()
+                    val health = computeCurrentBackupHealth()
+                    _uiState.update {
+                        it.copy(
+                            isUploadingToVault = false,
+                            storefrontVaultLastUploadedEpochMs = nowMs,
+                            storefrontVaultRemoteStatus = remoteStatus ?: it.storefrontVaultRemoteStatus,
+                            backupHealth = health,
+                            feedbackMessage = "Encrypted backup uploaded to Storefront Vault (${bytes.size / 1024} KB • Key ${encCfg.keyFingerprint}).",
+                            isError = false,
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isUploadingToVault = false,
+                            feedbackMessage = "Storefront Vault upload failed: ${upRes.exceptionOrNull()?.message}",
+                            isError = true,
+                        )
+                    }
+                }
+            } finally {
+                tempVault.delete()
+            }
+        }
+    }
+
+    fun restoreFromStorefrontVault(
+        url: String = _uiState.value.storefrontUrl,
+        token: String = _uiState.value.storefrontToken,
+        passphrase: String,
+        onRestored: (() -> Unit)? = null,
+    ) {
+        val controller = backupController ?: run {
+            _uiState.update {
+                it.copy(
+                    feedbackMessage = "Local backup manager is unavailable in this environment.",
+                    isError = true,
+                )
+            }
+            return
+        }
+        val cleanUrl = url.trim()
+        val cleanToken = token.trim()
+        if (cleanUrl.isBlank() || cleanToken.isBlank() || passphrase.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    feedbackMessage = "Storefront URL, Storefront API Key, and Recovery Passphrase are all required to restore from Vault.",
+                    isError = true,
+                )
+            }
+            return
+        }
+        scope.launch {
+            _uiState.update {
+                it.copy(
+                    isRestoringFromVault = true,
+                    feedbackMessage = "Downloading encrypted archive from Storefront Vault...",
+                    isError = false,
+                )
+            }
+            val tempFile = Files.createTempFile("omnix-vault-dl-", ".omnixbak").toFile()
+            val passphraseChars = passphrase.toCharArray()
+            try {
+                val dlRes = apiClient.downloadLatestVaultBackup(cleanUrl, cleanToken)
+                if (dlRes.isFailure) {
+                    _uiState.update {
+                        it.copy(
+                            isRestoringFromVault = false,
+                            feedbackMessage = "Storefront Vault download failed: ${dlRes.exceptionOrNull()?.message}",
+                            isError = true,
+                        )
+                    }
+                    return@launch
+                }
+                tempFile.writeBytes(dlRes.getOrThrow())
+                val restoreRes = controller.restoreFromBackup(
+                    backupPath = tempFile.absolutePath,
+                    passphrase = passphraseChars,
+                    restoreWarehouseDatabases = false,
+                    warehouseRestoreTargetDir = null,
+                )
+                if (restoreRes.isSuccess) {
+                    val stats = restoreRes.getOrThrow()
+                    repository.setSetting("storefront_url", cleanUrl)
+                    repository.setSetting("storefront_token", cleanToken)
+                    if (stats.recoveredEncryptionConfig != null && repository.loadBackupEncryptionConfig() == null) {
+                        repository.saveBackupEncryptionConfig(stats.recoveredEncryptionConfig)
+                        controller.setEncryptionConfig(stats.recoveredEncryptionConfig)
+                    }
+                    val activeCfg = repository.loadBackupEncryptionConfig()
+                    orchestrator?.reloadLocalMirrors()
+                    val backups = controller.listLocalBackups()
+                    val health = computeCurrentBackupHealth()
+                    val custCount = try { repository.countStorefrontCustomers() } catch (_: Exception) { stats.customerCount }
+                    val ordCount = try { repository.countStorefrontOrders() } catch (_: Exception) { stats.orderCount }
+                    val assetCount = try { repository.countCmsAssets() } catch (_: Exception) { stats.assetCount }
+                    val hasCfg = try { repository.getStorefrontConfigSnapshot() != null } catch (_: Exception) { false }
+                    executeLoadSettings(preserveFeedback = true)
+                    _uiState.update {
+                        it.copy(
+                            isRestoringFromVault = false,
+                            localBackups = backups,
+                            backupHealth = health,
+                            isBackupEncryptionConfigured = activeCfg != null,
+                            backupKeyFingerprint = activeCfg?.keyFingerprint,
+                            mirroredCustomerCount = custCount,
+                            mirroredOrderCount = ordCount,
+                            mirroredCmsAssetCount = assetCount,
+                            hasStorefrontConfigSnapshot = hasCfg,
+                            feedbackMessage = "Restored from Storefront Vault! (${stats.listingCount} listings, $custCount customers, $ordCount orders, $assetCount CMS assets).",
+                            isError = false,
+                        )
+                    }
+                    onRestored?.invoke()
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isRestoringFromVault = false,
+                            feedbackMessage = "Storefront Vault restore failed: ${restoreRes.exceptionOrNull()?.message}",
+                            isError = true,
+                        )
+                    }
+                }
+            } finally {
+                passphraseChars.fill('\u0000')
+                tempFile.delete()
             }
         }
     }

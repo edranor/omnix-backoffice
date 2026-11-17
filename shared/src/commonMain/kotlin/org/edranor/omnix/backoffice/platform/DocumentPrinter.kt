@@ -65,4 +65,11 @@ interface DocumentPrinter {
     ): Boolean = false
 
     suspend fun printTestPage(printerName: String? = null, labelMode: Boolean = false): Boolean = false
+
+    suspend fun generateEmergencyRecoverySheetPdf(
+        data: BackupRecoverySheetData,
+        outputPath: String? = null,
+        printerName: String? = null,
+        directPrint: Boolean = false,
+    ): Boolean = false
 }

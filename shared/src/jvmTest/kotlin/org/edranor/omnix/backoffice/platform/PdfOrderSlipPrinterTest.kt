@@ -27,6 +27,10 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFileAttributeView
+import java.nio.file.attribute.PosixFilePermission
+import java.util.EnumSet
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -336,6 +340,57 @@ class PdfOrderSlipPrinterTest {
             val mediaBox = doc.getPage(0).mediaBox
             assertEquals(PDRectangle.A4.width, mediaBox.width, 1f)
             assertEquals(PDRectangle.A4.height, mediaBox.height, 1f)
+        }
+    }
+
+    @Test
+    fun testGenerateEmergencyRecoverySheetPdfWithPassphraseAndWriteInModes() = runBlocking {
+        val withPhraseFile = File.createTempFile("recovery_with_phrase_", ".pdf")
+        val writeInFile = File.createTempFile("recovery_writein_", ".pdf")
+        try {
+            val okWithPhrase = printer.generateEmergencyRecoverySheetPdf(
+                data = BackupRecoverySheetData(
+                    storeName = "Sovereign Numismatics",
+                    storefrontUrl = "https://shop.sovereign.example",
+                    keyFingerprint = "A1B2-C3D4-E5F6-7890",
+                    createdDate = "2026-11-17",
+                    recoveryPassphrase = "amber-falcon-crown-mint-harbor-velvet-4821",
+                ),
+                outputPath = withPhraseFile.absolutePath,
+            )
+            assertTrue(okWithPhrase)
+            assertTrue(withPhraseFile.exists() && withPhraseFile.length() > 800L)
+            Loader.loadPDF(withPhraseFile).use { doc ->
+                assertEquals(1, doc.numberOfPages)
+                val mediaBox = doc.getPage(0).mediaBox
+                assertEquals(PDRectangle.A4.width, mediaBox.width, 1f)
+                assertEquals(PDRectangle.A4.height, mediaBox.height, 1f)
+            }
+
+            if (Files.getFileAttributeView(withPhraseFile.toPath(), PosixFileAttributeView::class.java) != null) {
+                assertEquals(
+                    EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+                    Files.getPosixFilePermissions(withPhraseFile.toPath()),
+                )
+            }
+
+            val okWriteIn = printer.generateEmergencyRecoverySheetPdf(
+                data = BackupRecoverySheetData(
+                    storeName = "Sovereign Numismatics",
+                    storefrontUrl = "",
+                    keyFingerprint = "A1B2-C3D4-E5F6-7890",
+                    createdDate = "2026-11-17",
+                    recoveryPassphrase = null,
+                ),
+                outputPath = writeInFile.absolutePath,
+            )
+            assertTrue(okWriteIn)
+            Loader.loadPDF(writeInFile).use { doc ->
+                assertEquals(1, doc.numberOfPages)
+            }
+        } finally {
+            withPhraseFile.delete()
+            writeInFile.delete()
         }
     }
 }

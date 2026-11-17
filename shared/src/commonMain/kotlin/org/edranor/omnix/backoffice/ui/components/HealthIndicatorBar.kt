@@ -50,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.edranor.omnix.backoffice.platform.BackupHealthSummary
 import org.edranor.omnix.backoffice.storefront.domain.HealthResponse
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontHealthMetricsDto
 import org.edranor.omnix.backoffice.storefront.domain.SyncProgressState
@@ -65,6 +66,7 @@ fun HealthIndicatorBar(
     databaseName: String = "omnix.db",
     syncProgress: SyncProgressState? = null,
     storefrontHealth: HealthResponse? = null,
+    backupHealth: BackupHealthSummary? = null,
     onNavigateToFulfillment: (() -> Unit)? = null,
     onNavigateToInquiries: (() -> Unit)? = null,
     onNavigateToCustomers: (() -> Unit)? = null,
@@ -138,6 +140,21 @@ fun HealthIndicatorBar(
                             { pulseExpanded = !pulseExpanded }
                         } else null,
                     )
+
+                    backupHealth?.let { bh ->
+                        val isGreen = bh.offPcStatus == "GREEN"
+                        val backupLabel = when (bh.offPcStatus) {
+                            "GREEN" -> "Off-PC Backup: Protected"
+                            "DISCONNECTED" -> "Off-PC Backup: Drive Unplugged"
+                            else -> "Off-PC Backup: Local Only"
+                        }
+                        StatusPill(
+                            text = backupLabel,
+                            active = true,
+                            warning = !isGreen,
+                            onClick = onNavigateToSettings,
+                        )
+                    }
 
                     // Tier 1 Ambient High-Signal Badges (only shown when non-zero)
                     if (isStorefrontConnected && metrics != null) {
@@ -414,6 +431,19 @@ private fun StorefrontPulseDrawer(
                         isWarning = bo != null && (sf.ordersCount != bo.ordersCount || sf.customersCount != bo.customersCount),
                         onClick = onNavigateToCustomers,
                     )
+                    if (sync.offPcBackupStatus != null || sync.localBackupStatus != null) {
+                        val offPcLabel = when (sync.offPcBackupStatus) {
+                            "GREEN" -> "✅ Encrypted"
+                            "DISCONNECTED" -> "⚠️ Drive Unplugged"
+                            else -> "⚠️ Local Only"
+                        }
+                        PulseMetricRow(
+                            label = "🛡️ Off-PC Backup",
+                            value = offPcLabel,
+                            highlight = sync.offPcBackupStatus != "GREEN",
+                            onClick = onNavigateToSettings,
+                        )
+                    }
                 }
             }
         }

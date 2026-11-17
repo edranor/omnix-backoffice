@@ -54,6 +54,7 @@ import androidx.compose.material.icons.outlined.Error
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.LocalShipping
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Policy
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.QrCode
@@ -68,6 +69,7 @@ import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.SyncProblem
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -105,6 +107,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.serialization.json.Json
+import org.edranor.omnix.backoffice.platform.BackupStorageTopology
 import org.edranor.omnix.backoffice.platform.PlatformFilePicker
 import org.edranor.omnix.backoffice.storefront.domain.PluginStateDto
 import org.edranor.omnix.backoffice.storefront.domain.PulseQrPairingPayload
@@ -318,8 +321,8 @@ private fun ConnectivitySettingsTab(
     var showPulseApiKey by remember { mutableStateOf(false) }
     var showRegenerateStorefrontDialog by remember { mutableStateOf(false) }
     var showRegeneratePulseDialog by remember { mutableStateOf(false) }
-    var pendingRestoreBackupPath by remember { mutableStateOf<String?>(null) }
     var showRebuildStorefrontDialog by remember { mutableStateOf(false) }
+    var showVaultRestoreDialog by remember { mutableStateOf(false) }
     val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
 
     LaunchedEffect(state.storefrontKeyRotationCount) {
@@ -1013,7 +1016,7 @@ private fun ConnectivitySettingsTab(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "BackOffice is the Single Source of Truth and continuously mirrors customers, password hashes, orders, CMS configuration, and CMS images alongside your listings. Back up only backoffice.db locally.",
+                text = "BackOffice mirrors customers, password hashes, orders, CMS configuration, and CMS images alongside your listings. Local app-data rollback snapshots remain optional to encrypt, while automated off-site backups (custom folders, cloud-synced drives, USB/NAS, and Storefront Vault) always require client-side .omnixbak encryption.",
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1039,6 +1042,214 @@ private fun ConnectivitySettingsTab(
             }
             Spacer(modifier = Modifier.height(Dimens.spacingMedium))
 
+            // Split Backup Health Status Cards (Local Rollback vs Off-PC Disaster Backup)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                val localOk = state.backupHealth.localSnapshotStatus == "OK"
+                val localBg = when (state.backupHealth.localSnapshotStatus) {
+                    "OK" -> Color(0xFFE8F5E9)
+                    "STALE" -> Color(0xFFFFF8E1)
+                    else -> Color(0xFFFFEBEE)
+                }
+                val localAccent = when (state.backupHealth.localSnapshotStatus) {
+                    "OK" -> Color(0xFF1B5E20)
+                    "STALE" -> Color(0xFFE65100)
+                    else -> Color(0xFFC62828)
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(localBg)
+                        .border(1.dp, localAccent.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = if (localOk) Icons.Outlined.CheckCircle else Icons.Outlined.Warning,
+                            contentDescription = null,
+                            tint = localAccent,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Local Rollback Snapshots: ${state.backupHealth.localSnapshotStatus}",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = localAccent,
+                        )
+                    }
+                    Text(
+                        text = state.backupHealth.localLastBackupAtEpochMs?.let {
+                            "Last snapshot: ${formatBackupEpoch(it)}"
+                        } ?: "No local rollback snapshot recorded yet.",
+                        fontSize = 11.sp,
+                        color = localAccent,
+                    )
+                    Text(
+                        text = if (state.encryptLocalSnapshots && state.isBackupEncryptionConfigured) {
+                            "Format: Encrypted (.omnixbak)"
+                        } else {
+                            "Format: Owner-only SQLite (.db · 0600 / User ACL)"
+                        },
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                val offPcGreen = state.backupHealth.offPcStatus == "GREEN"
+                val offPcBg = if (offPcGreen) Color(0xFFE8F5E9) else Color(0xFFFFF8E1)
+                val offPcAccent = if (offPcGreen) Color(0xFF1B5E20) else Color(0xFFE65100)
+                val offPcLabel = when (state.backupHealth.offPcStatus) {
+                    "GREEN" -> "Protected (Encrypted)"
+                    "DISCONNECTED" -> "Drive Disconnected (Local Fallback)"
+                    else -> "Local Only / Needs Off-PC Copy"
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(offPcBg)
+                        .border(1.dp, offPcAccent.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = if (offPcGreen) Icons.Outlined.Lock else Icons.Outlined.Warning,
+                            contentDescription = null,
+                            tint = offPcAccent,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Off-PC Disaster Backup: $offPcLabel",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = offPcAccent,
+                        )
+                    }
+                    Text(
+                        text = state.backupHealth.offPcStatusDetail.ifBlank {
+                            "Pick a cloud-synced folder, USB drive, or Storefront Vault (with encryption)."
+                        },
+                        fontSize = 11.sp,
+                        color = offPcAccent,
+                    )
+                    state.backupHealth.offPcLastBackupAtEpochMs?.let { ts ->
+                        Text(
+                            text = "Last encrypted off-PC copy: ${formatBackupEpoch(ts)}",
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+            // Backup Encryption & Printable Recovery Sheet Card
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Outlined.Lock,
+                                contentDescription = null,
+                                tint = if (state.isBackupEncryptionConfigured) Color(0xFF1B5E20) else OmnixNavy,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (state.isBackupEncryptionConfigured) {
+                                    "Backup Encryption: Enabled (.omnixbak • Key ID ${state.backupKeyFingerprint ?: "Active"})"
+                                } else {
+                                    "Backup Encryption: Optional for Local Snapshots (Not Configured)"
+                                },
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = if (state.isBackupEncryptionConfigured) Color(0xFF1B5E20) else OmnixNavy,
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Uses hybrid RSA-3072 + AES-256-GCM encryption: scheduled backups stay unattended using only your public key, while restores require your Recovery Passphrase.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { viewModel.openEncryptionSetupPrompt() },
+                            enabled = !state.isSettingUpEncryption,
+                        ) {
+                            Icon(Icons.Outlined.Security, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = if (state.isBackupEncryptionConfigured) "Rotate Encryption Key..." else "Set Up Encryption...",
+                                fontSize = 12.sp,
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                val pdfPath = filePicker?.pickSaveFile(
+                                    title = "Save Emergency Recovery Sheet (PDF)",
+                                    suggestedFileName = "omnix-emergency-recovery-sheet.pdf",
+                                    allowedExtensions = listOf("pdf"),
+                                    initialPath = state.autoBackupDirPath.ifBlank { null },
+                                )
+                                if (filePicker == null || !pdfPath.isNullOrBlank()) {
+                                    viewModel.generateEmergencyRecoverySheet(
+                                        outputPath = pdfPath,
+                                        passphraseToPrint = null,
+                                    )
+                                }
+                            },
+                            enabled = state.isBackupEncryptionConfigured && !state.isGeneratingRecoverySheet,
+                        ) {
+                            Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("Print / Save Recovery Sheet (PDF)", fontSize = 12.sp)
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Also encrypt default local app-data snapshots (.omnixbak instead of .db)",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Switch(
+                        checked = state.encryptLocalSnapshots,
+                        onCheckedChange = { viewModel.setEncryptLocalSnapshots(it) },
+                        colors = SwitchDefaults.colors(checkedThumbColor = OmnixNavy),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
             // Scheduled Auto-Backup Configuration Panel
             Column(
                 modifier = Modifier
@@ -1062,7 +1273,7 @@ private fun ConnectivitySettingsTab(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Creates WAL-safe verified SQLite backups automatically on startup and during background daemon sync.",
+                            text = "Creates WAL-safe verified SQLite backups automatically on startup and during background daemon sync. Setting any custom off-site folder requires encryption.",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1205,6 +1416,102 @@ private fun ConnectivitySettingsTab(
                         )
                     },
                 )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { viewModel.setIncludeWarehouseInAutoBackups(!state.includeWarehouseInAutoBackups) },
+                ) {
+                    Checkbox(
+                        checked = state.includeWarehouseInAutoBackups,
+                        onCheckedChange = { viewModel.setIncludeWarehouseInAutoBackups(it) },
+                    )
+                    Text(
+                        text = "Include Omnix collection database(s) in off-PC backups (Complete Suite .omnixbak)",
+                        fontSize = 12.sp,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+            // Zero-Knowledge Storefront Vault Card (Pillar 4)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Zero-Knowledge Storefront Vault (Daily Encrypted Off-Site Upload)",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = OmnixNavy,
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Encrypts backoffice.db locally as .omnixbak before transfer so your Storefront VPS stores opaque ciphertext only—never seeing your passphrase or private ledger.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = state.storefrontVaultEnabled,
+                        onCheckedChange = { viewModel.setStorefrontVaultEnabled(it) },
+                        colors = SwitchDefaults.colors(checkedThumbColor = OmnixNavy),
+                    )
+                }
+
+                val remoteVault = state.storefrontVaultRemoteStatus
+                val vaultCaption = buildString {
+                    append(
+                        state.storefrontVaultLastUploadedEpochMs?.let {
+                            "Last uploaded: ${formatBackupEpoch(it)}"
+                        } ?: "Not uploaded yet",
+                    )
+                    if (remoteVault != null && remoteVault.available) {
+                        append(" • Remote Vault: ${remoteVault.snapshotCount} snapshot(s) (${remoteVault.sizeBytes / 1024} KB)")
+                    }
+                }
+                Text(
+                    text = vaultCaption,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { viewModel.uploadToStorefrontVaultNow() },
+                        enabled = !state.isUploadingToVault && !state.isRestoringFromVault,
+                    ) {
+                        if (state.isUploadingToVault) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(6.dp))
+                        } else {
+                            Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                        }
+                        Text("Upload to Vault Now", fontSize = 12.sp)
+                    }
+
+                    OutlinedButton(
+                        onClick = { showVaultRestoreDialog = true },
+                        enabled = !state.isUploadingToVault && !state.isRestoringFromVault && !state.isRestoringDatabase,
+                    ) {
+                        Icon(Icons.Outlined.CloudDone, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Restore from Storefront Vault...", fontSize = 12.sp)
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(Dimens.spacingMedium))
@@ -1216,13 +1523,21 @@ private fun ConnectivitySettingsTab(
             ) {
                 Button(
                     onClick = {
-                        val dest = filePicker?.pickSaveDatabaseFile(
+                        val defaultExt = if (state.isBackupEncryptionConfigured) "omnixbak" else "db"
+                        val exts = if (state.isBackupEncryptionConfigured) listOf("omnixbak", "db") else listOf("db", "omnixbak")
+                        val dest = filePicker?.pickSaveFile(
                             title = "Export Verified BackOffice Backup",
-                            suggestedFileName = "backoffice-backup.db",
+                            suggestedFileName = "backoffice-backup.$defaultExt",
+                            allowedExtensions = exts,
                             initialPath = state.autoBackupDirPath.ifBlank { null },
                         )
                         if (!dest.isNullOrBlank()) {
-                            viewModel.exportDatabaseBackup(dest)
+                            val encryptFile = dest.endsWith(".omnixbak", ignoreCase = true)
+                            viewModel.exportDatabaseBackup(
+                                destinationPath = dest,
+                                encrypt = encryptFile,
+                                includeWarehouseDatabases = false,
+                            )
                         }
                     },
                     enabled = !state.isBackingUpDatabase && !state.isRestoringDatabase,
@@ -1237,6 +1552,33 @@ private fun ConnectivitySettingsTab(
                     Text("Export Backup...")
                 }
 
+                Button(
+                    onClick = {
+                        val defaultExt = if (state.isBackupEncryptionConfigured) "omnixbak" else "zip"
+                        val exts = if (state.isBackupEncryptionConfigured) listOf("omnixbak", "zip") else listOf("zip", "omnixbak")
+                        val dest = filePicker?.pickSaveFile(
+                            title = "Create Fair / Complete Suite Backup",
+                            suggestedFileName = "omnix-fair-complete-backup.$defaultExt",
+                            allowedExtensions = exts,
+                            initialPath = state.autoBackupDirPath.ifBlank { null },
+                        )
+                        if (!dest.isNullOrBlank()) {
+                            val encryptFile = dest.endsWith(".omnixbak", ignoreCase = true)
+                            viewModel.exportDatabaseBackup(
+                                destinationPath = dest,
+                                encrypt = encryptFile,
+                                includeWarehouseDatabases = true,
+                            )
+                        }
+                    },
+                    enabled = !state.isBackingUpDatabase && !state.isRestoringDatabase,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1B5E20)),
+                ) {
+                    Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Create Fair / Complete Backup...")
+                }
+
                 OutlinedButton(
                     onClick = { viewModel.createQuickLocalSnapshot() },
                     enabled = !state.isBackingUpDatabase && !state.isRestoringDatabase,
@@ -1248,17 +1590,17 @@ private fun ConnectivitySettingsTab(
 
                 OutlinedButton(
                     onClick = {
-                        val src = filePicker?.pickDatabaseFile(
-                            title = "Select BackOffice Backup to Restore",
+                        val src = filePicker?.pickBackupFile(
+                            title = "Select BackOffice Backup (.omnixbak, .db, .zip)",
                             initialPath = state.autoBackupDirPath.ifBlank { null },
                         )
                         if (!src.isNullOrBlank()) {
-                            pendingRestoreBackupPath = src
+                            viewModel.prepareRestoreBackup(src)
                         }
                     },
-                    enabled = !state.isBackingUpDatabase && !state.isRestoringDatabase,
+                    enabled = !state.isBackingUpDatabase && !state.isRestoringDatabase && !state.isInspectingRestoreBackup,
                 ) {
-                    if (state.isRestoringDatabase) {
+                    if (state.isRestoringDatabase || state.isInspectingRestoreBackup) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     } else {
                         Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1315,15 +1657,17 @@ private fun ConnectivitySettingsTab(
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
                                 )
+                                val encLabel = if (backup.isEncrypted) "Encrypted (.omnixbak)" else "SQLite"
+                                val suiteLabel = if (backup.bundleType == "FULL_SUITE") " • Complete Suite" else ""
                                 Text(
-                                    text = "${if (backup.isAutomatic) "Daily Auto" else "Manual / Safety"} • ${backup.sizeBytes / 1024} KB",
+                                    text = "${if (backup.isAutomatic) "Scheduled Auto" else "Manual / Safety"} • $encLabel$suiteLabel • ${backup.sizeBytes / 1024} KB",
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                             OutlinedButton(
-                                onClick = { pendingRestoreBackupPath = backup.path },
-                                enabled = !state.isRestoringDatabase && !state.isBackingUpDatabase,
+                                onClick = { viewModel.prepareRestoreBackup(backup.path) },
+                                enabled = !state.isRestoringDatabase && !state.isBackingUpDatabase && !state.isInspectingRestoreBackup,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                                 modifier = Modifier.height(30.dp),
                             ) {
@@ -1336,9 +1680,228 @@ private fun ConnectivitySettingsTab(
                 }
             }
 
-            pendingRestoreBackupPath?.let { chosenBackup ->
+            if (state.showEncryptionSetupPrompt) {
+                var passphraseText by remember(state.showEncryptionSetupPrompt, state.suggestedRecoveryPassphrase) {
+                    mutableStateOf(state.suggestedRecoveryPassphrase)
+                }
+                var confirmPassphraseText by remember(state.showEncryptionSetupPrompt, state.suggestedRecoveryPassphrase) {
+                    mutableStateOf(state.suggestedRecoveryPassphrase)
+                }
+                var showPhrase by remember { mutableStateOf(false) }
+                var encryptLocalChecked by remember(state.encryptLocalSnapshots) { mutableStateOf(state.encryptLocalSnapshots) }
+                var printRecoverySheetChecked by remember { mutableStateOf(true) }
+
+                val phraseValid = passphraseText.trim().length >= 8 && passphraseText.trim() == confirmPassphraseText.trim()
+
                 androidx.compose.material3.AlertDialog(
-                    onDismissRequest = { pendingRestoreBackupPath = null },
+                    onDismissRequest = {
+                        if (!state.isSettingUpEncryption) viewModel.dismissEncryptionSetupPrompt()
+                    },
+                    title = {
+                        Text(
+                            text = if (state.isBackupEncryptionConfigured) "Rotate Backup Encryption Key" else "Set Up Backup Encryption",
+                            fontWeight = FontWeight.Bold,
+                            color = OmnixNavy,
+                        )
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            val promptReason = when (state.pendingEncryptionAction) {
+                                is PendingBackupEncryptionAction.SaveAutoBackup ->
+                                    "Automated off-site backups outside the private app-data folder require hybrid .omnixbak encryption."
+                                is PendingBackupEncryptionAction.EnableStorefrontVault ->
+                                    "Zero-Knowledge Storefront Vault unconditionally requires client-side .omnixbak encryption."
+                                is PendingBackupEncryptionAction.ExportEncryptedBackup ->
+                                    "Set a Recovery Passphrase to encrypt your archive as .omnixbak before copying it off-device."
+                                null ->
+                                    "BackOffice encrypts backups unattended using your public key; only your Recovery Passphrase can decrypt and restore them."
+                            }
+                            Text(text = promptReason, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                            OutlinedTextField(
+                                value = passphraseText,
+                                onValueChange = { passphraseText = it },
+                                label = { Text("Recovery Passphrase (min 8 chars)") },
+                                visualTransformation = if (showPhrase) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    IconButton(onClick = { showPhrase = !showPhrase }) {
+                                        Icon(
+                                            imageVector = if (showPhrase) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                            )
+
+                            OutlinedTextField(
+                                value = confirmPassphraseText,
+                                onValueChange = { confirmPassphraseText = it },
+                                label = { Text("Confirm Recovery Passphrase") },
+                                visualTransformation = if (showPhrase) VisualTransformation.None else PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                OutlinedButton(
+                                    onClick = { viewModel.suggestRecoveryPassphrase() },
+                                    enabled = !state.isSettingUpEncryption,
+                                ) {
+                                    Text("Generate Passphrase", fontSize = 11.sp)
+                                }
+                                Text(
+                                    text = if (passphraseText.trim().length < 8) {
+                                        "Minimum 8 characters"
+                                    } else if (passphraseText.trim() != confirmPassphraseText.trim()) {
+                                        "Passphrases do not match"
+                                    } else {
+                                        "Ready"
+                                    },
+                                    fontSize = 11.sp,
+                                    color = if (phraseValid) Color(0xFF1B5E20) else Color(0xFFC62828),
+                                )
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth().clickable { printRecoverySheetChecked = !printRecoverySheetChecked },
+                            ) {
+                                Checkbox(checked = printRecoverySheetChecked, onCheckedChange = { printRecoverySheetChecked = it })
+                                Text("Print / Save Emergency Recovery Sheet (PDF) immediately", fontSize = 12.sp)
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth().clickable { encryptLocalChecked = !encryptLocalChecked },
+                            ) {
+                                Checkbox(checked = encryptLocalChecked, onCheckedChange = { encryptLocalChecked = it })
+                                Text("Also encrypt default local app-data snapshots (.omnixbak)", fontSize = 12.sp)
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                val chosenPhrase = passphraseText.trim()
+                                val shouldPrint = printRecoverySheetChecked
+                                viewModel.setupBackupEncryption(
+                                    passphrase = chosenPhrase,
+                                    encryptLocalSnapshots = encryptLocalChecked,
+                                    onConfigured = {
+                                        if (shouldPrint) {
+                                            val pdfDest = filePicker?.pickSaveFile(
+                                                title = "Save Emergency Recovery Sheet (PDF)",
+                                                suggestedFileName = "omnix-emergency-recovery-sheet.pdf",
+                                                allowedExtensions = listOf("pdf"),
+                                                initialPath = state.autoBackupDirPath.ifBlank { null },
+                                            )
+                                            if (filePicker == null || !pdfDest.isNullOrBlank()) {
+                                                viewModel.generateEmergencyRecoverySheet(
+                                                    outputPath = pdfDest,
+                                                    passphraseToPrint = chosenPhrase,
+                                                )
+                                            }
+                                        }
+                                    },
+                                )
+                            },
+                            enabled = phraseValid && !state.isSettingUpEncryption,
+                            colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                        ) {
+                            if (state.isSettingUpEncryption) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White)
+                                Spacer(modifier = Modifier.width(6.dp))
+                            }
+                            Text("Enable Backup Encryption")
+                        }
+                    },
+                    dismissButton = {
+                        OutlinedButton(
+                            onClick = { viewModel.dismissEncryptionSetupPrompt() },
+                            enabled = !state.isSettingUpEncryption,
+                        ) {
+                            Text("Cancel")
+                        }
+                    },
+                )
+            }
+
+            state.pendingUnencryptedExportWarning?.let { warning ->
+                val targetLabel = if (warning.topology == BackupStorageTopology.CLOUD_SYNCED_FOLDER) {
+                    "a cloud-synced folder"
+                } else {
+                    "a removable or external drive"
+                }
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { viewModel.dismissUnencryptedExportWarning() },
+                    icon = {
+                        Icon(Icons.Outlined.Warning, contentDescription = null, tint = Color(0xFFE65100), modifier = Modifier.size(28.dp))
+                    },
+                    title = {
+                        Text("Unencrypted Export to Off-Device Storage?", fontWeight = FontWeight.Bold, color = OmnixNavy)
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "You are exporting an unencrypted backup to $targetLabel:\n${warning.destinationPath}",
+                                fontSize = 13.sp,
+                            )
+                            Text(
+                                text = "Unencrypted backups contain collector home postal addresses, order histories, and live Storefront / Pulse API tokens. Encrypting as .omnixbak protects this data if the drive is lost or cloud access is compromised.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = { viewModel.proceedWithEncryptionFromExportWarning() },
+                            colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                        ) {
+                            Text("Set Up Encryption First")
+                        }
+                    },
+                    dismissButton = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.exportDatabaseBackup(
+                                        destinationPath = warning.destinationPath,
+                                        encrypt = false,
+                                        includeWarehouseDatabases = warning.includeWarehouseDatabases,
+                                        forceUnencrypted = true,
+                                    )
+                                },
+                            ) {
+                                Text("Export Unencrypted Anyway")
+                            }
+                            OutlinedButton(onClick = { viewModel.dismissUnencryptedExportWarning() }) {
+                                Text("Cancel")
+                            }
+                        }
+                    },
+                )
+            }
+
+            state.pendingRestoreInspection?.let { inspection ->
+                var restorePassphrase by remember(inspection.backupPath) { mutableStateOf("") }
+                var showRestorePhrase by remember { mutableStateOf(false) }
+                var restoreWarehouseChecked by remember(inspection.backupPath) {
+                    mutableStateOf(inspection.validation.bundleType == "FULL_SUITE")
+                }
+                val valRes = inspection.validation
+
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = {
+                        if (!state.isRestoringDatabase) viewModel.dismissPendingRestore()
+                    },
                     title = {
                         Text(
                             text = "Confirm Live Database Restore",
@@ -1349,12 +1912,54 @@ private fun ConnectivitySettingsTab(
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
-                                text = "Restore BackOffice database contents from:\n$chosenBackup",
+                                text = "Restore BackOffice database contents from:\n${inspection.backupPath}",
                                 fontSize = 13.sp,
                             )
                             Text(
-                                text = "An automatic pre-restore safety snapshot of your current live database will be saved first, and backup integrity will be verified before any rows are replaced.",
+                                text = valRes.message,
                                 fontSize = 12.sp,
+                                color = OmnixNavy,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            if (valRes.requiresPassphrase) {
+                                OutlinedTextField(
+                                    value = restorePassphrase,
+                                    onValueChange = { restorePassphrase = it },
+                                    label = { Text("Recovery Passphrase") },
+                                    visualTransformation = if (showRestorePhrase) VisualTransformation.None else PasswordVisualTransformation(),
+                                    trailingIcon = {
+                                        IconButton(onClick = { showRestorePhrase = !showRestorePhrase }) {
+                                            Icon(
+                                                imageVector = if (showRestorePhrase) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                )
+                            }
+                            if (valRes.bundleType == "FULL_SUITE" && valRes.warehouseDbNames.isNotEmpty()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { restoreWarehouseChecked = !restoreWarehouseChecked },
+                                ) {
+                                    Checkbox(
+                                        checked = restoreWarehouseChecked,
+                                        onCheckedChange = { restoreWarehouseChecked = it },
+                                    )
+                                    Text(
+                                        text = "Also restore Omnix collection database(s): ${valRes.warehouseDbNames.joinToString(", ")}",
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "An automatic pre-restore safety snapshot of your current live database will be saved first, and backup integrity will be verified before any rows are replaced.",
+                                fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -1362,20 +1967,107 @@ private fun ConnectivitySettingsTab(
                     confirmButton = {
                         Button(
                             onClick = {
-                                val path = chosenBackup
-                                pendingRestoreBackupPath = null
+                                val phraseArg = restorePassphrase.takeIf { valRes.requiresPassphrase }
+                                val whArg = restoreWarehouseChecked
                                 viewModel.restoreDatabaseFromBackup(
-                                    backupPath = path,
+                                    backupPath = inspection.backupPath,
+                                    passphrase = phraseArg,
+                                    restoreWarehouseDatabases = whArg,
                                     onRestored = onDatabaseRestored,
                                 )
                             },
+                            enabled = (!valRes.requiresPassphrase || restorePassphrase.isNotEmpty()) && !state.isRestoringDatabase,
                             colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
                         ) {
                             Text("Verify & Restore")
                         }
                     },
                     dismissButton = {
-                        OutlinedButton(onClick = { pendingRestoreBackupPath = null }) {
+                        OutlinedButton(
+                            onClick = { viewModel.dismissPendingRestore() },
+                            enabled = !state.isRestoringDatabase,
+                        ) {
+                            Text("Cancel")
+                        }
+                    },
+                )
+            }
+
+            if (showVaultRestoreDialog) {
+                var vaultUrl by remember(urlText) { mutableStateOf(urlText) }
+                var vaultToken by remember(tokenText) { mutableStateOf(tokenText) }
+                var vaultPassphrase by remember { mutableStateOf("") }
+                var showVaultPhrase by remember { mutableStateOf(false) }
+
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = {
+                        if (!state.isRestoringFromVault) showVaultRestoreDialog = false
+                    },
+                    title = {
+                        Text("Restore from Zero-Knowledge Storefront Vault", fontWeight = FontWeight.Bold, color = OmnixNavy)
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Download the latest encrypted .omnixbak snapshot from Storefront and decrypt it locally with your Recovery Passphrase.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            OutlinedTextField(
+                                value = vaultUrl,
+                                onValueChange = { vaultUrl = it },
+                                label = { Text("Storefront URL") },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                            )
+                            OutlinedTextField(
+                                value = vaultToken,
+                                onValueChange = { vaultToken = it },
+                                label = { Text("Storefront API Key") },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                            )
+                            OutlinedTextField(
+                                value = vaultPassphrase,
+                                onValueChange = { vaultPassphrase = it },
+                                label = { Text("Recovery Passphrase") },
+                                visualTransformation = if (showVaultPhrase) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    IconButton(onClick = { showVaultPhrase = !showVaultPhrase }) {
+                                        Icon(
+                                            imageVector = if (showVaultPhrase) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                showVaultRestoreDialog = false
+                                viewModel.restoreFromStorefrontVault(
+                                    url = vaultUrl,
+                                    token = vaultToken,
+                                    passphrase = vaultPassphrase,
+                                    onRestored = onDatabaseRestored,
+                                )
+                            },
+                            enabled = vaultUrl.isNotBlank() && vaultToken.isNotBlank() && vaultPassphrase.isNotEmpty() && !state.isRestoringFromVault,
+                            colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                        ) {
+                            Text("Download & Restore")
+                        }
+                    },
+                    dismissButton = {
+                        OutlinedButton(
+                            onClick = { showVaultRestoreDialog = false },
+                            enabled = !state.isRestoringFromVault,
+                        ) {
                             Text("Cancel")
                         }
                     },
@@ -4026,6 +4718,16 @@ private fun <T> AutoBackupOptionRow(
                 }
             }
         }
+    }
+}
+
+private fun formatBackupEpoch(epochMs: Long): String {
+    return try {
+        java.time.Instant.ofEpochMilli(epochMs)
+            .atZone(java.time.ZoneId.systemDefault())
+            .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+    } catch (_: Exception) {
+        epochMs.toString()
     }
 }
 

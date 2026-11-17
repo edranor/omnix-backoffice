@@ -105,6 +105,7 @@ fun DashboardScreen(
     onNavigateToFulfillment: () -> Unit = {},
     onNavigateToInquiries: () -> Unit = onNavigateToFulfillment,
     onNavigateToRecentSales: () -> Unit = onNavigateToListings,
+    onNavigateToSettings: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -305,6 +306,56 @@ fun DashboardScreen(
                 modifier = Modifier.weight(1f),
                 onClick = onNavigateToRecentSales,
             )
+        }
+
+        state.backupHealth?.takeIf { it.offPcStatus != "GREEN" }?.let { bh ->
+            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFFFFF8E1))
+                    .border(1.dp, Color(0xFFFFE082), RoundedCornerShape(8.dp))
+                    .clickable { onNavigateToSettings() }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Warning,
+                        contentDescription = null,
+                        tint = Color(0xFFE65100),
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Off-PC Disaster Backup: ",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFE65100),
+                    )
+                    Text(
+                        text = bh.offPcStatusDetail.ifBlank {
+                            "Auto-backups are currently only on this drive. Configure an encrypted off-PC target in Settings."
+                        },
+                        fontSize = 12.sp,
+                        color = Color(0xFFBF360C),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    text = "Configure →",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = OmnixNavy,
+                )
+            }
         }
 
         val pulseMetrics = state.storefrontHealth?.metrics
@@ -542,6 +593,13 @@ private fun StorefrontPulseBanner(
                             isAlert = sync.status == "pending_sync" || sync.status == "offline" || sync.status == "never_synced",
                             isWarning = sync.status == "drift_detected" || sync.status == "sync_error",
                         )
+                        sync.offPcBackupStatus?.let { offPc ->
+                            PulseChip(
+                                label = "Off-PC Backup",
+                                value = if (offPc == "GREEN") "Encrypted" else if (offPc == "DISCONNECTED") "Unplugged" else "Local Only",
+                                isAlert = offPc != "GREEN",
+                            )
+                        }
                     }
 
                     PulseChip(

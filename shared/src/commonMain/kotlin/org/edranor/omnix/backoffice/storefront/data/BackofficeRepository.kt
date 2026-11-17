@@ -27,6 +27,7 @@ import org.edranor.omnix.backoffice.database.Storefront_listing
 import org.edranor.omnix.backoffice.database.Storefront_order
 import org.edranor.omnix.backoffice.database.Storefront_reservation
 import org.edranor.omnix.backoffice.database.Sync_event_log
+import org.edranor.omnix.backoffice.platform.BackupEncryptionConfig
 import org.edranor.omnix.backoffice.storefront.domain.PluginStateDto
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateConfig
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateOption
@@ -427,6 +428,70 @@ class BackofficeRepository(
     fun setShippingRateOptions(options: List<ShippingRateOption>) {
         val encoded = json.encodeToString(ListSerializer(ShippingRateOption.serializer()), options)
         setSetting("shipping_rate_options_json", encoded)
+    }
+
+    fun loadBackupEncryptionConfig(): BackupEncryptionConfig? {
+        val pub = getSetting("backup_public_key")?.takeIf { it.isNotBlank() } ?: return null
+        val wrapped = getSetting("backup_privkey_wrapped")?.takeIf { it.isNotBlank() } ?: return null
+        val salt = getSetting("backup_kdf_salt")?.takeIf { it.isNotBlank() } ?: return null
+        val iterations = getSetting("backup_kdf_iterations")?.toIntOrNull()?.coerceAtLeast(100_000) ?: 600_000
+        val fingerprint = getSetting("backup_key_fingerprint")?.takeIf { it.isNotBlank() } ?: "UNKNOWN"
+        val encryptLocal = getSetting("backup_encrypt_local")?.toBooleanStrictOrNull() ?: false
+        return BackupEncryptionConfig(
+            publicKeyBase64 = pub,
+            wrappedPrivateKeyBase64 = wrapped,
+            kdfSaltBase64 = salt,
+            kdfIterations = iterations,
+            keyFingerprint = fingerprint,
+            encryptLocalSnapshots = encryptLocal,
+        )
+    }
+
+    fun saveBackupEncryptionConfig(config: BackupEncryptionConfig) {
+        db.transaction {
+            queries.setSetting("backup_public_key", config.publicKeyBase64)
+            queries.setSetting("backup_privkey_wrapped", config.wrappedPrivateKeyBase64)
+            queries.setSetting("backup_kdf_salt", config.kdfSaltBase64)
+            queries.setSetting("backup_kdf_iterations", config.kdfIterations.toString())
+            queries.setSetting("backup_key_fingerprint", config.keyFingerprint)
+            queries.setSetting("backup_encrypt_local", config.encryptLocalSnapshots.toString())
+        }
+    }
+
+    fun setEncryptLocalSnapshots(enabled: Boolean) {
+        setSetting("backup_encrypt_local", enabled.toString())
+    }
+
+    fun isBackupIncludeWarehouseEnabled(): Boolean {
+        return getSetting("backup_include_warehouse_db")?.toBooleanStrictOrNull() ?: false
+    }
+
+    fun setBackupIncludeWarehouseEnabled(enabled: Boolean) {
+        setSetting("backup_include_warehouse_db", enabled.toString())
+    }
+
+    fun isStorefrontVaultEnabled(): Boolean {
+        return getSetting("storefront_vault_enabled")?.toBooleanStrictOrNull() ?: false
+    }
+
+    fun setStorefrontVaultEnabled(enabled: Boolean) {
+        setSetting("storefront_vault_enabled", enabled.toString())
+    }
+
+    fun getLastExternalEncryptedBackupEpochMs(): Long? {
+        return getSetting("last_offpc_encrypted_backup_ms")?.toLongOrNull()?.takeIf { it > 0L }
+    }
+
+    fun recordExternalEncryptedBackupEpochMs(epochMs: Long = System.currentTimeMillis()) {
+        setSetting("last_offpc_encrypted_backup_ms", epochMs.toString())
+    }
+
+    fun getVaultLastUploadedEpochMs(): Long? {
+        return getSetting("storefront_vault_last_uploaded_ms")?.toLongOrNull()?.takeIf { it > 0L }
+    }
+
+    fun recordVaultLastUploadedEpochMs(epochMs: Long = System.currentTimeMillis()) {
+        setSetting("storefront_vault_last_uploaded_ms", epochMs.toString())
     }
 
     // =========================================================================

@@ -26,9 +26,13 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import org.edranor.omnix.backoffice.database.BackofficeDatabaseFactory
 import org.edranor.omnix.backoffice.database.BackofficeDatabaseManager
 import org.edranor.omnix.backoffice.platform.BackgroundServiceController
+import org.edranor.omnix.backoffice.platform.BackupEncryptionConfig
+import org.edranor.omnix.backoffice.platform.BackupStorageTopology
 import org.edranor.omnix.backoffice.platform.DaemonLifecyclePolicy
+import org.edranor.omnix.backoffice.platform.SqliteDatabaseBackupManager
 import org.edranor.omnix.backoffice.platform.WindowCloseAction
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
@@ -848,6 +852,7 @@ class SettingsViewModelTest {
             var scheduledCalls = 0
             var lastInterval = -1
             var lastMaxRetained = -1
+            var encConfig: BackupEncryptionConfig? = null
 
             val fakeBackup = object : org.edranor.omnix.backoffice.platform.DatabaseBackupController {
                 override val databasePath: String = java.io.File(tempRoot, "backoffice.db").absolutePath
@@ -856,22 +861,33 @@ class SettingsViewModelTest {
                 override fun setAutoBackupDirectory(directoryPath: String?) {
                     currentDir = if (directoryPath.isNullOrBlank()) defaultDir else directoryPath
                 }
+                override fun setEncryptionConfig(config: BackupEncryptionConfig?) {
+                    encConfig = config
+                }
+                override fun getEncryptionConfig(): BackupEncryptionConfig? = encConfig
                 override suspend fun createBackup(destinationPath: String) =
                     Result.failure<org.edranor.omnix.backoffice.platform.BackupFileInfo>(UnsupportedOperationException())
                 override suspend fun ensureDailyAutoBackup(maxRetained: Int) =
                     ensureScheduledAutoBackup(24, maxRetained)
                 override suspend fun ensureScheduledAutoBackup(intervalHours: Int, maxRetained: Int):
-                    Result<org.edranor.omnix.backoffice.platform.BackupFileInfo?> {
+                    Result<org.edranor.omnix.backoffice.platform.BackupFileInfo?> =
+                    ensureScheduledAutoBackup(intervalHours, maxRetained, false)
+                override suspend fun ensureScheduledAutoBackup(
+                    intervalHours: Int,
+                    maxRetained: Int,
+                    includeWarehouseDatabases: Boolean,
+                ): Result<org.edranor.omnix.backoffice.platform.BackupFileInfo?> {
                     scheduledCalls++
                     lastInterval = intervalHours
                     lastMaxRetained = maxRetained
                     return Result.success(
                         org.edranor.omnix.backoffice.platform.BackupFileInfo(
-                            path = java.io.File(currentDir, "backoffice-auto-2026-11-15.db").absolutePath,
-                            fileName = "backoffice-auto-2026-11-15.db",
+                            path = java.io.File(currentDir, "backoffice-auto-2026-11-15.omnixbak").absolutePath,
+                            fileName = "backoffice-auto-2026-11-15.omnixbak",
                             sizeBytes = 65536L,
                             modifiedAtEpochMillis = 1_763_200_000_000L,
                             isAutomatic = true,
+                            isEncrypted = encConfig != null,
                         ),
                     )
                 }
@@ -906,7 +922,7 @@ class SettingsViewModelTest {
             assertTrue(backupVm.uiState.value.isError)
             assertEquals(0, scheduledCalls)
 
-            // Valid custom folder, 12h interval, 30 retention triggers scheduled check
+            // Valid custom folder without encryption triggers mandatory encryption setup gate
             backupVm.saveAutoBackupSettings(
                 enabled = true,
                 customDirectory = customDir.absolutePath,
@@ -914,7 +930,20 @@ class SettingsViewModelTest {
                 maxRetained = 30,
             )
             advanceUntilIdle()
-            assertFalse(backupVm.uiState.value.isError)
+            assertTrue(backupVm.uiState.value.showEncryptionSetupPrompt)
+            assertTrue(backupVm.uiState.value.pendingEncryptionAction is PendingBackupEncryptionAction.SaveAutoBackup)
+            assertEquals(0, scheduledCalls)
+            assertEquals(defaultDir, currentDir)
+
+            // Completing encryption setup auto-completes the pending custom auto-backup configuration
+            backupVm.setupBackupEncryption(
+                passphrase = "correct-horse-battery-staple",
+                kdfIterations = 100_000,
+            )
+            advanceUntilIdle()
+            assertFalse(backupVm.uiState.value.isError, "Unexpected error: ${backupVm.uiState.value.feedbackMessage}")
+            assertFalse(backupVm.uiState.value.showEncryptionSetupPrompt)
+            assertTrue(backupVm.uiState.value.isBackupEncryptionConfigured)
             assertEquals(customDir.absolutePath, currentDir)
             assertEquals(1, scheduledCalls)
             assertEquals(12, lastInterval)
@@ -940,6 +969,204 @@ class SettingsViewModelTest {
             assertEquals("168", repository.getSetting("auto_backup_interval_hours"))
             assertEquals("60", repository.getSetting("auto_backup_max_retained"))
         } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun testManualUnencryptedExportToCloudPathShowsWarningUntilForced() = runTest(testDispatcher) {
+        val tempRoot = java.nio.file.Files.createTempDirectory("settings-export-warn-test").toFile()
+        val dbFile = java.io.File(tempRoot, "backoffice.db")
+        val managedDb = BackofficeDatabaseFactory.createManagedDatabase(dbFile)
+        try {
+            val fileRepo = BackofficeRepository(managedDb.database)
+            val realBackup = SqliteDatabaseBackupManager(
+                dbFile = dbFile,
+                driver = managedDb.driver!!,
+                backupDir = java.io.File(tempRoot, "backups"),
+            )
+            val vm = SettingsViewModel(
+                repository = fileRepo,
+                warehouseGateway = fakeWarehouse,
+                apiClient = apiClient,
+                orchestrator = null,
+                autostartController = fakeAutostart,
+                scope = kotlinx.coroutines.CoroutineScope(testDispatcher),
+                backupController = realBackup,
+            )
+            advanceUntilIdle()
+
+            val cloudExport = java.io.File(tempRoot, "Dropbox/manual-backup.db")
+            vm.exportDatabaseBackup(cloudExport.absolutePath, encrypt = false, includeWarehouseDatabases = false)
+            var warnWait = 0
+            while (vm.uiState.value.pendingUnencryptedExportWarning == null && warnWait++ < 80) {
+                advanceUntilIdle()
+                Thread.sleep(15)
+            }
+
+            val warning = vm.uiState.value.pendingUnencryptedExportWarning
+            assertNotNull(warning)
+            assertEquals(BackupStorageTopology.CLOUD_SYNCED_FOLDER, warning.topology)
+            assertFalse(cloudExport.exists())
+
+            vm.exportDatabaseBackup(
+                destinationPath = cloudExport.absolutePath,
+                encrypt = false,
+                includeWarehouseDatabases = false,
+                forceUnencrypted = true,
+            )
+            var exportWait = 0
+            while ((vm.uiState.value.isBackingUpDatabase || vm.uiState.value.pendingUnencryptedExportWarning != null) && exportWait++ < 80) {
+                advanceUntilIdle()
+                Thread.sleep(15)
+            }
+            advanceUntilIdle()
+            assertFalse(vm.uiState.value.isError, "Forced unencrypted export failed: ${vm.uiState.value.feedbackMessage}")
+            assertEquals(null, vm.uiState.value.pendingUnencryptedExportWarning)
+            assertTrue(cloudExport.exists())
+        } finally {
+            managedDb.close()
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun testStorefrontVaultEncryptionGateAndZeroKnowledgeUploadAndRestore() = runTest(testDispatcher) {
+        val tempRoot = java.nio.file.Files.createTempDirectory("settings-vault-test").toFile()
+        val dbFile = java.io.File(tempRoot, "backoffice.db")
+        val managedDb = BackofficeDatabaseFactory.createManagedDatabase(dbFile)
+
+        var storedVaultBytes: ByteArray? = null
+        var uploadedSha: String? = null
+        var uploadedFingerprint: String? = null
+
+        val vaultServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val vaultPort = vaultServer.address.port
+        vaultServer.createContext("/api/v1/backup/vault/status") { ex ->
+            val bytes = storedVaultBytes
+            val resp = if (bytes == null) {
+                """{"available":false,"snapshotCount":0}"""
+            } else {
+                """{"available":true,"uploadedAt":"2026-11-17T12:00:00Z","sizeBytes":${bytes.size},"sha256":"$uploadedSha","keyFingerprint":"$uploadedFingerprint","snapshotCount":1}"""
+            }
+            ex.responseHeaders.add("Content-Type", "application/json")
+            ex.sendResponseHeaders(200, resp.toByteArray().size.toLong())
+            ex.responseBody.write(resp.toByteArray())
+            ex.close()
+        }
+        vaultServer.createContext("/api/v1/backup/vault/latest") { ex ->
+            val bytes = storedVaultBytes
+            if (bytes == null) {
+                ex.sendResponseHeaders(404, 0)
+            } else {
+                ex.responseHeaders.add("Content-Type", "application/octet-stream")
+                ex.sendResponseHeaders(200, bytes.size.toLong())
+                ex.responseBody.write(bytes)
+            }
+            ex.close()
+        }
+        vaultServer.createContext("/api/v1/backup/vault") { ex ->
+            val bodyBytes = ex.requestBody.readBytes()
+            storedVaultBytes = bodyBytes
+            uploadedSha = ex.requestHeaders.getFirst("X-Backup-Sha256")
+            uploadedFingerprint = ex.requestHeaders.getFirst("X-Backup-Key-Fingerprint")
+            val resp = """{"status":"ok","uploadedAt":"2026-11-17T12:00:00Z","sizeBytes":${bodyBytes.size},"sha256":"$uploadedSha"}"""
+            ex.responseHeaders.add("Content-Type", "application/json")
+            ex.sendResponseHeaders(200, resp.toByteArray().size.toLong())
+            ex.responseBody.write(resp.toByteArray())
+            ex.close()
+        }
+        vaultServer.start()
+
+        try {
+            val vaultRepo = BackofficeRepository(managedDb.database)
+            val vaultUrl = "http://127.0.0.1:$vaultPort"
+            vaultRepo.setSetting("storefront_url", vaultUrl)
+            vaultRepo.setSetting("storefront_token", "omnix_sk_test_vault_token")
+            vaultRepo.setSetting("warehouse_db_path", "/restored/omnix-coins.db")
+            vaultRepo.saveListing(
+                inventoryItemId = "inv_vault_1",
+                storefrontListingId = "sf_vault_1",
+                sku = "COIN-VAULT-1",
+                listingStatus = "ACTIVE",
+                askingPrice = 199.0,
+                payloadJson = "{}",
+            )
+
+            val realBackup = SqliteDatabaseBackupManager(
+                dbFile = dbFile,
+                driver = managedDb.driver!!,
+                backupDir = java.io.File(tempRoot, "backups"),
+            )
+            val vm = SettingsViewModel(
+                repository = vaultRepo,
+                warehouseGateway = fakeWarehouse,
+                apiClient = apiClient,
+                orchestrator = null,
+                autostartController = fakeAutostart,
+                scope = kotlinx.coroutines.CoroutineScope(testDispatcher),
+                backupController = realBackup,
+            )
+            advanceUntilIdle()
+
+            // Vault cannot be enabled without client-side encryption
+            vm.setStorefrontVaultEnabled(true)
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.showEncryptionSetupPrompt)
+            assertFalse(vm.uiState.value.storefrontVaultEnabled)
+
+            // Setting up encryption auto-enables Storefront Vault
+            val phrase = "vault-recovery-passphrase-2026"
+            vm.setupBackupEncryption(passphrase = phrase, kdfIterations = 100_000)
+            var setupWait = 0
+            while ((vm.uiState.value.isSettingUpEncryption || !vm.uiState.value.storefrontVaultEnabled) && setupWait++ < 80) {
+                advanceUntilIdle()
+                Thread.sleep(15)
+            }
+            assertTrue(vm.uiState.value.storefrontVaultEnabled)
+
+            // Upload encrypted .omnixbak blob
+            vm.uploadToStorefrontVaultNow()
+            var uploadWait = 0
+            while ((vm.uiState.value.isUploadingToVault || (storedVaultBytes == null && !vm.uiState.value.isError)) && uploadWait++ < 120) {
+                advanceUntilIdle()
+                Thread.sleep(20)
+            }
+            advanceUntilIdle()
+            assertFalse(vm.uiState.value.isError, "Vault upload failed: ${vm.uiState.value.feedbackMessage}")
+            val uploaded = storedVaultBytes
+            assertNotNull(uploaded)
+            assertTrue(uploaded.size > 16)
+            assertEquals("OMNIXBAK", uploaded.copyOfRange(0, 8).decodeToString())
+            assertEquals("GREEN", vm.uiState.value.backupHealth.offPcStatus)
+
+            // Wipe live DB & local settings (simulating fresh machine) and restore from Vault
+            vaultRepo.clearAllStorefrontRecords()
+            vaultRepo.setSetting("warehouse_db_path", "/wiped/placeholder.db")
+            vaultRepo.setSetting("storefront_url", "https://stale.example")
+            vm.loadSettings(preserveFeedback = false)
+            var wipeLoadWait = 0
+            while (vm.uiState.value.warehouseDbPath != "/wiped/placeholder.db" && wipeLoadWait++ < 80) {
+                advanceUntilIdle()
+                Thread.sleep(15)
+            }
+            assertEquals("/wiped/placeholder.db", vm.uiState.value.warehouseDbPath)
+            assertTrue(vaultRepo.getAllListings().isEmpty())
+
+            vm.restoreFromStorefrontVault(url = vaultUrl, token = "omnix_sk_test_vault_token", passphrase = phrase)
+            var restoreWait = 0
+            while ((vm.uiState.value.isRestoringFromVault || (vaultRepo.getListing("inv_vault_1") == null && !vm.uiState.value.isError) || vm.uiState.value.warehouseDbPath != "/restored/omnix-coins.db") && restoreWait++ < 120) {
+                advanceUntilIdle()
+                Thread.sleep(20)
+            }
+            advanceUntilIdle()
+            assertFalse(vm.uiState.value.isError, "Vault restore failed: ${vm.uiState.value.feedbackMessage}")
+            assertNotNull(vaultRepo.getListing("inv_vault_1"))
+            assertEquals(vaultUrl, vm.uiState.value.storefrontUrl)
+            assertEquals("/restored/omnix-coins.db", vm.uiState.value.warehouseDbPath)
+        } finally {
+            vaultServer.stop(0)
+            managedDb.close()
             tempRoot.deleteRecursively()
         }
     }

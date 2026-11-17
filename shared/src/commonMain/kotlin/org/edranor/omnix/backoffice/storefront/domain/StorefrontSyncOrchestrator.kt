@@ -30,7 +30,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import org.edranor.omnix.backoffice.platform.BackupStorageTopology
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
+import org.edranor.omnix.backoffice.platform.sha256Hex
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
@@ -1905,7 +1907,7 @@ class StorefrontSyncOrchestrator(
             lastSummary = finalSummary,
             isError = syncError != null && summaryParts.isEmpty() && !isConnError,
         )
-        maybeRunScheduledAutoBackup()
+        maybeRunScheduledAutoBackup(cleanUrl, token)
         val hasHardError = syncError != null && !isConnError
         if (!isConnError) {
             pushSyncHeartbeat(
@@ -1929,27 +1931,88 @@ class StorefrontSyncOrchestrator(
         )
     }
 
-    private suspend fun maybeRunScheduledAutoBackup() {
+    private suspend fun maybeRunScheduledAutoBackup(
+        baseUrl: String? = null,
+        token: String? = null,
+    ) {
         val controller = backupController ?: return
         val lastCheck = lastAutoBackupCheckMark
         if (lastCheck != null && lastCheck.elapsedNow().inWholeMinutes < 15) return
         lastAutoBackupCheckMark = kotlin.time.TimeSource.Monotonic.markNow()
         try {
+            val encCfg = repository.loadBackupEncryptionConfig()
+            controller.setEncryptionConfig(encCfg)
+            val customDir = repository.getSetting("auto_backup_dir")?.trim().orEmpty()
+            controller.setAutoBackupDirectory(customDir.ifBlank { null })
+
             val enabled = repository.getSetting("auto_backup_enabled")
                 ?.trim()
                 ?.toBooleanStrictOrNull() ?: true
-            controller.setAutoBackupDirectory(repository.getSetting("auto_backup_dir"))
-            if (!enabled) return
-            val intervalHours = (repository.getSetting("auto_backup_interval_hours")
-                ?.trim()
-                ?.toIntOrNull() ?: 24).coerceIn(1, 720)
-            val maxRetained = (repository.getSetting("auto_backup_max_retained")
-                ?.trim()
-                ?.toIntOrNull() ?: 14).coerceIn(1, 365)
-            controller.ensureScheduledAutoBackup(
-                intervalHours = intervalHours,
-                maxRetained = maxRetained,
-            )
+            if (enabled && (customDir.isEmpty() || encCfg != null)) {
+                val intervalHours = (repository.getSetting("auto_backup_interval_hours")
+                    ?.trim()
+                    ?.toIntOrNull() ?: 24).coerceIn(1, 720)
+                val maxRetained = (repository.getSetting("auto_backup_max_retained")
+                    ?.trim()
+                    ?.toIntOrNull() ?: 14).coerceIn(1, 365)
+                val includeWarehouse = repository.isBackupIncludeWarehouseEnabled()
+                val res = controller.ensureScheduledAutoBackup(
+                    intervalHours = intervalHours,
+                    maxRetained = maxRetained,
+                    includeWarehouseDatabases = includeWarehouse,
+                )
+                val info = res.getOrNull()
+                if (info != null && info.isEncrypted) {
+                    val topo = controller.classifyDirectoryTopology(customDir.ifBlank { null })
+                    if (
+                        topo == BackupStorageTopology.CLOUD_SYNCED_FOLDER ||
+                        topo == BackupStorageTopology.SEPARATE_OR_REMOVABLE_VOLUME
+                    ) {
+                        val writtenParent = java.io.File(info.path).parentFile?.canonicalFile
+                        val defaultParent = java.io.File(controller.defaultAutoBackupDirectoryPath).canonicalFile
+                        if (writtenParent != defaultParent) {
+                            repository.recordExternalEncryptedBackupEpochMs(info.modifiedAtEpochMillis)
+                        }
+                    }
+                }
+            }
+
+            if (
+                repository.isStorefrontVaultEnabled() &&
+                encCfg != null &&
+                !baseUrl.isNullOrBlank() &&
+                !token.isNullOrBlank()
+            ) {
+                val lastVaultMs = repository.getVaultLastUploadedEpochMs() ?: 0L
+                val nowMs = System.currentTimeMillis()
+                if ((nowMs - lastVaultMs) >= 24L * 3_600_000L) {
+                    val tempVaultFile = java.nio.file.Files.createTempFile("omnix-vault-", ".omnixbak").toFile()
+                    try {
+                        val snapRes = controller.createBackup(
+                            destinationPath = tempVaultFile.absolutePath,
+                            encrypt = true,
+                            includeWarehouseDatabases = false,
+                        )
+                        if (snapRes.isSuccess && tempVaultFile.exists()) {
+                            val bytes = tempVaultFile.readBytes()
+                            val upRes = apiClient.uploadVaultBackup(
+                                baseUrl = baseUrl,
+                                token = token,
+                                encryptedBytes = bytes,
+                                sha256Hex = sha256Hex(bytes),
+                                keyFingerprint = encCfg.keyFingerprint,
+                            )
+                            if (upRes.isSuccess) {
+                                val doneMs = System.currentTimeMillis()
+                                repository.recordVaultLastUploadedEpochMs(doneMs)
+                                repository.recordExternalEncryptedBackupEpochMs(doneMs)
+                            }
+                        }
+                    } finally {
+                        tempVaultFile.delete()
+                    }
+                }
+            }
         } catch (_: Exception) {
         }
     }
@@ -1990,6 +2053,14 @@ class StorefrontSyncOrchestrator(
             } catch (_: Exception) {
                 null
             }
+            val backupHealth = try {
+                backupController?.computeBackupHealth(
+                    lastExternalEncryptedEpochMs = repository.getLastExternalEncryptedBackupEpochMs(),
+                    vaultLastUploadedEpochMs = repository.getVaultLastUploadedEpochMs(),
+                )
+            } catch (_: Exception) {
+                null
+            }
 
             val res = apiClient.postSyncHeartbeat(
                 baseUrl = baseUrl,
@@ -2008,6 +2079,12 @@ class StorefrontSyncOrchestrator(
                     customersCount = customersCount,
                     ordersCount = ordersCount,
                     lastBackupAt = lastBackupAt,
+                    localBackupStatus = backupHealth?.localSnapshotStatus,
+                    offPcBackupStatus = backupHealth?.offPcStatus,
+                    lastOffPcBackupAt = backupHealth?.offPcLastBackupAtEpochMs?.let {
+                        java.time.Instant.ofEpochMilli(it).toString()
+                    },
+                    backupEncrypted = backupHealth?.isEncryptionConfigured,
                 ),
             )
             if (res.isSuccess && notifyGeneration) {

@@ -125,9 +125,9 @@ fun App(
         var currentDestination by remember { mutableStateOf(AppNavigationDestination.DASHBOARD) }
 
         // Instantiate ViewModels if dependencies provided
-        val dashboardViewModel = remember(repository, warehouseGateway, apiClient, orchestrator) {
+        val dashboardViewModel = remember(repository, warehouseGateway, apiClient, orchestrator, backupController) {
             if (repository != null && warehouseGateway != null && apiClient != null && orchestrator != null) {
-                DashboardViewModel(repository, warehouseGateway, apiClient, orchestrator)
+                DashboardViewModel(repository, warehouseGateway, apiClient, orchestrator, backupController)
             } else null
         }
 
@@ -424,6 +424,11 @@ fun App(
                                         fulfillmentViewModel?.syncAndLoad()
                                         currentDestination = AppNavigationDestination.FULFILLMENT
                                     },
+                                    onNavigateToSettings = {
+                                        settingsViewModel?.loadSettings()
+                                        dashboardViewModel.refreshLocalStatus()
+                                        currentDestination = AppNavigationDestination.SETTINGS
+                                    },
                                 )
                             } else {
                                 DashboardScreenPlaceholder()
@@ -528,6 +533,7 @@ fun App(
                     databaseName = dashState.databaseName,
                     syncProgress = syncProgress,
                     storefrontHealth = dashState.storefrontHealth,
+                    backupHealth = if (isSettingsActive) settingsState.value.backupHealth else dashState.backupHealth,
                     onNavigateToFulfillment = {
                         fulfillmentViewModel?.selectTab(1)
                         fulfillmentViewModel?.syncAndLoad()

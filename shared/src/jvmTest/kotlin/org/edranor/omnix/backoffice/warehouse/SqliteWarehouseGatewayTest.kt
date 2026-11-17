@@ -953,4 +953,31 @@ class SqliteWarehouseGatewayTest {
         assertNotNull(overrideItem)
         assertEquals(listOf("hash_inv_override"), overrideItem.images.map { it.hash })
     }
+
+    @Test
+    fun testSnapshotConnectedDatabasesCapturesWalSafeCopies() = runTest {
+        val snapDir = java.nio.file.Files.createTempDirectory("omnix-wh-snap-").toFile()
+        try {
+            val res = gateway.snapshotConnectedDatabases(snapDir)
+            assertTrue(res.isSuccess, "Warehouse snapshot failed: ${res.exceptionOrNull()}")
+            val files = res.getOrThrow()
+            assertEquals(1, files.size)
+            val snapFile = files.single()
+            assertTrue(snapFile.exists() && snapFile.length() > 4096L)
+            DriverManager.getConnection("jdbc:sqlite:${snapFile.absolutePath}").use { c ->
+                c.createStatement().use { stmt ->
+                    stmt.executeQuery("PRAGMA integrity_check;").use { rs ->
+                        assertTrue(rs.next())
+                        assertEquals("ok", rs.getString(1).lowercase())
+                    }
+                    stmt.executeQuery("SELECT COUNT(*) FROM inventory_item;").use { rs ->
+                        assertTrue(rs.next())
+                        assertTrue(rs.getInt(1) >= 1)
+                    }
+                }
+            }
+        } finally {
+            snapDir.deleteRecursively()
+        }
+    }
 }

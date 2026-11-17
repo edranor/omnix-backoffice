@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 import org.edranor.omnix.backoffice.database.BackofficeDatabaseFactory
 import org.edranor.omnix.backoffice.platform.AutostartManager
+import org.edranor.omnix.backoffice.platform.BackupStorageTopology
 import org.edranor.omnix.backoffice.platform.DaemonLifecyclePolicy
 import org.edranor.omnix.backoffice.platform.JvmPlatformFilePicker
 import org.edranor.omnix.backoffice.platform.PdfOrderSlipPrinter
@@ -79,15 +80,22 @@ fun main(args: Array<String>) {
     val managedDb = BackofficeDatabaseFactory.createManagedDatabase(dbFile)
     val db = managedDb.database
     val repository = BackofficeRepository(db)
+    val warehouseGateway = SqliteWarehouseGateway(
+        pathProvider = { repository.getSetting("warehouse_db_path") },
+    )
     val backupManager = managedDb.driver?.let { driver ->
         SqliteDatabaseBackupManager(
             dbFile = dbFile,
             driver = driver,
+            warehouseGateway = warehouseGateway,
         )
     }
     if (backupManager != null) {
+        val encConfig = repository.loadBackupEncryptionConfig()
+        backupManager.setEncryptionConfig(encConfig)
+        val autoBackupDir = repository.getSetting("auto_backup_dir")?.trim().orEmpty()
         try {
-            backupManager.setAutoBackupDirectory(repository.getSetting("auto_backup_dir"))
+            backupManager.setAutoBackupDirectory(autoBackupDir.ifBlank { null })
         } catch (_: Exception) {
         }
         val autoBackupEnabled = repository.getSetting("auto_backup_enabled")
@@ -99,18 +107,28 @@ fun main(args: Array<String>) {
         val autoBackupRetained = (repository.getSetting("auto_backup_max_retained")
             ?.trim()
             ?.toIntOrNull() ?: 14).coerceIn(1, 365)
-        if (autoBackupEnabled) {
+        val includeWarehouse = repository.isBackupIncludeWarehouseEnabled()
+        val canRunStartupAutoBackup = autoBackupEnabled && (autoBackupDir.isEmpty() || encConfig != null)
+        if (canRunStartupAutoBackup) {
             CoroutineScope(Dispatchers.IO).launch {
-                backupManager.ensureScheduledAutoBackup(
+                val res = backupManager.ensureScheduledAutoBackup(
                     intervalHours = autoBackupHours,
                     maxRetained = autoBackupRetained,
+                    includeWarehouseDatabases = includeWarehouse,
                 )
+                val info = res.getOrNull()
+                if (info != null && info.isEncrypted) {
+                    val topo = backupManager.classifyDirectoryTopology(autoBackupDir.ifBlank { null })
+                    if (
+                        topo == BackupStorageTopology.CLOUD_SYNCED_FOLDER ||
+                        topo == BackupStorageTopology.SEPARATE_OR_REMOVABLE_VOLUME
+                    ) {
+                        repository.recordExternalEncryptedBackupEpochMs(info.modifiedAtEpochMillis)
+                    }
+                }
             }
         }
     }
-    val warehouseGateway = SqliteWarehouseGateway(
-        pathProvider = { repository.getSetting("warehouse_db_path") },
-    )
     val apiClient = StorefrontApiClient()
     val documentPrinter = PdfOrderSlipPrinter()
     val autostartManager = AutostartManager()

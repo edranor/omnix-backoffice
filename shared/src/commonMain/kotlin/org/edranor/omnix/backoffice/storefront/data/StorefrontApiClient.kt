@@ -79,6 +79,8 @@ import org.edranor.omnix.backoffice.storefront.domain.UpdatePluginRequest
 import org.edranor.omnix.backoffice.storefront.domain.UpdatePluginResponse
 import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontCustomerRequest
 import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontOrderRequest
+import org.edranor.omnix.backoffice.storefront.domain.VaultSnapshotStatusDto
+import org.edranor.omnix.backoffice.storefront.domain.VaultUploadResponseDto
 
 class StorefrontApiClient(
     private val client: HttpClient = HttpClient {
@@ -1057,6 +1059,110 @@ class StorefrontApiClient(
                 Result.success(json.decodeFromString(SyncHeartbeatResponse.serializer(), body))
             } else {
                 Result.failure(IllegalStateException(extractErrorMessage(response.status, body)))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun uploadVaultBackup(
+        baseUrl: String,
+        token: String,
+        encryptedBytes: ByteArray,
+        sha256Hex: String,
+        keyFingerprint: String,
+    ): Result<VaultUploadResponseDto> {
+        val magic = "OMNIXBAK".encodeToByteArray()
+        if (encryptedBytes.size < magic.size || !encryptedBytes.copyOfRange(0, magic.size).contentEquals(magic)) {
+            return Result.failure(
+                IllegalArgumentException("Storefront Vault only accepts client-side encrypted .omnixbak archives."),
+            )
+        }
+        return try {
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.put("$resolvedBase/api/v1/backup/vault") {
+                    timeout {
+                        requestTimeoutMillis = 60_000L
+                        socketTimeoutMillis = 60_000L
+                    }
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                    header(HttpHeaders.CacheControl, "no-cache")
+                    header("X-Backup-Sha256", sha256Hex)
+                    header("X-Backup-Key-Fingerprint", keyFingerprint)
+                    contentType(ContentType.Application.OctetStream)
+                    setBody(encryptedBytes)
+                }
+            }
+            val body = response.bodyAsText()
+            if (response.status == HttpStatusCode.OK || response.status == HttpStatusCode.Created) {
+                if (body.isBlank()) {
+                    Result.success(
+                        VaultUploadResponseDto(
+                            status = "ok",
+                            sizeBytes = encryptedBytes.size.toLong(),
+                            sha256 = sha256Hex,
+                        ),
+                    )
+                } else {
+                    Result.success(json.decodeFromString(VaultUploadResponseDto.serializer(), body))
+                }
+            } else {
+                Result.failure(IllegalStateException(extractErrorMessage(response.status, body)))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun getVaultStatus(
+        baseUrl: String,
+        token: String,
+    ): Result<VaultSnapshotStatusDto> {
+        return try {
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.get("$resolvedBase/api/v1/backup/vault/status") {
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                    header(HttpHeaders.CacheControl, "no-cache")
+                }
+            }
+            val body = response.bodyAsText()
+            if (response.status == HttpStatusCode.OK) {
+                Result.success(json.decodeFromString(VaultSnapshotStatusDto.serializer(), body))
+            } else {
+                Result.failure(IllegalStateException(extractErrorMessage(response.status, body)))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun downloadLatestVaultBackup(
+        baseUrl: String,
+        token: String,
+    ): Result<ByteArray> {
+        return try {
+            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
+                client.get("$resolvedBase/api/v1/backup/vault/latest") {
+                    timeout {
+                        requestTimeoutMillis = 60_000L
+                        socketTimeoutMillis = 60_000L
+                    }
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                    header(HttpHeaders.CacheControl, "no-cache")
+                }
+            }
+            if (response.status == HttpStatusCode.OK) {
+                val bytes = response.body<ByteArray>()
+                val magic = "OMNIXBAK".encodeToByteArray()
+                if (bytes.size < magic.size || !bytes.copyOfRange(0, magic.size).contentEquals(magic)) {
+                    return Result.failure(
+                        IllegalStateException("Downloaded vault payload is not a valid encrypted .omnixbak archive."),
+                    )
+                }
+                Result.success(bytes)
+            } else {
+                val errBody = try { response.bodyAsText() } catch (_: Exception) { "" }
+                Result.failure(IllegalStateException(extractErrorMessage(response.status, errBody)))
             }
         } catch (e: Exception) {
             Result.failure(e)

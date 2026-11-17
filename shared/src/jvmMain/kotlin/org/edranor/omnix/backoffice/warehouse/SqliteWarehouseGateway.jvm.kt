@@ -25,9 +25,12 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
+import org.edranor.omnix.backoffice.platform.FilesystemPermissionHardener
 import org.edranor.omnix.backoffice.storefront.domain.ChannelPolicy
 import org.edranor.omnix.backoffice.storefront.domain.JurisdictionPolicy
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.ResultSet
@@ -61,6 +64,87 @@ class SqliteWarehouseGateway(
 
     override fun getResolvedDatabaseNames(): List<String> {
         return resolveDatabaseFiles().map { it.name }
+    }
+
+    override fun getConnectedDatabaseFiles(): List<File> {
+        return resolveDatabaseFiles()
+    }
+
+    override suspend fun snapshotConnectedDatabases(targetDir: File): Result<List<File>> =
+        withContext(Dispatchers.IO) {
+            try {
+                targetDir.mkdirs()
+                FilesystemPermissionHardener.hardenDirectoryOwnerOnly(targetDir)
+                val sourceFiles = resolveDatabaseFiles()
+                if (sourceFiles.isEmpty()) {
+                    return@withContext Result.success(emptyList())
+                }
+
+                val usedNames = mutableSetOf<String>()
+                val snapshots = mutableListOf<File>()
+                val srcProps = java.util.Properties().apply {
+                    setProperty("busy_timeout", "10000")
+                }
+                val verifyProps = java.util.Properties().apply {
+                    setProperty("open_mode", "1")
+                    setProperty("busy_timeout", "10000")
+                }
+
+                for (srcFile in sourceFiles) {
+                    if (!srcFile.exists() || !srcFile.isFile || !srcFile.canRead()) {
+                        return@withContext Result.failure(
+                            IllegalStateException("Warehouse database is unreadable: ${srcFile.absolutePath}"),
+                        )
+                    }
+                    val targetName = deduplicateSnapshotName(srcFile.name, usedNames)
+                    val destFile = File(targetDir, targetName)
+                    val tempFile = File(targetDir, ".$targetName.tmp-${System.currentTimeMillis()}")
+                    if (tempFile.exists()) tempFile.delete()
+                    try {
+                        DriverManager.getConnection("jdbc:sqlite:${srcFile.absolutePath}", srcProps).use { conn ->
+                            conn.createStatement().use { stmt ->
+                                stmt.execute("PRAGMA busy_timeout = 10000;")
+                                val escaped = tempFile.absolutePath.replace("'", "''")
+                                stmt.execute("VACUUM INTO '$escaped';")
+                            }
+                        }
+                        DriverManager.getConnection("jdbc:sqlite:${tempFile.absolutePath}", verifyProps).use { snapConn ->
+                            snapConn.createStatement().use { stmt ->
+                                stmt.execute("PRAGMA query_only = ON;")
+                                stmt.executeQuery("PRAGMA integrity_check;").use { rs ->
+                                    val status = if (rs.next()) rs.getString(1)?.trim() else null
+                                    if (!status.equals("ok", ignoreCase = true)) {
+                                        return@withContext Result.failure(
+                                            IllegalStateException("Warehouse snapshot failed integrity_check (${srcFile.name}): ${status ?: "unknown"}"),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Files.move(tempFile.toPath(), destFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                        FilesystemPermissionHardener.hardenFileOwnerOnly(destFile)
+                        snapshots.add(destFile)
+                    } finally {
+                        if (tempFile.exists()) tempFile.delete()
+                    }
+                }
+                Result.success(snapshots)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    private fun deduplicateSnapshotName(rawName: String, usedNames: MutableSet<String>): String {
+        val safe = rawName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "warehouse.db" }
+        if (usedNames.add(safe.lowercase())) return safe
+        val base = safe.substringBeforeLast('.')
+        val ext = safe.substringAfterLast('.', "")
+        var idx = 2
+        while (true) {
+            val candidate = if (ext.isNotEmpty()) "${base}_$idx.$ext" else "${base}_$idx"
+            if (usedNames.add(candidate.lowercase())) return candidate
+            idx++
+        }
     }
 
     private fun expandTilde(path: String): String {

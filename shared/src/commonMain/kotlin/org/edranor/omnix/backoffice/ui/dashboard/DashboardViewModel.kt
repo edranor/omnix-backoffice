@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.database.Sync_event_log
+import org.edranor.omnix.backoffice.platform.BackupHealthSummary
+import org.edranor.omnix.backoffice.platform.DatabaseBackupController
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.HealthResponse
@@ -60,6 +62,7 @@ data class DashboardUiState(
     val recentSalesRevenue: Double = 0.0,
     val recentEvents: List<Sync_event_log> = emptyList(),
     val itemDescriptions: Map<String, String> = emptyMap(),
+    val backupHealth: BackupHealthSummary? = null,
     val statusMessage: String? = null,
 )
 
@@ -68,6 +71,7 @@ class DashboardViewModel(
     private val warehouseGateway: WarehouseGateway,
     private val apiClient: StorefrontApiClient,
     private val orchestrator: StorefrontSyncOrchestrator,
+    private val backupController: DatabaseBackupController? = null,
 ) : ViewModel() {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -79,6 +83,20 @@ class DashboardViewModel(
 
     init {
         refresh()
+    }
+
+    private suspend fun computeBackupHealthSafe(): BackupHealthSummary? {
+        val controller = backupController ?: return null
+        return try {
+            controller.setEncryptionConfig(repository.loadBackupEncryptionConfig())
+            controller.setAutoBackupDirectory(repository.getSetting("auto_backup_dir")?.ifBlank { null })
+            controller.computeBackupHealth(
+                lastExternalEncryptedEpochMs = repository.getLastExternalEncryptedBackupEpochMs(),
+                vaultLastUploadedEpochMs = repository.getVaultLastUploadedEpochMs(),
+            )
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun refreshLocalStatus() {
@@ -104,6 +122,7 @@ class DashboardViewModel(
                     else -> "${dbNames.size} databases (${dbNames.take(2).joinToString(", ")}, +${dbNames.size - 2} more)"
                 }
 
+                val bHealth = computeBackupHealthSafe()
                 val nowMs = System.currentTimeMillis()
                 val sfUrl = repository.getSetting("storefront_url")
                 val sfToken = repository.getSetting("storefront_token")
@@ -116,12 +135,14 @@ class DashboardViewModel(
                         databaseName = effectiveDbName,
                         isStorefrontConnected = healthRes.isSuccess,
                         storefrontHealth = healthRes.getOrNull() ?: _uiState.value.storefrontHealth,
+                        backupHealth = bHealth ?: _uiState.value.backupHealth,
                     )
                 } else {
                     _uiState.value = _uiState.value.copy(
                         isDaemonRunning = !daemonPaused,
                         isWarehouseConnected = warehouseAvailable,
                         databaseName = effectiveDbName,
+                        backupHealth = bHealth ?: _uiState.value.backupHealth,
                     )
                 }
             } catch (_: Exception) {
@@ -255,6 +276,7 @@ class DashboardViewModel(
                     if (cleanSummary == event.summary) event else event.copy(summary = cleanSummary)
                 }
 
+                val bHealth = computeBackupHealthSafe()
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
                     isDaemonRunning = !daemonPaused,
@@ -262,6 +284,7 @@ class DashboardViewModel(
                     isWarehouseConnected = warehouseAvailable,
                     isStorefrontConnected = sfOnline,
                     storefrontHealth = sfHealth,
+                    backupHealth = bHealth ?: _uiState.value.backupHealth,
                     exceptionsCount = exceptionsInWarehouse,
                     activeCount = activeCount,
                     activeTotalValue = activeVal,

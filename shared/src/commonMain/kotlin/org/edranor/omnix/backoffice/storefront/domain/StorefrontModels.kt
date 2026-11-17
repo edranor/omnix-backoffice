@@ -682,6 +682,10 @@ data class BackofficeSyncMetricsDto(
     val backofficeCounts: SyncEntityCountsDto? = null,
     val lastBackupAt: String? = null,
     val lastBackupAgeSeconds: Long? = null,
+    val localBackupStatus: String? = null,
+    val offPcBackupStatus: String? = null,
+    val lastOffPcBackupAt: String? = null,
+    val backupEncrypted: Boolean? = null,
 )
 
 @Serializable
@@ -822,10 +826,32 @@ data class SyncHeartbeatRequest(
     val customersCount: Int = 0,
     val ordersCount: Int = 0,
     val lastBackupAt: String? = null,
+    val localBackupStatus: String? = null,
+    val offPcBackupStatus: String? = null,
+    val lastOffPcBackupAt: String? = null,
+    val backupEncrypted: Boolean? = null,
 )
 
 @Serializable
 data class SyncHeartbeatResponse(
     val status: String = "ok",
     val lastSyncedAt: String? = null,
+)
+
+@Serializable
+data class VaultSnapshotStatusDto(
+    val available: Boolean = false,
+    val uploadedAt: String? = null,
+    val sizeBytes: Long = 0L,
+    val sha256: String? = null,
+    val keyFingerprint: String? = null,
+    val snapshotCount: Int = 0,
+)
+
+@Serializable
+data class VaultUploadResponseDto(
+    val status: String = "ok",
+    val uploadedAt: String? = null,
+    val sizeBytes: Long = 0L,
+    val sha256: String? = null,
 )

@@ -1111,6 +1111,231 @@ class PdfOrderSlipPrinter : DocumentPrinter {
         }
     }
 
+    override suspend fun generateEmergencyRecoverySheetPdf(
+        data: BackupRecoverySheetData,
+        outputPath: String?,
+        printerName: String?,
+        directPrint: Boolean,
+    ): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val targetFile = if (!outputPath.isNullOrBlank()) {
+                File(outputPath)
+            } else {
+                File.createTempFile("omnix_recovery_sheet_", ".pdf")
+            }
+            targetFile.parentFile?.mkdirs()
+
+            PDDocument().use { doc ->
+                val page = PDPage(PDRectangle.A4)
+                doc.addPage(page)
+
+                val fontBold = PDType1Font(Standard14Fonts.FontName.HELVETICA_BOLD)
+                val fontRegular = PDType1Font(Standard14Fonts.FontName.HELVETICA)
+                val fontMonoBold = PDType1Font(Standard14Fonts.FontName.COURIER_BOLD)
+
+                PDPageContentStream(doc, page).use { cs ->
+                    val pageWidth = PDRectangle.A4.width
+                    val pageHeight = PDRectangle.A4.height
+                    val margin = 45f
+                    val contentWidth = pageWidth - margin * 2f
+                    var y = pageHeight - margin
+
+                    // Header bar
+                    cs.setNonStrokingColor(Color(0x04, 0x1E, 0x49))
+                    cs.addRect(margin, y - 42f, contentWidth, 46f)
+                    cs.fill()
+
+                    cs.beginText()
+                    cs.setFont(fontBold, 14f)
+                    cs.setNonStrokingColor(Color.WHITE)
+                    cs.newLineAtOffset(margin + 14f, y - 16f)
+                    cs.showText("OMNIX BACKOFFICE - EMERGENCY RECOVERY SHEET")
+                    cs.endText()
+
+                    cs.beginText()
+                    cs.setFont(fontRegular, 9.5f)
+                    cs.setNonStrokingColor(Color(0xDA, 0xE4, 0xF5))
+                    cs.newLineAtOffset(margin + 14f, y - 32f)
+                    cs.showText("Store this printed sheet safely in a physical binder or safe alongside collection records.")
+                    cs.endText()
+
+                    y -= 64f
+
+                    // Key & Store Metadata box
+                    cs.setNonStrokingColor(Color(0xF8, 0xFA, 0xFC))
+                    cs.addRect(margin, y - 74f, contentWidth, 78f)
+                    cs.fill()
+                    cs.setStrokingColor(Color(0xCB, 0xD5, 0xE1))
+                    cs.setLineWidth(1f)
+                    cs.addRect(margin, y - 74f, contentWidth, 78f)
+                    cs.stroke()
+
+                    val metaRows = listOf(
+                        "Store / Collection:" to (data.storeName.ifBlank { "Omnix BackOffice" }),
+                        "Storefront URL:" to (data.storefrontUrl.ifBlank { "(Offline / Local Master)" }),
+                        "Backup Key Fingerprint:" to data.keyFingerprint,
+                        "Sheet Created Date:" to data.createdDate,
+                    )
+                    var metaY = y - 12f
+                    for ((label, value) in metaRows) {
+                        cs.beginText()
+                        cs.setFont(fontBold, 10f)
+                        cs.setNonStrokingColor(Color(0x04, 0x1E, 0x49))
+                        cs.newLineAtOffset(margin + 12f, metaY)
+                        cs.showText(sanitizeText(label))
+                        cs.endText()
+
+                        cs.beginText()
+                        cs.setFont(fontRegular, 10f)
+                        cs.setNonStrokingColor(Color.BLACK)
+                        cs.newLineAtOffset(margin + 150f, metaY)
+                        cs.showText(sanitizeText(value).take(74))
+                        cs.endText()
+                        metaY -= 17f
+                    }
+
+                    y -= 96f
+
+                    // Recovery Passphrase Box
+                    val passphraseProvided = !data.recoveryPassphrase.isNullOrBlank()
+                    val boxHeight = if (passphraseProvided) 86f else 108f
+                    cs.setNonStrokingColor(Color(0xFF, 0xFB, 0xEB))
+                    cs.addRect(margin, y - boxHeight, contentWidth, boxHeight)
+                    cs.fill()
+                    cs.setStrokingColor(Color(0xD9, 0x77, 0x06))
+                    cs.setLineWidth(1.5f)
+                    cs.addRect(margin, y - boxHeight, contentWidth, boxHeight)
+                    cs.stroke()
+
+                    cs.beginText()
+                    cs.setFont(fontBold, 11f)
+                    cs.setNonStrokingColor(Color(0x92, 0x40, 0x0E))
+                    cs.newLineAtOffset(margin + 12f, y - 18f)
+                    cs.showText(
+                        if (passphraseProvided) {
+                            "RECOVERY PASSPHRASE (REQUIRED TO DECRYPT .OMNIXBAK ARCHIVES)"
+                        } else {
+                            "HAND-WRITE YOUR RECOVERY PASSPHRASE HERE (DO NOT STORE DIGITALLY)"
+                        },
+                    )
+                    cs.endText()
+
+                    if (passphraseProvided) {
+                        val phrase = sanitizeText(data.recoveryPassphrase)
+                        val wrappedLines = wrapWords(phrase, 52)
+                        var py = y - 42f
+                        for (line in wrappedLines.take(2)) {
+                            cs.beginText()
+                            cs.setFont(fontMonoBold, 13f)
+                            cs.setNonStrokingColor(Color.BLACK)
+                            cs.newLineAtOffset(margin + 14f, py)
+                            cs.showText(line)
+                            cs.endText()
+                            py -= 18f
+                        }
+                    } else {
+                        cs.setStrokingColor(Color(0x94, 0xA3, 0xB8))
+                        cs.setLineWidth(0.9f)
+                        cs.moveTo(margin + 14f, y - 54f)
+                        cs.lineTo(pageWidth - margin - 14f, y - 54f)
+                        cs.moveTo(margin + 14f, y - 84f)
+                        cs.lineTo(pageWidth - margin - 14f, y - 84f)
+                        cs.stroke()
+                    }
+
+                    y -= (boxHeight + 26f)
+
+                    // Plain-English Recovery Steps
+                    cs.beginText()
+                    cs.setFont(fontBold, 12f)
+                    cs.setNonStrokingColor(Color(0x04, 0x1E, 0x49))
+                    cs.newLineAtOffset(margin, y)
+                    cs.showText("DISASTER RECOVERY INSTRUCTIONS (NEW OR WIPED COMPUTER)")
+                    cs.endText()
+                    y -= 18f
+
+                    val steps = listOf(
+                        "1. Install Omnix BackOffice on your replacement or repaired computer.",
+                        "2. Locate your latest encrypted backup (.omnixbak) from your USB drive, cloud-synced folder (OneDrive / Dropbox / Google Drive / iCloud), or Storefront Vault.",
+                        "3. Open Settings -> Connectivity -> BackOffice Master Backup & Disaster Recovery.",
+                        "4. Click 'Restore Backup...' (for a local/cloud/USB .omnixbak file) or 'Restore from Storefront Vault...' (using your Storefront URL + API Key).",
+                        "5. Enter the Recovery Passphrase recorded above when prompted. BackOffice automatically verifies archive integrity before touching live data.",
+                        "6. If restoring a Complete Suite (.omnixbak) archive, keep 'Also restore Omnix collection database(s)' ticked to restore your warehouse catalog databases alongside BackOffice.",
+                        "7. Once restored, verify your settings and, if rebuilding a public storefront server, click 'Rebuild Storefront from Master'.",
+                    )
+
+                    for (step in steps) {
+                        for (line in wrapWords(sanitizeText(step), 88)) {
+                            cs.beginText()
+                            cs.setFont(fontRegular, 10f)
+                            cs.setNonStrokingColor(Color(0x1E, 0x29, 0x3B))
+                            cs.newLineAtOffset(margin + 4f, y)
+                            cs.showText(line)
+                            cs.endText()
+                            y -= 15f
+                        }
+                        y -= 6f
+                    }
+
+                    // Security notice footer
+                    y -= 10f
+                    cs.setStrokingColor(Color(0xE2, 0xE8, 0xF0))
+                    cs.setLineWidth(0.8f)
+                    cs.moveTo(margin, y)
+                    cs.lineTo(pageWidth - margin, y)
+                    cs.stroke()
+                    y -= 16f
+
+                    val notice = "Security Note: Every .omnixbak archive is self-contained (encrypted with AES-256-GCM and RSA-3072-OAEP) and cannot be decrypted by cloud providers, Storefront servers, or Omnix support without this Recovery Passphrase."
+                    for (line in wrapWords(sanitizeText(notice), 92)) {
+                        cs.beginText()
+                        cs.setFont(fontRegular, 8.8f)
+                        cs.setNonStrokingColor(Color.DARK_GRAY)
+                        cs.newLineAtOffset(margin, y)
+                        cs.showText(line)
+                        cs.endText()
+                        y -= 13f
+                    }
+                }
+
+                doc.save(targetFile)
+            }
+
+            FilesystemPermissionHardener.hardenFileOwnerOnly(targetFile)
+
+            if (directPrint && !printerName.isNullOrBlank() && printerName != "PDF_VIEWER") {
+                printPdfFile(targetFile, printerName)
+            } else {
+                openFileInDesktop(targetFile)
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun wrapWords(text: String, maxChars: Int): List<String> {
+        if (text.length <= maxChars) return listOf(text)
+        val words = text.split(" ")
+        val lines = mutableListOf<String>()
+        val current = StringBuilder()
+        for (word in words) {
+            if (current.isEmpty()) {
+                current.append(word)
+            } else if (current.length + 1 + word.length <= maxChars) {
+                current.append(' ').append(word)
+            } else {
+                lines.add(current.toString())
+                current.setLength(0)
+                current.append(word)
+            }
+        }
+        if (current.isNotEmpty()) {
+            lines.add(current.toString())
+        }
+        return lines
+    }
+
     private fun printPdfFile(file: File, printerName: String?): Boolean {
         return try {
             val job = PrinterJob.getPrinterJob()
