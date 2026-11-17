@@ -18,16 +18,16 @@
 package org.edranor.omnix.backoffice.server
 
 import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.serialization.kotlinx.json.json
+import io.ktor.server.application.ApplicationCallPipeline
 import io.ktor.server.application.call
 import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
-import io.ktor.server.plugins.cors.routing.CORS
+import io.ktor.server.request.path
 import io.ktor.server.request.receive
 import io.ktor.server.response.respond
 import io.ktor.server.routing.delete
@@ -50,6 +50,7 @@ import org.edranor.omnix.backoffice.storefront.domain.SyncAckRequest
 import org.edranor.omnix.backoffice.storefront.domain.SyncEvent
 import org.edranor.omnix.backoffice.storefront.domain.SyncUpdatesResponse
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
+import java.security.MessageDigest
 import java.util.UUID
 
 class BackofficeLocalApiServer(
@@ -76,14 +77,46 @@ class BackofficeLocalApiServer(
             install(ContentNegotiation) {
                 json(json)
             }
-            install(CORS) {
-                anyHost()
-                allowHeader(HttpHeaders.ContentType)
-                allowHeader(HttpHeaders.Authorization)
-                allowMethod(HttpMethod.Options)
-                allowMethod(HttpMethod.Put)
-                allowMethod(HttpMethod.Patch)
-                allowMethod(HttpMethod.Delete)
+            intercept(ApplicationCallPipeline.Plugins) {
+                val hostHeader = call.request.headers[HttpHeaders.Host]?.trim().orEmpty()
+                val normalizedHost = normalizeLoopbackHostHeader(hostHeader)
+                if (normalizedHost !in ALLOWED_LOOPBACK_HOSTS) {
+                    call.respond(HttpStatusCode.Forbidden, mapOf("error" to "Forbidden Host header"))
+                    finish()
+                    return@intercept
+                }
+
+                val hasBrowserHeader = FORBIDDEN_BROWSER_HEADERS.any { headerName ->
+                    !call.request.headers[headerName].isNullOrBlank()
+                }
+                if (hasBrowserHeader) {
+                    call.respond(HttpStatusCode.Forbidden, mapOf("error" to "Browser cross-origin requests are not allowed"))
+                    finish()
+                    return@intercept
+                }
+
+                val configuredToken = repository.getSetting("local_ipc_token")?.trim().orEmpty()
+                val requestPath = call.request.path()
+                if (configuredToken.isNotEmpty() &&
+                    requestPath != "/api/v1/health" &&
+                    requestPath != "/api/v1/local/show-window"
+                ) {
+                    val authHeader = call.request.headers[HttpHeaders.Authorization]?.trim().orEmpty()
+                    val providedToken = if (authHeader.startsWith("Bearer ", ignoreCase = true)) {
+                        authHeader.substring(7).trim()
+                    } else {
+                        ""
+                    }
+                    val authorized = providedToken.isNotEmpty() && MessageDigest.isEqual(
+                        providedToken.toByteArray(Charsets.UTF_8),
+                        configuredToken.toByteArray(Charsets.UTF_8),
+                    )
+                    if (!authorized) {
+                        call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "Unauthorized"))
+                        finish()
+                        return@intercept
+                    }
+                }
             }
             routing {
                 get("/api/v1/health") {
@@ -295,7 +328,7 @@ class BackofficeLocalApiServer(
                         listingTitleOverride = effectivePayload.item.title,
                         sellerNotes = effectivePayload.item.sellerNotes,
                         payloadJson = payloadJson,
-                        lastSyncedAt = remoteListingId,
+                        lastSyncedAt = BackofficeRepository.currentIsoTimestamp(),
                     )
 
                     warehouseGateway.markItemStatus(inventoryItemId, "FOR_SALE")
@@ -401,6 +434,7 @@ class BackofficeLocalApiServer(
                         listingTitleOverride = effectivePayload.item.title,
                         sellerNotes = effectivePayload.item.sellerNotes,
                         payloadJson = payloadJson,
+                        lastSyncedAt = BackofficeRepository.currentIsoTimestamp(),
                     )
 
                     warehouseGateway.updateStorefrontTracking(
@@ -535,5 +569,33 @@ class BackofficeLocalApiServer(
     fun stop(gracePeriodMillis: Long = 1000L, timeoutMillis: Long = 2000L) {
         server?.stop(gracePeriodMillis, timeoutMillis)
         server = null
+    }
+
+    companion object {
+        private val ALLOWED_LOOPBACK_HOSTS = setOf("127.0.0.1", "localhost", "::1")
+        private val FORBIDDEN_BROWSER_HEADERS = listOf(
+            HttpHeaders.Origin,
+            HttpHeaders.Referrer,
+            "Sec-Fetch-Site",
+            "Sec-Fetch-Mode",
+            "Sec-Fetch-Dest",
+        )
+
+        internal fun normalizeLoopbackHostHeader(rawHostHeader: String): String {
+            val trimmed = rawHostHeader.trim()
+            if (trimmed.isEmpty()) return ""
+            if (trimmed.startsWith("[")) {
+                val closeIdx = trimmed.indexOf(']')
+                if (closeIdx <= 1) return ""
+                val hostOnly = trimmed.substring(1, closeIdx).lowercase()
+                val remainder = trimmed.substring(closeIdx + 1)
+                return if (remainder.isEmpty() || remainder.startsWith(":")) hostOnly else ""
+            }
+            if (trimmed.equals("::1", ignoreCase = true)) return "::1"
+            val firstColon = trimmed.indexOf(':')
+            val lastColon = trimmed.lastIndexOf(':')
+            if (firstColon != lastColon) return ""
+            return (if (firstColon >= 0) trimmed.substring(0, firstColon) else trimmed).lowercase()
+        }
     }
 }

@@ -86,11 +86,12 @@ Built strictly on standard JVM `javax.crypto` / `java.security` APIs (zero nativ
 ---
 
 ### 3. Always-On Sync Orchestrator, Local IPC Server (`:8090`) & Background Daemon
-- **Local Single-Instance & Omnix IPC Server (`BackofficeLocalApiServer.kt`):** Listens strictly on `127.0.0.1:8090`:
-  - `GET /api/v1/local/status`
+- **Local Single-Instance & Omnix IPC Server (`BackofficeLocalApiServer.kt`):** Listens strictly on `127.0.0.1:8090` (enforcing loopback `Host` header validation, rejecting browser `Origin`/`Referer`/`Sec-Fetch-*` headers with `403`, and optionally requiring `Authorization: Bearer <local_ipc_token>` on mutating/listing/sync routes):
+  - `GET /api/v1/health`
+  - `GET /api/v1/adapters/capabilities`
   - `POST /api/v1/local/show-window` (focuses existing instance from tray/CLI or Omnix Desktop)
-  - `POST /api/v1/local/sync-now`
-  - `POST /api/v1/local/stage-items`
+  - `GET|POST /api/v1/listings`, `PUT|DELETE /api/v1/listings/{id}`
+  - `GET /api/v1/sync/updates`, `POST /api/v1/sync/ack`
 - **Daemon & OS Login Autostart (`Main.kt`, `AutostartManager.jvm.kt`):** Supports `--daemon` / `--minimized` system tray operation with desktop notifications and autostart registration on Linux (`~/.config/autostart/omnix-backoffice.desktop`), macOS (`~/Library/LaunchAgents/org.edranor.omnix.backoffice.plist`), and Windows (`HKCU\...\Run\OmnixBackOffice`).
 - **Real-Time Sync (`StorefrontSyncOrchestrator.kt`):** Combines SSE wakeups (`GET /api/v1/sync/stream`) and periodic polling, drains remote `QUEUED` listings (`drainHoldingQueue`), pulls/acknowledges `sync_events`, mirrors Storefront orders/customers/CMS assets locally, auto-publishes staged warehouse items, detects warehouse edits via SHA-256 revision hashing, runs scheduled local/off-PC auto-backups + daily Storefront Vault uploads, and reports parity + split backup telemetry (`lastBackupAt`, `localBackupStatus`, `offPcBackupStatus`, `lastOffPcBackupAt`, `backupEncrypted`) via `POST /api/v1/sync/heartbeat`.
 

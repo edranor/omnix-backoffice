@@ -84,6 +84,7 @@ import org.edranor.omnix.backoffice.storefront.domain.VaultUploadResponseDto
 
 class StorefrontApiClient(
     private val client: HttpClient = HttpClient {
+        followRedirects = false
         install(HttpTimeout) {
             requestTimeoutMillis = 15_000L
             connectTimeoutMillis = 5_000L
@@ -97,12 +98,45 @@ class StorefrontApiClient(
         coerceInputValues = true
     }
 
-    private val upgradedBaseUrls = mutableMapOf<String, String>()
+    @kotlin.concurrent.Volatile
+    private var upgradedBaseUrls: Map<String, String> = emptyMap()
 
     fun resolveBaseUrl(url: String): String {
         val raw = url.trim().removeSuffix("/")
-        return upgradedBaseUrls[raw] ?: raw
+        upgradedBaseUrls[raw]?.let { return it }
+        if (raw.startsWith("http://", ignoreCase = true)) {
+            val host = extractHost(raw)
+            if (host != null && !isLoopbackHost(host)) {
+                val upgraded = "https://" + raw.substring(7)
+                upgradedBaseUrls = upgradedBaseUrls + (raw to upgraded)
+                return upgraded
+            }
+        }
+        return raw
     }
+
+    private fun extractScheme(url: String): String? {
+        val trimmed = url.trim()
+        val idx = trimmed.indexOf("://")
+        return if (idx > 0) trimmed.substring(0, idx).lowercase() else null
+    }
+
+    private fun extractHost(url: String): String? {
+        val trimmed = url.trim()
+        val schemeIdx = trimmed.indexOf("://")
+        val afterScheme = if (schemeIdx >= 0) trimmed.substring(schemeIdx + 3) else trimmed
+        val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+        if (authority.isBlank()) return null
+        val hostPart = authority.substringAfterLast('@')
+        return if (hostPart.startsWith("[")) {
+            hostPart.substringAfter('[').substringBefore(']').lowercase().takeIf { it.isNotBlank() }
+        } else {
+            hostPart.substringBefore(':').lowercase().takeIf { it.isNotBlank() }
+        }
+    }
+
+    private fun isLoopbackHost(host: String?): Boolean =
+        host in setOf("localhost", "127.0.0.1", "::1", "10.0.2.2")
 
     private fun normalizeBaseUrl(url: String): String = resolveBaseUrl(url)
 
@@ -113,16 +147,23 @@ class StorefrontApiClient(
         val raw = baseUrl.trim().removeSuffix("/")
         val initialBase = normalizeBaseUrl(raw)
         val response = requestBlock(initialBase)
-        if (raw.startsWith("http://", ignoreCase = true)) {
-            val httpsBase = "https://" + raw.substring(7)
-            if (response.call.request.url.protocol.name.equals("https", ignoreCase = true)) {
-                upgradedBaseUrls[raw] = httpsBase
-            } else if (response.status.value in listOf(301, 302, 307, 308)) {
-                val loc = response.headers[HttpHeaders.Location]?.trim() ?: ""
-                if (loc.startsWith("https://", ignoreCase = true) || initialBase.startsWith("http://", ignoreCase = true)) {
-                    upgradedBaseUrls[raw] = httpsBase
-                    return requestBlock(httpsBase)
+        if (response.status.value in listOf(301, 302, 307, 308)) {
+            val loc = response.headers[HttpHeaders.Location]?.trim().orEmpty()
+            val locScheme = extractScheme(loc)
+            val initialHost = extractHost(initialBase)
+            val locHost = extractHost(loc)
+            val isSameHost = initialHost != null && locHost != null && initialHost.equals(locHost, ignoreCase = true)
+            val isAllowedProtocol =
+                locScheme == "https" ||
+                    (locScheme == "http" && isLoopbackHost(initialHost) && extractScheme(initialBase) == "http")
+            if (isSameHost && isAllowedProtocol) {
+                val schemeEnd = loc.indexOf("://")
+                val pathStart = loc.indexOf('/', startIndex = schemeEnd + 3)
+                val originBase = (if (pathStart >= 0) loc.substring(0, pathStart) else loc).removeSuffix("/")
+                if (locScheme == "https") {
+                    upgradedBaseUrls = upgradedBaseUrls + (raw to originBase)
                 }
+                return requestBlock(originBase)
             }
         }
         return response

@@ -21,16 +21,19 @@ import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import io.ktor.client.HttpClient
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
+import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.database.BackofficeDatabaseManager
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
+import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.HealthResponse
 import org.edranor.omnix.backoffice.storefront.domain.ListingImageHash
 import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails
@@ -236,6 +239,84 @@ class BackofficeLocalApiServerTest {
         val resp = client.post("http://127.0.0.1:$testPort/api/v1/local/show-window")
         assertEquals(HttpStatusCode.OK, resp.status)
         assertTrue(callbackFired)
+    }
+
+    @Test
+    fun testRejectsBrowserOriginAndSecFetchHeaders() = runTest {
+        val originResp = client.get("http://127.0.0.1:$testPort/api/v1/health") {
+            header(HttpHeaders.Origin, "https://evil.example")
+        }
+        assertEquals(HttpStatusCode.Forbidden, originResp.status)
+
+        val secFetchResp = client.get("http://127.0.0.1:$testPort/api/v1/listings") {
+            header("Sec-Fetch-Site", "cross-site")
+        }
+        assertEquals(HttpStatusCode.Forbidden, secFetchResp.status)
+    }
+
+    @Test
+    fun testRejectsNonLoopbackHostHeader() = runTest {
+        val resp = client.get("http://127.0.0.1:$testPort/api/v1/health") {
+            header(HttpHeaders.Host, "evil.rebind.attacker:$testPort")
+        }
+        assertEquals(HttpStatusCode.Forbidden, resp.status)
+    }
+
+    @Test
+    fun testEnforcesOptionalLocalIpcTokenWhileExemptingHealthAndShowWindow() = runTest {
+        repository.setSetting("local_ipc_token", "secret-ipc-123")
+
+        val healthResp = client.get("http://127.0.0.1:$testPort/api/v1/health")
+        assertEquals(HttpStatusCode.OK, healthResp.status)
+
+        val showWindowResp = client.post("http://127.0.0.1:$testPort/api/v1/local/show-window")
+        assertEquals(HttpStatusCode.OK, showWindowResp.status)
+
+        val noTokenResp = client.get("http://127.0.0.1:$testPort/api/v1/listings")
+        assertEquals(HttpStatusCode.Unauthorized, noTokenResp.status)
+
+        val wrongTokenResp = client.get("http://127.0.0.1:$testPort/api/v1/listings") {
+            header(HttpHeaders.Authorization, "Bearer wrong-token")
+        }
+        assertEquals(HttpStatusCode.Unauthorized, wrongTokenResp.status)
+
+        val validTokenResp = client.get("http://127.0.0.1:$testPort/api/v1/listings") {
+            header(HttpHeaders.Authorization, "Bearer secret-ipc-123")
+        }
+        assertEquals(HttpStatusCode.OK, validTokenResp.status)
+    }
+
+    @Test
+    fun testPostListingPersistsIsoTimestampForLastSyncedAt() = runTest {
+        val payload = ListingPayload(
+            inventoryItemId = "inv_iso_sync_1",
+            targetChannel = "showcase",
+            pricing = ListingPricing(askingPrice = 42.0, currency = "GBP"),
+            item = ListingItemDetails(
+                title = "1887 Queen Victoria Shilling",
+                imageHashes = listOf(ListingImageHash(hash = "abc123def456")),
+            ),
+        )
+        val resp = client.post("http://127.0.0.1:$testPort/api/v1/listings") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(ListingPayload.serializer(), payload))
+        }
+        assertEquals(HttpStatusCode.Created, resp.status)
+        val listingResp = json.decodeFromString(ListingResponse.serializer(), resp.bodyAsText())
+        val saved = repository.getListing("inv_iso_sync_1")
+        assertNotNull(saved)
+        val syncedAt = saved.last_synced_at
+        assertNotNull(syncedAt)
+        assertTrue(syncedAt != listingResp.storefrontListingId)
+        assertTrue(Regex("""\d{4}-\d{2}-\d{2}T.*""").matches(syncedAt))
+    }
+
+    @Test
+    fun testStorefrontApiClientUpgradesNonLoopbackHttpToHttpsAndKeepsLoopback() {
+        val apiClient = StorefrontApiClient()
+        assertEquals("https://shop.example.com", apiClient.resolveBaseUrl("http://shop.example.com/"))
+        assertEquals("http://127.0.0.1:8090", apiClient.resolveBaseUrl("http://127.0.0.1:8090/"))
+        assertEquals("http://localhost:3000", apiClient.resolveBaseUrl("http://localhost:3000"))
     }
 
     private class TestWarehouseGateway : WarehouseGateway {

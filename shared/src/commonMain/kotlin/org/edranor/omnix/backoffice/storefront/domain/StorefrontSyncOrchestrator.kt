@@ -463,7 +463,7 @@ class StorefrontSyncOrchestrator(
                     listingTitleOverride = null,
                     sellerNotes = payload.item.sellerNotes,
                     payloadJson = payloadJson,
-                    lastSyncedAt = updated.storefrontListingId,
+                    lastSyncedAt = BackofficeRepository.currentIsoTimestamp(),
                 )
 
                 // Update omnix.db warehouse tracking
