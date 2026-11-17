@@ -196,112 +196,153 @@ fun ReportsScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                // Report Template Dropdown
-                Box {
-                    OutlinedButton(onClick = { templateMenuExpanded = true }) {
-                        Icon(Icons.Outlined.Assessment, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Template: ${state.selectedTemplate.title}", fontSize = 12.sp)
-                    }
-                    DropdownMenu(
-                        expanded = templateMenuExpanded,
-                        onDismissRequest = { templateMenuExpanded = false },
-                    ) {
-                        ReportTemplateId.entries.forEach { tpl ->
-                            DropdownMenuItem(
-                                text = {
-                                    Column {
-                                        Text(tpl.title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                        Text(tpl.description, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                },
-                                onClick = {
-                                    viewModel?.selectTemplate(tpl)
-                                    templateMenuExpanded = false
-                                },
-                            )
-                        }
-                    }
-                }
-
-                // Date Preset Dropdown
-                Box {
-                    OutlinedButton(onClick = { dateMenuExpanded = true }) {
-                        Text("Period: ${state.datePreset.label}", fontSize = 12.sp)
-                    }
-                    DropdownMenu(
-                        expanded = dateMenuExpanded,
-                        onDismissRequest = { dateMenuExpanded = false },
-                    ) {
-                        ReportDatePreset.entries.forEach { preset ->
-                            DropdownMenuItem(
-                                text = { Text(preset.label, fontSize = 13.sp) },
-                                onClick = {
-                                    viewModel?.selectDatePreset(preset)
-                                    dateMenuExpanded = false
-                                },
-                            )
-                        }
-                    }
-                }
-
-                // Channel Pills
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    listOf("ALL", "DIRECT", "EBAY", "COLNECT", "OFFLINE").forEach { ch ->
-                        val isSel = state.channelFilter.equals(ch, ignoreCase = true)
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (isSel) OmnixNavy else Color.Transparent)
-                                .clickable { viewModel?.selectChannelFilter(ch) }
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                    // Report Template Dropdown
+                    Box {
+                        OutlinedButton(onClick = { templateMenuExpanded = true }) {
+                            Icon(Icons.Outlined.Assessment, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Template: ${state.selectedTemplate.title}", fontSize = 12.sp)
+                        }
+                        DropdownMenu(
+                            expanded = templateMenuExpanded,
+                            onDismissRequest = { templateMenuExpanded = false },
                         ) {
-                            Text(
-                                text = ch,
-                                fontSize = 11.sp,
-                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            ReportTemplateId.entries.forEach { tpl ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(tpl.title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                            Text(tpl.description, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    },
+                                    onClick = {
+                                        viewModel?.selectTemplate(tpl)
+                                        templateMenuExpanded = false
+                                    },
+                                )
+                            }
                         }
                     }
-                }
 
-                // Customize Columns Dropdown
-                Box {
-                    OutlinedButton(onClick = { columnsMenuExpanded = true }) {
-                        Icon(Icons.Outlined.ViewColumn, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Columns (${state.visibleColumns.size})", fontSize = 12.sp)
+                    // Date Preset Dropdown
+                    Box {
+                        OutlinedButton(onClick = { dateMenuExpanded = true }) {
+                            Text("Period: ${state.datePreset.label}", fontSize = 12.sp)
+                        }
+                        DropdownMenu(
+                            expanded = dateMenuExpanded,
+                            onDismissRequest = { dateMenuExpanded = false },
+                        ) {
+                            ReportDatePreset.entries.forEach { preset ->
+                                DropdownMenuItem(
+                                    text = { Text(preset.label, fontSize = 13.sp) },
+                                    onClick = {
+                                        viewModel?.selectDatePreset(preset)
+                                        dateMenuExpanded = false
+                                    },
+                                )
+                            }
+                        }
                     }
-                    DropdownMenu(
-                        expanded = columnsMenuExpanded,
-                        onDismissRequest = { columnsMenuExpanded = false },
+
+                    // Channel Pills
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        ReportColumn.entries.forEach { col ->
-                            val isChecked = col in state.visibleColumns
-                            DropdownMenuItem(
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = if (isChecked) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank,
-                                        contentDescription = null,
-                                        tint = if (isChecked) OmnixNavy else Color.Gray,
-                                        modifier = Modifier.size(18.dp),
+                        listOf("ALL", "DIRECT", "EBAY", "COLNECT", "OFFLINE").forEach { ch ->
+                            val isSel = state.channelFilter.equals(ch, ignoreCase = true)
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (isSel) OmnixNavy else Color.Transparent)
+                                    .clickable { viewModel?.selectChannelFilter(ch) }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                            ) {
+                                Text(
+                                    text = ch,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+
+                    // Multi-Currency Selector Pills (shown when filtered sales span >1 currency)
+                    if (state.availableCurrencies.size > 1) {
+                        val activeCurrency = state.selectedCurrency ?: state.summary.currency
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                                .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            state.availableCurrencies.forEach { curr ->
+                                val isSel = activeCurrency.equals(curr, ignoreCase = true)
+                                val currSym = when (curr.uppercase()) {
+                                    "GBP" -> "£"
+                                    "EUR" -> "€"
+                                    else -> "$"
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (isSel) OmnixBlue else Color.Transparent)
+                                        .clickable { viewModel?.selectCurrency(curr) }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                ) {
+                                    Text(
+                                        text = "$currSym $curr",
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                },
-                                text = { Text(col.header, fontSize = 13.sp) },
-                                onClick = { viewModel?.toggleColumn(col) },
-                            )
+                                }
+                            }
+                        }
+                    }
+
+                    // Customize Columns Dropdown
+                    Box {
+                        OutlinedButton(onClick = { columnsMenuExpanded = true }) {
+                            Icon(Icons.Outlined.ViewColumn, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Columns (${state.visibleColumns.size})", fontSize = 12.sp)
+                        }
+                        DropdownMenu(
+                            expanded = columnsMenuExpanded,
+                            onDismissRequest = { columnsMenuExpanded = false },
+                        ) {
+                            ReportColumn.entries.forEach { col ->
+                                val isChecked = col in state.visibleColumns
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (isChecked) Icons.Outlined.CheckBox else Icons.Outlined.CheckBoxOutlineBlank,
+                                            contentDescription = null,
+                                            tint = if (isChecked) OmnixNavy else Color.Gray,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                    text = { Text(col.header, fontSize = 13.sp) },
+                                    onClick = { viewModel?.toggleColumn(col) },
+                                )
+                            }
                         }
                     }
                 }
-
-                Spacer(modifier = Modifier.weight(1f))
 
                 CompactSearchField(
                     value = state.searchQuery,

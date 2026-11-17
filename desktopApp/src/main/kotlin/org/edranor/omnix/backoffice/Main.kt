@@ -247,37 +247,36 @@ fun main(args: Array<String>) {
             },
         )
 
-        if (isWindowVisible) {
-            Window(
-                onCloseRequest = {
-                    persistWindowBounds(repository, windowState)
-                    when (DaemonLifecyclePolicy.resolveWindowCloseAction(repository)) {
-                        WindowCloseAction.MINIMIZE_TO_TRAY -> {
-                            isWindowVisible = false
-                        }
-                        WindowCloseAction.EXIT_APPLICATION -> {
-                            shutdownServices()
-                            exitApplication()
-                        }
+        Window(
+            visible = isWindowVisible,
+            onCloseRequest = {
+                persistWindowBounds(repository, windowState)
+                when (DaemonLifecyclePolicy.resolveWindowCloseAction(repository)) {
+                    WindowCloseAction.MINIMIZE_TO_TRAY -> {
+                        isWindowVisible = false
                     }
-                },
-                state = windowState,
-                title = "Omnix BackOffice",
-            ) {
-                LaunchedEffect(Unit) {
-                    window.minimumSize = Dimension(1080, 700)
+                    WindowCloseAction.EXIT_APPLICATION -> {
+                        shutdownServices()
+                        exitApplication()
+                    }
                 }
-                App(
-                    repository = repository,
-                    warehouseGateway = warehouseGateway,
-                    apiClient = apiClient,
-                    orchestrator = orchestrator,
-                    documentPrinter = documentPrinter,
-                    autostartController = autostartManager,
-                    filePicker = filePicker,
-                    backupController = backupManager,
-                )
+            },
+            state = windowState,
+            title = "Omnix BackOffice",
+        ) {
+            LaunchedEffect(Unit) {
+                window.minimumSize = Dimension(1080, 700)
             }
+            App(
+                repository = repository,
+                warehouseGateway = warehouseGateway,
+                apiClient = apiClient,
+                orchestrator = orchestrator,
+                documentPrinter = documentPrinter,
+                autostartController = autostartManager,
+                filePicker = filePicker,
+                backupController = backupManager,
+            )
         }
     }
 }

@@ -82,6 +82,27 @@ data class OrderSlipData(
 
 object OrderSlipGenerator {
 
+    private fun escapeHtml(raw: String?): String {
+        if (raw.isNullOrEmpty()) return ""
+        return buildString(raw.length) {
+            for (ch in raw) {
+                when (ch) {
+                    '&' -> append("&amp;")
+                    '<' -> append("&lt;")
+                    '>' -> append("&gt;")
+                    '"' -> append("&quot;")
+                    '\'' -> append("&#39;")
+                    else -> append(ch)
+                }
+            }
+        }
+    }
+
+    private fun escapeHtmlLines(raw: String?): String {
+        if (raw.isNullOrEmpty()) return ""
+        return raw.split("\n").joinToString("<br>") { escapeHtml(it) }
+    }
+
     fun interpolateSlipText(template: String?, data: OrderSlipData): String? {
         if (template == null) return null
         val sym = data.currencySymbol
@@ -107,23 +128,32 @@ object OrderSlipGenerator {
             val liPrice = "%.2f".format(li.price)
             """
                 <tr>
-                    <td><strong>${li.sku}</strong></td>
-                    <td>${li.title}</td>
-                    <td class="amount-col">$sym$liPrice</td>
+                    <td><strong>${escapeHtml(li.sku)}</strong></td>
+                    <td>${escapeHtml(li.title)}</td>
+                    <td class="amount-col">${escapeHtml(sym)}$liPrice</td>
                 </tr>
             """.trimIndent()
         }
 
-        val paymentMethodName = when (data.paymentMethod.trim().uppercase()) {
-            "CHEQUE" -> "Cheque"
-            "POSTAL_ORDER" -> "Postal Order"
-            "PAYPAL_INVOICE" -> if (data.isPaid) "PayPal" else "PayPal Invoice / Request"
-            "PAYPAL" -> "PayPal"
-            "STRIPE", "CARD" -> "Credit/Debit Card (Stripe)"
-            "BACS", "BANK_TRANSFER" -> "BACS Bank Transfer"
-            "CASH" -> "Cash"
-            else -> data.paymentMethod.replace('_', ' ')
-        }
+        val paymentMethodName = escapeHtml(
+            when (data.paymentMethod.trim().uppercase()) {
+                "CHEQUE" -> "Cheque"
+                "POSTAL_ORDER" -> "Postal Order"
+                "PAYPAL_INVOICE" -> if (data.isPaid) "PayPal" else "PayPal Invoice / Request"
+                "PAYPAL" -> "PayPal"
+                "STRIPE", "CARD" -> "Credit/Debit Card (Stripe)"
+                "BACS", "BANK_TRANSFER" -> "BACS Bank Transfer"
+                "CASH" -> "Cash"
+                else -> data.paymentMethod.replace('_', ' ')
+            }
+        )
+
+        val safeStoreName = escapeHtml(data.storeName)
+        val safeOrderRef = escapeHtml(data.orderRef)
+        val safeDate = escapeHtml(data.date)
+        val safeBuyerName = escapeHtml(data.buyerName)
+        val safeSku = escapeHtml(data.sku)
+        val safeSym = escapeHtml(sym)
 
         val documentTitle = if (data.isPaid) "ORDER PACKING SLIP & RECEIPT" else "ORDER / HOLD SLIP"
 
@@ -132,7 +162,7 @@ object OrderSlipGenerator {
             <html lang="en">
             <head>
                 <meta charset="UTF-8">
-                <title>$documentTitle - ${data.orderRef}</title>
+                <title>$documentTitle - $safeOrderRef</title>
                 <style>
                     body {
                         font-family: 'Helvetica Neue', Arial, sans-serif;
@@ -268,29 +298,29 @@ object OrderSlipGenerator {
                 <div class="slip-container">
                     <div class="header">
                         <div class="brand">
-                            <h1>${data.storeName}</h1>
-                            ${if (!data.storeTagline.isNullOrBlank()) "<p>${data.storeTagline}</p>" else ""}
+                            <h1>$safeStoreName</h1>
+                            ${if (!data.storeTagline.isNullOrBlank()) "<p>${escapeHtml(data.storeTagline)}</p>" else ""}
                         </div>
                         <div class="order-meta">
                             <h2>$documentTitle</h2>
-                            <p><strong>Order Ref:</strong> ${data.orderRef}</p>
-                            <p><strong>Date:</strong> ${data.date}</p>
-                            ${if (data.isPaid) "<p class=\"status-paid\"><strong>Status:</strong> PAID IN FULL</p>" else "<p><strong>Hold Expires:</strong> ${data.holdExpiresAt}</p>"}
-                            ${if (!data.deliveryMethod.isNullOrBlank()) "<p><strong>Delivery:</strong> ${data.deliveryMethod}</p>" else ""}
+                            <p><strong>Order Ref:</strong> $safeOrderRef</p>
+                            <p><strong>Date:</strong> $safeDate</p>
+                            ${if (data.isPaid) "<p class=\"status-paid\"><strong>Status:</strong> PAID IN FULL</p>" else "<p><strong>Hold Expires:</strong> ${escapeHtml(data.holdExpiresAt)}</p>"}
+                            ${if (!data.deliveryMethod.isNullOrBlank()) "<p><strong>Delivery:</strong> ${escapeHtml(data.deliveryMethod)}</p>" else ""}
                         </div>
                     </div>
 
                     <div class="parties">
                         <div class="party-block">
                             <div class="party-title">Buyer / Delivery Address</div>
-                            <div><strong>${data.buyerName}</strong></div>
-                            ${if (!data.buyerEmail.isNullOrBlank()) "<div>Email: ${data.buyerEmail}</div>" else ""}
-                            ${if (!data.buyerPostalAddress.isNullOrBlank()) "<div>Address:<br>${data.buyerPostalAddress.replace("\n", "<br>")}</div>" else ""}
+                            <div><strong>$safeBuyerName</strong></div>
+                            ${if (!data.buyerEmail.isNullOrBlank()) "<div>Email: ${escapeHtml(data.buyerEmail)}</div>" else ""}
+                            ${if (!data.buyerPostalAddress.isNullOrBlank()) "<div>Address:<br>${escapeHtmlLines(data.buyerPostalAddress)}</div>" else ""}
                         </div>
                         <div class="party-block">
                             <div class="party-title">Seller / Remittance Details</div>
-                            <div><strong>${data.storeName}</strong></div>
-                            ${if (!data.sellerPostalAddress.isNullOrBlank()) "<div>${data.sellerPostalAddress.replace("\n", "<br>")}</div>" else ""}
+                            <div><strong>$safeStoreName</strong></div>
+                            ${if (!data.sellerPostalAddress.isNullOrBlank()) "<div>${escapeHtmlLines(data.sellerPostalAddress)}</div>" else ""}
                             <div><strong>Payment Method:</strong> $paymentMethodName</div>
                             ${if (data.isPaid) "<div class=\"status-paid\">Payment Cleared / Paid</div>" else ""}
                         </div>
@@ -312,21 +342,21 @@ object OrderSlipGenerator {
                     <div class="totals">
                         <div class="totals-row">
                             <span>${if (data.effectiveLineItems.size > 1) "Items Subtotal (${data.effectiveLineItems.size}):" else "Item Agreed Price:"}</span>
-                            <span>$sym$priceFormatted</span>
+                            <span>$safeSym$priceFormatted</span>
                         </div>
                         <div class="totals-row">
                             <span>Postage & Packaging:</span>
-                            <span>$sym$postageFormatted</span>
+                            <span>$safeSym$postageFormatted</span>
                         </div>
                         ${if (data.showTaxOnSlip) """
                         <div class="totals-row">
-                            <span>Tax / VAT${if (!data.taxLabel.isNullOrBlank()) " (${data.taxLabel})" else ""}:</span>
-                            <span>$sym$taxFormatted</span>
+                            <span>Tax / VAT${if (!data.taxLabel.isNullOrBlank()) " (${escapeHtml(data.taxLabel)})" else ""}:</span>
+                            <span>$safeSym$taxFormatted</span>
                         </div>
                         """.trimIndent() else ""}
                         <div class="totals-row grand-total">
                             <span>Total Due:</span>
-                            <span>$sym$totalFormatted</span>
+                            <span>$safeSym$totalFormatted</span>
                         </div>
                     </div>
 
@@ -334,12 +364,12 @@ object OrderSlipGenerator {
                         <h3>${if (data.isPaid) "Dispatch & Fulfillment Information:" else "Payment & Fulfillment Instructions:"}</h3>
                         <p>${
                             if (data.isPaid) {
-                                val customNote = interpolateSlipText(data.packingSlipFooterNote, data)?.takeIf { it.isNotBlank() }
-                                val baseMsg = "Payment received with thanks via <strong>$paymentMethodName</strong>. This order is prepared for dispatch to the delivery address shown above. If you have any queries, please quote order reference <strong>${data.orderRef}</strong>."
-                                if (customNote != null) "$baseMsg<br>$customNote" else baseMsg
+                                val customNote = escapeHtmlLines(interpolateSlipText(data.packingSlipFooterNote, data)?.takeIf { it.isNotBlank() })
+                                val baseMsg = "Payment received with thanks via <strong>$paymentMethodName</strong>. This order is prepared for dispatch to the delivery address shown above. If you have any queries, please quote order reference <strong>$safeOrderRef</strong>."
+                                if (customNote.isNotEmpty()) "$baseMsg<br>$customNote" else baseMsg
                             } else {
-                                interpolateSlipText(data.sellerPaymentInstructions, data)
-                                    ?: "Please send payment with the reference <strong>${data.orderRef}</strong>. Once payment clears, the item will be dispatched via insured post."
+                                escapeHtmlLines(interpolateSlipText(data.sellerPaymentInstructions, data))
+                                    .ifEmpty { "Please send payment with the reference <strong>$safeOrderRef</strong>. Once payment clears, the item will be dispatched via insured post." }
                             }
                         }</p>
                     </div>
@@ -349,19 +379,19 @@ object OrderSlipGenerator {
                         <div class="cut-notice">✂ Please detach and enclose this slip with your Cheque or Postal Order payment ✂</div>
                         <div class="parties">
                             <div class="party-block">
-                                <div><strong>Buyer:</strong> ${data.buyerName}</div>
-                                <div><strong>Order Ref:</strong> ${data.orderRef}</div>
-                                <div><strong>Item SKU:</strong> ${data.sku}</div>
+                                <div><strong>Buyer:</strong> $safeBuyerName</div>
+                                <div><strong>Order Ref:</strong> $safeOrderRef</div>
+                                <div><strong>Item SKU:</strong> $safeSku</div>
                             </div>
                             <div class="party-block order-meta">
-                                <div><strong>Total Enclosed:</strong> $sym$totalFormatted</div>
+                                <div><strong>Total Enclosed:</strong> $safeSym$totalFormatted</div>
                                 <div><strong>Method:</strong> $paymentMethodName</div>
                             </div>
                         </div>
                     </div>
                     """ else """
                     <div style="border-top: 1px solid #eee; padding-top: 16px; text-align: center; font-size: 12px; color: #666;">
-                        Thank you for your order with ${data.storeName}! Returns accepted within 10 days of receipt.
+                        Thank you for your order with $safeStoreName! Returns accepted within 10 days of receipt.
                     </div>
                     """}
                 </div>
@@ -372,12 +402,13 @@ object OrderSlipGenerator {
 
     fun generatePickingListHtml(data: OrderSlipData): String {
         val sortedItems = data.effectiveLineItems.sortedBy { it.storageLocation ?: "ZZZ" }
+        val safeOrderRef = escapeHtml(data.orderRef)
         return """
             <!DOCTYPE html>
             <html lang="en">
             <head>
                 <meta charset="UTF-8">
-                <title>Picking List - ${data.orderRef}</title>
+                <title>Picking List - $safeOrderRef</title>
                 <style>
                     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; margin: 0; padding: 24px; color: #1c1917; font-size: 13px; line-height: 1.4; }
                     .header { display: flex; justify-content: space-between; border-bottom: 2px solid #041E49; padding-bottom: 12px; margin-bottom: 20px; }
@@ -396,19 +427,19 @@ object OrderSlipGenerator {
             <body>
                 <div class="header">
                     <div>
-                        <div class="store-title">${data.storeName}</div>
+                        <div class="store-title">${escapeHtml(data.storeName)}</div>
                         <div style="color: #64748b; font-size: 11px;">Warehouse Picking & Fulfillment Sheet</div>
                     </div>
                     <div class="doc-title">
                         ORDER PICKING LIST<br>
-                        <span style="font-size: 12px; font-weight: normal; color: #334155;">Ref: <strong>${data.orderRef}</strong></span>
+                        <span style="font-size: 12px; font-weight: normal; color: #334155;">Ref: <strong>$safeOrderRef</strong></span>
                     </div>
                 </div>
 
                 <div class="meta-row">
-                    <div><strong>Buyer:</strong> ${data.buyerName}</div>
-                    <div><strong>Date:</strong> ${data.date}</div>
-                    <div><strong>Delivery Method:</strong> ${data.deliveryMethod ?: "Standard Post"}</div>
+                    <div><strong>Buyer:</strong> ${escapeHtml(data.buyerName)}</div>
+                    <div><strong>Date:</strong> ${escapeHtml(data.date)}</div>
+                    <div><strong>Delivery Method:</strong> ${escapeHtml(data.deliveryMethod ?: "Standard Post")}</div>
                     <div><strong>Total Items:</strong> ${sortedItems.size}</div>
                 </div>
 
@@ -428,10 +459,10 @@ object OrderSlipGenerator {
                             """
                             <tr>
                                 <td style="text-align: center;"><span class="checkbox"></span></td>
-                                <td><span class="loc-badge">${item.storageLocation ?: "Not Specified"}</span></td>
-                                <td><strong>${item.sku}</strong></td>
-                                <td>${item.title}</td>
-                                <td>${item.conditionGrade ?: "-"}</td>
+                                <td><span class="loc-badge">${escapeHtml(item.storageLocation ?: "Not Specified")}</span></td>
+                                <td><strong>${escapeHtml(item.sku)}</strong></td>
+                                <td>${escapeHtml(item.title)}</td>
+                                <td>${escapeHtml(item.conditionGrade ?: "-")}</td>
                                 <td style="text-align: center;"><strong>1</strong></td>
                             </tr>
                             """.trimIndent()

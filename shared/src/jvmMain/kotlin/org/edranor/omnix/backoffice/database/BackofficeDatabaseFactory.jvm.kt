@@ -19,6 +19,7 @@ package org.edranor.omnix.backoffice.database
 
 import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import org.edranor.omnix.backoffice.platform.BackofficeSecretVault
 import org.edranor.omnix.backoffice.platform.FilesystemPermissionHardener
 import java.io.File
 
@@ -34,6 +35,7 @@ object BackofficeDatabaseFactory {
         val driver = JdbcSqliteDriver("jdbc:sqlite:${dbFile.absolutePath}")
         val database = BackofficeDatabaseManager.initializeDatabase(driver)
         FilesystemPermissionHardener.hardenSqliteDatabaseFiles(dbFile)
+        BackofficeSecretVault.registerDatabaseFile(database, dbFile)
         return database
     }
 
@@ -42,6 +44,7 @@ object BackofficeDatabaseFactory {
         val driver = JdbcSqliteDriver("jdbc:sqlite:${dbFile.absolutePath}")
         val database = BackofficeDatabaseManager.initializeDatabase(driver)
         FilesystemPermissionHardener.hardenSqliteDatabaseFiles(dbFile)
+        BackofficeSecretVault.registerDatabaseFile(database, dbFile)
         return ManagedBackofficeDatabase(
             database = database,
             driver = driver,

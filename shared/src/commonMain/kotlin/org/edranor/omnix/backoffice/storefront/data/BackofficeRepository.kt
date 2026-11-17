@@ -28,6 +28,7 @@ import org.edranor.omnix.backoffice.database.Storefront_order
 import org.edranor.omnix.backoffice.database.Storefront_reservation
 import org.edranor.omnix.backoffice.database.Sync_event_log
 import org.edranor.omnix.backoffice.platform.BackupEncryptionConfig
+import org.edranor.omnix.backoffice.platform.BackofficeSecretVault
 import org.edranor.omnix.backoffice.storefront.domain.PluginStateDto
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateConfig
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateOption
@@ -43,6 +44,40 @@ class BackofficeRepository(
     private val queries = db.backofficeDatabaseQueries
     private val json = Json { ignoreUnknownKeys = true }
     private val encodeJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    init {
+        try {
+            queries.repairSyncEventTimestamps()
+        } catch (_: Exception) {
+        }
+        try {
+            migratePlaintextSecretSettings()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun migratePlaintextSecretSettings() {
+        for (secretKey in BackofficeSecretVault.SECRET_SETTING_KEYS) {
+            val stored = queries.getSetting(secretKey).executeAsOneOrNull() ?: continue
+            if (stored.isNotEmpty() && !stored.startsWith("enc:bo1:")) {
+                val encrypted = BackofficeSecretVault.encryptSettingValue(db, secretKey, stored)
+                queries.setSetting(secretKey, encrypted)
+            }
+        }
+    }
+
+    private fun readDecryptedSetting(key: String): String? {
+        val stored = queries.getSetting(key).executeAsOneOrNull() ?: return null
+        if (!BackofficeSecretVault.isSecretSettingKey(key)) return stored
+        val res = BackofficeSecretVault.decryptSettingValue(db, key, stored) ?: return null
+        if (res.needsRewrap && res.plaintext.isNotEmpty()) {
+            try {
+                queries.setSetting(key, BackofficeSecretVault.encryptSettingValue(db, key, res.plaintext))
+            } catch (_: Exception) {
+            }
+        }
+        return res.plaintext
+    }
 
     fun transaction(block: () -> Unit) {
         db.transaction {
@@ -384,18 +419,23 @@ class BackofficeRepository(
     }
 
     fun getRecentSyncEvents(limit: Long = 50L): List<Sync_event_log> {
-        queries.repairSyncEventTimestamps()
         return queries.getRecentSyncEvents(limit).executeAsList()
     }
 
     fun getAllSyncEvents(): List<Sync_event_log> {
-        queries.repairSyncEventTimestamps()
         return queries.getAllSyncEvents().executeAsList()
     }
 
     // Settings
     fun getSetting(key: String): String? {
-        val raw = queries.getSetting(key).executeAsOneOrNull()?.trim() ?: return null
+        val stored = readDecryptedSetting(key) ?: return null
+        if (key == "smtp_pass" || key.endsWith("_json")) {
+            return stored
+        }
+        val raw = stored.trim()
+        if (key in setOf("storefront_token", "pulse_api_key", "local_ipc_token")) {
+            return raw
+        }
         return if (raw.length >= 2 && ((raw.startsWith("'") && raw.endsWith("'")) || (raw.startsWith("\"") && raw.endsWith("\"")))) {
             raw.substring(1, raw.length - 1).trim()
         } else {
@@ -404,7 +444,12 @@ class BackofficeRepository(
     }
 
     fun setSetting(key: String, value: String) {
-        queries.setSetting(key, value)
+        val storedValue = if (BackofficeSecretVault.isSecretSettingKey(key) && value.isNotEmpty()) {
+            BackofficeSecretVault.encryptSettingValue(db, key, value)
+        } else {
+            value
+        }
+        queries.setSetting(key, storedValue)
     }
 
     fun isDaemonPaused(): Boolean {
@@ -709,12 +754,12 @@ class BackofficeRepository(
     // =========================================================================
 
     fun getRawSetting(key: String): String? {
-        return queries.getSetting(key).executeAsOneOrNull()?.trim()
+        return readDecryptedSetting(key)?.trim()
     }
 
     fun saveStorefrontConfigSnapshot(payload: StorefrontConfigPayload) {
         val encoded = encodeJson.encodeToString(StorefrontConfigPayload.serializer(), payload)
-        queries.setSetting("storefront_config_json", encoded)
+        setSetting("storefront_config_json", encoded)
     }
 
     fun getStorefrontConfigSnapshot(): StorefrontConfigPayload? {

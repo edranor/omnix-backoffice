@@ -19,6 +19,7 @@ package org.edranor.omnix.backoffice.ui.fulfillment
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -177,7 +178,7 @@ class FulfillmentViewModel(
     private val apiClient: StorefrontApiClient,
     private val documentPrinter: DocumentPrinter? = null,
     private val orchestrator: StorefrontSyncOrchestrator? = null,
-    private val scope: CoroutineScope = CoroutineScope(Dispatchers.Default),
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) {
     private val json = Json {
         ignoreUnknownKeys = true

@@ -980,4 +980,117 @@ class SqliteWarehouseGatewayTest {
             snapDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun testGetImageBytesEnforcesDirectoryConfinementAndMagicBytes() = runTest {
+        val dbDir = tempDbFile.parentFile!!
+        val validPng = File(dbDir, "valid_coin_${System.nanoTime()}.png")
+        val fakeImage = File(dbDir, "not_an_image_${System.nanoTime()}.txt")
+        val siblingDir = java.nio.file.Files.createTempDirectory(dbDir.toPath(), "${dbDir.name}_evil_").toFile()
+        val outsidePng = File(siblingDir, "outside.png")
+        val pngHeader = byteArrayOf(
+            0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D,
+        )
+        try {
+            validPng.writeBytes(pngHeader)
+            fakeImage.writeText("plain-text-not-an-image")
+            outsidePng.writeBytes(pngHeader)
+
+            DriverManager.getConnection("jdbc:sqlite:${tempDbFile.absolutePath}").use { c ->
+                c.createStatement().use { stmt ->
+                    stmt.execute("DROP TABLE IF EXISTS images")
+                    stmt.execute("CREATE TABLE images (hash TEXT PRIMARY KEY, path TEXT, data BLOB)")
+                }
+                c.prepareStatement("INSERT INTO images (hash, path, data) VALUES (?, ?, NULL)").use { stmt ->
+                    stmt.setString(1, "hash_valid_png")
+                    stmt.setString(2, validPng.name)
+                    stmt.executeUpdate()
+
+                    stmt.setString(1, "hash_fake_txt")
+                    stmt.setString(2, fakeImage.name)
+                    stmt.executeUpdate()
+
+                    stmt.setString(1, "hash_outside_trav")
+                    stmt.setString(2, "../${siblingDir.name}/${outsidePng.name}")
+                    stmt.executeUpdate()
+                }
+            }
+
+            val okBytes = gateway.getImageBytes("hash_valid_png")
+            assertNotNull(okBytes)
+            assertEquals(pngHeader.toList(), okBytes.toList())
+
+            kotlin.test.assertNull(gateway.getImageBytes("hash_fake_txt"))
+            kotlin.test.assertNull(gateway.getImageBytes("hash_outside_trav"))
+        } finally {
+            validPng.delete()
+            fakeImage.delete()
+            siblingDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun testMarkItemSoldPersistsSoldPriceAndBatchSkipsSiblingDatabases() = runTest {
+        DriverManager.getConnection("jdbc:sqlite:${tempDbFile.absolutePath}").use { c ->
+            c.createStatement().use { stmt ->
+                stmt.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS inventory_item_financial (
+                        inventory_item_id TEXT PRIMARY KEY,
+                        purchase_price REAL,
+                        current_value REAL,
+                        sold_price REAL,
+                        currency TEXT DEFAULT 'GBP'
+                    );
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        assertTrue(gateway.markItemSold("inv_sov_1", 512.50, "2026-11-17", "Collector X"))
+        val updated = gateway.getItemById("inv_sov_1")
+        assertNotNull(updated)
+        assertEquals(512.50, updated.soldPrice)
+
+        val multiDir = java.nio.file.Files.createTempDirectory("omnix-multi-wh-").toFile()
+        try {
+            val dbA = File(multiDir, "collection_a.db")
+            val dbB = File(multiDir, "collection_b.db")
+            tempDbFile.copyTo(dbA, overwrite = true)
+            tempDbFile.copyTo(dbB, overwrite = true)
+            DriverManager.getConnection("jdbc:sqlite:${dbB.absolutePath}").use { c ->
+                c.createStatement().use { stmt ->
+                    stmt.execute("DELETE FROM inventory_item_storefront")
+                    stmt.execute("DELETE FROM inventory_item")
+                }
+            }
+
+            val multiGateway = SqliteWarehouseGateway(explicitDatabasePath = multiDir.absolutePath)
+            val batchCount = multiGateway.updateStorefrontTrackingBatch(
+                listOf(
+                    WarehouseTrackingUpdate(
+                        inventoryItemId = "inv_sov_1",
+                        storefrontListingId = "lst_multi_1",
+                        sku = "COIN-999",
+                        status = "ACTIVE",
+                        askingPrice = 499.0,
+                        showcaseUrl = "https://shop.example.com/item/lst_multi_1",
+                    ),
+                ),
+            )
+            assertEquals(1, batchCount)
+
+            DriverManager.getConnection("jdbc:sqlite:${dbB.absolutePath}").use { c ->
+                c.createStatement().use { stmt ->
+                    stmt.executeQuery("SELECT COUNT(*) FROM inventory_item_storefront").use { rs ->
+                        assertTrue(rs.next())
+                        assertEquals(0, rs.getInt(1))
+                    }
+                }
+            }
+        } finally {
+            multiDir.deleteRecursively()
+        }
+    }
 }

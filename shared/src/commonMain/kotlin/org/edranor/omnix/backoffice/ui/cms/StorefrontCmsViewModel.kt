@@ -19,6 +19,7 @@ package org.edranor.omnix.backoffice.ui.cms
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -153,7 +154,7 @@ London, WC2N 5DU, United Kingdom
 class StorefrontCmsViewModel(
     private val repository: BackofficeRepository,
     private val apiClient: StorefrontApiClient,
-    private val scope: CoroutineScope = CoroutineScope(Dispatchers.Default),
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) {
     private val _uiState = MutableStateFlow(StorefrontCmsUiState())
     val uiState: StateFlow<StorefrontCmsUiState> = _uiState.asStateFlow()

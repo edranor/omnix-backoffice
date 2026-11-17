@@ -717,9 +717,18 @@ class ShopDataExporter(
     }
 
     private fun csvCell(raw: String): String {
-        val needsQuotes = raw.contains(',') || raw.contains('"') || raw.contains('\n') || raw.contains('\r')
-        if (!needsQuotes) return raw
-        return "\"${raw.replace("\"", "\"\"")}\""
+        val safe = if (
+            raw.isNotEmpty() &&
+            raw[0] in charArrayOf('=', '+', '-', '@', '\t', '\r') &&
+            raw.trim().toDoubleOrNull() == null
+        ) {
+            "'$raw"
+        } else {
+            raw
+        }
+        val needsQuotes = safe.contains(',') || safe.contains('"') || safe.contains('\n') || safe.contains('\r')
+        if (!needsQuotes) return safe
+        return "\"${safe.replace("\"", "\"\"")}\""
     }
 
     private fun sanitizeExportAttributes(attrs: Map<String, String>): Map<String, String> {

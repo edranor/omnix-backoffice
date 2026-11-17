@@ -50,6 +50,8 @@ data class ReportsUiState(
     val summary: SalesReportSummary = SalesReportSummary(),
     val channelBreakdown: List<ChannelBreakdownRow> = emptyList(),
     val categoryBreakdown: List<CategoryBreakdownRow> = emptyList(),
+    val availableCurrencies: List<String> = listOf("GBP"),
+    val selectedCurrency: String? = null,
     val lastExportPath: String? = null,
     val feedbackMessage: String? = null,
     val isError: Boolean = false,
@@ -404,6 +406,13 @@ class ReportsViewModel(
         return result.sortedWith(compareByDescending<SalesReportLineItem> { it.date }.thenByDescending { it.orderNumber })
     }
 
+    private fun round2(v: Double): Double = kotlin.math.round(v * 100.0) / 100.0
+
+    fun selectCurrency(currency: String) {
+        val norm = currency.trim().uppercase().takeIf { it.isNotEmpty() }
+        _uiState.update { recomputeDerivedState(it.copy(selectedCurrency = norm)) }
+    }
+
     private fun recomputeDerivedState(state: ReportsUiState): ReportsUiState {
         val today = referenceDateProvider()
         val filtered = state.allLineItems.filter { item ->
@@ -426,19 +435,28 @@ class ReportsViewModel(
             matchesDate && matchesChannel && matchesQuery
         }
 
-        val distinctOrderIds = filtered.map { it.orderNumber }.distinct()
+        val currencies = filtered
+            .map { it.currency.trim().uppercase().ifEmpty { "GBP" } }
+            .distinct()
+            .sortedWith(compareBy<String> { if (it == "GBP") 0 else 1 }.thenBy { it })
+            .ifEmpty { listOf("GBP") }
+        val activeCurrency = state.selectedCurrency?.uppercase()?.takeIf { it in currencies } ?: currencies.first()
+        val currencyFiltered = filtered.filter {
+            it.currency.trim().uppercase().ifEmpty { "GBP" } == activeCurrency
+        }
+
+        val distinctOrderIds = currencyFiltered.map { it.orderNumber }.distinct()
         val orderCount = distinctOrderIds.size
-        val itemsSoldCount = filtered.size
-        val totalNetSales = filtered.sumOf { it.salePrice }
-        val totalCogs = filtered.sumOf { it.effectiveCost }
-        val totalGrossProfit = totalNetSales - totalCogs
-        val grossMarginPercent = if (totalNetSales > 0.0) (totalGrossProfit / totalNetSales) * 100.0 else 0.0
-        val totalPostage = filtered.sumOf { it.allocatedPostage }
-        val totalTax = filtered.sumOf { it.allocatedTax }
-        val totalMarginVat = filtered.sumOf { it.marginSchemeVat }
-        val totalGrossRevenue = totalNetSales + totalPostage + totalTax
-        val aov = if (orderCount > 0) totalNetSales / orderCount else 0.0
-        val currency = filtered.firstOrNull()?.currency ?: "GBP"
+        val itemsSoldCount = currencyFiltered.size
+        val totalNetSales = round2(currencyFiltered.sumOf { it.salePrice })
+        val totalCogs = round2(currencyFiltered.sumOf { it.effectiveCost })
+        val totalGrossProfit = round2(totalNetSales - totalCogs)
+        val grossMarginPercent = if (totalNetSales > 0.0) round2((totalGrossProfit / totalNetSales) * 100.0) else 0.0
+        val totalPostage = round2(currencyFiltered.sumOf { it.allocatedPostage })
+        val totalTax = round2(currencyFiltered.sumOf { it.allocatedTax })
+        val totalMarginVat = round2(currencyFiltered.sumOf { it.marginSchemeVat })
+        val totalGrossRevenue = round2(totalNetSales + totalPostage + totalTax)
+        val aov = if (orderCount > 0) round2(totalNetSales / orderCount) else 0.0
 
         val summary = SalesReportSummary(
             orderCount = orderCount,
@@ -452,15 +470,15 @@ class ReportsViewModel(
             totalMarginSchemeVat = totalMarginVat,
             totalGrossRevenue = totalGrossRevenue,
             averageOrderValue = aov,
-            currency = currency,
+            currency = activeCurrency,
         )
 
-        val channelBreakdown = filtered
+        val channelBreakdown = currencyFiltered
             .groupBy { it.channel.uppercase() }
             .map { (ch, rows) ->
-                val chSales = rows.sumOf { it.salePrice }
-                val chProfit = rows.sumOf { it.grossProfit }
-                val share = if (totalNetSales > 0.0) (chSales / totalNetSales) * 100.0 else 0.0
+                val chSales = round2(rows.sumOf { it.salePrice })
+                val chProfit = round2(rows.sumOf { it.grossProfit })
+                val share = if (totalNetSales > 0.0) round2((chSales / totalNetSales) * 100.0) else 0.0
                 ChannelBreakdownRow(
                     channel = ch,
                     orderCount = rows.map { it.orderNumber }.distinct().size,
@@ -472,24 +490,26 @@ class ReportsViewModel(
             }
             .sortedByDescending { it.netSales }
 
-        val categoryBreakdown = filtered
+        val categoryBreakdown = currencyFiltered
             .groupBy { it.categoryName }
             .map { (cat, rows) ->
                 CategoryBreakdownRow(
                     categoryName = cat,
                     itemCount = rows.size,
-                    netSales = rows.sumOf { it.salePrice },
-                    cogs = rows.sumOf { it.effectiveCost },
-                    grossProfit = rows.sumOf { it.grossProfit },
+                    netSales = round2(rows.sumOf { it.salePrice }),
+                    cogs = round2(rows.sumOf { it.effectiveCost }),
+                    grossProfit = round2(rows.sumOf { it.grossProfit }),
                 )
             }
             .sortedByDescending { it.netSales }
 
         return state.copy(
-            filteredLineItems = filtered,
+            filteredLineItems = currencyFiltered,
             summary = summary,
             channelBreakdown = channelBreakdown,
             categoryBreakdown = categoryBreakdown,
+            availableCurrencies = currencies,
+            selectedCurrency = activeCurrency,
         )
     }
 
@@ -559,10 +579,35 @@ class ReportsViewModel(
     }
 
     private fun escapeCsv(raw: String): String {
-        return if (raw.contains(',') || raw.contains('"') || raw.contains('\n') || raw.contains('\r')) {
-            "\"${raw.replace("\"", "\"\"")}\""
+        val safe = if (
+            raw.isNotEmpty() &&
+            raw[0] in charArrayOf('=', '+', '-', '@', '\t', '\r') &&
+            raw.trim().toDoubleOrNull() == null
+        ) {
+            "'$raw"
         } else {
             raw
+        }
+        return if (safe.contains(',') || safe.contains('"') || safe.contains('\n') || safe.contains('\r')) {
+            "\"${safe.replace("\"", "\"\"")}\""
+        } else {
+            safe
+        }
+    }
+
+    private fun escapeHtml(raw: String?): String {
+        if (raw.isNullOrEmpty()) return ""
+        return buildString(raw.length) {
+            for (ch in raw) {
+                when (ch) {
+                    '&' -> append("&amp;")
+                    '<' -> append("&lt;")
+                    '>' -> append("&gt;")
+                    '"' -> append("&quot;")
+                    '\'' -> append("&#39;")
+                    else -> append(ch)
+                }
+            }
         }
     }
 
@@ -627,15 +672,19 @@ class ReportsViewModel(
         val storeName = repository.getSetting("packing_slip_header")?.takeIf { it.isNotBlank() }
             ?: repository.getSetting("storefront_name") ?: "Omnix BackOffice"
 
+        val safeStoreName = escapeHtml(storeName)
+        val safeTemplateTitle = state.selectedTemplate.title
+        val safeSym = escapeHtml(sym)
+
         val headersHtml = cols.joinToString("\n") { col ->
             val alignClass = if (col.isNumeric) " class=\"num\"" else ""
-            "<th$alignClass>${col.header}</th>"
+            "<th$alignClass>${escapeHtml(col.header)}</th>"
         }
 
         val rowsHtml = state.filteredLineItems.joinToString("\n") { item ->
             val cells = cols.joinToString("") { col ->
                 val alignClass = if (col.isNumeric) " class=\"num\"" else ""
-                "<td$alignClass>${formatCellValue(item, col, sym)}</td>"
+                "<td$alignClass>${escapeHtml(formatCellValue(item, col, sym))}</td>"
             }
             "<tr>$cells</tr>"
         }
@@ -644,7 +693,7 @@ class ReportsViewModel(
             """
             <div class="kpi">
                 <div class="kpi-label">Tax / VAT</div>
-                <div class="kpi-val">$sym${"%.2f".format(sum.totalTax)}</div>
+                <div class="kpi-val">$safeSym${"%.2f".format(sum.totalTax)}</div>
             </div>
             """.trimIndent()
         } else ""
@@ -653,7 +702,7 @@ class ReportsViewModel(
             """
             <div class="kpi">
                 <div class="kpi-label">Margin Scheme VAT (1/6)</div>
-                <div class="kpi-val">$sym${"%.2f".format(sum.totalMarginSchemeVat)}</div>
+                <div class="kpi-val">$safeSym${"%.2f".format(sum.totalMarginSchemeVat)}</div>
             </div>
             """.trimIndent()
         } else ""
@@ -663,7 +712,7 @@ class ReportsViewModel(
             <html lang="en">
             <head>
                 <meta charset="UTF-8">
-                <title>${state.selectedTemplate.title} - $storeName</title>
+                <title>$safeTemplateTitle - $safeStoreName</title>
                 <style>
                     body { font-family: 'Helvetica Neue', Arial, sans-serif; color: #1a1a1a; margin: 24px; }
                     h1 { color: #041E49; margin: 0 0 4px 0; font-size: 22px; }
@@ -679,24 +728,24 @@ class ReportsViewModel(
                 </style>
             </head>
             <body>
-                <h1>$storeName — ${state.selectedTemplate.title}</h1>
-                <div class="meta">Period: ${state.datePreset.label} | Channel: ${state.channelFilter} | Orders: ${sum.orderCount} | Items Sold: ${sum.itemsSoldCount}</div>
+                <h1>$safeStoreName — $safeTemplateTitle</h1>
+                <div class="meta">Period: ${escapeHtml(state.datePreset.label)} | Channel: ${escapeHtml(state.channelFilter)} | Currency: ${escapeHtml(sum.currency)} | Orders: ${sum.orderCount} | Items Sold: ${sum.itemsSoldCount}</div>
                 <div class="kpis">
                     <div class="kpi">
                         <div class="kpi-label">Net Item Sales</div>
-                        <div class="kpi-val">$sym${"%.2f".format(sum.totalNetSales)}</div>
+                        <div class="kpi-val">$safeSym${"%.2f".format(sum.totalNetSales)}</div>
                     </div>
                     <div class="kpi">
                         <div class="kpi-label">Purchase Cost (COGS)</div>
-                        <div class="kpi-val">$sym${"%.2f".format(sum.totalCogs)}</div>
+                        <div class="kpi-val">$safeSym${"%.2f".format(sum.totalCogs)}</div>
                     </div>
                     <div class="kpi">
                         <div class="kpi-label">Gross Profit (${"%.1f".format(sum.grossMarginPercent)}%)</div>
-                        <div class="kpi-val">$sym${"%.2f".format(sum.totalGrossProfit)}</div>
+                        <div class="kpi-val">$safeSym${"%.2f".format(sum.totalGrossProfit)}</div>
                     </div>
                     <div class="kpi">
                         <div class="kpi-label">Postage Collected</div>
-                        <div class="kpi-val">$sym${"%.2f".format(sum.totalPostage)}</div>
+                        <div class="kpi-val">$safeSym${"%.2f".format(sum.totalPostage)}</div>
                     </div>
                     $taxKpiHtml
                     $marginVatKpiHtml

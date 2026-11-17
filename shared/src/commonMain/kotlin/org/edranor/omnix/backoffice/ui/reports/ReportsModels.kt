@@ -125,7 +125,7 @@ data class SalesReportLineItem(
     val effectiveCost: Double get() = purchaseCost ?: 0.0
     val grossProfit: Double get() = salePrice - effectiveCost
     val marginPercent: Double get() = if (salePrice > 0.0) (grossProfit / salePrice) * 100.0 else 0.0
-    val marginSchemeVat: Double get() = if (grossProfit > 0.0) grossProfit / 6.0 else 0.0
+    val marginSchemeVat: Double get() = if (purchaseCost != null && grossProfit > 0.0) grossProfit / 6.0 else 0.0
     val totalCollected: Double get() = salePrice + allocatedPostage + allocatedTax
 }
 

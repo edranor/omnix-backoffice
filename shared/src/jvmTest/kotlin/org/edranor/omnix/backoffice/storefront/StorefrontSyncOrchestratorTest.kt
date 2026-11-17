@@ -64,6 +64,7 @@ class StorefrontSyncOrchestratorTest {
     private val publishedListingPayloads = mutableListOf<String>()
     private val uploadedImageHashes = mutableListOf<String>()
     private var syncUpdatesResponseOverride: String? = null
+    private var listingsGetResponseOverride: String? = null
 
     @Before
     fun setUp() {
@@ -101,6 +102,8 @@ class StorefrontSyncOrchestratorTest {
                         ]
                     }
                     """.trimIndent()
+                } else if (listingsGetResponseOverride != null) {
+                    listingsGetResponseOverride!!
                 } else if (query.contains("status=all") || query.isBlank()) {
                     """
                     {
@@ -958,6 +961,78 @@ class StorefrontSyncOrchestratorTest {
         assertEquals(2, decoded.customersCount)
         assertEquals(2, decoded.ordersCount)
         assertEquals(java.time.Instant.ofEpochMilli(backupEpochMs).toString(), decoded.lastBackupAt)
+    }
+
+    @Test
+    fun testReconcileCatalogPreservesExistingListingPayloadAndNormalizesRemoteListings() = runTest {
+        val baseUrl = "http://127.0.0.1:$port"
+        val token = "test_token"
+
+        val existingPayload = ListingPayload(
+            inventoryItemId = "inv_existing_payload_1",
+            targetChannel = "direct",
+            pricing = ListingPricing(askingPrice = 40.0, currency = "GBP"),
+            item = ListingItemDetails(
+                title = "1902 Edward VII Crown",
+                sku = "COIN-55001",
+                attributes = mapOf("Grade" to "EF", "Metal" to "Silver"),
+                imageHashes = listOf(
+                    ListingImageHash(hash = "hash_preserved_obv", role = "PRIMARY_OBVERSE"),
+                ),
+            ),
+            sku = "COIN-55001",
+            storefrontListingId = "lst_ex_1",
+            status = "ACTIVE",
+        )
+        repository.saveListing(
+            inventoryItemId = "inv_existing_payload_1",
+            storefrontListingId = "lst_ex_1",
+            sku = "COIN-55001",
+            listingStatus = "ACTIVE",
+            askingPrice = 40.0,
+            payloadJson = Json.encodeToString(ListingPayload.serializer(), existingPayload),
+        )
+
+        listingsGetResponseOverride = """
+            {
+                "listings": [
+                    {
+                        "storefrontListingId": "lst_ex_1",
+                        "inventoryItemId": "inv_existing_payload_1",
+                        "sku": "COIN-55001",
+                        "status": "RESERVED",
+                        "targetChannel": "direct",
+                        "pricing": { "askingPrice": 42.5, "currency": "GBP" }
+                    },
+                    {
+                        "storefrontListingId": "lst_new_2",
+                        "inventoryItemId": "inv_new_remote_2",
+                        "sku": "COIN-55002",
+                        "status": "ACTIVE",
+                        "targetChannel": "direct",
+                        "pricing": { "askingPrice": 22.0, "currency": "GBP" },
+                        "item": { "title": "1890 Jubilee Shilling", "sku": "COIN-55002" }
+                    }
+                ]
+            }
+        """.trimIndent()
+
+        orchestrator.reconcileCatalog(baseUrl, token).getOrThrow()
+
+        val preservedRow = repository.getListing("inv_existing_payload_1")
+        assertNotNull(preservedRow)
+        val decodedPreserved = Json.decodeFromString(ListingPayload.serializer(), preservedRow.payload_json)
+        assertEquals("RESERVED", decodedPreserved.status)
+        assertEquals(42.5, decodedPreserved.pricing.askingPrice!!, 0.001)
+        assertEquals("EF", decodedPreserved.item.attributes["Grade"])
+        assertEquals(listOf("hash_preserved_obv"), decodedPreserved.item.imageHashes.map { it.hash })
+
+        val newRow = repository.getListing("inv_new_remote_2")
+        assertNotNull(newRow)
+        val decodedNew = Json.decodeFromString(ListingPayload.serializer(), newRow.payload_json)
+        assertEquals("COIN-55002", decodedNew.sku)
+        assertEquals("1890 Jubilee Shilling", decodedNew.item.title)
+        assertEquals("ACTIVE", decodedNew.status)
     }
 
     private class FakeWarehouseGateway : WarehouseGateway {

@@ -47,6 +47,68 @@ class SqliteWarehouseGateway(
     private val json = Json { ignoreUnknownKeys = true }
     private val walInitializedFiles = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
+    private fun isValidImageMagic(bytes: ByteArray): Boolean {
+        if (bytes.size < 4) return false
+        // JPEG: FF D8 FF
+        if (bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()) return true
+        // PNG: 89 50 4E 47 0D 0A 1A 0A
+        if (bytes.size >= 8 &&
+            bytes[0] == 0x89.toByte() &&
+            bytes[1] == 0x50.toByte() &&
+            bytes[2] == 0x4E.toByte() &&
+            bytes[3] == 0x47.toByte() &&
+            bytes[4] == 0x0D.toByte() &&
+            bytes[5] == 0x0A.toByte() &&
+            bytes[6] == 0x1A.toByte() &&
+            bytes[7] == 0x0A.toByte()
+        ) {
+            return true
+        }
+        // GIF: GIF87a / GIF89a
+        if (bytes.size >= 6 &&
+            bytes[0] == 0x47.toByte() &&
+            bytes[1] == 0x49.toByte() &&
+            bytes[2] == 0x46.toByte() &&
+            bytes[3] == 0x38.toByte() &&
+            (bytes[4] == 0x37.toByte() || bytes[4] == 0x39.toByte()) &&
+            bytes[5] == 0x61.toByte()
+        ) {
+            return true
+        }
+        // WebP: RIFF....WEBP
+        if (bytes.size >= 12 &&
+            bytes[0] == 0x52.toByte() &&
+            bytes[1] == 0x49.toByte() &&
+            bytes[2] == 0x46.toByte() &&
+            bytes[3] == 0x46.toByte() &&
+            bytes[8] == 0x57.toByte() &&
+            bytes[9] == 0x45.toByte() &&
+            bytes[10] == 0x42.toByte() &&
+            bytes[11] == 0x50.toByte()
+        ) {
+            return true
+        }
+        return false
+    }
+
+    private fun readConfinedImageFile(dbFile: File, rawPath: String?): ByteArray? {
+        if (rawPath.isNullOrBlank()) return null
+        return try {
+            val allowedRoot = dbFile.canonicalFile.parentFile ?: return null
+            val rootPrefix = allowedRoot.canonicalPath.trimEnd(File.separatorChar) + File.separator
+            val candidate = File(rawPath).let { if (it.isAbsolute) it else File(allowedRoot, rawPath) }
+            if (Files.isSymbolicLink(candidate.toPath())) return null
+            val canonicalCandidate = candidate.canonicalFile
+            if (!canonicalCandidate.path.startsWith(rootPrefix)) return null
+            if (!canonicalCandidate.exists() || !canonicalCandidate.isFile || !canonicalCandidate.canRead()) return null
+            val size = canonicalCandidate.length()
+            if (size <= 0L || size > 25L * 1024L * 1024L) return null
+            canonicalCandidate.readBytes().takeIf { isValidImageMagic(it) }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     override fun setDatabasePath(path: String?) {
         this.explicitDatabasePath = path
     }
@@ -948,12 +1010,7 @@ class SqliteWarehouseGateway(
                             val rs = stmt.executeQuery()
                             if (rs.next()) {
                                 val path = rs.getString("path")
-                                if (!path.isNullOrBlank()) {
-                                    val f = File(path)
-                                    if (f.exists() && f.canRead()) {
-                                        found = f.readBytes()
-                                    }
-                                }
+                                found = readConfinedImageFile(file, path)
                                 if (found == null) {
                                     val blob = rs.getBytes("data")
                                     if (blob != null && blob.isNotEmpty()) {
@@ -1003,13 +1060,7 @@ class SqliteWarehouseGateway(
                                 while (rs.next()) {
                                     val h = rs.getString("hash") ?: continue
                                     val path = rs.getString("path")
-                                    var found: ByteArray? = null
-                                    if (!path.isNullOrBlank()) {
-                                        val f = File(path)
-                                        if (f.exists() && f.canRead()) {
-                                            found = f.readBytes()
-                                        }
-                                    }
+                                    var found = readConfinedImageFile(file, path)
                                     if (found == null) {
                                         val blob = rs.getBytes("data")
                                         if (blob != null && blob.isNotEmpty()) {
@@ -1070,6 +1121,32 @@ class SqliteWarehouseGateway(
                     c.prepareStatement(updateStorefrontSql).use { stmt ->
                         stmt.setString(1, inventoryItemId)
                         stmt.executeUpdate()
+                    }
+
+                    if (soldPrice != null &&
+                        hasTable(c, "inventory_item_financial") &&
+                        hasColumn(c, "inventory_item_financial", "sold_price")
+                    ) {
+                        val updatedRows = c.prepareStatement(
+                            "UPDATE inventory_item_financial SET sold_price = ? WHERE inventory_item_id = ?"
+                        ).use { stmt ->
+                            stmt.setDouble(1, soldPrice)
+                            stmt.setString(2, inventoryItemId)
+                            stmt.executeUpdate()
+                        }
+                        if (updatedRows == 0) {
+                            val hasCurr = hasColumn(c, "inventory_item_financial", "currency")
+                            val insertSql = if (hasCurr) {
+                                "INSERT INTO inventory_item_financial (inventory_item_id, sold_price, currency) VALUES (?, ?, 'GBP')"
+                            } else {
+                                "INSERT INTO inventory_item_financial (inventory_item_id, sold_price) VALUES (?, ?)"
+                            }
+                            c.prepareStatement(insertSql).use { stmt ->
+                                stmt.setString(1, inventoryItemId)
+                                stmt.setDouble(2, soldPrice)
+                                stmt.executeUpdate()
+                            }
+                        }
                     }
 
                     c.commit()
@@ -1504,14 +1581,29 @@ class SqliteWarehouseGateway(
                 updated_at = CURRENT_TIMESTAMP
         """.trimIndent()
 
+        val ids = items.map { it.inventoryItemId }.distinct()
         for (file in files) {
             val conn = getConnection(file) ?: continue
             conn.use { c ->
+                if (!hasTable(c, "inventory_item") || !hasTable(c, "inventory_item_storefront")) return@use
+                val existingIds = mutableSetOf<String>()
+                for (chunk in ids.chunked(200)) {
+                    val placeholders = chunk.joinToString(",") { "?" }
+                    c.prepareStatement("SELECT id FROM inventory_item WHERE id IN ($placeholders)").use { qStmt ->
+                        chunk.forEachIndexed { idx, id -> qStmt.setString(idx + 1, id) }
+                        val rs = qStmt.executeQuery()
+                        while (rs.next()) {
+                            rs.getString(1)?.let { existingIds.add(it) }
+                        }
+                    }
+                }
+                val matchingItems = items.filter { it.inventoryItemId in existingIds }
+                if (matchingItems.isEmpty()) return@use
                 val prevAuto = c.autoCommit
                 try {
                     c.autoCommit = false
                     c.prepareStatement(sql).use { stmt ->
-                        for (it in items) {
+                        for (it in matchingItems) {
                             stmt.setString(1, it.inventoryItemId)
                             stmt.setString(2, it.storefrontListingId)
                             stmt.setString(3, it.sku)

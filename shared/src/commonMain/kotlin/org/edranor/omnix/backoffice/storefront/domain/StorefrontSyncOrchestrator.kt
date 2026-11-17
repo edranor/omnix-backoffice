@@ -67,6 +67,7 @@ class StorefrontSyncOrchestrator(
     }
     private var syncJob: Job? = null
     private var sseJob: Job? = null
+    private var sseWorkerJob: Job? = null
     private var currentLoopIntervalSeconds: Int = 15
     private var lastAutoBackupCheckMark: kotlin.time.TimeMark? = null
     private val syncMutex = Mutex()
@@ -938,6 +939,61 @@ class StorefrontSyncOrchestrator(
                         remote.item?.sellerNotes ?: existing?.seller_notes
                     }
 
+                    val existingPayload = existing?.payload_json
+                        ?.takeIf { it.isNotBlank() && it != "{}" }
+                        ?.let { raw ->
+                            try {
+                                json.decodeFromString(ListingPayload.serializer(), raw)
+                            } catch (_: Exception) {
+                                null
+                            }
+                        }
+                    val normalizedPayload = when {
+                        whItem != null -> {
+                            StorefrontPayloadBuilder.buildListingPayload(
+                                item = whItem,
+                                sku = sku,
+                                targetChannel = channel,
+                                askingPrice = price ?: 0.0,
+                            ).copy(
+                                storefrontListingId = remote.storefrontListingId,
+                                status = status,
+                            )
+                        }
+                        existingPayload != null -> {
+                            existingPayload.copy(
+                                inventoryItemId = itemId,
+                                targetChannel = channel.lowercase(),
+                                pricing = remote.pricing ?: existingPayload.pricing.copy(
+                                    askingPrice = price ?: existingPayload.pricing.askingPrice,
+                                ),
+                                item = remote.item ?: existingPayload.item,
+                                sku = sku,
+                                storefrontListingId = remote.storefrontListingId,
+                                status = status,
+                            )
+                        }
+                        else -> {
+                            ListingPayload(
+                                inventoryItemId = itemId,
+                                targetChannel = channel.lowercase(),
+                                pricing = remote.pricing ?: ListingPricing(
+                                    askingPrice = price ?: 0.0,
+                                    currency = remote.pricing?.currency ?: "GBP",
+                                ),
+                                item = remote.item ?: ListingItemDetails(
+                                    title = title ?: sku,
+                                    sku = sku,
+                                    sellerNotes = sellerNotes,
+                                ),
+                                sku = sku,
+                                storefrontListingId = remote.storefrontListingId,
+                                status = status,
+                            )
+                        }
+                    }
+                    val normalizedPayloadJson = json.encodeToString(ListingPayload.serializer(), normalizedPayload)
+
                     repository.saveListing(
                         inventoryItemId = itemId,
                         storefrontListingId = remote.storefrontListingId,
@@ -952,7 +1008,7 @@ class StorefrontSyncOrchestrator(
                         currency = remote.pricing?.currency ?: "GBP",
                         listingTitleOverride = title,
                         sellerNotes = sellerNotes,
-                        payloadJson = json.encodeToString(StorefrontRemoteListing.serializer(), remote),
+                        payloadJson = normalizedPayloadJson,
                         lastSyncedAt = remote.updatedAt,
                         createdAt = remote.createdAt,
                     )
@@ -2174,6 +2230,20 @@ class StorefrontSyncOrchestrator(
                 delay(intervalMs)
             }
         }
+        val sseTrigger = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+        sseWorkerJob = scope.launch {
+            for (signal in sseTrigger) {
+                val baseUrl = baseUrlProvider()
+                val token = tokenProvider()
+                if (!baseUrl.isNullOrBlank() && !token.isNullOrBlank() && isActive && !isStopped) {
+                    try {
+                        runSyncCycle(baseUrl, token)
+                    } catch (t: Throwable) {
+                        if (t is kotlinx.coroutines.CancellationException) throw t
+                    }
+                }
+            }
+        }
         sseJob = scope.launch {
             while (isActive && !isStopped) {
                 val baseUrl = baseUrlProvider()
@@ -2185,13 +2255,7 @@ class StorefrontSyncOrchestrator(
                                 // Immediately notify UI observers (e.g. Dashboard health / checkout pulse)
                                 // before the full sync cycle completes.
                                 _syncGeneration.value += 1L
-                                scope.launch {
-                                    try {
-                                        runSyncCycle(baseUrl, token)
-                                    } catch (t: Throwable) {
-                                        if (t is kotlinx.coroutines.CancellationException) throw t
-                                    }
-                                }
+                                sseTrigger.trySend(Unit)
                             }
                         }
                     } catch (t: Throwable) {
@@ -2209,18 +2273,24 @@ class StorefrontSyncOrchestrator(
         syncJob = null
         sseJob?.cancel()
         sseJob = null
+        sseWorkerJob?.cancel()
+        sseWorkerJob = null
     }
 
     suspend fun stopSyncLoopAndAwait() {
         isStopped = true
         val job = syncJob
         val sJob = sseJob
+        val wJob = sseWorkerJob
         syncJob = null
         sseJob = null
+        sseWorkerJob = null
         job?.cancel()
         sJob?.cancel()
+        wJob?.cancel()
         job?.join()
         sJob?.join()
+        wJob?.join()
     }
 
     private suspend fun resolveHumanItemLabel(

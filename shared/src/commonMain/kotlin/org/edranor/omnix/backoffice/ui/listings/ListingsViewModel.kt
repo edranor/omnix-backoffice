@@ -23,6 +23,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.database.Storefront_listing
@@ -90,6 +92,7 @@ class ListingsViewModel(
     }
     private val _uiState = MutableStateFlow(ListingsUiState())
     val uiState: StateFlow<ListingsUiState> = _uiState.asStateFlow()
+    private val publishMutex = Mutex()
 
     init {
         loadData()
@@ -360,161 +363,176 @@ class ListingsViewModel(
         askingPrice: Double? = item.askingPrice ?: item.purchasePrice,
     ) {
         viewModelScope.launch {
+            publishSingleItemInternal(item, channel, askingPrice, reloadAfter = true)
+        }
+    }
+
+    private suspend fun publishSingleItemInternal(
+        item: WarehouseItemSummary,
+        channel: String? = null,
+        askingPrice: Double? = item.askingPrice ?: item.purchasePrice,
+        reloadAfter: Boolean = true,
+    ): Boolean = publishMutex.withLock {
+        if (reloadAfter) {
             _uiState.value = _uiState.value.copy(isLoading = true)
+        }
 
-            val allowZeroPrice = repository.getSetting("allow_zero_price_items")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false
-            val effectivePrice = askingPrice ?: item.askingPrice ?: item.purchasePrice ?: 0.0
-            val minEbayVal = repository.getSetting("min_ebay_item_value")?.trim('\'', '"', ' ')?.toDoubleOrNull() ?: ChannelPolicy.DEFAULT_MIN_EBAY_VALUE
+        val allowZeroPrice = repository.getSetting("allow_zero_price_items")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false
+        val effectivePrice = askingPrice ?: item.askingPrice ?: item.purchasePrice ?: 0.0
+        val minEbayVal = repository.getSetting("min_ebay_item_value")?.trim('\'', '"', ' ')?.toDoubleOrNull() ?: ChannelPolicy.DEFAULT_MIN_EBAY_VALUE
 
-            val explicitOverride = ChannelPolicy.normalizeChannel(channel)
-            if (explicitOverride != null) {
-                warehouseGateway.setItemChannelOverride(item.inventoryItemId, explicitOverride)
-            }
-            val channelRes = ChannelPolicy.resolveForItem(
-                item = item,
-                minEbayItemValue = minEbayVal,
-                explicitOverrideParam = explicitOverride,
-                askingPriceOverride = effectivePrice,
+        val explicitOverride = ChannelPolicy.normalizeChannel(channel)
+        if (explicitOverride != null) {
+            warehouseGateway.setItemChannelOverride(item.inventoryItemId, explicitOverride)
+        }
+        val channelRes = ChannelPolicy.resolveForItem(
+            item = item,
+            minEbayItemValue = minEbayVal,
+            explicitOverrideParam = explicitOverride,
+            askingPriceOverride = effectivePrice,
+        )
+        val resolvedChannel = channelRes.effectiveChannel
+
+        // Pre-publish Validation: Zero Asking Price check
+        if (effectivePrice <= 0.0 && !allowZeroPrice) {
+            warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_INVALID")
+            warehouseGateway.addProvenanceNote(
+                inventoryItemId = item.inventoryItemId,
+                note = "Publishing validation failed: Item asking price is £0.00 and zero-price listings are not permitted by policy.",
+                title = "Validation Failed: £0.00 Price",
             )
-            val resolvedChannel = channelRes.effectiveChannel
+            _uiState.value = _uiState.value.copy(
+                isLoading = if (reloadAfter) false else _uiState.value.isLoading,
+                errorMessage = "Validation failed for ${item.title}: £0.00 asking price is not permitted.",
+            )
+            if (reloadAfter) loadData()
+            return@withLock false
+        }
 
-            // Pre-publish Validation: Zero Asking Price check
-            if (effectivePrice <= 0.0 && !allowZeroPrice) {
-                warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_INVALID")
-                warehouseGateway.addProvenanceNote(
-                    inventoryItemId = item.inventoryItemId,
-                    note = "Publishing validation failed: Item asking price is £0.00 and zero-price listings are not permitted by policy.",
-                    title = "Validation Failed: £0.00 Price",
-                )
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    errorMessage = "Validation failed for ${item.title}: £0.00 asking price is not permitted.",
-                )
-                loadData()
-                return@launch
+        // Pre-publish Validation: Mandatory Images check
+        if (item.images.isEmpty()) {
+            warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_INVALID")
+            warehouseGateway.addProvenanceNote(
+                inventoryItemId = item.inventoryItemId,
+                note = "Publishing validation failed: Item has no images attached. At least one image is required.",
+                title = "Validation Failed: Missing Images",
+            )
+            _uiState.value = _uiState.value.copy(
+                isLoading = if (reloadAfter) false else _uiState.value.isLoading,
+                errorMessage = "Validation failed for ${item.title}: Item has no images attached. At least one image is required.",
+            )
+            if (reloadAfter) loadData()
+            return@withLock false
+        }
+
+        try {
+            val prefix = SkuGenerator.resolveCategoryPrefix(categoryCode = item.categoryCode, categoryName = item.categoryName)
+            val existing = repository.getListing(item.inventoryItemId)
+            val highestSeq = repository.getMaxSkuNumber(prefix)
+            val assignedSku = SkuGenerator.resolveOrGenerateSku(
+                inventoryItemId = item.inventoryItemId,
+                categoryPrefix = prefix,
+                existingSkuForThisItem = existing?.sku ?: item.sku,
+                highestSequenceNumberForPrefix = highestSeq,
+            )
+
+            val payload = StorefrontPayloadBuilder.buildListingPayload(
+                item = item,
+                sku = assignedSku,
+                targetChannel = resolvedChannel,
+                askingPrice = askingPrice,
+            )
+
+            val sfUrl = repository.getSetting("storefront_url")
+            val sfToken = repository.getSetting("storefront_token")
+            var remoteId = existing?.storefront_listing_id
+            var showcaseUrl = existing?.showcase_url
+
+            if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank()) {
+                val pubRes = apiClient.publishListing(sfUrl, sfToken, payload)
+                if (pubRes.isSuccess) {
+                    val resp = pubRes.getOrThrow()
+                    remoteId = resp.storefrontListingId
+                    showcaseUrl = resp.showcaseUrl
+                } else {
+                    // Storefront rejected listing -> transition status to FOR_SALE_INVALID
+                    val errorDetail = pubRes.exceptionOrNull()?.message ?: "Marketplace rejected listing"
+                    warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_INVALID")
+                    warehouseGateway.addProvenanceNote(
+                        inventoryItemId = item.inventoryItemId,
+                        note = "Storefront publishing rejected: $errorDetail",
+                        title = "Publishing Error",
+                    )
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = if (reloadAfter) false else _uiState.value.isLoading,
+                        errorMessage = "Publishing failed for ${item.title}: $errorDetail",
+                    )
+                    if (reloadAfter) loadData()
+                    return@withLock false
+                }
             }
 
-            // Pre-publish Validation: Mandatory Images check
-            if (item.images.isEmpty()) {
-                warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_INVALID")
-                warehouseGateway.addProvenanceNote(
-                    inventoryItemId = item.inventoryItemId,
-                    note = "Publishing validation failed: Item has no images attached. At least one image is required.",
-                    title = "Validation Failed: Missing Images",
-                )
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    errorMessage = "Validation failed for ${item.title}: Item has no images attached. At least one image is required.",
-                )
-                loadData()
-                return@launch
+            if (remoteId.isNullOrBlank()) {
+                remoteId = "lst_${UUID.randomUUID().toString().take(10)}"
             }
 
-            try {
-                val prefix = SkuGenerator.resolveCategoryPrefix(categoryCode = item.categoryCode, categoryName = item.categoryName)
-                val existing = repository.getListing(item.inventoryItemId)
-                val highestSeq = repository.getMaxSkuNumber(prefix)
-                val assignedSku = SkuGenerator.resolveOrGenerateSku(
-                    inventoryItemId = item.inventoryItemId,
-                    categoryPrefix = prefix,
-                    existingSkuForThisItem = existing?.sku ?: item.sku,
-                    highestSequenceNumberForPrefix = highestSeq,
-                )
+            val payloadJson = json.encodeToString(ListingPayload.serializer(), payload)
+            repository.saveListing(
+                inventoryItemId = item.inventoryItemId,
+                storefrontListingId = remoteId,
+                sku = assignedSku,
+                targetChannel = payload.targetChannel,
+                showcaseUrl = showcaseUrl,
+                listingStatus = "ACTIVE",
+                askingPrice = payload.pricing.askingPrice,
+                currency = payload.pricing.currency,
+                listingTitleOverride = item.title,
+                sellerNotes = item.sellerNotes,
+                payloadJson = payloadJson,
+            )
 
-                val payload = StorefrontPayloadBuilder.buildListingPayload(
-                    item = item,
-                    sku = assignedSku,
-                    targetChannel = resolvedChannel,
-                    askingPrice = askingPrice,
-                )
+            warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE")
+            warehouseGateway.updateStorefrontTracking(
+                inventoryItemId = item.inventoryItemId,
+                storefrontListingId = remoteId,
+                sku = assignedSku,
+                status = "ACTIVE",
+                askingPrice = payload.pricing.askingPrice,
+                showcaseUrl = showcaseUrl,
+                targetChannel = payload.targetChannel,
+            )
 
-                val sfUrl = repository.getSetting("storefront_url")
-                val sfToken = repository.getSetting("storefront_token")
-                var remoteId = existing?.storefront_listing_id
-                var showcaseUrl = existing?.showcase_url
+            repository.logSyncEvent(
+                eventId = "evt_pub_${item.inventoryItemId}_${System.currentTimeMillis()}",
+                timestamp = BackofficeRepository.currentIsoTimestamp(),
+                eventType = "ITEM_PUBLISHED",
+                inventoryItemId = item.inventoryItemId,
+                channel = payload.targetChannel,
+                summary = "Published item ${item.title} with SKU $assignedSku on ${payload.targetChannel}.",
+                rawPayloadJson = payloadJson,
+            )
 
-                if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank()) {
-                    val pubRes = apiClient.publishListing(sfUrl, sfToken, payload)
-                    if (pubRes.isSuccess) {
-                        val resp = pubRes.getOrThrow()
-                        remoteId = resp.storefrontListingId
-                        showcaseUrl = resp.showcaseUrl
-                    } else {
-                        // Storefront rejected listing -> transition status to FOR_SALE_INVALID
-                        val errorDetail = pubRes.exceptionOrNull()?.message ?: "Marketplace rejected listing"
-                        warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_INVALID")
-                        warehouseGateway.addProvenanceNote(
-                            inventoryItemId = item.inventoryItemId,
-                            note = "Storefront publishing rejected: $errorDetail",
-                            title = "Publishing Error",
-                        )
-                        _uiState.value = _uiState.value.copy(
-                            isLoading = false,
-                            errorMessage = "Publishing failed for ${item.title}: $errorDetail",
-                        )
-                        loadData()
-                        return@launch
-                    }
-                }
-
-                if (remoteId.isNullOrBlank()) {
-                    remoteId = "lst_${UUID.randomUUID().toString().take(10)}"
-                }
-
-                val payloadJson = json.encodeToString(ListingPayload.serializer(), payload)
-                repository.saveListing(
-                    inventoryItemId = item.inventoryItemId,
-                    storefrontListingId = remoteId,
-                    sku = assignedSku,
-                    targetChannel = payload.targetChannel,
-                    showcaseUrl = showcaseUrl,
-                    listingStatus = "ACTIVE",
-                    askingPrice = payload.pricing.askingPrice,
-                    currency = payload.pricing.currency,
-                    listingTitleOverride = item.title,
-                    sellerNotes = item.sellerNotes,
-                    payloadJson = payloadJson,
-                )
-
-                warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE")
-                warehouseGateway.updateStorefrontTracking(
-                    inventoryItemId = item.inventoryItemId,
-                    storefrontListingId = remoteId,
-                    sku = assignedSku,
-                    status = "ACTIVE",
-                    askingPrice = payload.pricing.askingPrice,
-                    showcaseUrl = showcaseUrl,
-                    targetChannel = payload.targetChannel,
-                )
-
-                repository.logSyncEvent(
-                    eventId = "evt_pub_${item.inventoryItemId}_${System.currentTimeMillis()}",
-                    timestamp = BackofficeRepository.currentIsoTimestamp(),
-                    eventType = "ITEM_PUBLISHED",
-                    inventoryItemId = item.inventoryItemId,
-                    channel = payload.targetChannel,
-                    summary = "Published item ${item.title} with SKU $assignedSku on ${payload.targetChannel}.",
-                    rawPayloadJson = payloadJson,
-                )
-
+            if (reloadAfter) {
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
                     statusMessage = "Item published successfully with SKU $assignedSku!",
                 )
                 loadData()
-            } catch (e: Exception) {
-                warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_INVALID")
-                warehouseGateway.addProvenanceNote(
-                    inventoryItemId = item.inventoryItemId,
-                    note = "Publishing error: ${e.message}",
-                    title = "Publishing Pipeline Error",
-                )
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    errorMessage = "Error publishing ${item.title}: ${e.message}",
-                )
-                loadData()
             }
+            true
+        } catch (e: Exception) {
+            warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_INVALID")
+            warehouseGateway.addProvenanceNote(
+                inventoryItemId = item.inventoryItemId,
+                note = "Publishing error: ${e.message}",
+                title = "Publishing Pipeline Error",
+            )
+            _uiState.value = _uiState.value.copy(
+                isLoading = if (reloadAfter) false else _uiState.value.isLoading,
+                errorMessage = "Error publishing ${item.title}: ${e.message}",
+            )
+            if (reloadAfter) loadData()
+            false
         }
     }
 
@@ -647,8 +665,13 @@ class ListingsViewModel(
                     targetChannel == "COUNTRY_DEFAULT" || targetChannel == "DEFAULT" -> null
                     else -> targetChannel
                 }
-                publishItem(item, itemChannel)
-                count++
+                val published = publishSingleItemInternal(
+                    item = item,
+                    channel = itemChannel,
+                    askingPrice = item.askingPrice ?: item.purchasePrice,
+                    reloadAfter = false,
+                )
+                if (published) count++ else skipped++
             }
 
             val msg = if (skipped > 0) {

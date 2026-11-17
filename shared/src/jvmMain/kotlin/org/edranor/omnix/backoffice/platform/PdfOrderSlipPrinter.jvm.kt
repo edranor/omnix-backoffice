@@ -37,6 +37,9 @@ import javax.print.PrintServiceLookup
 
 class PdfOrderSlipPrinter : DocumentPrinter {
 
+    private fun safeTempOrderRef(raw: String): String =
+        raw.replace(Regex("[^A-Za-z0-9._-]"), "_").take(40).ifBlank { "order" }
+
     override suspend fun getAvailablePrinters(): List<String> = withContext(Dispatchers.IO) {
         try {
             PrinterJob.lookupPrintServices().map { it.name }.distinct().sorted()
@@ -93,7 +96,7 @@ class PdfOrderSlipPrinter : DocumentPrinter {
             val targetFile = if (!outputPath.isNullOrBlank()) {
                 File(outputPath)
             } else {
-                File.createTempFile("omnix_pick_slip_${orderData.orderRef}_", ".pdf")
+                File.createTempFile("omnix_pick_slip_${safeTempOrderRef(orderData.orderRef)}_", ".pdf")
             }
             targetFile.parentFile?.mkdirs()
 
@@ -524,7 +527,7 @@ class PdfOrderSlipPrinter : DocumentPrinter {
             val targetFile = if (!outputPath.isNullOrBlank()) {
                 File(outputPath)
             } else {
-                File.createTempFile("omnix_order_slip_${orderData.orderRef}_", ".pdf")
+                File.createTempFile("omnix_order_slip_${safeTempOrderRef(orderData.orderRef)}_", ".pdf")
             }
             targetFile.parentFile?.mkdirs()
 
@@ -916,7 +919,7 @@ class PdfOrderSlipPrinter : DocumentPrinter {
             val targetFile = if (!outputPath.isNullOrBlank()) {
                 File(outputPath)
             } else {
-                File.createTempFile("omnix_shipping_label_${orderData.orderRef}_", ".pdf")
+                File.createTempFile("omnix_shipping_label_${safeTempOrderRef(orderData.orderRef)}_", ".pdf")
             }
             targetFile.parentFile?.mkdirs()
 

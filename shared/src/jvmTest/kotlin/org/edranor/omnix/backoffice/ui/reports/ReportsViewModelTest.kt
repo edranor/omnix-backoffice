@@ -305,4 +305,118 @@ class ReportsViewModelTest {
         assertEquals(24.00, mirroredRow.allocatedTax, 0.001)
         assertEquals("UK VAT (20%)", mirroredRow.taxLabel)
     }
+
+    @Test
+    fun testPhase2MarginVatNullCostCurrencyIsolationCsvAndHtmlEscaping() {
+        val nullCostRow = SalesReportLineItem(
+            orderId = "ord_null_1",
+            orderNumber = "=CMD|'/C calc'!A0",
+            date = "2026-11-17",
+            customerName = "=SUM(A1:A2)",
+            customerEmail = "null@example.com",
+            channel = "DIRECT",
+            paymentMethod = "STRIPE",
+            status = "PAID",
+            inventoryItemId = "inv_null_1",
+            sku = "SKU-NULL-1",
+            itemTitle = "<script>alert(1)</script> Coin",
+            salePrice = 100.0,
+            purchaseCost = null,
+            currency = "GBP",
+        )
+        assertEquals(0.0, nullCostRow.marginSchemeVat, 0.001)
+
+        repository.clearAllStorefrontRecords()
+        repository.setSetting("storefront_url", "")
+        repository.setSetting("storefront_token", "")
+        repository.upsertStorefrontOrders(
+            listOf(
+                org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto(
+                    id = "ord_gbp_1",
+                    orderNumber = "=CMD|'/C calc'!A0",
+                    customerId = "cust_gbp_1",
+                    customerEmail = "gbp@example.com",
+                    customerName = "=SUM(A1:A2)",
+                    status = "PAID",
+                    paymentMethod = "STRIPE",
+                    subtotalAmount = 100.00,
+                    shippingOptionId = "uk_1st",
+                    shippingLabel = "Royal Mail 1st Class",
+                    shippingAmount = 0.0,
+                    totalAmount = 100.00,
+                    currency = "GBP",
+                    createdAt = "2026-11-17T12:00:00Z",
+                    updatedAt = "2026-11-17T12:00:00Z",
+                    items = listOf(
+                        org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto(
+                            id = "oi_gbp_1",
+                            orderId = "ord_gbp_1",
+                            inventoryItemId = "inv_gbp_1",
+                            sku = "SKU-GBP-1",
+                            title = "<script>alert(1)</script> Sovereign",
+                            price = 100.00,
+                            currency = "GBP",
+                        ),
+                    ),
+                ),
+                org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto(
+                    id = "ord_eur_1",
+                    orderNumber = "ORD-EUR-1",
+                    customerId = "cust_eur_1",
+                    customerEmail = "eur@example.com",
+                    customerName = "Pierre",
+                    status = "PAID",
+                    paymentMethod = "STRIPE",
+                    subtotalAmount = 250.00,
+                    shippingOptionId = "europe",
+                    shippingLabel = "Royal Mail Europe",
+                    shippingAmount = 0.0,
+                    totalAmount = 250.00,
+                    currency = "EUR",
+                    createdAt = "2026-11-17T11:00:00Z",
+                    updatedAt = "2026-11-17T11:00:00Z",
+                    items = listOf(
+                        org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto(
+                            id = "oi_eur_1",
+                            orderId = "ord_eur_1",
+                            inventoryItemId = "inv_eur_1",
+                            sku = "SKU-EUR-1",
+                            title = "20 Francs",
+                            price = 250.00,
+                            currency = "EUR",
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        val vm = ReportsViewModel(
+            repository = repository,
+            warehouseGateway = fakeWarehouse,
+            apiClient = apiClient,
+            documentPrinter = null,
+            scope = CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Unconfined),
+        )
+
+        // Default currency isolates GBP from EUR instead of summing £100 + €250 = 350
+        val initialState = vm.uiState.value
+        assertEquals(listOf("GBP", "EUR"), initialState.availableCurrencies)
+        assertEquals("GBP", initialState.summary.currency)
+        assertEquals(100.00, initialState.summary.totalNetSales, 0.001)
+
+        // Formula injection neutralization in CSV & HTML escaping in report
+        val csv = vm.generateCsvContent()
+        assertTrue(csv.contains("'=CMD|'/C calc'!A0"))
+        assertTrue(csv.contains("'=SUM(A1:A2)"))
+        val html = vm.generatePrintableReportHtml()
+        assertFalse(html.contains("<script>alert(1)</script>"))
+        assertTrue(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"))
+
+        // Switching to EUR shows only EUR totals
+        vm.selectCurrency("EUR")
+        val eurState = vm.uiState.value
+        assertEquals("EUR", eurState.summary.currency)
+        assertEquals(250.00, eurState.summary.totalNetSales, 0.001)
+        assertEquals(1, eurState.filteredLineItems.size)
+    }
 }

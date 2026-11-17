@@ -15,16 +15,18 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-package org.edranor.omnix.backoffice.di
+package org.edranor.omnix.backoffice.platform
 
-import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
-import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
-import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
-import org.koin.core.module.Module
-import org.koin.dsl.module
+import org.edranor.omnix.backoffice.database.BackofficeDatabase
 
-val backofficeModule: Module = module {
-    single { StorefrontApiClient() }
-    single { BackofficeRepository(get()) }
-    single { StorefrontSyncOrchestrator(get(), get(), get()) }
+data class SettingDecryptResult(
+    val plaintext: String,
+    val needsRewrap: Boolean,
+)
+
+expect object BackofficeSecretVault {
+    val SECRET_SETTING_KEYS: Set<String>
+    fun isSecretSettingKey(key: String): Boolean
+    fun encryptSettingValue(db: BackofficeDatabase, key: String, plaintext: String): String
+    fun decryptSettingValue(db: BackofficeDatabase, key: String, stored: String): SettingDecryptResult?
 }

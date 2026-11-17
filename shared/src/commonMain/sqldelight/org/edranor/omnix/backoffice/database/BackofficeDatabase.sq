@@ -115,7 +115,7 @@ FROM storefront_listing
 WHERE sku LIKE (:prefix || '-%');
 
 insertOrReplaceListing:
-INSERT OR REPLACE INTO storefront_listing (
+INSERT INTO storefront_listing (
     inventory_item_id,
     storefront_listing_id,
     sku,
@@ -159,7 +159,26 @@ INSERT OR REPLACE INTO storefront_listing (
     :last_synced_at,
     COALESCE(:created_at, CURRENT_TIMESTAMP),
     CURRENT_TIMESTAMP
-);
+) ON CONFLICT(inventory_item_id) DO UPDATE SET
+    storefront_listing_id = excluded.storefront_listing_id,
+    sku = excluded.sku,
+    target_channel = excluded.target_channel,
+    channel_custom_name = excluded.channel_custom_name,
+    external_listing_id = excluded.external_listing_id,
+    external_listing_url = excluded.external_listing_url,
+    showcase_url = excluded.showcase_url,
+    listing_status = excluded.listing_status,
+    asking_price = excluded.asking_price,
+    currency = excluded.currency,
+    allow_best_offer = excluded.allow_best_offer,
+    auto_accept_price = excluded.auto_accept_price,
+    minimum_offer_price = excluded.minimum_offer_price,
+    listing_title_override = excluded.listing_title_override,
+    seller_notes = excluded.seller_notes,
+    payload_json = excluded.payload_json,
+    last_error_message = excluded.last_error_message,
+    last_synced_at = excluded.last_synced_at,
+    updated_at = CURRENT_TIMESTAMP;
 
 updateListingStatus:
 UPDATE storefront_listing
@@ -261,7 +280,10 @@ getReservationsByStatus:
 SELECT * FROM storefront_reservation WHERE status = :status ORDER BY reserved_at DESC;
 
 getReservationForInventoryItem:
-SELECT * FROM storefront_reservation WHERE inventory_item_id = :inventoryItemId;
+SELECT * FROM storefront_reservation
+WHERE inventory_item_id = :inventoryItemId
+ORDER BY CASE WHEN status = 'PENDING_PAYMENT' THEN 0 WHEN status = 'PAID_SOLD' THEN 1 ELSE 2 END, reserved_at DESC
+LIMIT 1;
 
 getPendingReservations:
 SELECT * FROM storefront_reservation WHERE status = 'PENDING_PAYMENT' ORDER BY hold_expires_at ASC;

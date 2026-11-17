@@ -505,6 +505,9 @@ class SqliteDatabaseBackupManager(
             val boSnapshot = File(stagingDir, "backoffice.db")
             driver.execute(null, "VACUUM INTO '${escapeSql(boSnapshot.absolutePath)}';", 0)
             FilesystemPermissionHardener.hardenFileOwnerOnly(boSnapshot)
+            if (encrypt) {
+                BackofficeSecretVault.unwrapStagingSnapshotSettings(sourceDbFile = dbFile, stagingDbFile = boSnapshot)
+            }
             val boValidation = validateSqliteDbSync(boSnapshot)
             if (!boValidation.isValid) {
                 return Result.failure(IllegalStateException("Created backup failed validation: ${boValidation.message}"))
@@ -768,6 +771,7 @@ class SqliteDatabaseBackupManager(
             }
 
             copySqliteContentsTransactionally(sqliteSourceFile)
+            BackofficeSecretVault.rewrapDatabaseSettings(dbFile)
             FilesystemPermissionHardener.hardenSqliteDatabaseFiles(dbFile)
 
             val restoredWhPaths = if (restoreWarehouseDatabases && extractedArchive != null && extractedArchive.warehouseDbFiles.isNotEmpty()) {
