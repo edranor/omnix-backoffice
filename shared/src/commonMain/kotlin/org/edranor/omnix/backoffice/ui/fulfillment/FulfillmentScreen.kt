@@ -67,6 +67,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -896,49 +898,13 @@ private fun InquiryDetailPanel(
                             Text("Release Hold", fontSize = 11.sp)
                         }
                     }
-                    if (onPrintPickingList != null) {
-                        OutlinedButton(
-                            onClick = onPrintPickingList,
-                            shape = RoundedCornerShape(6.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
-                            Icon(Icons.Outlined.FormatListNumbered, contentDescription = null, modifier = Modifier.size(13.dp))
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text("Pick", fontSize = 11.sp)
-                        }
-                    }
-                    if (onPrintOrderSlip != null) {
-                        OutlinedButton(
-                            onClick = onPrintOrderSlip,
-                            shape = RoundedCornerShape(6.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
-                            Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(13.dp))
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text("Slip", fontSize = 11.sp)
-                        }
-                    }
-                    if (onIssueInvoice != null) {
-                        OutlinedButton(
-                            onClick = onIssueInvoice,
-                            shape = RoundedCornerShape(6.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
-                            Icon(Icons.Outlined.ReceiptLong, contentDescription = null, modifier = Modifier.size(13.dp))
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text("Invoice", fontSize = 11.sp)
-                        }
-                    }
-                    if (onPrintShippingLabel != null) {
-                        OutlinedButton(
-                            onClick = onPrintShippingLabel,
-                            shape = RoundedCornerShape(6.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
-                            Icon(Icons.Outlined.LocalShipping, contentDescription = null, modifier = Modifier.size(13.dp))
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text("Label", fontSize = 11.sp)
-                        }
+                    if (onPrintPickingList != null || onPrintOrderSlip != null || onIssueInvoice != null || onPrintShippingLabel != null) {
+                        OrderPrintMenuButton(
+                            onPrintPickingList = { onPrintPickingList?.invoke() },
+                            onPrintOrderSlip = { onPrintOrderSlip?.invoke() },
+                            onIssueInvoice = { onIssueInvoice?.invoke() },
+                            onPrintShippingLabel = { onPrintShippingLabel?.invoke() },
+                        )
                     }
                     OutlinedButton(
                         onClick = onViewHoldInTab,
@@ -1109,13 +1075,13 @@ private fun ReservationsTable(
                     .padding(horizontal = Dimens.paddingMedium, vertical = Dimens.paddingSmall),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Ref / SKU", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.0f).padding(end = 8.dp))
-                Text("Order / Item(s)", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.8f).padding(end = 24.dp))
-                Text("Buyer & Contact", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.3f).padding(end = 12.dp))
-                Text("Amount", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.85f).padding(end = 8.dp))
-                Text("Order Date", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.85f).padding(end = 8.dp))
-                Text("Status", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.8f).padding(end = 8.dp))
-                Text("Actions", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(3.4f))
+                Text("Ref / SKU", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.1f).padding(end = 8.dp))
+                Text("Order / Item(s)", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(2.6f).padding(end = 24.dp))
+                Text("Buyer & Contact", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.8f).padding(end = 12.dp))
+                Text("Amount", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.95f).padding(end = 8.dp))
+                Text("Order Date", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.95f).padding(end = 8.dp))
+                Text("Status", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.9f).padding(end = 8.dp))
+                Text("Actions", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.7f))
             }
             HorizontalDivider()
         }
@@ -1138,7 +1104,7 @@ private fun ReservationsTable(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     // Ref / SKU
-                    Column(modifier = Modifier.weight(1.0f).padding(end = 8.dp)) {
+                    Column(modifier = Modifier.weight(1.1f).padding(end = 8.dp)) {
                         if (group.isBasketOrder) {
                             Box(
                                 modifier = Modifier
@@ -1179,7 +1145,7 @@ private fun ReservationsTable(
                     }
 
                     // Order / Item(s)
-                    Column(modifier = Modifier.weight(1.8f).padding(end = 24.dp)) {
+                    Column(modifier = Modifier.weight(2.6f).padding(end = 24.dp)) {
                         if (group.isBasketOrder) {
                             Text(
                                 text = "Direct Basket Order — ${group.itemCount} Items",
@@ -1210,7 +1176,7 @@ private fun ReservationsTable(
                     }
 
                     // Buyer & Contact
-                    Column(modifier = Modifier.weight(1.3f).padding(end = 12.dp)) {
+                    Column(modifier = Modifier.weight(1.8f).padding(end = 12.dp)) {
                         Text(
                             text = group.buyerName,
                             fontSize = 12.sp,
@@ -1232,7 +1198,7 @@ private fun ReservationsTable(
                     }
 
                     // Amount
-                    Column(modifier = Modifier.weight(0.85f).padding(end = 8.dp)) {
+                    Column(modifier = Modifier.weight(0.95f).padding(end = 8.dp)) {
                         Text(
                             text = "$sym%.2f".format(group.totalAmount),
                             fontSize = 12.sp,
@@ -1256,7 +1222,7 @@ private fun ReservationsTable(
                     // Order Date (and Hold Expires if pending payment)
                     val isPendingPayment = group.status.uppercase() == "PENDING_PAYMENT"
                     val orderDateText = group.reservedAt.take(10).ifBlank { "—" }
-                    Column(modifier = Modifier.weight(0.85f).padding(end = 8.dp)) {
+                    Column(modifier = Modifier.weight(0.95f).padding(end = 8.dp)) {
                         Text(
                             text = orderDateText,
                             fontSize = 11.sp,
@@ -1274,82 +1240,26 @@ private fun ReservationsTable(
                     }
 
                     // Status
-                    Box(modifier = Modifier.weight(0.8f).padding(end = 8.dp)) {
+                    Box(modifier = Modifier.weight(0.9f).padding(end = 8.dp)) {
                         StatusBadge(group.status)
                     }
 
-                    // Actions
+                    // Actions (Primary stage CTA + consolidated Print dropdown + Expand chevron)
                     Row(
-                        modifier = Modifier.weight(3.4f),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.weight(1.7f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        OutlinedButton(
-                            onClick = { onPrintPickingList(res) },
-                            shape = RoundedCornerShape(6.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
-                            Icon(Icons.Outlined.FormatListNumbered, contentDescription = null, modifier = Modifier.size(13.dp))
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text("Pick", fontSize = 11.sp)
-                        }
-
-                        OutlinedButton(
-                            onClick = { onPrintOrderSlip(res) },
-                            shape = RoundedCornerShape(6.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
-                            Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(13.dp))
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text("Slip", fontSize = 11.sp)
-                        }
-
-                        OutlinedButton(
-                            onClick = { onIssueInvoice(res) },
-                            shape = RoundedCornerShape(6.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
-                            Icon(Icons.Outlined.ReceiptLong, contentDescription = null, modifier = Modifier.size(13.dp))
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text("Invoice", fontSize = 11.sp)
-                        }
-
-                        OutlinedButton(
-                            onClick = { onPrintShippingLabel(res) },
-                            shape = RoundedCornerShape(6.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
-                            Icon(Icons.Outlined.LocalShipping, contentDescription = null, modifier = Modifier.size(13.dp))
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text("Label", fontSize = 11.sp)
-                        }
-
                         if (group.status == "PENDING_PAYMENT") {
                             Button(
                                 onClick = { onMarkSold(res) },
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
                                 shape = RoundedCornerShape(6.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             ) {
                                 Icon(Icons.Outlined.Paid, contentDescription = null, modifier = Modifier.size(13.dp))
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text("Sold", fontSize = 11.sp)
-                            }
-
-                            OutlinedButton(
-                                onClick = { onExtendHold(res) },
-                                shape = RoundedCornerShape(6.dp),
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-                            ) {
-                                Text("+7d", fontSize = 11.sp)
-                            }
-
-                            OutlinedButton(
-                                onClick = { onReleaseHold(res) },
-                                shape = RoundedCornerShape(6.dp),
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-                            ) {
-                                Text("Release", fontSize = 11.sp)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Mark Paid", fontSize = 11.sp)
                             }
                         } else if (group.status == "PAID_SOLD" && !(group.notes?.contains("[Dispatched") == true)) {
                             val isDispatching = dispatchingReservationId == res.reservation_id
@@ -1358,7 +1268,7 @@ private fun ReservationsTable(
                                 enabled = !isDispatching,
                                 colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
                                 shape = RoundedCornerShape(6.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             ) {
                                 if (isDispatching) {
                                     CircularProgressIndicator(
@@ -1369,39 +1279,35 @@ private fun ReservationsTable(
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("Dispatching...", fontSize = 11.sp)
                                 } else {
-                                    Text("Mark Dispatched", fontSize = 11.sp)
+                                    Icon(Icons.Outlined.LocalShipping, contentDescription = null, modifier = Modifier.size(13.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Dispatch", fontSize = 11.sp)
                                 }
                             }
                         } else if (group.status == "PAID_SOLD" && group.notes?.contains("[Dispatched") == true) {
-                            val isUndoing = dispatchingReservationId == res.reservation_id
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(Color(0xFF1565C0).copy(alpha = 0.14f))
-                                        .padding(horizontal = 6.dp, vertical = 3.dp),
-                                ) {
-                                    Text(
-                                        text = "DISPATCHED",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF1565C0),
-                                    )
-                                }
-                                OutlinedButton(
-                                    onClick = { onUndoDispatch(res) },
-                                    enabled = !isUndoing,
-                                    shape = RoundedCornerShape(6.dp),
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                                ) {
-                                    if (isUndoing) {
-                                        CircularProgressIndicator(modifier = Modifier.size(10.dp), strokeWidth = 1.5.dp)
-                                    } else {
-                                        Text("Undo", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color(0xFF1565C0).copy(alpha = 0.14f))
+                                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                            ) {
+                                Text(
+                                    text = "DISPATCHED",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF1565C0),
+                                )
                             }
                         }
+
+                        OrderPrintMenuButton(
+                            onPrintPickingList = { onPrintPickingList(res) },
+                            onPrintOrderSlip = { onPrintOrderSlip(res) },
+                            onIssueInvoice = { onIssueInvoice(res) },
+                            onPrintShippingLabel = { onPrintShippingLabel(res) },
+                        )
+
+                        Spacer(modifier = Modifier.weight(1f))
 
                         Icon(
                             imageVector = if (isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
@@ -1412,7 +1318,7 @@ private fun ReservationsTable(
                     }
                 }
 
-                // Expanded Drawer with detailed address, notes, postage zone selector, basket items, and timestamps
+                // Expanded Drawer with detailed address, notes, postage zone selector, hold/dispatch management, basket items, and timestamps
                 if (isExpanded) {
                     Box(
                         modifier = Modifier
@@ -1475,73 +1381,135 @@ private fun ReservationsTable(
                             if (group.status == "PENDING_PAYMENT") {
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    Text(
-                                        text = "Postage Rate:",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = OmnixNavy,
-                                    )
-                                    val rateChoices = shippingRateOptions.map {
-                                        "${it.label} (£%.2f)".format(it.amount) to it.amount
-                                    } + ("Free (£0.00)" to 0.0)
-                                    rateChoices.forEach { (label, rate) ->
-                                        val isCurrentRate = kotlin.math.abs(group.postageAmount - rate) < 0.005
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(if (isCurrentRate) OmnixNavy else MaterialTheme.colorScheme.surface)
-                                                .clickable { onUpdatePostage(res, rate) }
-                                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = "Postage Rate:",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = OmnixNavy,
+                                        )
+                                        val rateChoices = shippingRateOptions.map {
+                                            "${it.label} (£%.2f)".format(it.amount) to it.amount
+                                        } + ("Free (£0.00)" to 0.0)
+                                        rateChoices.forEach { (label, rate) ->
+                                            val isCurrentRate = kotlin.math.abs(group.postageAmount - rate) < 0.005
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(if (isCurrentRate) OmnixNavy else MaterialTheme.colorScheme.surface)
+                                                    .clickable { onUpdatePostage(res, rate) }
+                                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = if (isCurrentRate) FontWeight.Bold else FontWeight.Normal,
+                                                    color = if (isCurrentRate) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = { onIssueInvoice(res) },
+                                            shape = RoundedCornerShape(6.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                         ) {
-                                            Text(
-                                                text = label,
-                                                fontSize = 10.sp,
-                                                fontWeight = if (isCurrentRate) FontWeight.Bold else FontWeight.Normal,
-                                                color = if (isCurrentRate) Color.White else MaterialTheme.colorScheme.onSurface,
-                                            )
+                                            Icon(Icons.Outlined.ReceiptLong, contentDescription = null, modifier = Modifier.size(13.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Issue Invoice", fontSize = 11.sp)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { onExtendHold(res) },
+                                            shape = RoundedCornerShape(6.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        ) {
+                                            Icon(Icons.Outlined.HourglassTop, contentDescription = null, modifier = Modifier.size(13.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Extend Hold (+7d)", fontSize = 11.sp)
+                                        }
+                                        OutlinedButton(
+                                            onClick = { onReleaseHold(res) },
+                                            shape = RoundedCornerShape(6.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        ) {
+                                            Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(13.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Release Hold", fontSize = 11.sp, color = Color(0xFFC62828))
                                         }
                                     }
                                 }
                             } else if (group.status == "PAID_SOLD") {
                                 var trackingInput by remember(group.groupKey) { mutableStateOf("") }
                                 var carrierInput by remember(group.groupKey) { mutableStateOf("Royal Mail") }
+                                val isDispatched = group.notes?.contains("[Dispatched") == true
+                                val isUndoing = dispatchingReservationId == res.reservation_id
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Text(
-                                        text = "Dispatch & Tracking:",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = OmnixNavy,
-                                    )
-                                    OutlinedTextField(
-                                        value = carrierInput,
-                                        onValueChange = { carrierInput = it },
-                                        placeholder = { Text("Carrier", fontSize = 11.sp) },
-                                        singleLine = true,
-                                        modifier = Modifier.width(130.dp),
-                                        shape = RoundedCornerShape(6.dp),
-                                    )
-                                    OutlinedTextField(
-                                        value = trackingInput,
-                                        onValueChange = { trackingInput = it },
-                                        placeholder = { Text("Tracking Number (optional)", fontSize = 11.sp) },
-                                        singleLine = true,
-                                        modifier = Modifier.width(220.dp),
-                                        shape = RoundedCornerShape(6.dp),
-                                    )
-                                    Button(
-                                        onClick = { onMarkDispatched(res, trackingInput, carrierInput) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
-                                        shape = RoundedCornerShape(6.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        Text("Confirm Dispatch", fontSize = 11.sp)
+                                        Text(
+                                            text = "Dispatch & Tracking:",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = OmnixNavy,
+                                        )
+                                        OutlinedTextField(
+                                            value = carrierInput,
+                                            onValueChange = { carrierInput = it },
+                                            placeholder = { Text("Carrier", fontSize = 11.sp) },
+                                            singleLine = true,
+                                            modifier = Modifier.width(130.dp),
+                                            shape = RoundedCornerShape(6.dp),
+                                        )
+                                        OutlinedTextField(
+                                            value = trackingInput,
+                                            onValueChange = { trackingInput = it },
+                                            placeholder = { Text("Tracking Number (optional)", fontSize = 11.sp) },
+                                            singleLine = true,
+                                            modifier = Modifier.width(220.dp),
+                                            shape = RoundedCornerShape(6.dp),
+                                        )
+                                        Button(
+                                            onClick = { onMarkDispatched(res, trackingInput, carrierInput) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                                            shape = RoundedCornerShape(6.dp),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        ) {
+                                            Text(if (isDispatched) "Update Tracking" else "Confirm Dispatch", fontSize = 11.sp)
+                                        }
+                                    }
+
+                                    if (isDispatched) {
+                                        OutlinedButton(
+                                            onClick = { onUndoDispatch(res) },
+                                            enabled = !isUndoing,
+                                            shape = RoundedCornerShape(6.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        ) {
+                                            if (isUndoing) {
+                                                CircularProgressIndicator(modifier = Modifier.size(10.dp), strokeWidth = 1.5.dp)
+                                            } else {
+                                                Text("Undo Dispatch", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1626,6 +1594,76 @@ private fun ReservationsTable(
 
                 HorizontalDivider()
             }
+        }
+    }
+}
+
+@Composable
+private fun OrderPrintMenuButton(
+    onPrintPickingList: () -> Unit,
+    onPrintOrderSlip: () -> Unit,
+    onIssueInvoice: () -> Unit,
+    onPrintShippingLabel: () -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(
+            onClick = { expanded = true },
+            shape = RoundedCornerShape(6.dp),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+        ) {
+            Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(13.dp))
+            Spacer(modifier = Modifier.width(4.dp))
+            Text("Print", fontSize = 11.sp)
+            Spacer(modifier = Modifier.width(2.dp))
+            Icon(Icons.Outlined.ExpandMore, contentDescription = null, modifier = Modifier.size(13.dp))
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            DropdownMenuItem(
+                text = { Text("Picking List", fontSize = 12.sp) },
+                leadingIcon = { Icon(Icons.Outlined.FormatListNumbered, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                onClick = {
+                    expanded = false
+                    onPrintPickingList()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Packing Slip", fontSize = 12.sp) },
+                leadingIcon = { Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                onClick = {
+                    expanded = false
+                    onPrintOrderSlip()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Invoice (PDF / Email)", fontSize = 12.sp) },
+                leadingIcon = { Icon(Icons.Outlined.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                onClick = {
+                    expanded = false
+                    onIssueInvoice()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Shipping Label", fontSize = 12.sp) },
+                leadingIcon = { Icon(Icons.Outlined.LocalShipping, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                onClick = {
+                    expanded = false
+                    onPrintShippingLabel()
+                },
+            )
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text("Print Dispatch Pack (Slip + Label)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
+                leadingIcon = { Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                onClick = {
+                    expanded = false
+                    onPrintOrderSlip()
+                    onPrintShippingLabel()
+                },
+            )
         }
     }
 }
