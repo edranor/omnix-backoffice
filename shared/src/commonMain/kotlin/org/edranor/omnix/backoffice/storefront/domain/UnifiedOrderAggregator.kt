@@ -119,6 +119,10 @@ class UnifiedOrderAggregator(
                             completed_at = ord.dispatchedAt ?: ord.paidAt ?: ord.updatedAt,
                             notes = notes,
                             source_inquiry_id = null,
+                            dispatched_at = if (isDispatched) (ord.dispatchedAt ?: ord.updatedAt ?: ord.createdAt) else null,
+                            tracking_number = ord.trackingNumber,
+                            tracking_carrier = null,
+                            delivery_method = ord.shippingLabel.takeIf { it.isNotBlank() },
                         ),
                     )
                 }
@@ -138,6 +142,7 @@ class UnifiedOrderAggregator(
                 val orderDate = ord.createdAt?.takeIf { it.isNotBlank() }
                     ?: ord.orderDate?.takeIf { it.isNotBlank() }
                     ?: ""
+                val archiveDispatchedAt = ord.dispatchedAt ?: ord.paidAt ?: orderDate
                 ord.items.forEachIndexed { idx, item ->
                     result.add(
                         Storefront_reservation(
@@ -157,9 +162,13 @@ class UnifiedOrderAggregator(
                             status = "PAID_SOLD",
                             reserved_at = orderDate,
                             hold_expires_at = orderDate,
-                            completed_at = ord.dispatchedAt ?: ord.paidAt ?: orderDate,
+                            completed_at = archiveDispatchedAt,
                             notes = "Archived Order $orderRef [Dispatched]",
                             source_inquiry_id = null,
+                            dispatched_at = archiveDispatchedAt.ifBlank { "ARCHIVED" },
+                            tracking_number = ord.trackingNumber,
+                            tracking_carrier = null,
+                            delivery_method = ord.shippingLabel?.takeIf { it.isNotBlank() },
                         ),
                     )
                 }
@@ -221,7 +230,13 @@ class UnifiedOrderAggregator(
                 } else {
                     "cust_local_${first.reservation_id}"
                 }
-                val isDispatched = grp.any { it.notes?.contains("[DISPATCHED", ignoreCase = true) == true }
+                val isDispatched = grp.any {
+                    !it.dispatched_at.isNullOrBlank() ||
+                        it.notes?.contains("[DISPATCHED", ignoreCase = true) == true
+                }
+                val dispatchedAt = grp.firstNotNullOfOrNull { it.dispatched_at?.takeIf(String::isNotBlank) }
+                val trackingNumber = grp.firstNotNullOfOrNull { it.tracking_number?.takeIf(String::isNotBlank) }
+                val deliveryMethod = grp.firstNotNullOfOrNull { it.delivery_method?.takeIf(String::isNotBlank) }
                 val status = when {
                     isDispatched && !completedOnly -> "DISPATCHED"
                     first.status.equals("PAID_SOLD", ignoreCase = true) -> if (isDispatched && !truncateDatesToIsoDay) "DISPATCHED" else "PAID"
@@ -235,7 +250,7 @@ class UnifiedOrderAggregator(
                 val updatedAtRaw = if (truncateDatesToIsoDay) {
                     createdAtRaw
                 } else {
-                    first.completed_at ?: first.reserved_at
+                    dispatchedAt ?: first.completed_at ?: first.reserved_at
                 }
                 val shippingAddrJson = first.buyer_postal_address?.takeIf { it.isNotBlank() }?.let {
                     """{"raw":${JsonPrimitive(it)}}"""
@@ -252,13 +267,15 @@ class UnifiedOrderAggregator(
                     paymentReference = rawRef,
                     subtotalAmount = subtotal,
                     shippingOptionId = "standard",
-                    shippingLabel = if (completedOnly) "Postal Delivery" else "Standard Delivery",
+                    shippingLabel = deliveryMethod ?: if (completedOnly) "Postal Delivery" else "Standard Delivery",
                     shippingAmount = shipping,
                     taxAmount = 0.0,
                     taxLabel = null,
                     totalAmount = subtotal + shipping,
                     currency = first.currency,
                     shippingAddressJson = shippingAddrJson,
+                    dispatchedAt = dispatchedAt,
+                    trackingNumber = trackingNumber,
                     createdAt = createdAtRaw,
                     updatedAt = updatedAtRaw,
                     items = grp.mapIndexed { idx, res ->

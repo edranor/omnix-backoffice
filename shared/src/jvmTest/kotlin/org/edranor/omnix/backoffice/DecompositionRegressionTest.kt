@@ -20,8 +20,10 @@ package org.edranor.omnix.backoffice
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.edranor.omnix.backoffice.database.BackofficeDatabaseManager
@@ -35,6 +37,8 @@ import org.edranor.omnix.backoffice.storefront.domain.ListingLifecycleCoordinato
 import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
 import org.edranor.omnix.backoffice.storefront.domain.ListingPricing
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipLineItem
+import org.edranor.omnix.backoffice.storefront.domain.PaymentMethod
+import org.edranor.omnix.backoffice.storefront.domain.ReservationStatus
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontAboutPage
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontBranding
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontConfigPayload
@@ -49,8 +53,11 @@ import org.edranor.omnix.backoffice.ui.fulfillment.applyInquiryFilter
 import org.edranor.omnix.backoffice.ui.fulfillment.applyReservationFilter
 import org.edranor.omnix.backoffice.ui.fulfillment.applyReservationGroupFilter
 import org.edranor.omnix.backoffice.ui.fulfillment.buildReservationGroups
+import org.edranor.omnix.backoffice.ui.fulfillment.isReservationDispatched
 import org.edranor.omnix.backoffice.ui.fulfillment.reservationItemSequenceIndex
+import org.edranor.omnix.backoffice.ui.fulfillment.reservationStatus
 import org.edranor.omnix.backoffice.ui.fulfillment.resolveOrderReference
+import org.edranor.omnix.backoffice.ui.fulfillment.resolvedDeliveryMethod
 import org.edranor.omnix.backoffice.ui.settings.SettingsViewModel
 import org.edranor.omnix.backoffice.ui.settings.buildPulsePairingUri
 import org.edranor.omnix.backoffice.ui.settings.formatBackupEpoch
@@ -173,7 +180,8 @@ class DecompositionRegressionTest {
 
     @Test
     fun `SettingsViewModel delegates to templates print drift and backup coordinators`() = runTest {
-        val testScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+        val testJob = SupervisorJob()
+        val testScope = CoroutineScope(testJob + UnconfinedTestDispatcher(testScheduler))
         val orchestrator = StorefrontSyncOrchestrator(
             apiClient = apiClient,
             repository = repository,
@@ -229,12 +237,13 @@ class DecompositionRegressionTest {
             "/backups/suite.omnixbak",
             vm.backupVaultCoordinator.ensureOmnixBakExtension("/backups/suite.zip"),
         )
-        testScope.cancel()
+        testJob.cancelAndJoin()
     }
 
     @Test
     fun `StorefrontSyncOrchestrator delegates to masterMirrorService eventProcessor and catalogSyncService`() = runTest {
-        val testScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+        val testJob = SupervisorJob()
+        val testScope = CoroutineScope(testJob + UnconfinedTestDispatcher(testScheduler))
         val orchestrator = StorefrontSyncOrchestrator(
             apiClient = apiClient,
             repository = repository,
@@ -280,7 +289,7 @@ class DecompositionRegressionTest {
             sku = null,
         )
         assertTrue(label.contains("1887 Sovereign") || label.contains("COIN-0099"))
-        testScope.cancel()
+        testJob.cancelAndJoin()
     }
 
     @Test
@@ -314,7 +323,8 @@ class DecompositionRegressionTest {
 
     @Test
     fun `FulfillmentViewModel delegates to FulfillmentModelsAndFilters and FulfillmentDocumentCoordinator`() = runTest {
-        val testScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+        val testJob = SupervisorJob()
+        val testScope = CoroutineScope(testJob + UnconfinedTestDispatcher(testScheduler))
         repository.setSetting("storefront_name", "Sample Coin Shop")
         repository.setSetting("packing_slip_header", "Sample Coin Shop")
 
@@ -338,6 +348,10 @@ class DecompositionRegressionTest {
             completed_at = null,
             notes = "First item",
             source_inquiry_id = null,
+            dispatched_at = null,
+            tracking_number = null,
+            tracking_carrier = null,
+            delivery_method = "Royal Mail Tracked",
         )
         val res2 = res1.copy(
             reservation_id = "res_ord100_2",
@@ -451,7 +465,7 @@ class DecompositionRegressionTest {
         vm.loadData()
         assertFalse(vm.uiState.value.isLoading)
         assertTrue(vm.uiState.value.reservationGroups.any { it.orderRef == "ORD-2026-0999" })
-        testScope.cancel()
+        testJob.cancelAndJoin()
     }
 
     @Test
@@ -814,5 +828,83 @@ class DecompositionRegressionTest {
         val reconciledListings = aggregator.mergeListingsWithCompletedOrderItems()
         val soldSkus = reconciledListings.filter { it.listing_status == "SOLD" }.map { it.sku }.toSet()
         assertEquals(setOf("COIN-0100", "COIN-0201", "COIN-0202", "COIN-0500"), soldSkus)
+    }
+
+    @Test
+    fun `Structured fulfillment columns and typed domain enums replace stringly-typed notes parsing`() = runTest {
+        assertEquals(ReservationStatus.PENDING_PAYMENT, ReservationStatus.fromRaw("pending_payment"))
+        assertEquals(ReservationStatus.PAID_SOLD, ReservationStatus.fromRaw("DISPATCHED"))
+        assertEquals(ReservationStatus.EXPIRED_RELEASED, ReservationStatus.fromRaw("RELEASED"))
+        assertEquals("PAYPAL_INVOICE", PaymentMethod.normalizeDbCode("PayPal"))
+        assertEquals("BACS", PaymentMethod.normalizeDbCode("bank_transfer"))
+
+        // 1. Save a reservation with structured deliveryMethod and no notes
+        repository.saveReservation(
+            reservationId = "res_struct_1",
+            inventoryItemId = "inv_struct_1",
+            storefrontListingId = "lst_struct_1",
+            sku = "COIN-0777",
+            itemTitle = "1902 Edward VII Sovereign",
+            buyerName = "Structured Buyer",
+            buyerEmail = "struct@example.com",
+            buyerPostalAddress = "77 Mint Road",
+            paymentMethod = "BACS",
+            agreedPrice = 420.0,
+            postageAmount = 6.5,
+            currency = "GBP",
+            paymentReference = "ORD-2026-0777",
+            status = "PAID_SOLD",
+            reservedAt = "2026-11-19T10:00:00Z",
+            holdExpiresAt = "2026-11-26T10:00:00Z",
+            completedAt = "2026-11-19T10:05:00Z",
+            notes = null,
+            sourceInquiryId = null,
+            deliveryMethod = "Royal Mail Special Delivery",
+        )
+
+        val initial = repository.getReservation("res_struct_1")!!
+        assertEquals(ReservationStatus.PAID_SOLD, initial.reservationStatus)
+        assertFalse(initial.isReservationDispatched)
+        assertEquals("Royal Mail Special Delivery", initial.resolvedDeliveryMethod)
+
+        // 2. Update structured dispatch state directly via updateReservationDispatch (even without [Dispatched] in notes)
+        repository.updateReservationDispatch(
+            reservationId = "res_struct_1",
+            status = "PAID_SOLD",
+            completedAt = "2026-11-19T10:05:00Z",
+            dispatchedAt = "2026-11-19T12:00:00Z",
+            trackingNumber = "SD999888777GB",
+            trackingCarrier = "Royal Mail",
+            notes = "Packed in double capsule",
+        )
+
+        val dispatched = repository.getReservation("res_struct_1")!!
+        assertTrue(dispatched.isReservationDispatched)
+        assertEquals("2026-11-19T12:00:00Z", dispatched.dispatched_at)
+        assertEquals("SD999888777GB", dispatched.tracking_number)
+        assertEquals("Royal Mail", dispatched.tracking_carrier)
+
+        val group = buildReservationGroups(listOf(dispatched)).first()
+        assertTrue(group.isDispatched)
+        assertFalse(group.isActionable)
+        assertEquals("SD999888777GB", group.trackingNumber)
+        assertEquals("Royal Mail", group.trackingCarrier)
+        assertEquals("Royal Mail Special Delivery", group.deliveryMethod)
+
+        // 3. Undo dispatch clears structured columns cleanly
+        repository.updateReservationDispatch(
+            reservationId = "res_struct_1",
+            status = "PAID_SOLD",
+            completedAt = "2026-11-19T10:05:00Z",
+            dispatchedAt = null,
+            trackingNumber = null,
+            trackingCarrier = null,
+            notes = "Packed in double capsule",
+        )
+        val undone = repository.getReservation("res_struct_1")!!
+        assertFalse(undone.isReservationDispatched)
+        assertNull(undone.dispatched_at)
+        assertNull(undone.tracking_number)
+        assertNull(undone.tracking_carrier)
     }
 }

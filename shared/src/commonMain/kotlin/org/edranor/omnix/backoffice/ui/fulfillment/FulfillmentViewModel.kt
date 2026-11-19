@@ -554,19 +554,25 @@ class FulfillmentViewModel(
                 val groupItems = getRelatedOrderReservations(reservation)
                 val sfUrl = repository.getSetting("storefront_url")
                 val sfToken = repository.getSetting("storefront_token")
-                val trackingSuffix = if (!trackingNumber.isNullOrBlank()) {
-                    val carrier = trackingCarrier?.takeIf { it.isNotBlank() }?.let { "$it: " } ?: ""
-                    " [Dispatched - $carrier$trackingNumber]"
+                val cleanTracking = trackingNumber?.trim()?.takeIf { it.isNotBlank() }
+                val cleanCarrier = trackingCarrier?.trim()?.takeIf { it.isNotBlank() }
+                val trackingSuffix = if (cleanTracking != null) {
+                    val carrier = cleanCarrier?.let { "$it: " } ?: ""
+                    " [Dispatched - $carrier$cleanTracking]"
                 } else {
                     " [Dispatched]"
                 }
 
                 for (item in groupItems) {
-                    val updatedNotes = ((item.notes ?: "") + trackingSuffix).trim()
-                    repository.updateReservationStatus(
+                    val baseNotes = stripDispatchedNotesMarker(item.notes).orEmpty()
+                    val updatedNotes = (baseNotes + trackingSuffix).trim()
+                    repository.updateReservationDispatch(
                         reservationId = item.reservation_id,
                         status = "PAID_SOLD",
                         completedAt = item.completed_at ?: nowStr,
+                        dispatchedAt = nowStr,
+                        trackingNumber = cleanTracking,
+                        trackingCarrier = cleanCarrier,
                         notes = updatedNotes,
                     )
                 }
@@ -580,8 +586,8 @@ class FulfillmentViewModel(
                             request = UpdateStorefrontOrderRequest(
                                 orderNumber = orderRef,
                                 status = "DISPATCHED",
-                                trackingNumber = trackingNumber?.trim()?.takeIf { it.isNotBlank() },
-                                trackingCarrier = trackingCarrier?.trim()?.takeIf { it.isNotBlank() },
+                                trackingNumber = cleanTracking,
+                                trackingCarrier = cleanCarrier,
                             ),
                         )
                     } catch (_: Exception) {
@@ -592,7 +598,7 @@ class FulfillmentViewModel(
                 _uiState.update {
                     it.copy(
                         dispatchingReservationId = null,
-                        feedbackMessage = "Order $orderRef marked as Dispatched${if (!trackingNumber.isNullOrBlank()) " ($trackingNumber)" else ""}.",
+                        feedbackMessage = "Order $orderRef marked as Dispatched${if (cleanTracking != null) " ($cleanTracking)" else ""}.",
                     )
                 }
             } catch (e: Exception) {
@@ -616,14 +622,15 @@ class FulfillmentViewModel(
                 val orderRef = resolveOrderReference(reservation).removePrefix("REF-")
 
                 for (item in groupItems) {
-                    val cleanedNotes = (item.notes ?: "")
-                        .replace(Regex("""\s*\[Dispatched[^]]*\]"""), "")
-                        .trim()
-                    repository.updateReservationStatus(
+                    val cleanedNotes = stripDispatchedNotesMarker(item.notes)
+                    repository.updateReservationDispatch(
                         reservationId = item.reservation_id,
                         status = "PAID_SOLD",
                         completedAt = item.completed_at,
-                        notes = cleanedNotes.ifBlank { null },
+                        dispatchedAt = null,
+                        trackingNumber = null,
+                        trackingCarrier = null,
+                        notes = cleanedNotes,
                     )
                 }
 

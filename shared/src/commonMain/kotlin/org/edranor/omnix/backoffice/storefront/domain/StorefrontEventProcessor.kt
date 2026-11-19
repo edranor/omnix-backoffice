@@ -324,22 +324,23 @@ internal class StorefrontEventProcessor(
         }
 
         val buyerName = inquiry?.senderName?.takeIf { it.isNotBlank() } ?: "Buyer Reservation"
-        val rawPaymentMethod = inquiry?.paymentMethod?.trim()?.uppercase()?.takeIf { it.isNotBlank() } ?: "CHEQUE"
-        val paymentMethod = when (rawPaymentMethod) {
-            "CHEQUE", "POSTAL_ORDER", "PAYPAL_INVOICE", "BACS", "OTHER" -> rawPaymentMethod
-            "PAYPAL" -> "PAYPAL_INVOICE"
-            "BANK_TRANSFER", "WIRE" -> "BACS"
-            else -> "OTHER"
-        }
+        val paymentMethod = PaymentMethod.normalizeDbCode(inquiry?.paymentMethod)
         val isOnlinePaid = inquiry?.orderStatus?.equals("PAID", ignoreCase = true) == true
         val configuredRates = repository.getShippingRateOptions()
         val zoneKey = inquiry?.shippingZone?.trim()
-        val orderPostageAmount = inquiry?.postageAmount ?: if (!zoneKey.isNullOrBlank()) {
+        val matchedRateOption = if (!zoneKey.isNullOrBlank()) {
             configuredRates.firstOrNull {
                 it.id.equals(zoneKey, ignoreCase = true) ||
                     it.label.equals(zoneKey, ignoreCase = true) ||
                     it.label.contains(zoneKey, ignoreCase = true)
-            }?.amount ?: when (zoneKey.uppercase()) {
+            }
+        } else {
+            configuredRates.firstOrNull()
+        }
+        val resolvedDeliveryMethod = matchedRateOption?.label
+            ?: zoneKey?.takeIf { it.isNotBlank() }
+        val orderPostageAmount = inquiry?.postageAmount ?: if (!zoneKey.isNullOrBlank()) {
+            matchedRateOption?.amount ?: when (zoneKey.uppercase()) {
                 "EUROPE", "EU" -> repository.getSetting("shipping_rate_europe")?.toDoubleOrNull() ?: 4.00
                 "ROW", "REST_OF_WORLD", "WORLD" -> repository.getSetting("shipping_rate_row")?.toDoubleOrNull() ?: 6.00
                 "FREE", "NONE" -> 0.0
@@ -425,17 +426,11 @@ internal class StorefrontEventProcessor(
                 status = targetReservationStatus,
                 reservedAt = event.timestamp,
                 holdExpiresAt = holdExpiresAt,
+                completedAt = if (isOnlinePaid) event.timestamp else null,
                 notes = orderNotes,
                 sourceInquiryId = sourceInquiryId,
+                deliveryMethod = resolvedDeliveryMethod,
             )
-            if (isOnlinePaid) {
-                repository.updateReservationStatus(
-                    reservationId = itemResId,
-                    status = "PAID_SOLD",
-                    completedAt = event.timestamp,
-                    notes = orderNotes,
-                )
-            }
 
             val orderNumberText = inquiry?.orderNumber?.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""
             warehouseGateway.addProvenanceNote(

@@ -327,7 +327,13 @@ class BackofficeRepository(
         completedAt: String? = null,
         notes: String? = null,
         sourceInquiryId: String? = null,
+        dispatchedAt: String? = null,
+        trackingNumber: String? = null,
+        trackingCarrier: String? = null,
+        deliveryMethod: String? = null,
     ) {
+        val resolvedDispatchedAt = dispatchedAt
+            ?: if (notes?.contains("[Dispatched", ignoreCase = true) == true) (completedAt ?: reservedAt) else null
         queries.insertOrReplaceReservation(
             reservation_id = reservationId,
             inventory_item_id = inventoryItemId,
@@ -348,6 +354,10 @@ class BackofficeRepository(
             completed_at = completedAt,
             notes = notes,
             source_inquiry_id = sourceInquiryId,
+            dispatched_at = resolvedDispatchedAt,
+            tracking_number = trackingNumber,
+            tracking_carrier = trackingCarrier,
+            delivery_method = deliveryMethod,
         )
     }
 
@@ -360,6 +370,26 @@ class BackofficeRepository(
         queries.updateReservationStatus(
             status = status,
             completed_at = completedAt,
+            notes = notes,
+            reservation_id = reservationId,
+        )
+    }
+
+    fun updateReservationDispatch(
+        reservationId: String,
+        status: String,
+        completedAt: String?,
+        dispatchedAt: String?,
+        trackingNumber: String?,
+        trackingCarrier: String?,
+        notes: String?,
+    ) {
+        queries.updateReservationDispatch(
+            status = status,
+            completed_at = completedAt,
+            dispatched_at = dispatchedAt,
+            tracking_number = trackingNumber,
+            tracking_carrier = trackingCarrier,
             notes = notes,
             reservation_id = reservationId,
         )

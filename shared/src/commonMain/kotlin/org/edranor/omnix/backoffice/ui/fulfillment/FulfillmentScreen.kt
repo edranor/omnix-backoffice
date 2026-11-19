@@ -93,6 +93,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.edranor.omnix.backoffice.database.Storefront_inquiry
 import org.edranor.omnix.backoffice.database.Storefront_reservation
+import org.edranor.omnix.backoffice.storefront.domain.ReservationStatus
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateOption
 import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
 import org.edranor.omnix.backoffice.theme.Dimens
@@ -982,7 +983,7 @@ private fun ReservationsTab(
                         "ACTIVE" -> state.actionableOrdersCount
                         "NEEDS_DISPATCH" -> state.needsDispatchCount
                         "PENDING_PAYMENT" -> state.pendingHoldsCount
-                        "DISPATCHED" -> state.reservationGroups.count { it.status.uppercase() == "PAID_SOLD" && it.isDispatched }
+                        "DISPATCHED" -> state.reservationGroups.count { it.typedStatus == ReservationStatus.PAID_SOLD && it.isDispatched }
                         else -> state.reservationGroups.count { it.status.equals(filter, ignoreCase = true) }
                     }
                     val chipLabel = when (filter) {
@@ -1250,7 +1251,7 @@ private fun ReservationsTable(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (group.status == "PENDING_PAYMENT") {
+                        if (group.typedStatus == ReservationStatus.PENDING_PAYMENT) {
                             Button(
                                 onClick = { onMarkSold(res) },
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
@@ -1261,7 +1262,7 @@ private fun ReservationsTable(
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text("Mark Paid", fontSize = 11.sp)
                             }
-                        } else if (group.status == "PAID_SOLD" && !(group.notes?.contains("[Dispatched") == true)) {
+                        } else if (group.typedStatus == ReservationStatus.PAID_SOLD && !group.isDispatched) {
                             val isDispatching = dispatchingReservationId == res.reservation_id
                             Button(
                                 onClick = { onMarkDispatched(res, null, null) },
@@ -1284,7 +1285,7 @@ private fun ReservationsTable(
                                     Text("Dispatch", fontSize = 11.sp)
                                 }
                             }
-                        } else if (group.status == "PAID_SOLD" && group.notes?.contains("[Dispatched") == true) {
+                        } else if (group.typedStatus == ReservationStatus.PAID_SOLD && group.isDispatched) {
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(4.dp))
@@ -1450,10 +1451,14 @@ private fun ReservationsTable(
                                         }
                                     }
                                 }
-                            } else if (group.status == "PAID_SOLD") {
-                                var trackingInput by remember(group.groupKey) { mutableStateOf("") }
-                                var carrierInput by remember(group.groupKey) { mutableStateOf("Royal Mail") }
-                                val isDispatched = group.notes?.contains("[Dispatched") == true
+                            } else if (group.typedStatus == ReservationStatus.PAID_SOLD) {
+                                var trackingInput by remember(group.groupKey, group.trackingNumber) {
+                                    mutableStateOf(group.trackingNumber ?: "")
+                                }
+                                var carrierInput by remember(group.groupKey, group.trackingCarrier) {
+                                    mutableStateOf(group.trackingCarrier ?: "Royal Mail")
+                                }
+                                val isDispatched = group.isDispatched
                                 val isUndoing = dispatchingReservationId == res.reservation_id
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Row(

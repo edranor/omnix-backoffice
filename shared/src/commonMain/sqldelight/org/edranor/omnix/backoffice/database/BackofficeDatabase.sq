@@ -68,7 +68,11 @@ CREATE TABLE IF NOT EXISTS storefront_reservation (
     hold_expires_at TEXT NOT NULL,
     completed_at TEXT,
     notes TEXT,
-    source_inquiry_id TEXT REFERENCES storefront_inquiry(inquiry_id) ON DELETE SET NULL
+    source_inquiry_id TEXT REFERENCES storefront_inquiry(inquiry_id) ON DELETE SET NULL,
+    dispatched_at TEXT,
+    tracking_number TEXT,
+    tracking_carrier TEXT,
+    delivery_method TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_bo_reservation_status ON storefront_reservation(status);
@@ -308,7 +312,11 @@ INSERT OR REPLACE INTO storefront_reservation (
     hold_expires_at,
     completed_at,
     notes,
-    source_inquiry_id
+    source_inquiry_id,
+    dispatched_at,
+    tracking_number,
+    tracking_carrier,
+    delivery_method
 ) VALUES (
     :reservation_id,
     :inventory_item_id,
@@ -328,13 +336,27 @@ INSERT OR REPLACE INTO storefront_reservation (
     :hold_expires_at,
     :completed_at,
     :notes,
-    :source_inquiry_id
+    :source_inquiry_id,
+    :dispatched_at,
+    :tracking_number,
+    :tracking_carrier,
+    :delivery_method
 );
 
 updateReservationStatus:
 UPDATE storefront_reservation
 SET status = :status,
     completed_at = :completed_at,
+    notes = :notes
+WHERE reservation_id = :reservation_id;
+
+updateReservationDispatch:
+UPDATE storefront_reservation
+SET status = :status,
+    completed_at = :completed_at,
+    dispatched_at = :dispatched_at,
+    tracking_number = :tracking_number,
+    tracking_carrier = :tracking_carrier,
     notes = :notes
 WHERE reservation_id = :reservation_id;
 

@@ -741,19 +741,58 @@ data class PulseQrPairingPayload(
 )
 
 enum class BackofficeListingStatus {
-    DRAFT, QUEUED, ACTIVE, RESERVED, SOLD, ENDED, ERROR
+    DRAFT, QUEUED, ACTIVE, RESERVED, SOLD, ENDED, ERROR;
+
+    companion object {
+        fun fromRaw(raw: String?): BackofficeListingStatus? =
+            raw?.trim()?.uppercase()?.let { norm -> entries.firstOrNull { it.name == norm } }
+    }
 }
 
 enum class InquiryStatus {
-    UNREAD, READ, REPLIED, CONVERTED_TO_HOLD, ARCHIVED
+    UNREAD, READ, REPLIED, CONVERTED, CONVERTED_TO_HOLD, CLOSED, ARCHIVED;
+
+    val isConvertedOrReserved: Boolean
+        get() = this == CONVERTED || this == CONVERTED_TO_HOLD
+
+    companion object {
+        fun fromRaw(raw: String?): InquiryStatus? = when (raw?.trim()?.uppercase()) {
+            "RESERVED" -> CONVERTED_TO_HOLD
+            null, "" -> null
+            else -> entries.firstOrNull { it.name == raw.trim().uppercase() }
+        }
+    }
 }
 
 enum class ReservationStatus {
-    PENDING_PAYMENT, PAID_SOLD, EXPIRED_RELEASED, CANCELLED
+    PENDING_PAYMENT, PAID_SOLD, EXPIRED_RELEASED, CANCELLED;
+
+    val isActiveOrPaid: Boolean
+        get() = this == PENDING_PAYMENT || this == PAID_SOLD
+
+    companion object {
+        fun fromRaw(raw: String?): ReservationStatus? = when (raw?.trim()?.uppercase()) {
+            "PENDING_PAYMENT", "AWAITING_INVOICE_PAYMENT", "ON_HOLD", "RESERVED" -> PENDING_PAYMENT
+            "PAID_SOLD", "PAID", "DISPATCHED", "COMPLETED", "SOLD" -> PAID_SOLD
+            "EXPIRED_RELEASED", "EXPIRED", "RELEASED" -> EXPIRED_RELEASED
+            "CANCELLED" -> CANCELLED
+            else -> null
+        }
+    }
 }
 
 enum class PaymentMethod {
-    CHEQUE, POSTAL_ORDER, PAYPAL_INVOICE, BACS, OTHER
+    CHEQUE, POSTAL_ORDER, PAYPAL_INVOICE, BACS, OTHER;
+
+    companion object {
+        fun normalizeDbCode(raw: String?): String = when (raw?.trim()?.uppercase()) {
+            "CHEQUE" -> CHEQUE.name
+            "POSTAL_ORDER" -> POSTAL_ORDER.name
+            "PAYPAL_INVOICE", "PAYPAL" -> PAYPAL_INVOICE.name
+            "BACS", "BANK_TRANSFER", "WIRE" -> BACS.name
+            else -> OTHER.name
+        }
+    }
 }
 
 data class SyncCycleResult(

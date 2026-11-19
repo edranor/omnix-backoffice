@@ -45,8 +45,8 @@ internal class FulfillmentDocumentCoordinator(
             val totalPostage = relatedReservations.sumOf { it.postage_amount }
             val orderRef = reservation.payment_reference?.trim()?.takeIf { it.isNotBlank() }?.removePrefix("REF-")
                 ?: resolveOrderReference(reservation)
-            val isPaid = reservation.status.uppercase() in listOf("PAID_SOLD", "PAID", "DISPATCHED")
-            val deliveryMethod = Regex("""Shipping:\s*([^(\n.]+?)(?:\s*\([£$€]|\.)""").find(reservation.notes ?: "")?.groupValues?.get(1)?.trim()
+            val isPaid = reservation.reservationStatus == org.edranor.omnix.backoffice.storefront.domain.ReservationStatus.PAID_SOLD
+            val deliveryMethod = reservation.resolvedDeliveryMethod
 
             val orderData = buildOrderSlipData(
                 reservation = reservation,
@@ -100,8 +100,8 @@ internal class FulfillmentDocumentCoordinator(
             val totalPostage = relatedReservations.sumOf { it.postage_amount }
             val orderRef = reservation.payment_reference?.trim()?.takeIf { it.isNotBlank() }?.removePrefix("REF-")
                 ?: resolveOrderReference(reservation)
-            val isPaid = reservation.status.uppercase() in listOf("PAID_SOLD", "PAID", "DISPATCHED")
-            val deliveryMethod = Regex("""Shipping:\s*([^(\n.]+?)(?:\s*\([£$€]|\.)""").find(reservation.notes ?: "")?.groupValues?.get(1)?.trim()
+            val isPaid = reservation.reservationStatus == org.edranor.omnix.backoffice.storefront.domain.ReservationStatus.PAID_SOLD
+            val deliveryMethod = reservation.resolvedDeliveryMethod
 
             val baseOrderData = buildOrderSlipData(
                 reservation = reservation,
@@ -226,8 +226,8 @@ internal class FulfillmentDocumentCoordinator(
             val totalPostage = relatedReservations.sumOf { it.postage_amount }
             val orderRef = reservation.payment_reference?.trim()?.takeIf { it.isNotBlank() }?.removePrefix("REF-")
                 ?: resolveOrderReference(reservation)
-            val isPaid = reservation.status.uppercase() in listOf("PAID_SOLD", "PAID", "DISPATCHED")
-            val deliveryMethod = Regex("""Shipping:\s*([^(\n.]+?)(?:\s*\([£$€]|\.)""").find(reservation.notes ?: "")?.groupValues?.get(1)?.trim()
+            val isPaid = reservation.reservationStatus == org.edranor.omnix.backoffice.storefront.domain.ReservationStatus.PAID_SOLD
+            val deliveryMethod = reservation.resolvedDeliveryMethod
 
             val orderData = buildOrderSlipData(
                 reservation = reservation,
@@ -284,8 +284,8 @@ internal class FulfillmentDocumentCoordinator(
                     )
                 }.sortedBy { it.storageLocation ?: "ZZZ" }
 
-                val isPaid = res.status.uppercase() in listOf("PAID_SOLD", "PAID", "DISPATCHED")
-                val deliveryMethod = Regex("""Shipping:\s*([^(\n.]+?)(?:\s*\([£$€]|\.)""").find(res.notes ?: "")?.groupValues?.get(1)?.trim()
+                val isPaid = res.reservationStatus == org.edranor.omnix.backoffice.storefront.domain.ReservationStatus.PAID_SOLD
+                val deliveryMethod = grp.deliveryMethod ?: res.resolvedDeliveryMethod
 
                 buildOrderSlipData(
                     reservation = res,
@@ -336,8 +336,8 @@ internal class FulfillmentDocumentCoordinator(
             val totalPostage = relatedReservations.sumOf { it.postage_amount }
             val orderRef = reservation.payment_reference?.trim()?.takeIf { it.isNotBlank() }?.removePrefix("REF-")
                 ?: resolveOrderReference(reservation)
-            val isPaid = reservation.status.uppercase() in listOf("PAID_SOLD", "PAID", "DISPATCHED")
-            val deliveryMethod = Regex("""Shipping:\s*([^(\n.]+?)(?:\s*\([£$€]|\.)""").find(reservation.notes ?: "")?.groupValues?.get(1)?.trim()
+            val isPaid = reservation.reservationStatus == org.edranor.omnix.backoffice.storefront.domain.ReservationStatus.PAID_SOLD
+            val deliveryMethod = reservation.resolvedDeliveryMethod
 
             val orderData = buildOrderSlipData(
                 reservation = reservation,

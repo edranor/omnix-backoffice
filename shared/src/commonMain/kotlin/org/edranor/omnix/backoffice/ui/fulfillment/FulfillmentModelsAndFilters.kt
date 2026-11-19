@@ -2,9 +2,30 @@ package org.edranor.omnix.backoffice.ui.fulfillment
 
 import org.edranor.omnix.backoffice.database.Storefront_inquiry
 import org.edranor.omnix.backoffice.database.Storefront_reservation
+import org.edranor.omnix.backoffice.storefront.domain.InquiryStatus
+import org.edranor.omnix.backoffice.storefront.domain.ReservationStatus
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateConfig
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateOption
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
+
+private val DISPATCHED_NOTES_MARKER_REGEX = Regex("""\s*\[Dispatched[^]]*\]""", RegexOption.IGNORE_CASE)
+private val SHIPPING_NOTES_EXTRACTOR_REGEX = Regex("""Shipping:\s*([^(\n.]+?)(?:\s*\([£$€]|\.)""", RegexOption.IGNORE_CASE)
+
+val Storefront_reservation.reservationStatus: ReservationStatus?
+    get() = ReservationStatus.fromRaw(status)
+
+val Storefront_reservation.isReservationDispatched: Boolean
+    get() = !dispatched_at.isNullOrBlank() || notes?.contains("[Dispatched", ignoreCase = true) == true
+
+val Storefront_reservation.resolvedDeliveryMethod: String?
+    get() = delivery_method?.takeIf { it.isNotBlank() }
+        ?: SHIPPING_NOTES_EXTRACTOR_REGEX.find(notes ?: "")?.groupValues?.get(1)?.trim()?.takeIf { it.isNotBlank() }
+
+internal fun stripDispatchedNotesMarker(rawNotes: String?): String? =
+    rawNotes?.replace(DISPATCHED_NOTES_MARKER_REGEX, "")?.trim()?.ifBlank { null }
+
+val Storefront_inquiry.inquiryStatus: InquiryStatus?
+    get() = InquiryStatus.fromRaw(status)
 
 data class ReservationOrderGroup(
     val groupKey: String,
@@ -23,22 +44,27 @@ data class ReservationOrderGroup(
     val buyerPostalAddress: String? get() = primaryReservation.buyer_postal_address
     val paymentMethod: String get() = primaryReservation.payment_method
     val status: String get() = primaryReservation.status
+    val typedStatus: ReservationStatus? get() = primaryReservation.reservationStatus
     val reservedAt: String get() = primaryReservation.reserved_at
     val holdExpiresAt: String get() = primaryReservation.hold_expires_at
     val notes: String? get() = primaryReservation.notes
-    val isDispatched: Boolean get() = notes?.contains("[Dispatched") == true
+    val dispatchedAt: String? get() = items.firstNotNullOfOrNull { it.dispatched_at?.takeIf(String::isNotBlank) }
+    val trackingNumber: String? get() = items.firstNotNullOfOrNull { it.tracking_number?.takeIf(String::isNotBlank) }
+    val trackingCarrier: String? get() = items.firstNotNullOfOrNull { it.tracking_carrier?.takeIf(String::isNotBlank) }
+    val deliveryMethod: String? get() = items.firstNotNullOfOrNull { it.resolvedDeliveryMethod }
+    val isDispatched: Boolean get() = items.any { it.isReservationDispatched }
     val isActionable: Boolean
-        get() = status.equals("PENDING_PAYMENT", ignoreCase = true) ||
-            (status.equals("PAID_SOLD", ignoreCase = true) && !isDispatched)
+        get() = typedStatus == ReservationStatus.PENDING_PAYMENT ||
+            (typedStatus == ReservationStatus.PAID_SOLD && !isDispatched)
 }
 
 fun isInquiryOnHoldOrReserved(
     inquiry: Storefront_inquiry,
     reservations: List<Storefront_reservation>,
 ): Boolean {
-    return inquiry.status.uppercase() in listOf("CONVERTED", "CONVERTED_TO_HOLD", "RESERVED") ||
+    return inquiry.inquiryStatus?.isConvertedOrReserved == true ||
         reservations.any { res ->
-            res.status.uppercase() in listOf("PENDING_PAYMENT", "PAID_SOLD") && (
+            res.reservationStatus?.isActiveOrPaid == true && (
                 res.source_inquiry_id == inquiry.inquiry_id ||
                     (!inquiry.inventory_item_id.isNullOrBlank() && res.inventory_item_id == inquiry.inventory_item_id) ||
                     (!inquiry.sku.isNullOrBlank() && res.sku.equals(inquiry.sku, ignoreCase = true))
@@ -50,7 +76,7 @@ fun isInquiryActionableUnread(
     inquiry: Storefront_inquiry,
     reservations: List<Storefront_reservation>,
 ): Boolean {
-    return inquiry.status.equals("UNREAD", ignoreCase = true) && !isInquiryOnHoldOrReserved(inquiry, reservations)
+    return inquiry.inquiryStatus == InquiryStatus.UNREAD && !isInquiryOnHoldOrReserved(inquiry, reservations)
 }
 
 fun buildReservationGroups(reservations: List<Storefront_reservation>): List<ReservationOrderGroup> {
@@ -114,9 +140,9 @@ internal fun applyReservationGroupFilter(
         val matchesFilter = when (filter.uppercase()) {
             "ALL" -> true
             "ACTIVE" -> grp.isActionable
-            "NEEDS_DISPATCH" -> grp.status.uppercase() == "PAID_SOLD" && !grp.isDispatched
-            "DISPATCHED" -> grp.status.uppercase() == "PAID_SOLD" && grp.isDispatched
-            else -> grp.status.uppercase() == filter.uppercase()
+            "NEEDS_DISPATCH" -> grp.typedStatus == ReservationStatus.PAID_SOLD && !grp.isDispatched
+            "DISPATCHED" -> grp.typedStatus == ReservationStatus.PAID_SOLD && grp.isDispatched
+            else -> grp.status.equals(filter, ignoreCase = true)
         }
         val matchesSearch = if (searchQuery.isBlank()) true else {
             grp.buyerName.contains(searchQuery, ignoreCase = true) ||
@@ -144,7 +170,7 @@ internal fun applyInquiryFilter(
             "ALL" -> true
             "UNREAD" -> isInquiryActionableUnread(inq, reservations)
             "RESERVED", "CONVERTED" -> isInquiryOnHoldOrReserved(inq, reservations)
-            else -> inq.status.uppercase() == filter.uppercase()
+            else -> inq.status.equals(filter, ignoreCase = true)
         }
         val matchesSearch = if (searchQuery.isBlank()) true else {
             inq.sender_name.contains(searchQuery, ignoreCase = true) ||
@@ -162,13 +188,14 @@ internal fun applyReservationFilter(
     searchQuery: String,
 ): List<Storefront_reservation> {
     return items.filter { res ->
-        val isDispatched = res.notes?.contains("[Dispatched") == true
+        val isDispatched = res.isReservationDispatched
+        val typed = res.reservationStatus
         val matchesFilter = when (filter.uppercase()) {
             "ALL" -> true
-            "ACTIVE" -> res.status.uppercase() == "PENDING_PAYMENT" || (res.status.uppercase() == "PAID_SOLD" && !isDispatched)
-            "NEEDS_DISPATCH" -> res.status.uppercase() == "PAID_SOLD" && !isDispatched
-            "DISPATCHED" -> res.status.uppercase() == "PAID_SOLD" && isDispatched
-            else -> res.status.uppercase() == filter.uppercase()
+            "ACTIVE" -> typed == ReservationStatus.PENDING_PAYMENT || (typed == ReservationStatus.PAID_SOLD && !isDispatched)
+            "NEEDS_DISPATCH" -> typed == ReservationStatus.PAID_SOLD && !isDispatched
+            "DISPATCHED" -> typed == ReservationStatus.PAID_SOLD && isDispatched
+            else -> res.status.equals(filter, ignoreCase = true)
         }
         val matchesSearch = if (searchQuery.isBlank()) true else {
             res.buyer_name.contains(searchQuery, ignoreCase = true) ||
@@ -207,10 +234,10 @@ data class FulfillmentUiState(
         get() = inquiries.count { isInquiryActionableUnread(it, reservations) }
 
     val pendingHoldsCount: Int
-        get() = reservationGroups.count { it.status.equals("PENDING_PAYMENT", ignoreCase = true) }
+        get() = reservationGroups.count { it.typedStatus == ReservationStatus.PENDING_PAYMENT }
 
     val needsDispatchCount: Int
-        get() = reservationGroups.count { it.status.equals("PAID_SOLD", ignoreCase = true) && !it.isDispatched }
+        get() = reservationGroups.count { it.typedStatus == ReservationStatus.PAID_SOLD && !it.isDispatched }
 
     val actionableOrdersCount: Int
         get() = pendingHoldsCount + needsDispatchCount

@@ -31,6 +31,36 @@ object BackofficeDatabaseManager {
 
         BackofficeDatabase.Schema.create(driver)
 
+        // Ensure structured fulfillment columns exist on pre-existing storefront_reservation tables
+        listOf(
+            "ALTER TABLE storefront_reservation ADD COLUMN dispatched_at TEXT;",
+            "ALTER TABLE storefront_reservation ADD COLUMN tracking_number TEXT;",
+            "ALTER TABLE storefront_reservation ADD COLUMN tracking_carrier TEXT;",
+            "ALTER TABLE storefront_reservation ADD COLUMN delivery_method TEXT;",
+        ).forEach { alterSql ->
+            try {
+                driver.execute(null, alterSql, 0)
+            } catch (_: Exception) {
+                // Column already exists
+            }
+        }
+
+        // Backfill dispatched_at from legacy [Dispatched...] markers in notes
+        try {
+            driver.execute(
+                null,
+                """
+                UPDATE storefront_reservation
+                SET dispatched_at = COALESCE(completed_at, reserved_at)
+                WHERE dispatched_at IS NULL
+                  AND notes IS NOT NULL
+                  AND UPPER(notes) LIKE '%[DISPATCHED%';
+                """.trimIndent(),
+                0,
+            )
+        } catch (_: Exception) {
+        }
+
         // Install the immutable SKU trigger
         val triggerSql = """
             CREATE TRIGGER IF NOT EXISTS trg_prevent_sku_mutation
