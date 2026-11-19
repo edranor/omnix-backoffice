@@ -28,6 +28,11 @@ import org.edranor.omnix.backoffice.database.Storefront_inquiry
 import org.edranor.omnix.backoffice.database.Storefront_reservation
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.storefront.domain.ListingImageHash
+import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails
+import org.edranor.omnix.backoffice.storefront.domain.ListingLifecycleCoordinator
+import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
+import org.edranor.omnix.backoffice.storefront.domain.ListingPricing
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipLineItem
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontAboutPage
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontBranding
@@ -100,7 +105,35 @@ class DecompositionRegressionTest {
                         id TEXT PRIMARY KEY,
                         reference_item_id TEXT,
                         condition_id INTEGER,
-                        status TEXT DEFAULT 'FOR_SALE'
+                        status TEXT DEFAULT 'FOR_SALE',
+                        sold_date TEXT,
+                        sold_date_num INTEGER,
+                        sold_to TEXT
+                    );
+                    """.trimIndent(),
+                )
+                stmt.execute(
+                    """
+                    CREATE TABLE inventory_item_storefront (
+                        inventory_item_id TEXT PRIMARY KEY,
+                        storefront_listing_id TEXT,
+                        sku TEXT,
+                        target_channel TEXT DEFAULT 'DIRECT',
+                        listing_status TEXT,
+                        asking_price REAL,
+                        showcase_url TEXT,
+                        last_error_message TEXT,
+                        last_synced_at TEXT,
+                        updated_at TEXT
+                    );
+                    """.trimIndent(),
+                )
+                stmt.execute(
+                    """
+                    CREATE TABLE inventory_item_financial (
+                        inventory_item_id TEXT PRIMARY KEY,
+                        sold_price REAL,
+                        currency TEXT DEFAULT 'GBP'
                     );
                     """.trimIndent(),
                 )
@@ -413,5 +446,169 @@ class DecompositionRegressionTest {
         vm.loadData()
         assertFalse(vm.uiState.value.isLoading)
         assertTrue(vm.uiState.value.reservationGroups.any { it.orderRef == "ORD-2026-0999" })
+    }
+
+    @Test
+    fun `ListingLifecycleCoordinator synchronizes BackOffice DB and Omnix Warehouse DB and preserves payload metadata`() = runTest {
+        DriverManager.getConnection("jdbc:sqlite:${tempWhDb.absolutePath}").use { conn ->
+            conn.createStatement().use { stmt ->
+                stmt.execute("INSERT INTO inventory_item (id, status) VALUES ('inv_sync_1', 'FOR_SALE')")
+            }
+        }
+
+        val richPayload = ListingPayload(
+            inventoryItemId = "inv_sync_1",
+            targetChannel = "DIRECT",
+            pricing = ListingPricing(askingPrice = 140.0, currency = "GBP"),
+            item = ListingItemDetails(
+                title = "1887 Victoria Double Florin",
+                countryName = "United Kingdom",
+                issueYear = 1887L,
+                sku = "COIN-0140",
+                attributes = mapOf("grade" to "EF", "metal" to "Silver"),
+                imageHashes = listOf(ListingImageHash(hash = "hash_obv_1234567890", role = "OBVERSE")),
+            ),
+            sku = "COIN-0140",
+            storefrontListingId = "lst_sync_1",
+            status = "ACTIVE",
+        )
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        repository.saveListing(
+            inventoryItemId = "inv_sync_1",
+            storefrontListingId = "lst_sync_1",
+            sku = "COIN-0140",
+            targetChannel = "DIRECT",
+            showcaseUrl = "https://store.example.com/p/COIN-0140",
+            listingStatus = "ACTIVE",
+            askingPrice = 140.0,
+            currency = "GBP",
+            listingTitleOverride = "1887 Victoria Double Florin",
+            payloadJson = json.encodeToString(ListingPayload.serializer(), richPayload),
+        )
+        repository.saveReservation(
+            reservationId = "res_sync_1",
+            inventoryItemId = "inv_sync_1",
+            storefrontListingId = "lst_sync_1",
+            sku = "COIN-0140",
+            itemTitle = "1887 Victoria Double Florin",
+            buyerName = "Collector Jane",
+            buyerEmail = "jane@example.com",
+            buyerPostalAddress = "1 Coin Lane",
+            paymentMethod = "BACS",
+            agreedPrice = 140.0,
+            postageAmount = 3.5,
+            currency = "GBP",
+            paymentReference = "ORD-2026-0140",
+            status = "PENDING_PAYMENT",
+            reservedAt = "2026-11-18T10:00:00Z",
+            holdExpiresAt = "2026-11-25T10:00:00Z",
+            notes = null,
+            sourceInquiryId = null,
+        )
+
+        val coordinator = ListingLifecycleCoordinator(
+            repository = repository,
+            warehouseGateway = warehouseGateway,
+            apiClient = apiClient,
+        )
+
+        // 1. Verify buildStatusPayload preserves full item metadata, images, and attributes on status/price change
+        val rebuiltPayload = coordinator.buildStatusPayload(
+            inventoryItemId = "inv_sync_1",
+            targetStatus = "RESERVED",
+            fallbackPrice = 135.0,
+        )
+        assertEquals("RESERVED", rebuiltPayload.status)
+        assertEquals(135.0, rebuiltPayload.pricing.askingPrice)
+        assertEquals("United Kingdom", rebuiltPayload.item.countryName)
+        assertEquals(1887L, rebuiltPayload.item.issueYear)
+        assertEquals("EF", rebuiltPayload.item.attributes["grade"])
+        assertEquals(1, rebuiltPayload.item.imageHashes.size)
+
+        // 2. Transition to RESERVED -> verifies both backoffice.db and omnix.db are synchronized
+        coordinator.transitionToReserved(
+            inventoryItemId = "inv_sync_1",
+            timestamp = "2026-11-18T11:00:00Z",
+            syncRemote = false,
+        )
+        assertEquals("RESERVED", repository.getListing("inv_sync_1")?.listing_status)
+        DriverManager.getConnection("jdbc:sqlite:${tempWhDb.absolutePath}").use { conn ->
+            conn.createStatement().use { stmt ->
+                val rs1 = stmt.executeQuery("SELECT status FROM inventory_item WHERE id = 'inv_sync_1'")
+                assertTrue(rs1.next())
+                assertEquals("RESERVED", rs1.getString("status"))
+                val rs2 = stmt.executeQuery("SELECT listing_status, sku, storefront_listing_id FROM inventory_item_storefront WHERE inventory_item_id = 'inv_sync_1'")
+                assertTrue(rs2.next())
+                assertEquals("RESERVED", rs2.getString("listing_status"))
+                assertEquals("COIN-0140", rs2.getString("sku"))
+                assertEquals("lst_sync_1", rs2.getString("storefront_listing_id"))
+            }
+        }
+
+        // 3. Transition to SOLD -> verifies both backoffice.db and omnix.db (item + storefront + financial) are synchronized
+        coordinator.transitionToSold(
+            inventoryItemId = "inv_sync_1",
+            soldPrice = 135.0,
+            soldDate = "2026-11-19T09:00:00Z",
+            soldTo = "Collector Jane",
+            updateListingAskingPrice = true,
+            syncRemote = false,
+        )
+        assertEquals("SOLD", repository.getListing("inv_sync_1")?.listing_status)
+        assertEquals(135.0, repository.getListing("inv_sync_1")?.asking_price)
+        DriverManager.getConnection("jdbc:sqlite:${tempWhDb.absolutePath}").use { conn ->
+            conn.createStatement().use { stmt ->
+                val rs1 = stmt.executeQuery("SELECT status, sold_to FROM inventory_item WHERE id = 'inv_sync_1'")
+                assertTrue(rs1.next())
+                assertEquals("SOLD", rs1.getString("status"))
+                assertEquals("Collector Jane", rs1.getString("sold_to"))
+                val rs2 = stmt.executeQuery("SELECT listing_status, asking_price FROM inventory_item_storefront WHERE inventory_item_id = 'inv_sync_1'")
+                assertTrue(rs2.next())
+                assertEquals("SOLD", rs2.getString("listing_status"))
+                assertEquals(135.0, rs2.getDouble("asking_price"), 0.001)
+                val rs3 = stmt.executeQuery("SELECT sold_price FROM inventory_item_financial WHERE inventory_item_id = 'inv_sync_1'")
+                assertTrue(rs3.next())
+                assertEquals(135.0, rs3.getDouble("sold_price"), 0.001)
+            }
+        }
+
+        // 4. Transition back to ACTIVE with pending reservation expiration
+        coordinator.transitionToActive(
+            inventoryItemId = "inv_sync_1",
+            timestamp = "2026-11-19T09:30:00Z",
+            expirePendingReservationNotesSuffix = "[Hold Released]",
+            syncRemote = false,
+        )
+        assertEquals("ACTIVE", repository.getListing("inv_sync_1")?.listing_status)
+        assertEquals("EXPIRED_RELEASED", repository.getReservation("res_sync_1")?.status)
+        DriverManager.getConnection("jdbc:sqlite:${tempWhDb.absolutePath}").use { conn ->
+            conn.createStatement().use { stmt ->
+                val rs1 = stmt.executeQuery("SELECT status, sold_to FROM inventory_item WHERE id = 'inv_sync_1'")
+                assertTrue(rs1.next())
+                assertEquals("FOR_SALE", rs1.getString("status"))
+                assertNull(rs1.getString("sold_to"))
+                val rs2 = stmt.executeQuery("SELECT listing_status FROM inventory_item_storefront WHERE inventory_item_id = 'inv_sync_1'")
+                assertTrue(rs2.next())
+                assertEquals("ACTIVE", rs2.getString("listing_status"))
+            }
+        }
+
+        // 5. Transition to ENDED
+        coordinator.transitionToEnded(
+            inventoryItemId = "inv_sync_1",
+            timestamp = "2026-11-19T10:00:00Z",
+            syncRemote = false,
+        )
+        assertEquals("ENDED", repository.getListing("inv_sync_1")?.listing_status)
+        DriverManager.getConnection("jdbc:sqlite:${tempWhDb.absolutePath}").use { conn ->
+            conn.createStatement().use { stmt ->
+                val rs1 = stmt.executeQuery("SELECT status FROM inventory_item WHERE id = 'inv_sync_1'")
+                assertTrue(rs1.next())
+                assertEquals("OWNED", rs1.getString("status"))
+                val rs2 = stmt.executeQuery("SELECT listing_status FROM inventory_item_storefront WHERE inventory_item_id = 'inv_sync_1'")
+                assertTrue(rs2.next())
+                assertEquals("ENDED", rs2.getString("listing_status"))
+            }
+        }
     }
 }

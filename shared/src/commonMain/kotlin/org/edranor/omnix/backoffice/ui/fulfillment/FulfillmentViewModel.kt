@@ -33,6 +33,7 @@ import org.edranor.omnix.backoffice.platform.DocumentPrinter
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails
+import org.edranor.omnix.backoffice.storefront.domain.ListingLifecycleCoordinator
 import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
 import org.edranor.omnix.backoffice.storefront.domain.ListingPricing
 import org.edranor.omnix.backoffice.storefront.domain.OcfArchiveParser
@@ -58,6 +59,12 @@ class FulfillmentViewModel(
         ignoreUnknownKeys = true
         coerceInputValues = true
     }
+    internal val lifecycleCoordinator = ListingLifecycleCoordinator(
+        repository = repository,
+        warehouseGateway = warehouseGateway,
+        apiClient = apiClient,
+        json = json,
+    )
     private val _uiState = MutableStateFlow(FulfillmentUiState())
     val uiState: StateFlow<FulfillmentUiState> = _uiState.asStateFlow()
 
@@ -537,37 +544,15 @@ class FulfillmentViewModel(
                 sourceInquiryId = effectiveSourceInquiryId,
             )
 
-            // Mark item reserved in warehouse & backoffice listing
-            warehouseGateway.markItemReserved(inventoryItemId)
-            repository.updateListingStatus(inventoryItemId, "RESERVED", lastSyncedAt = nowStr)
-
-            // Update remote Storefront listing to RESERVED
-            val remoteId = listing?.storefront_listing_id?.takeIf { it.isNotBlank() } ?: inventoryItemId
-            val sfUrl = repository.getSetting("storefront_url")
-            val sfToken = repository.getSetting("storefront_token")
-            if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank()) {
-                try {
-                    val existingPayload = listing?.payload_json?.let { raw ->
-                        try {
-                            json.decodeFromString(ListingPayload.serializer(), raw)
-                        } catch (_: Exception) {
-                            null
-                        }
-                    }
-                    val payload = (existingPayload ?: ListingPayload(
-                        inventoryItemId = inventoryItemId,
-                        targetChannel = listing?.target_channel ?: "DIRECT",
-                        pricing = ListingPricing(askingPrice = agreedPrice, currency = listing?.currency ?: "GBP"),
-                        item = ListingItemDetails(title = itemTitle, sku = sku),
-                        sku = sku,
-                        storefrontListingId = remoteId,
-                        status = "RESERVED",
-                    )).copy(status = "RESERVED")
-                    apiClient.updateListing(sfUrl, sfToken, remoteId, payload)
-                } catch (_: Exception) {
-                    // Ignore network failure; local hold is saved
-                }
-            }
+            // Synchronize RESERVED status across BackOffice DB, Omnix Warehouse DB, and remote Storefront
+            lifecycleCoordinator.transitionToReserved(
+                inventoryItemId = inventoryItemId,
+                timestamp = nowStr,
+                fallbackSku = sku,
+                fallbackTitle = itemTitle,
+                agreedPrice = agreedPrice,
+                currency = listing?.currency ?: "GBP",
+            )
 
             // If converted from inquiry, mark inquiry CONVERTED_TO_HOLD
             if (effectiveSourceInquiryId != null) {
@@ -624,15 +609,7 @@ class FulfillmentViewModel(
             val sfToken = repository.getSetting("storefront_token")
 
             for (item in groupItems) {
-                // 1. Mark sold in warehouse gateway
-                warehouseGateway.markItemSold(
-                    inventoryItemId = item.inventory_item_id,
-                    soldPrice = item.agreed_price,
-                    soldDate = nowStr,
-                    soldTo = item.buyer_name,
-                )
-
-                // 2. Mark sold in repository reservation
+                // 1. Mark sold in repository reservation
                 repository.updateReservationStatus(
                     reservationId = item.reservation_id,
                     status = "PAID_SOLD",
@@ -640,34 +617,18 @@ class FulfillmentViewModel(
                     notes = (item.notes ?: "") + " [Payment Cleared - Item Sold]",
                 )
 
-                // 3. Mark listing sold
-                repository.updateListingStatus(item.inventory_item_id, "SOLD", lastSyncedAt = nowStr)
-
-                // 4. Update remote Storefront listing to SOLD
-                val listing = repository.getListing(item.inventory_item_id)
-                val remoteId = listing?.storefront_listing_id?.takeIf { it.isNotBlank() } ?: item.inventory_item_id
-                if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank()) {
-                    try {
-                        val existingPayload = listing?.payload_json?.let { raw ->
-                            try {
-                                json.decodeFromString(ListingPayload.serializer(), raw)
-                            } catch (_: Exception) {
-                                null
-                            }
-                        }
-                        val payload = (existingPayload ?: ListingPayload(
-                            inventoryItemId = item.inventory_item_id,
-                            targetChannel = listing?.target_channel ?: "DIRECT",
-                            pricing = ListingPricing(askingPrice = item.agreed_price, currency = item.currency),
-                            item = ListingItemDetails(title = item.item_title, sku = item.sku),
-                            sku = item.sku,
-                            storefrontListingId = remoteId,
-                            status = "SOLD",
-                        )).copy(status = "SOLD")
-                        apiClient.updateListing(sfUrl, sfToken, remoteId, payload)
-                    } catch (_: Exception) {
-                    }
-                }
+                // 2. Synchronize SOLD status across BackOffice DB, Omnix Warehouse DB, and remote Storefront
+                val listing = lifecycleCoordinator.transitionToSold(
+                    inventoryItemId = item.inventory_item_id,
+                    soldPrice = item.agreed_price,
+                    soldDate = nowStr,
+                    soldTo = item.buyer_name,
+                    fallbackSku = item.sku,
+                    fallbackTitle = item.item_title,
+                    currency = item.currency,
+                    baseUrlOverride = sfUrl,
+                    tokenOverride = sfToken,
+                )
 
                 repository.logSyncEvent(
                     eventId = "evt_sold_${item.reservation_id}",
@@ -933,35 +894,17 @@ class FulfillmentViewModel(
                 notes = (item.notes ?: "") + " [Hold Released / Item Restored]",
             )
 
-            // 2. Re-activate listing and warehouse item
-            repository.updateListingStatus(item.inventory_item_id, "ACTIVE", lastSyncedAt = nowStr)
-            warehouseGateway.markItemActive(item.inventory_item_id)
-
-            // 3. Update remote Storefront listing back to ACTIVE
-            val listing = repository.getListing(item.inventory_item_id)
-            val remoteId = listing?.storefront_listing_id?.takeIf { it.isNotBlank() } ?: item.inventory_item_id
-            if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank()) {
-                try {
-                    val existingPayload = listing?.payload_json?.let { raw ->
-                        try {
-                            json.decodeFromString(ListingPayload.serializer(), raw)
-                        } catch (_: Exception) {
-                            null
-                        }
-                    }
-                    val payload = (existingPayload ?: ListingPayload(
-                        inventoryItemId = item.inventory_item_id,
-                        targetChannel = listing?.target_channel ?: "DIRECT",
-                        pricing = ListingPricing(askingPrice = item.agreed_price, currency = item.currency),
-                        item = ListingItemDetails(title = item.item_title, sku = item.sku),
-                        sku = item.sku,
-                        storefrontListingId = remoteId,
-                        status = "ACTIVE",
-                    )).copy(status = "ACTIVE")
-                    apiClient.updateListing(sfUrl, sfToken, remoteId, payload)
-                } catch (_: Exception) {
-                }
-            }
+            // 2. Synchronize ACTIVE status across BackOffice DB, Omnix Warehouse DB, and remote Storefront
+            val listing = lifecycleCoordinator.transitionToActive(
+                inventoryItemId = item.inventory_item_id,
+                timestamp = nowStr,
+                fallbackSku = item.sku,
+                fallbackTitle = item.item_title,
+                fallbackPrice = item.agreed_price,
+                currency = item.currency,
+                baseUrlOverride = sfUrl,
+                tokenOverride = sfToken,
+            )
 
             repository.logSyncEvent(
                 eventId = "evt_rel_${item.reservation_id}",

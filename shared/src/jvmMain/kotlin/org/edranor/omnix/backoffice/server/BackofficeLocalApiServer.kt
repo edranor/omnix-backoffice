@@ -42,6 +42,7 @@ import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.ChannelListingResult
 import org.edranor.omnix.backoffice.storefront.domain.HealthResponse
 import org.edranor.omnix.backoffice.storefront.domain.JurisdictionPolicy
+import org.edranor.omnix.backoffice.storefront.domain.ListingLifecycleCoordinator
 import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
 import org.edranor.omnix.backoffice.storefront.domain.ListingResponse
 import org.edranor.omnix.backoffice.storefront.domain.SkuGenerator
@@ -67,6 +68,13 @@ class BackofficeLocalApiServer(
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
+
+    internal val lifecycleCoordinator = ListingLifecycleCoordinator(
+        repository = repository,
+        warehouseGateway = warehouseGateway,
+        apiClient = apiClient,
+        json = json,
+    )
 
     private var server: EmbeddedServer<*, *>? = null
 
@@ -487,34 +495,13 @@ class BackofficeLocalApiServer(
                     val sfUrl = storefrontBaseUrlProvider()
                     val sfToken = storefrontTokenProvider()
                     val remoteListingIdToEnd = effectiveStorefrontListingId ?: id.takeIf { it.startsWith("lst_") }
-                    if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && remoteListingIdToEnd != null) {
-                        apiClient.endListing(sfUrl, sfToken, remoteListingIdToEnd, purge)
-                    }
-
-                    if (resolvedInventoryItemId != null) {
-                        warehouseGateway.markItemStatus(resolvedInventoryItemId, "OWNED")
-                        if (purge) {
-                            repository.deleteListing(resolvedInventoryItemId)
-                            warehouseGateway.updateStorefrontTracking(
-                                inventoryItemId = resolvedInventoryItemId,
-                                storefrontListingId = null,
-                                sku = existing?.sku,
-                                status = "DRAFT",
-                                askingPrice = null,
-                                showcaseUrl = null,
-                            )
-                        } else {
-                            repository.updateListingStatus(resolvedInventoryItemId, "ENDED")
-                            warehouseGateway.updateStorefrontTracking(
-                                inventoryItemId = resolvedInventoryItemId,
-                                storefrontListingId = existing?.storefront_listing_id,
-                                sku = existing?.sku,
-                                status = "ENDED",
-                                askingPrice = existing?.asking_price,
-                                showcaseUrl = existing?.showcase_url,
-                            )
-                        }
-                    }
+                    lifecycleCoordinator.transitionToEnded(
+                        inventoryItemId = resolvedInventoryItemId,
+                        storefrontListingIdOverride = remoteListingIdToEnd,
+                        purge = purge,
+                        baseUrlOverride = sfUrl,
+                        tokenOverride = sfToken,
+                    )
 
                     call.respond(HttpStatusCode.OK, mapOf("status" to if (purge) "DELETED" else "ENDED"))
                 }

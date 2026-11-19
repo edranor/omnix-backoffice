@@ -14,6 +14,12 @@ internal class StorefrontEventProcessor(
     private val syncGeneration: MutableStateFlow<Long>,
     private val onNotification: () -> ((StorefrontNotification) -> Unit)?,
 ) {
+    internal val lifecycleCoordinator = ListingLifecycleCoordinator(
+        repository = repository,
+        warehouseGateway = warehouseGateway,
+        apiClient = apiClient,
+        json = json,
+    )
     suspend fun drainHoldingQueue(
         baseUrl: String,
         token: String,
@@ -135,12 +141,12 @@ internal class StorefrontEventProcessor(
             when (event.type) {
                 "ITEM_SOLD" -> {
                     if (!itemId.isNullOrBlank()) {
-                        repository.updateListingStatus(itemId, "SOLD", lastSyncedAt = event.timestamp)
-                        warehouseGateway.markItemSold(
+                        lifecycleCoordinator.transitionToSold(
                             inventoryItemId = itemId,
                             soldPrice = event.saleDetails?.soldPrice,
                             soldDate = event.timestamp,
                             soldTo = event.saleDetails?.buyerHandle,
+                            syncRemote = false,
                         )
                     }
                     val soldLabel = resolveHumanItemLabel(itemId)
@@ -372,25 +378,32 @@ internal class StorefrontEventProcessor(
             }
             totalAgreedPrice += itemPrice
 
-            repository.updateListingStatus(resolvedItemId, targetListingStatus, lastSyncedAt = event.timestamp)
             if (isOnlinePaid) {
-                warehouseGateway.markItemSold(
+                lifecycleCoordinator.transitionToSold(
                     inventoryItemId = resolvedItemId,
                     soldPrice = itemPrice,
                     soldDate = event.timestamp,
                     soldTo = buyerName,
+                    fallbackSku = resolvedSku,
+                    fallbackTitle = itemTitle,
+                    currency = itemListing?.currency ?: "GBP",
+                    syncRemote = !itemListing?.storefront_listing_id.isNullOrBlank(),
+                    baseUrlOverride = baseUrl,
+                    tokenOverride = token,
                 )
             } else {
-                warehouseGateway.markItemReserved(resolvedItemId)
+                lifecycleCoordinator.transitionToReserved(
+                    inventoryItemId = resolvedItemId,
+                    timestamp = event.timestamp,
+                    fallbackSku = resolvedSku,
+                    fallbackTitle = itemTitle,
+                    agreedPrice = itemPrice,
+                    currency = itemListing?.currency ?: "GBP",
+                    syncRemote = !itemListing?.storefront_listing_id.isNullOrBlank(),
+                    baseUrlOverride = baseUrl,
+                    tokenOverride = token,
+                )
             }
-            warehouseGateway.updateStorefrontTracking(
-                inventoryItemId = resolvedItemId,
-                storefrontListingId = itemListing?.storefront_listing_id,
-                sku = itemListing?.sku ?: bItem.sku,
-                status = targetListingStatus,
-                askingPrice = itemListing?.asking_price ?: itemPrice,
-                showcaseUrl = itemListing?.showcase_url,
-            )
 
             val itemResId = if (index == 0) resId else "${resId}_${index + 1}"
             val itemPostage = if (index == 0) orderPostageAmount else 0.0
@@ -434,30 +447,6 @@ internal class StorefrontEventProcessor(
                 },
                 title = if (isOnlinePaid) "Order Paid Online" else "Order Placed on Hold",
             )
-
-            val remoteListingId = itemListing?.storefront_listing_id
-            if (!remoteListingId.isNullOrBlank()) {
-                try {
-                    val existingPayload = itemListing.payload_json.let { raw ->
-                        try {
-                            json.decodeFromString(ListingPayload.serializer(), raw)
-                        } catch (_: Exception) {
-                            null
-                        }
-                    }
-                    val payload = (existingPayload ?: ListingPayload(
-                        inventoryItemId = resolvedItemId,
-                        targetChannel = itemListing.target_channel,
-                        pricing = ListingPricing(askingPrice = itemPrice, currency = itemListing.currency),
-                        item = ListingItemDetails(title = itemTitle, sku = resolvedSku),
-                        sku = resolvedSku,
-                        storefrontListingId = remoteListingId,
-                        status = targetListingStatus,
-                    )).copy(status = targetListingStatus)
-                    apiClient.updateListing(baseUrl, token, remoteListingId, payload)
-                } catch (_: Exception) {
-                }
-            }
         }
 
         val orderNumberTag = inquiry?.orderNumber?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""

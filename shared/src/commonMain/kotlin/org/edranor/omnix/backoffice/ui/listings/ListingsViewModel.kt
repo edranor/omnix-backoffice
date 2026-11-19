@@ -33,6 +33,7 @@ import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import kotlinx.serialization.json.contentOrNull
 import org.edranor.omnix.backoffice.storefront.domain.ChannelPolicy
 import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails
+import org.edranor.omnix.backoffice.storefront.domain.ListingLifecycleCoordinator
 import org.edranor.omnix.backoffice.storefront.domain.OcfArchiveParser
 import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
 import org.edranor.omnix.backoffice.storefront.domain.ListingPricing
@@ -90,6 +91,12 @@ class ListingsViewModel(
         ignoreUnknownKeys = true
         coerceInputValues = true
     }
+    internal val lifecycleCoordinator = ListingLifecycleCoordinator(
+        repository = repository,
+        warehouseGateway = warehouseGateway,
+        apiClient = apiClient,
+        json = json,
+    )
     private val _uiState = MutableStateFlow(ListingsUiState())
     val uiState: StateFlow<ListingsUiState> = _uiState.asStateFlow()
     private val publishMutex = Mutex()
@@ -811,13 +818,15 @@ class ListingsViewModel(
                 ?: whItem?.purchasePrice?.takeIf { it > 0.0 }
                 ?: 0.0
 
-            repository.updateListingStatus(
+            lifecycleCoordinator.transitionToSold(
                 inventoryItemId = inventoryItemId,
-                listingStatus = "SOLD",
-                askingPrice = effectivePrice.takeIf { it > 0.0 },
-                lastSyncedAt = nowStr,
+                soldPrice = effectivePrice,
+                soldDate = nowStr,
+                soldTo = "BackOffice Manual Sale",
+                fallbackSku = listing?.sku ?: whItem?.sku,
+                fallbackTitle = listing?.listing_title_override ?: whItem?.title,
+                updateListingAskingPrice = true,
             )
-            warehouseGateway.markItemSold(inventoryItemId, effectivePrice, nowStr, "BackOffice Manual Sale")
             val displayRef = resolveListingDisplayRef(inventoryItemId, listing)
             repository.logSyncEvent(
                 eventId = "evt_sold_${inventoryItemId}_${System.currentTimeMillis()}",
@@ -837,31 +846,10 @@ class ListingsViewModel(
     fun markReserved(inventoryItemId: String) {
         viewModelScope.launch {
             val nowStr = BackofficeRepository.currentIsoTimestamp()
-            repository.updateListingStatus(inventoryItemId, "RESERVED", lastSyncedAt = nowStr)
-            warehouseGateway.markItemReserved(inventoryItemId)
-
-            val listing = repository.getListing(inventoryItemId)
-            val remoteId = listing?.storefront_listing_id?.takeIf { it.isNotBlank() } ?: inventoryItemId
-            val sfUrl = repository.getSetting("storefront_url")
-            val sfToken = repository.getSetting("storefront_token")
-            if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank()) {
-                try {
-                    val existingPayload = listing?.payload_json?.let { raw ->
-                        try { json.decodeFromString(ListingPayload.serializer(), raw) } catch (_: Exception) { null }
-                    }
-                    val payload = (existingPayload ?: ListingPayload(
-                        inventoryItemId = inventoryItemId,
-                        targetChannel = listing?.target_channel ?: "DIRECT",
-                        pricing = ListingPricing(askingPrice = listing?.asking_price, currency = listing?.currency ?: "GBP"),
-                        item = ListingItemDetails(title = listing?.listing_title_override ?: "Item Listing", sku = listing?.sku),
-                        sku = listing?.sku,
-                        storefrontListingId = remoteId,
-                        status = "RESERVED",
-                    )).copy(status = "RESERVED")
-                    apiClient.updateListing(sfUrl, sfToken, remoteId, payload)
-                } catch (_: Exception) {
-                }
-            }
+            val listing = lifecycleCoordinator.transitionToReserved(
+                inventoryItemId = inventoryItemId,
+                timestamp = nowStr,
+            )
 
             warehouseGateway.addProvenanceNote(
                 inventoryItemId = inventoryItemId,
@@ -888,46 +876,11 @@ class ListingsViewModel(
             _uiState.value = _uiState.value.copy(isLoading = true)
             val nowStr = BackofficeRepository.currentIsoTimestamp()
 
-            // 1. Mark listing ACTIVE in BackOffice
-            repository.updateListingStatus(inventoryItemId, "ACTIVE", lastSyncedAt = nowStr)
-
-            // 2. Mark item ACTIVE in warehouse
-            warehouseGateway.markItemActive(inventoryItemId)
-
-            // 3. Expire/release any active pending reservation for this item
-            val reservation = repository.getReservationForInventoryItem(inventoryItemId)
-            if (reservation != null && reservation.status == "PENDING_PAYMENT") {
-                repository.updateReservationStatus(
-                    reservationId = reservation.reservation_id,
-                    status = "EXPIRED_RELEASED",
-                    completedAt = nowStr,
-                    notes = (reservation.notes ?: "") + " [Hold Released from Listings]",
-                )
-            }
-
-            // 4. Update remote Storefront listing back to ACTIVE if connected
-            val listing = repository.getListing(inventoryItemId)
-            val remoteId = listing?.storefront_listing_id?.takeIf { it.isNotBlank() } ?: inventoryItemId
-            val sfUrl = repository.getSetting("storefront_url")
-            val sfToken = repository.getSetting("storefront_token")
-            if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank()) {
-                try {
-                    val existingPayload = listing?.payload_json?.let { raw ->
-                        try { json.decodeFromString(ListingPayload.serializer(), raw) } catch (_: Exception) { null }
-                    }
-                    val payload = (existingPayload ?: ListingPayload(
-                        inventoryItemId = inventoryItemId,
-                        targetChannel = listing?.target_channel ?: "DIRECT",
-                        pricing = ListingPricing(askingPrice = listing?.asking_price, currency = listing?.currency ?: "GBP"),
-                        item = ListingItemDetails(title = listing?.listing_title_override ?: "Item Listing", sku = listing?.sku),
-                        sku = listing?.sku,
-                        storefrontListingId = remoteId,
-                        status = "ACTIVE",
-                    )).copy(status = "ACTIVE")
-                    apiClient.updateListing(sfUrl, sfToken, remoteId, payload)
-                } catch (_: Exception) {
-                }
-            }
+            val listing = lifecycleCoordinator.transitionToActive(
+                inventoryItemId = inventoryItemId,
+                timestamp = nowStr,
+                expirePendingReservationNotesSuffix = "[Hold Released from Listings]",
+            )
 
             warehouseGateway.addProvenanceNote(
                 inventoryItemId = inventoryItemId,
@@ -958,35 +911,10 @@ class ListingsViewModel(
             _uiState.value = _uiState.value.copy(isLoading = true)
             val nowStr = BackofficeRepository.currentIsoTimestamp()
 
-            // 1. Mark listing ACTIVE in BackOffice
-            repository.updateListingStatus(inventoryItemId, "ACTIVE", lastSyncedAt = nowStr)
-
-            // 2. Mark item FOR_SALE in warehouse (and clear sold_date / sold_to)
-            warehouseGateway.markItemActive(inventoryItemId)
-
-            // 3. Update remote Storefront listing back to ACTIVE if connected
-            val listing = repository.getListing(inventoryItemId)
-            val remoteId = listing?.storefront_listing_id?.takeIf { it.isNotBlank() } ?: inventoryItemId
-            val sfUrl = repository.getSetting("storefront_url")
-            val sfToken = repository.getSetting("storefront_token")
-            if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank()) {
-                try {
-                    val existingPayload = listing?.payload_json?.let { raw ->
-                        try { json.decodeFromString(ListingPayload.serializer(), raw) } catch (_: Exception) { null }
-                    }
-                    val payload = (existingPayload ?: ListingPayload(
-                        inventoryItemId = inventoryItemId,
-                        targetChannel = listing?.target_channel ?: "DIRECT",
-                        pricing = ListingPricing(askingPrice = listing?.asking_price, currency = listing?.currency ?: "GBP"),
-                        item = ListingItemDetails(title = listing?.listing_title_override ?: "Item Listing", sku = listing?.sku),
-                        sku = listing?.sku,
-                        storefrontListingId = remoteId,
-                        status = "ACTIVE",
-                    )).copy(status = "ACTIVE")
-                    apiClient.updateListing(sfUrl, sfToken, remoteId, payload)
-                } catch (_: Exception) {
-                }
-            }
+            val listing = lifecycleCoordinator.transitionToActive(
+                inventoryItemId = inventoryItemId,
+                timestamp = nowStr,
+            )
 
             warehouseGateway.addProvenanceNote(
                 inventoryItemId = inventoryItemId,
@@ -1015,21 +943,9 @@ class ListingsViewModel(
     fun endListing(inventoryItemId: String) {
         viewModelScope.launch {
             val nowStr = BackofficeRepository.currentIsoTimestamp()
-            val listing = repository.getListing(inventoryItemId)
-            val sfUrl = repository.getSetting("storefront_url")
-            val sfToken = repository.getSetting("storefront_token")
-            if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && listing?.storefront_listing_id != null) {
-                apiClient.endListing(sfUrl, sfToken, listing.storefront_listing_id)
-            }
-            repository.updateListingStatus(inventoryItemId, "ENDED", lastSyncedAt = nowStr)
-            warehouseGateway.markItemStatus(inventoryItemId, "OWNED")
-            warehouseGateway.updateStorefrontTracking(
+            val listing = lifecycleCoordinator.transitionToEnded(
                 inventoryItemId = inventoryItemId,
-                storefrontListingId = listing?.storefront_listing_id,
-                sku = listing?.sku,
-                status = "ENDED",
-                askingPrice = listing?.asking_price,
-                showcaseUrl = listing?.showcase_url,
+                timestamp = nowStr,
             )
             val displayRef = resolveListingDisplayRef(inventoryItemId, listing)
             repository.logSyncEvent(

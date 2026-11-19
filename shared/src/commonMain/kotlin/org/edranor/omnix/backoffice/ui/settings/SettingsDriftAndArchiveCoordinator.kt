@@ -9,6 +9,7 @@ import org.edranor.omnix.backoffice.export.ShopExportOptions
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails
+import org.edranor.omnix.backoffice.storefront.domain.ListingLifecycleCoordinator
 import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
 import org.edranor.omnix.backoffice.storefront.domain.ListingPricing
 import org.edranor.omnix.backoffice.storefront.domain.OcfArchiveParser
@@ -25,6 +26,11 @@ internal class SettingsDriftAndArchiveCoordinator(
     private val scope: CoroutineScope,
     private val uiState: MutableStateFlow<SettingsUiState>,
 ) {
+    internal val lifecycleCoordinator = ListingLifecycleCoordinator(
+        repository = repository,
+        warehouseGateway = warehouseGateway,
+        apiClient = apiClient,
+    )
     fun runDriftAudit() {
         scope.launch {
             uiState.update { it.copy(isAuditing = true, auditIssues = emptyList()) }
@@ -171,17 +177,31 @@ internal class SettingsDriftAndArchiveCoordinator(
             when (action) {
                 "RE_SYNC_PRICE" -> {
                     if (issue.localPrice != null && issue.inventoryItemId != null) {
-                        val payload = ListingPayload(
+                        val res = lifecycleCoordinator.pushRemoteStatusUpdate(
                             inventoryItemId = issue.inventoryItemId,
-                            targetChannel = "DIRECT",
-                            pricing = ListingPricing(askingPrice = issue.localPrice),
-                            item = ListingItemDetails(title = issue.title, sku = issue.sku ?: "SKU"),
-                            sku = issue.sku ?: "SKU",
-                            storefrontListingId = issue.storefrontListingId,
-                            status = issue.remoteStatus,
+                            targetStatus = issue.remoteStatus,
+                            fallbackStorefrontId = issue.storefrontListingId,
+                            fallbackSku = issue.sku ?: "SKU",
+                            fallbackTitle = issue.title,
+                            fallbackPrice = issue.localPrice,
+                            baseUrlOverride = url,
+                            tokenOverride = token,
                         )
-                        val res = apiClient.updateListing(url, token, issue.storefrontListingId, payload)
-                        if (res.isSuccess) {
+                        if (res?.isSuccess == true) {
+                            repository.updateListingStatus(
+                                inventoryItemId = issue.inventoryItemId,
+                                listingStatus = issue.remoteStatus,
+                                askingPrice = issue.localPrice,
+                                lastSyncedAt = BackofficeRepository.currentIsoTimestamp(),
+                            )
+                            warehouseGateway.updateStorefrontTracking(
+                                inventoryItemId = issue.inventoryItemId,
+                                storefrontListingId = issue.storefrontListingId,
+                                sku = issue.sku,
+                                status = issue.remoteStatus,
+                                askingPrice = issue.localPrice,
+                                showcaseUrl = null,
+                            )
                             uiState.update { current ->
                                 current.copy(
                                     auditIssues = current.auditIssues.filter { it.storefrontListingId != issue.storefrontListingId },
@@ -192,17 +212,24 @@ internal class SettingsDriftAndArchiveCoordinator(
                     }
                 }
                 "FORCE_TAKEDOWN" -> {
-                    val payload = ListingPayload(
+                    val res = lifecycleCoordinator.pushRemoteStatusUpdate(
                         inventoryItemId = issue.inventoryItemId ?: "ORPHAN",
-                        targetChannel = "DIRECT",
-                        pricing = ListingPricing(askingPrice = issue.remotePrice ?: 0.0),
-                        item = ListingItemDetails(title = issue.title, sku = issue.sku ?: "SKU"),
-                        sku = issue.sku ?: "SKU",
-                        storefrontListingId = issue.storefrontListingId,
-                        status = "INACTIVE",
+                        targetStatus = "INACTIVE",
+                        fallbackStorefrontId = issue.storefrontListingId,
+                        fallbackSku = issue.sku ?: "SKU",
+                        fallbackTitle = issue.title,
+                        fallbackPrice = issue.remotePrice ?: 0.0,
+                        baseUrlOverride = url,
+                        tokenOverride = token,
                     )
-                    val res = apiClient.updateListing(url, token, issue.storefrontListingId, payload)
-                    if (res.isSuccess) {
+                    if (res?.isSuccess == true) {
+                        if (!issue.inventoryItemId.isNullOrBlank()) {
+                            lifecycleCoordinator.transitionToEnded(
+                                inventoryItemId = issue.inventoryItemId,
+                                storefrontListingIdOverride = issue.storefrontListingId,
+                                syncRemote = false,
+                            )
+                        }
                         uiState.update { current ->
                             current.copy(
                                 auditIssues = current.auditIssues.filter { it.storefrontListingId != issue.storefrontListingId },
@@ -212,17 +239,28 @@ internal class SettingsDriftAndArchiveCoordinator(
                     }
                 }
                 "RELEASE_GHOST_HOLD" -> {
-                    val payload = ListingPayload(
-                        inventoryItemId = issue.inventoryItemId ?: "",
-                        targetChannel = "DIRECT",
-                        pricing = ListingPricing(askingPrice = issue.localPrice ?: issue.remotePrice ?: 0.0),
-                        item = ListingItemDetails(title = issue.title, sku = issue.sku ?: "SKU"),
-                        sku = issue.sku ?: "SKU",
-                        storefrontListingId = issue.storefrontListingId,
-                        status = "ACTIVE",
+                    val itemId = issue.inventoryItemId
+                    val res = lifecycleCoordinator.pushRemoteStatusUpdate(
+                        inventoryItemId = itemId ?: "",
+                        targetStatus = "ACTIVE",
+                        fallbackStorefrontId = issue.storefrontListingId,
+                        fallbackSku = issue.sku ?: "SKU",
+                        fallbackTitle = issue.title,
+                        fallbackPrice = issue.localPrice ?: issue.remotePrice ?: 0.0,
+                        baseUrlOverride = url,
+                        tokenOverride = token,
                     )
-                    val res = apiClient.updateListing(url, token, issue.storefrontListingId, payload)
-                    if (res.isSuccess) {
+                    if (res?.isSuccess == true) {
+                        if (!itemId.isNullOrBlank()) {
+                            lifecycleCoordinator.transitionToActive(
+                                inventoryItemId = itemId,
+                                fallbackStorefrontId = issue.storefrontListingId,
+                                fallbackSku = issue.sku,
+                                fallbackTitle = issue.title,
+                                fallbackPrice = issue.localPrice ?: issue.remotePrice,
+                                syncRemote = false,
+                            )
+                        }
                         uiState.update { current ->
                             current.copy(
                                 auditIssues = current.auditIssues.filter { it.storefrontListingId != issue.storefrontListingId },
