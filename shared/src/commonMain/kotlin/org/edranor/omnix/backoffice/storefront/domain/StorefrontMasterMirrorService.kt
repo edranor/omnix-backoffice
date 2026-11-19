@@ -1,0 +1,525 @@
+package org.edranor.omnix.backoffice.storefront.domain
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.edranor.omnix.backoffice.platform.BackupStorageTopology
+import org.edranor.omnix.backoffice.platform.DatabaseBackupController
+import org.edranor.omnix.backoffice.platform.sha256Hex
+import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
+import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
+import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
+
+internal class StorefrontMasterMirrorService(
+    private val apiClient: StorefrontApiClient,
+    private val repository: BackofficeRepository,
+    private val warehouseGateway: WarehouseGateway,
+    private val backupController: DatabaseBackupController?,
+    private val syncGeneration: MutableStateFlow<Long>,
+    private val customers: MutableStateFlow<List<StorefrontCustomerDto>>,
+    private val orders: MutableStateFlow<List<StorefrontOrderDto>>,
+    private val isSyncLoopActive: () -> Boolean,
+    private val currentLoopIntervalSeconds: () -> Int,
+    private val onNotification: () -> ((StorefrontNotification) -> Unit)?,
+) {
+    private var lastAutoBackupCheckMark: kotlin.time.TimeMark? = null
+    private var lastPulseCheckTime = kotlin.time.TimeSource.Monotonic.markNow()
+    private var hasDoneFirstPulseCheck = false
+    private var lastEmailErrorAlertCount = 0
+    private var lastMissingImagesAlerted = 0
+    private var lastDriftSummaryAlerted: String? = null
+
+    suspend fun refreshCustomers(
+        baseUrl: String,
+        token: String,
+    ): Result<List<StorefrontCustomerDto>> {
+        val res = apiClient.getCustomers(baseUrl, token)
+        if (res.isSuccess) {
+            val remote = res.getOrThrow()
+            repository.upsertStorefrontCustomers(remote)
+            val merged = repository.getAllStorefrontCustomers()
+            val remoteIds = remote.map { it.id }.toSet()
+            val remoteEmails = remote
+                .mapNotNull { it.email.trim().lowercase().takeIf(String::isNotEmpty) }
+                .toSet()
+            val missingOnRemote = merged.filter { local ->
+                local.email.isNotBlank() &&
+                    local.id !in remoteIds &&
+                    local.email.trim().lowercase() !in remoteEmails
+            }
+            if (missingOnRemote.isNotEmpty()) {
+                try {
+                    apiClient.restoreCustomers(baseUrl, token, missingOnRemote)
+                } catch (_: Exception) {
+                }
+            }
+            customers.value = merged
+            return Result.success(merged)
+        }
+        return res
+    }
+
+    suspend fun refreshOrders(
+        baseUrl: String,
+        token: String,
+    ): Result<List<StorefrontOrderDto>> {
+        val res = apiClient.getOrders(baseUrl, token)
+        if (res.isSuccess) {
+            val remote = res.getOrThrow()
+            repository.upsertStorefrontOrders(remote)
+            val merged = repository.getAllStorefrontOrders()
+            val remoteIds = remote.map { it.id }.toSet()
+            val remoteOrderNumbers = remote
+                .mapNotNull { it.orderNumber.trim().takeIf(String::isNotEmpty) }
+                .toSet()
+            val missingOnRemote = merged.filter { local ->
+                !local.status.equals("CHECKOUT_LOCK", ignoreCase = true) &&
+                    local.id !in remoteIds &&
+                    (local.orderNumber.isBlank() || local.orderNumber.trim() !in remoteOrderNumbers)
+            }
+            if (missingOnRemote.isNotEmpty()) {
+                try {
+                    apiClient.restoreOrders(baseUrl, token, missingOnRemote)
+                } catch (_: Exception) {
+                }
+            }
+            orders.value = merged
+            return Result.success(merged)
+        }
+        return res
+    }
+
+    fun extractCmsImageHashes(payload: StorefrontConfigPayload): Set<String> {
+        val hashes = linkedSetOf<String>()
+        fun addNormalized(raw: String?) {
+            val cleaned = raw?.trim()
+                ?.removePrefix("/api/v1/images/")
+                ?.substringBefore("?")
+                ?.trim()
+                ?: return
+            if (cleaned.isNotBlank() && !cleaned.contains('/')) {
+                hashes.add(cleaned)
+            }
+        }
+        addNormalized(payload.branding.logoImageHash)
+        addNormalized(payload.branding.heroBannerImageHash)
+        val regex = Regex("/api/v1/images/([A-Za-z0-9_-]{16,128})")
+        listOf(
+            payload.aboutPage.bodyMarkdown,
+            payload.termsPage.termsMarkdown,
+            payload.termsPage.shippingAndReturnsMarkdown,
+            payload.contactPage.bodyMarkdown,
+        ).forEach { md ->
+            regex.findAll(md).forEach { m ->
+                addNormalized(m.groupValues[1])
+            }
+        }
+        return hashes
+    }
+
+    suspend fun pullStorefrontConfigIfNeeded(
+        baseUrl: String,
+        token: String,
+    ) {
+        if (repository.isStorefrontConfigDirty()) {
+            val localCfg = repository.getStorefrontConfigSnapshot()
+            if (localCfg != null) {
+                val pushRes = apiClient.updateStorefrontConfig(baseUrl, token, localCfg)
+                if (pushRes.isSuccess) {
+                    repository.setStorefrontConfigDirty(false)
+                }
+            }
+        } else {
+            val cfgRes = apiClient.getStorefrontConfig(baseUrl, token)
+            if (cfgRes.isSuccess) {
+                val remoteCfg = cfgRes.getOrThrow()
+                val existing = repository.getStorefrontConfigSnapshot()
+                val isRemoteFactoryDefault = remoteCfg.branding.storeName == "Omnix Storefront" &&
+                    remoteCfg.aboutPage.bodyMarkdown.isBlank() &&
+                    remoteCfg.termsPage.termsMarkdown.isBlank()
+                val isLocalCustomized = existing != null && (
+                    existing.branding.storeName != "Omnix Storefront" ||
+                        existing.aboutPage.bodyMarkdown.isNotBlank() ||
+                        existing.termsPage.termsMarkdown.isNotBlank()
+                    )
+                val activeCfg = if (isRemoteFactoryDefault && isLocalCustomized) {
+                    existing!!
+                } else {
+                    repository.saveStorefrontConfigSnapshot(remoteCfg)
+                    remoteCfg
+                }
+                for (hash in extractCmsImageHashes(activeCfg)) {
+                    if (repository.getCmsAssetBytes(hash) == null) {
+                        val bytes = apiClient.fetchImageBytes(baseUrl, hash).getOrNull()
+                        if (bytes != null && bytes.isNotEmpty()) {
+                            repository.saveCmsAsset(hash = hash, data = bytes)
+                        }
+                    }
+                }
+            }
+        }
+
+        val pluginsRes = apiClient.getPlugins(baseUrl, token)
+        if (pluginsRes.isSuccess) {
+            val plugins = pluginsRes.getOrThrow()
+            if (repository.getPluginsSnapshot().isEmpty() || plugins.any { it.isEnabled || it.config != null }) {
+                repository.savePluginsSnapshot(plugins)
+            }
+        }
+    }
+
+    suspend fun restoreStorefrontFromLocalMaster(
+        baseUrl: String,
+        token: String,
+        reconcileCatalog: suspend (String, String, List<WarehouseItemSummary>?) -> Result<Int>,
+        publishStagedWarehouseItems: suspend (String, String, List<WarehouseItemSummary>?) -> Result<Int>,
+    ): Result<MasterRestoreSummary> {
+        val rawUrl = baseUrl.trim().removeSuffix("/")
+        val cleanUrl = apiClient.resolveBaseUrl(rawUrl)
+        val healthRes = apiClient.getHealth(cleanUrl, token)
+        if (healthRes.isFailure) {
+            return Result.failure(
+                healthRes.exceptionOrNull()
+                    ?: IllegalStateException("Storefront unreachable at $cleanUrl"),
+            )
+        }
+
+        val warnings = mutableListOf<String>()
+
+        // 1. Upload missing CMS binary assets
+        var cmsAssetsUploaded = 0
+        val assets = repository.listCmsAssets()
+        if (assets.isNotEmpty()) {
+            val hashes = assets.map { it.hash }
+            val missingHashes = apiClient.checkImages(cleanUrl, token, hashes).getOrDefault(hashes).toSet()
+            for (asset in assets) {
+                if (asset.hash in missingHashes) {
+                    val upRes = apiClient.uploadImage(
+                        baseUrl = cleanUrl,
+                        token = token,
+                        hash = asset.hash,
+                        bytes = asset.data_,
+                        mimeType = asset.content_type,
+                    )
+                    if (upRes.isSuccess) {
+                        cmsAssetsUploaded++
+                    } else {
+                        warnings.add("CMS image ${asset.hash.take(12)} upload failed: ${upRes.exceptionOrNull()?.message}")
+                    }
+                }
+            }
+        }
+
+        // 2. Restore Storefront CMS configuration & branding
+        var configRestored = false
+        val savedCfg = repository.getStorefrontConfigSnapshot()
+        if (savedCfg != null) {
+            val cfgRes = apiClient.updateStorefrontConfig(cleanUrl, token, savedCfg)
+            if (cfgRes.isSuccess) {
+                configRestored = true
+                repository.setStorefrontConfigDirty(false)
+            } else {
+                warnings.add("Storefront config push failed: ${cfgRes.exceptionOrNull()?.message}")
+            }
+        }
+
+        // 3. Restore shipping & tax plugin states
+        var pluginsRestored = 0
+        val savedPlugins = repository.getPluginsSnapshot()
+        for (plugin in savedPlugins) {
+            val pRes = apiClient.updatePlugin(
+                baseUrl = cleanUrl,
+                token = token,
+                request = UpdatePluginRequest(
+                    pluginId = plugin.pluginId,
+                    isEnabled = plugin.isEnabled,
+                    isDefault = plugin.isDefault,
+                    config = plugin.config,
+                ),
+            )
+            if (pRes.isSuccess) {
+                pluginsRestored++
+            } else {
+                warnings.add("Plugin '${plugin.pluginId}' restore failed: ${pRes.exceptionOrNull()?.message}")
+            }
+        }
+
+        // 4. Push local active/reserved/queued catalog listings + warehouse images
+        val warehouseItems = if (warehouseGateway.isAvailable()) {
+            try { warehouseGateway.getItemsForSale() } catch (_: Exception) { emptyList() }
+        } else emptyList()
+        val recRes = reconcileCatalog(cleanUrl, token, warehouseItems)
+        var listingsPushed = recRes.getOrDefault(0)
+        if (recRes.isFailure) {
+            warnings.add("Catalog restore warning: ${recRes.exceptionOrNull()?.message}")
+        }
+        val stagedRes = publishStagedWarehouseItems(cleanUrl, token, warehouseItems)
+        listingsPushed += stagedRes.getOrDefault(0)
+
+        // 5. Restore customer accounts, password hashes & delivery addresses
+        var customersRestored = 0
+        var addressesRestored = 0
+        val localCustomers = repository.getAllStorefrontCustomers()
+        if (localCustomers.isNotEmpty()) {
+            val custRes = apiClient.restoreCustomers(cleanUrl, token, localCustomers)
+            if (custRes.isSuccess) {
+                val r = custRes.getOrThrow()
+                customersRestored = r.upsertedCount
+                addressesRestored = r.addressCount
+            } else {
+                warnings.add("Customers restore failed: ${custRes.exceptionOrNull()?.message}")
+            }
+        }
+
+        // 6. Restore order history & line items
+        var ordersRestored = 0
+        val localOrders = repository.getAllStorefrontOrders()
+        if (localOrders.isNotEmpty()) {
+            val ordRes = apiClient.restoreOrders(cleanUrl, token, localOrders)
+            if (ordRes.isSuccess) {
+                ordersRestored = ordRes.getOrThrow().upsertedCount
+            } else {
+                warnings.add("Orders restore failed: ${ordRes.exceptionOrNull()?.message}")
+            }
+        }
+
+        syncGeneration.value += 1L
+        pushSyncHeartbeat(
+            baseUrl = cleanUrl,
+            token = token,
+            syncStatus = if (warnings.isEmpty()) "ok" else "error",
+            lastSummary = "Rebuilt storefront from BackOffice master ($listingsPushed listings, $customersRestored customers, $ordersRestored orders)",
+            lastError = warnings.firstOrNull(),
+        )
+        return Result.success(
+            MasterRestoreSummary(
+                configRestored = configRestored,
+                pluginsRestored = pluginsRestored,
+                cmsAssetsUploaded = cmsAssetsUploaded,
+                listingsQueued = listingsPushed,
+                customersRestored = customersRestored,
+                addressesRestored = addressesRestored,
+                ordersRestored = ordersRestored,
+                warnings = warnings,
+            ),
+        )
+    }
+
+    suspend fun maybeRunScheduledAutoBackup(
+        baseUrl: String? = null,
+        token: String? = null,
+    ) {
+        val controller = backupController ?: return
+        val lastCheck = lastAutoBackupCheckMark
+        if (lastCheck != null && lastCheck.elapsedNow().inWholeMinutes < 15) return
+        lastAutoBackupCheckMark = kotlin.time.TimeSource.Monotonic.markNow()
+        try {
+            val encCfg = repository.loadBackupEncryptionConfig()
+            controller.setEncryptionConfig(encCfg)
+            val customDir = repository.getSetting("auto_backup_dir")?.trim().orEmpty()
+            controller.setAutoBackupDirectory(customDir.ifBlank { null })
+
+            val enabled = repository.getSetting("auto_backup_enabled")
+                ?.trim()
+                ?.toBooleanStrictOrNull() ?: true
+            if (enabled && (customDir.isEmpty() || encCfg != null)) {
+                val intervalHours = (repository.getSetting("auto_backup_interval_hours")
+                    ?.trim()
+                    ?.toIntOrNull() ?: 24).coerceIn(1, 720)
+                val maxRetained = (repository.getSetting("auto_backup_max_retained")
+                    ?.trim()
+                    ?.toIntOrNull() ?: 14).coerceIn(1, 365)
+                val includeWarehouse = repository.isBackupIncludeWarehouseEnabled()
+                val res = controller.ensureScheduledAutoBackup(
+                    intervalHours = intervalHours,
+                    maxRetained = maxRetained,
+                    includeWarehouseDatabases = includeWarehouse,
+                )
+                val info = res.getOrNull()
+                if (info != null && info.isEncrypted) {
+                    val topo = controller.classifyDirectoryTopology(customDir.ifBlank { null })
+                    if (
+                        topo == BackupStorageTopology.CLOUD_SYNCED_FOLDER ||
+                        topo == BackupStorageTopology.SEPARATE_OR_REMOVABLE_VOLUME
+                    ) {
+                        val writtenParent = java.io.File(info.path).parentFile?.canonicalFile
+                        val defaultParent = java.io.File(controller.defaultAutoBackupDirectoryPath).canonicalFile
+                        if (writtenParent != defaultParent) {
+                            repository.recordExternalEncryptedBackupEpochMs(info.modifiedAtEpochMillis)
+                        }
+                    }
+                }
+            }
+
+            if (
+                repository.isStorefrontVaultEnabled() &&
+                encCfg != null &&
+                !baseUrl.isNullOrBlank() &&
+                !token.isNullOrBlank()
+            ) {
+                val lastVaultMs = repository.getVaultLastUploadedEpochMs() ?: 0L
+                val nowMs = System.currentTimeMillis()
+                if ((nowMs - lastVaultMs) >= 24L * 3_600_000L) {
+                    val tempVaultFile = java.nio.file.Files.createTempFile("omnix-vault-", ".omnixbak").toFile()
+                    try {
+                        val snapRes = controller.createBackup(
+                            destinationPath = tempVaultFile.absolutePath,
+                            encrypt = true,
+                            includeWarehouseDatabases = false,
+                        )
+                        if (snapRes.isSuccess && tempVaultFile.exists()) {
+                            val bytes = tempVaultFile.readBytes()
+                            val upRes = apiClient.uploadVaultBackup(
+                                baseUrl = baseUrl,
+                                token = token,
+                                encryptedBytes = bytes,
+                                sha256Hex = sha256Hex(bytes),
+                                keyFingerprint = encCfg.keyFingerprint,
+                            )
+                            if (upRes.isSuccess) {
+                                val doneMs = System.currentTimeMillis()
+                                repository.recordVaultLastUploadedEpochMs(doneMs)
+                                repository.recordExternalEncryptedBackupEpochMs(doneMs)
+                            }
+                        }
+                    } finally {
+                        tempVaultFile.delete()
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    suspend fun pushSyncHeartbeat(
+        baseUrl: String,
+        token: String,
+        syncStatus: String = "ok",
+        lastSummary: String? = null,
+        lastError: String? = null,
+        notifyGeneration: Boolean = true,
+    ) {
+        try {
+            val listings = repository.getAllListings()
+            var activeCount = 0
+            var reservedCount = 0
+            var soldCount = 0
+            for (listing in listings) {
+                when (listing.listing_status.uppercase()) {
+                    "ACTIVE" -> activeCount++
+                    "RESERVED" -> reservedCount++
+                    "SOLD" -> soldCount++
+                }
+            }
+            val customersCount = repository.getAllStorefrontCustomers().size
+            val ordersCount = repository.getAllStorefrontOrders()
+                .count { !it.status.equals("CHECKOUT_LOCK", ignoreCase = true) }
+            val cmsDirty = repository.isStorefrontConfigDirty()
+            val pollIntervalSeconds = (repository.getSetting("storefront_sync_interval")?.toIntOrNull()
+                ?: currentLoopIntervalSeconds()).coerceIn(5, 3600)
+            val daemonActive = repository.isDaemonServiceActive() || isSyncLoopActive()
+            val lastBackupAt = try {
+                backupController?.listLocalBackups()
+                    ?.maxByOrNull { it.modifiedAtEpochMillis }
+                    ?.modifiedAtEpochMillis
+                    ?.takeIf { it > 0L }
+                    ?.let { java.time.Instant.ofEpochMilli(it).toString() }
+            } catch (_: Exception) {
+                null
+            }
+            val backupHealth = try {
+                backupController?.computeBackupHealth(
+                    lastExternalEncryptedEpochMs = repository.getLastExternalEncryptedBackupEpochMs(),
+                    vaultLastUploadedEpochMs = repository.getVaultLastUploadedEpochMs(),
+                )
+            } catch (_: Exception) {
+                null
+            }
+
+            val res = apiClient.postSyncHeartbeat(
+                baseUrl = baseUrl,
+                token = token,
+                request = SyncHeartbeatRequest(
+                    syncedAt = BackofficeRepository.currentIsoTimestamp(),
+                    pollIntervalSeconds = pollIntervalSeconds,
+                    daemonActive = daemonActive,
+                    syncStatus = if (syncStatus.equals("error", ignoreCase = true)) "error" else "ok",
+                    lastSummary = lastSummary,
+                    lastError = lastError,
+                    cmsDirty = cmsDirty,
+                    activeListings = activeCount,
+                    reservedListings = reservedCount,
+                    soldListings = soldCount,
+                    customersCount = customersCount,
+                    ordersCount = ordersCount,
+                    lastBackupAt = lastBackupAt,
+                    localBackupStatus = backupHealth?.localSnapshotStatus,
+                    offPcBackupStatus = backupHealth?.offPcStatus,
+                    lastOffPcBackupAt = backupHealth?.offPcLastBackupAtEpochMs?.let {
+                        java.time.Instant.ofEpochMilli(it).toString()
+                    },
+                    backupEncrypted = backupHealth?.isEncryptionConfigured,
+                ),
+            )
+            if (res.isSuccess && notifyGeneration) {
+                syncGeneration.value += 1L
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    suspend fun checkStorefrontPulseIntegrity(
+        baseUrl: String,
+        token: String,
+        force: Boolean = false,
+    ) {
+        if (!force && hasDoneFirstPulseCheck && lastPulseCheckTime.elapsedNow().inWholeSeconds < 30) return
+        hasDoneFirstPulseCheck = true
+        lastPulseCheckTime = kotlin.time.TimeSource.Monotonic.markNow()
+        try {
+            val healthRes = apiClient.getHealth(baseUrl, token)
+            if (healthRes.isSuccess) {
+                val metrics = healthRes.getOrNull()?.metrics
+                if (metrics != null) {
+                    if (metrics.integrity.email.status == "error" && metrics.integrity.email.failedCount > lastEmailErrorAlertCount) {
+                        lastEmailErrorAlertCount = metrics.integrity.email.failedCount
+                        onNotification()?.invoke(
+                            StorefrontNotification(
+                                title = "Storefront Email Alert",
+                                message = "Email relay error detected (${metrics.integrity.email.failedCount} failures). Check SMTP settings.",
+                                type = StorefrontNotificationType.WARNING,
+                            )
+                        )
+                    }
+                    if (metrics.integrity.listingsMissingImages > 0 && metrics.integrity.listingsMissingImages != lastMissingImagesAlerted) {
+                        lastMissingImagesAlerted = metrics.integrity.listingsMissingImages
+                        onNotification()?.invoke(
+                            StorefrontNotification(
+                                title = "Storefront Integrity Alert",
+                                message = "${metrics.integrity.listingsMissingImages} active listings are missing image files on Storefront.",
+                                type = StorefrontNotificationType.WARNING,
+                            )
+                        )
+                    }
+                    val syncMetrics = metrics.backofficeSync
+                    if (syncMetrics?.status == "drift_detected") {
+                        val summary = syncMetrics.driftSummary?.takeIf { it.isNotBlank() }
+                            ?: "Storefront and BackOffice entity counts differ."
+                        if (summary != lastDriftSummaryAlerted) {
+                            lastDriftSummaryAlerted = summary
+                            onNotification()?.invoke(
+                                StorefrontNotification(
+                                    title = "Storefront Parity Drift",
+                                    message = summary,
+                                    type = StorefrontNotificationType.WARNING,
+                                )
+                            )
+                        }
+                    } else if (syncMetrics != null) {
+                        lastDriftSummaryAlerted = null
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+}

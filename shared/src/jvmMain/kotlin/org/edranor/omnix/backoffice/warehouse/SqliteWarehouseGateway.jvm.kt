@@ -19,386 +19,55 @@ package org.edranor.omnix.backoffice.warehouse
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonPrimitive
-import org.edranor.omnix.backoffice.platform.FilesystemPermissionHardener
 import org.edranor.omnix.backoffice.storefront.domain.ChannelPolicy
-import org.edranor.omnix.backoffice.storefront.domain.JurisdictionPolicy
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
-import java.sql.Connection
-import java.sql.DriverManager
-import java.sql.ResultSet
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
 import java.util.UUID
 
 class SqliteWarehouseGateway(
-    private var explicitDatabasePath: String? = null,
-    private val pathProvider: (() -> String?)? = null,
-    private val sellingEnabledProvider: (() -> Boolean)? = null,
+    explicitDatabasePath: String? = null,
+    pathProvider: (() -> String?)? = null,
+    sellingEnabledProvider: (() -> Boolean)? = null,
 ) : WarehouseGateway {
 
     private val json = Json { ignoreUnknownKeys = true }
-    private val walInitializedFiles = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
-    private fun isValidImageMagic(bytes: ByteArray): Boolean {
-        if (bytes.size < 4) return false
-        // JPEG: FF D8 FF
-        if (bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()) return true
-        // PNG: 89 50 4E 47 0D 0A 1A 0A
-        if (bytes.size >= 8 &&
-            bytes[0] == 0x89.toByte() &&
-            bytes[1] == 0x50.toByte() &&
-            bytes[2] == 0x4E.toByte() &&
-            bytes[3] == 0x47.toByte() &&
-            bytes[4] == 0x0D.toByte() &&
-            bytes[5] == 0x0A.toByte() &&
-            bytes[6] == 0x1A.toByte() &&
-            bytes[7] == 0x0A.toByte()
-        ) {
-            return true
-        }
-        // GIF: GIF87a / GIF89a
-        if (bytes.size >= 6 &&
-            bytes[0] == 0x47.toByte() &&
-            bytes[1] == 0x49.toByte() &&
-            bytes[2] == 0x46.toByte() &&
-            bytes[3] == 0x38.toByte() &&
-            (bytes[4] == 0x37.toByte() || bytes[4] == 0x39.toByte()) &&
-            bytes[5] == 0x61.toByte()
-        ) {
-            return true
-        }
-        // WebP: RIFF....WEBP
-        if (bytes.size >= 12 &&
-            bytes[0] == 0x52.toByte() &&
-            bytes[1] == 0x49.toByte() &&
-            bytes[2] == 0x46.toByte() &&
-            bytes[3] == 0x46.toByte() &&
-            bytes[8] == 0x57.toByte() &&
-            bytes[9] == 0x45.toByte() &&
-            bytes[10] == 0x42.toByte() &&
-            bytes[11] == 0x50.toByte()
-        ) {
-            return true
-        }
-        return false
-    }
-
-    private fun readConfinedImageFile(dbFile: File, rawPath: String?): ByteArray? {
-        if (rawPath.isNullOrBlank()) return null
-        return try {
-            val allowedRoot = dbFile.canonicalFile.parentFile ?: return null
-            val rootPrefix = allowedRoot.canonicalPath.trimEnd(File.separatorChar) + File.separator
-            val candidate = File(rawPath).let { if (it.isAbsolute) it else File(allowedRoot, rawPath) }
-            if (Files.isSymbolicLink(candidate.toPath())) return null
-            val canonicalCandidate = candidate.canonicalFile
-            if (!canonicalCandidate.path.startsWith(rootPrefix)) return null
-            if (!canonicalCandidate.exists() || !canonicalCandidate.isFile || !canonicalCandidate.canRead()) return null
-            val size = canonicalCandidate.length()
-            if (size <= 0L || size > 25L * 1024L * 1024L) return null
-            canonicalCandidate.readBytes().takeIf { isValidImageMagic(it) }
-        } catch (_: Exception) {
-            null
-        }
-    }
+    internal val locator = WarehouseDatabaseLocator(
+        explicitDatabasePath = explicitDatabasePath,
+        pathProvider = pathProvider,
+        sellingEnabledProvider = sellingEnabledProvider,
+    )
+    internal val imageLoader = WarehouseImageLoader(locator)
+    internal val rowMapper = WarehouseRowMapper(locator, json)
 
     override fun setDatabasePath(path: String?) {
-        this.explicitDatabasePath = path
+        locator.setDatabasePath(path)
     }
 
-    override fun getResolvedDatabasePath(): String? {
-        val files = resolveDatabaseFiles()
-        if (files.isEmpty()) return null
-        if (files.size == 1) return files.first().absolutePath
-        val parent = files.first().parentFile
-        if (parent != null && files.all { it.parentFile?.absolutePath == parent.absolutePath }) {
-            return parent.absolutePath
-        }
-        return files.joinToString(", ") { it.absolutePath }
-    }
+    override fun getResolvedDatabasePath(): String? =
+        locator.getResolvedDatabasePath()
 
-    override fun getResolvedDatabaseNames(): List<String> {
-        return resolveDatabaseFiles().map { it.name }
-    }
+    override fun getResolvedDatabaseNames(): List<String> =
+        locator.getResolvedDatabaseNames()
 
-    override fun getConnectedDatabaseFiles(): List<File> {
-        return resolveDatabaseFiles()
-    }
+    override fun getConnectedDatabaseFiles(): List<File> =
+        locator.getConnectedDatabaseFiles()
 
     override suspend fun snapshotConnectedDatabases(targetDir: File): Result<List<File>> =
-        withContext(Dispatchers.IO) {
-            try {
-                targetDir.mkdirs()
-                FilesystemPermissionHardener.hardenDirectoryOwnerOnly(targetDir)
-                val sourceFiles = resolveDatabaseFiles()
-                if (sourceFiles.isEmpty()) {
-                    return@withContext Result.success(emptyList())
-                }
+        locator.snapshotConnectedDatabases(targetDir)
 
-                val usedNames = mutableSetOf<String>()
-                val snapshots = mutableListOf<File>()
-                val srcProps = java.util.Properties().apply {
-                    setProperty("busy_timeout", "10000")
-                }
-                val verifyProps = java.util.Properties().apply {
-                    setProperty("open_mode", "1")
-                    setProperty("busy_timeout", "10000")
-                }
+    fun resolveDatabaseFile(): File? =
+        locator.resolveDatabaseFile()
 
-                for (srcFile in sourceFiles) {
-                    if (!srcFile.exists() || !srcFile.isFile || !srcFile.canRead()) {
-                        return@withContext Result.failure(
-                            IllegalStateException("Warehouse database is unreadable: ${srcFile.absolutePath}"),
-                        )
-                    }
-                    val targetName = deduplicateSnapshotName(srcFile.name, usedNames)
-                    val destFile = File(targetDir, targetName)
-                    val tempFile = File(targetDir, ".$targetName.tmp-${System.currentTimeMillis()}")
-                    if (tempFile.exists()) tempFile.delete()
-                    try {
-                        DriverManager.getConnection("jdbc:sqlite:${srcFile.absolutePath}", srcProps).use { conn ->
-                            conn.createStatement().use { stmt ->
-                                stmt.execute("PRAGMA busy_timeout = 10000;")
-                                val escaped = tempFile.absolutePath.replace("'", "''")
-                                stmt.execute("VACUUM INTO '$escaped';")
-                            }
-                        }
-                        DriverManager.getConnection("jdbc:sqlite:${tempFile.absolutePath}", verifyProps).use { snapConn ->
-                            snapConn.createStatement().use { stmt ->
-                                stmt.execute("PRAGMA query_only = ON;")
-                                stmt.executeQuery("PRAGMA integrity_check;").use { rs ->
-                                    val status = if (rs.next()) rs.getString(1)?.trim() else null
-                                    if (!status.equals("ok", ignoreCase = true)) {
-                                        return@withContext Result.failure(
-                                            IllegalStateException("Warehouse snapshot failed integrity_check (${srcFile.name}): ${status ?: "unknown"}"),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        Files.move(tempFile.toPath(), destFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
-                        FilesystemPermissionHardener.hardenFileOwnerOnly(destFile)
-                        snapshots.add(destFile)
-                    } finally {
-                        if (tempFile.exists()) tempFile.delete()
-                    }
-                }
-                Result.success(snapshots)
-            } catch (e: Exception) {
-                Result.failure(e)
-            }
-        }
-
-    private fun deduplicateSnapshotName(rawName: String, usedNames: MutableSet<String>): String {
-        val safe = rawName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "warehouse.db" }
-        if (usedNames.add(safe.lowercase())) return safe
-        val base = safe.substringBeforeLast('.')
-        val ext = safe.substringAfterLast('.', "")
-        var idx = 2
-        while (true) {
-            val candidate = if (ext.isNotEmpty()) "${base}_$idx.$ext" else "${base}_$idx"
-            if (usedNames.add(candidate.lowercase())) return candidate
-            idx++
-        }
-    }
-
-    private fun expandTilde(path: String): String {
-        val trimmed = path.trim()
-        val userHome = System.getProperty("user.home") ?: ""
-        return if (trimmed.startsWith("~/")) {
-            userHome + trimmed.removePrefix("~")
-        } else if (trimmed == "~") {
-            userHome
-        } else {
-            trimmed
-        }
-    }
-
-    fun resolveDatabaseFile(): File? {
-        return resolveDatabaseFiles().firstOrNull()
-    }
-
-    fun resolveDatabaseFiles(): List<File> {
-        val path = explicitDatabasePath ?: pathProvider?.invoke()
-        if (!path.isNullOrBlank()) {
-            val tokens = path.split(',', ';', '\n').map { it.trim() }.filter { it.isNotEmpty() }
-            val resolved = mutableListOf<File>()
-            for (token in tokens) {
-                val expanded = expandTilde(token)
-                val f = File(expanded)
-                if (f.exists()) {
-                    if (f.isDirectory) {
-                        val dbFiles = f.listFiles { file ->
-                            file.isFile && file.extension.equals("db", ignoreCase = true)
-                                && !file.name.contains("backup", ignoreCase = true)
-                                && !file.name.contains("sync_", ignoreCase = true)
-                                && !file.name.startsWith(".")
-                        }?.sortedBy { it.name.lowercase() }
-                        if (dbFiles != null) {
-                            resolved.addAll(dbFiles)
-                        }
-                    } else if (f.isFile) {
-                        resolved.add(f)
-                    }
-                }
-            }
-            return resolved.distinctBy { it.absolutePath }
-        }
-
-        System.getProperty("omnix.db.path")?.let {
-            val f = File(expandTilde(it))
-            if (f.exists()) {
-                if (f.isDirectory) {
-                    val dbFiles = f.listFiles { file -> file.isFile && file.extension.equals("db", ignoreCase = true) }?.toList()
-                    if (!dbFiles.isNullOrEmpty()) return dbFiles
-                } else if (f.isFile) {
-                    return listOf(f)
-                }
-            }
-        }
-
-        System.getenv("OMNIX_DB_PATH")?.let {
-            val f = File(expandTilde(it))
-            if (f.exists()) {
-                if (f.isDirectory) {
-                    val dbFiles = f.listFiles { file -> file.isFile && file.extension.equals("db", ignoreCase = true) }?.toList()
-                    if (!dbFiles.isNullOrEmpty()) return dbFiles
-                } else if (f.isFile) {
-                    return listOf(f)
-                }
-            }
-        }
-
-        val userHome = System.getProperty("user.home") ?: ""
-        val os = System.getProperty("os.name", "").lowercase()
-
-        // Check standard Omnix Databases folder: ~/Documents/Omnix/Data/Databases
-        val standardDbDir = File(userHome, "Documents/Omnix/Data/Databases")
-        if (standardDbDir.exists() && standardDbDir.isDirectory) {
-            val dbFiles = standardDbDir.listFiles { file ->
-                file.isFile && file.extension.equals("db", ignoreCase = true)
-                    && !file.name.contains("backup", ignoreCase = true)
-                    && !file.name.contains("sync_", ignoreCase = true)
-                    && !file.name.startsWith(".")
-            }?.sortedBy { it.name.lowercase() }
-            if (!dbFiles.isNullOrEmpty()) {
-                return dbFiles
-            }
-        }
-
-        val candidates = when {
-            os.contains("win") -> {
-                val appData = System.getenv("APPDATA") ?: "$userHome/AppData/Roaming"
-                listOf(
-                    File(userHome, "Documents/Omnix/Data/Databases/omnix.db"),
-                    File(userHome, "Documents/Omnix/omnix.db"),
-                    File(appData, "omnix/omnix.db"),
-                    File(userHome, ".omnix/omnix.db"),
-                    File(userHome, ".local/share/omnix/omnix.db"),
-                    File(userHome, "Documents/Omnix/Data/Databases/warehouse.db"),
-                )
-            }
-            os.contains("mac") -> {
-                listOf(
-                    File(userHome, "Documents/Omnix/Data/Databases/omnix.db"),
-                    File(userHome, "Documents/Omnix/omnix.db"),
-                    File(userHome, "Library/Application Support/omnix/omnix.db"),
-                    File(userHome, ".local/share/omnix/omnix.db"),
-                    File(userHome, ".omnix/omnix.db"),
-                    File(userHome, "Documents/Omnix/Data/Databases/warehouse.db"),
-                )
-            }
-            else -> {
-                listOf(
-                    File(userHome, "Documents/Omnix/Data/Databases/omnix.db"),
-                    File(userHome, "Documents/Omnix/omnix.db"),
-                    File(userHome, ".local/share/omnix/omnix.db"),
-                    File(userHome, ".omnix/omnix.db"),
-                    File(userHome, "Documents/Omnix/Data/Databases/warehouse.db"),
-                    File(userHome, ".local/share/omnix/warehouse.db"),
-                )
-            }
-        }
-
-        val found = candidates.firstOrNull { it.exists() && it.isFile }
-        return if (found != null) listOf(found) else emptyList()
-    }
-
-    private fun getConnection(file: File): Connection? {
-        if (!file.exists() || !file.isFile || !file.canRead()) return null
-        val conn = DriverManager.getConnection("jdbc:sqlite:${file.absolutePath}")
-        conn.createStatement().use { stmt ->
-            if (walInitializedFiles.add(file.absolutePath)) {
-                stmt.execute("PRAGMA journal_mode = WAL;")
-            }
-            stmt.execute("PRAGMA busy_timeout = 5000;")
-            stmt.execute("PRAGMA foreign_keys = ON;")
-        }
-        return conn
-    }
-
-    private fun getConnection(): Connection? {
-        val file = resolveDatabaseFile() ?: return null
-        return getConnection(file)
-    }
-
-    private fun itemExists(conn: Connection, inventoryItemId: String): Boolean {
-        return try {
-            val sql = "SELECT 1 FROM inventory_item WHERE id = ? LIMIT 1"
-            conn.prepareStatement(sql).use { stmt ->
-                stmt.setString(1, inventoryItemId)
-                val rs = stmt.executeQuery()
-                rs.next()
-            }
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    private fun hasTable(conn: Connection, table: String): Boolean {
-        return try {
-            conn.prepareStatement("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").use { stmt ->
-                stmt.setString(1, table)
-                val rs = stmt.executeQuery()
-                rs.next()
-            }
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    private fun getStorageLocationColumn(c: Connection): String {
-        return if (hasTable(c, "inventory_item_location_quantity") && hasTable(c, "location")) {
-            "(SELECT GROUP_CONCAT(loc.name, ', ') FROM inventory_item_location_quantity iilq JOIN location loc ON iilq.location_id = loc.id WHERE iilq.inventory_item_id = ii.id) AS storage_location"
-        } else {
-            "NULL AS storage_location"
-        }
-    }
-
-    private fun hasColumn(conn: Connection, table: String, column: String): Boolean {
-        return try {
-            conn.createStatement().use { stmt ->
-                stmt.executeQuery("PRAGMA table_info($table)").use { rs ->
-                    while (rs.next()) {
-                        if (rs.getString("name").equals(column, ignoreCase = true)) return true
-                    }
-                }
-            }
-            false
-        } catch (_: Exception) {
-            false
-        }
-    }
+    fun resolveDatabaseFiles(): List<File> =
+        locator.resolveDatabaseFiles()
 
     override suspend fun isAvailable(): Boolean = withContext(Dispatchers.IO) {
-        if (!isOmnixSellingIntegrationEnabled()) return@withContext false
+        if (!locator.isOmnixSellingIntegrationEnabled()) return@withContext false
         val files = resolveDatabaseFiles()
         files.isNotEmpty() && files.any { it.canRead() }
     }
@@ -406,26 +75,26 @@ class SqliteWarehouseGateway(
     override suspend fun getItemById(inventoryItemId: String): WarehouseItemSummary? = withContext(Dispatchers.IO) {
         val files = resolveDatabaseFiles()
         for (file in files) {
-            val conn = getConnection(file) ?: continue
+            val conn = locator.getConnection(file) ?: continue
             val item = conn.use { c ->
-                val countryDefaultCol = if (hasColumn(c, "country", "default_channel")) {
+                val countryDefaultCol = if (locator.hasColumn(c, "country", "default_channel")) {
                     "cnt.default_channel AS country_default_channel"
                 } else {
                     "NULL AS country_default_channel"
                 }
-                val storageLocationCol = getStorageLocationColumn(c)
-                val hasFinancial = hasTable(c, "inventory_item_financial")
+                val storageLocationCol = locator.getStorageLocationColumn(c)
+                val hasFinancial = locator.hasTable(c, "inventory_item_financial")
                 val askingPriceCol = if (hasFinancial) {
                     "COALESCE(s.asking_price, iif.current_value) AS asking_price"
                 } else {
                     "s.asking_price"
                 }
-                val purchasePriceCol = if (hasFinancial && hasColumn(c, "inventory_item_financial", "purchase_price")) {
+                val purchasePriceCol = if (hasFinancial && locator.hasColumn(c, "inventory_item_financial", "purchase_price")) {
                     "iif.purchase_price AS purchase_price"
                 } else {
                     "NULL AS purchase_price"
                 }
-                val soldPriceCol = if (hasFinancial && hasColumn(c, "inventory_item_financial", "sold_price")) {
+                val soldPriceCol = if (hasFinancial && locator.hasColumn(c, "inventory_item_financial", "sold_price")) {
                     "iif.sold_price AS sold_price"
                 } else {
                     "NULL AS sold_price"
@@ -484,8 +153,8 @@ class SqliteWarehouseGateway(
                     stmt.setString(1, inventoryItemId)
                     val rs = stmt.executeQuery()
                     if (rs.next()) {
-                        val summary = mapRowToSummary(rs)
-                        val images = loadImagesForConn(c, inventoryItemId)
+                        val summary = rowMapper.mapRowToSummary(rs)
+                        val images = imageLoader.loadImagesForConn(c, inventoryItemId)
                         val summaryWithImages = summary.copy(images = images)
                         val hasValidationIssues = summaryWithImages.validationIssues(allowZeroPrice = false).isNotEmpty()
                         val isFatalIssue = images.isEmpty() || (summary.askingPrice ?: summary.purchasePrice ?: 0.0) <= 0.0
@@ -522,49 +191,31 @@ class SqliteWarehouseGateway(
         null
     }
 
-    private fun isOmnixSellingIntegrationEnabled(): Boolean {
-        sellingEnabledProvider?.let { return it() }
-        val path = explicitDatabasePath
-        val tmpDir = System.getProperty("java.io.tmpdir")?.trimEnd('/', '\\') ?: "/tmp"
-        if (!path.isNullOrBlank() && (path.startsWith("/tmp/") || path.startsWith(tmpDir))) return true
-        return try {
-            val prefs = java.util.prefs.Preferences.userRoot().node("omnix_settings")
-            try {
-                prefs.sync()
-            } catch (_: Exception) {
-            }
-            val raw = prefs.get("selling.enabled", "true")
-            raw.toBooleanStrictOrNull() ?: true
-        } catch (_: Exception) {
-            true
-        }
-    }
-
     override suspend fun getItemsForSale(): List<WarehouseItemSummary> = withContext(Dispatchers.IO) {
-        if (!isOmnixSellingIntegrationEnabled()) return@withContext emptyList()
+        if (!locator.isOmnixSellingIntegrationEnabled()) return@withContext emptyList()
         val files = resolveDatabaseFiles()
         val allItems = mutableListOf<WarehouseItemSummary>()
         for (file in files) {
-            val conn = getConnection(file) ?: continue
+            val conn = locator.getConnection(file) ?: continue
             conn.use { c ->
-                val countryDefaultCol = if (hasColumn(c, "country", "default_channel")) {
+                val countryDefaultCol = if (locator.hasColumn(c, "country", "default_channel")) {
                     "cnt.default_channel AS country_default_channel"
                 } else {
                     "NULL AS country_default_channel"
                 }
-                val storageLocationCol = getStorageLocationColumn(c)
-                val hasFinancial = hasTable(c, "inventory_item_financial")
+                val storageLocationCol = locator.getStorageLocationColumn(c)
+                val hasFinancial = locator.hasTable(c, "inventory_item_financial")
                 val askingPriceCol = if (hasFinancial) {
                     "COALESCE(s.asking_price, iif.current_value) AS asking_price"
                 } else {
                     "s.asking_price"
                 }
-                val purchasePriceCol = if (hasFinancial && hasColumn(c, "inventory_item_financial", "purchase_price")) {
+                val purchasePriceCol = if (hasFinancial && locator.hasColumn(c, "inventory_item_financial", "purchase_price")) {
                     "iif.purchase_price AS purchase_price"
                 } else {
                     "NULL AS purchase_price"
                 }
-                val soldPriceCol = if (hasFinancial && hasColumn(c, "inventory_item_financial", "sold_price")) {
+                val soldPriceCol = if (hasFinancial && locator.hasColumn(c, "inventory_item_financial", "sold_price")) {
                     "iif.sold_price AS sold_price"
                 } else {
                     "NULL AS sold_price"
@@ -620,14 +271,14 @@ class SqliteWarehouseGateway(
                     ORDER BY ii.id DESC
                 """.trimIndent()
 
-                val imagesByItem = loadImagesMapForForSaleItems(c)
+                val imagesByItem = imageLoader.loadImagesMapForForSaleItems(c)
                 val healedIds = mutableListOf<String>()
                 val invalidatedIds = mutableListOf<String>()
                 val missingImageStorefrontIds = mutableListOf<String>()
                 c.prepareStatement(sql).use { stmt ->
                     val rs = stmt.executeQuery()
                     while (rs.next()) {
-                        val summary = mapRowToSummary(rs)
+                        val summary = rowMapper.mapRowToSummary(rs)
                         val images = imagesByItem[summary.inventoryItemId] ?: emptyList()
                         val summaryWithImages = summary.copy(images = images)
                         val hasValidationIssues = summaryWithImages.validationIssues(allowZeroPrice = false).isNotEmpty()
@@ -696,389 +347,14 @@ class SqliteWarehouseGateway(
         allItems
     }
 
-    private fun loadImagesMapForForSaleItems(conn: Connection): Map<String, List<WarehouseImageInfo>> {
-        val map = mutableMapOf<String, MutableList<WarehouseImageInfo>>()
-        val sqlWithFilename = """
-            SELECT 
-                iii.inventory_item_id,
-                iii.image_hash,
-                iii.caption,
-                iii.is_primary,
-                iii.sort_order,
-                iii.original_filename
-            FROM inventory_item_image iii
-            INNER JOIN inventory_item ii ON iii.inventory_item_id = ii.id
-            LEFT JOIN inventory_item_storefront s ON ii.id = s.inventory_item_id
-            WHERE ii.status IN ('FOR_SALE', 'FOR_SALE_INVALID', 'FOR_SALE_VALIDATION') OR s.listing_status IN ('ACTIVE', 'RESERVED')
-            ORDER BY iii.is_primary DESC, iii.sort_order ASC
-        """.trimIndent()
+    override suspend fun getImagesForItem(inventoryItemId: String): List<WarehouseImageInfo> =
+        imageLoader.getImagesForItem(inventoryItemId)
 
-        val sqlWithoutFilename = """
-            SELECT 
-                iii.inventory_item_id,
-                iii.image_hash,
-                iii.caption,
-                iii.is_primary,
-                iii.sort_order
-            FROM inventory_item_image iii
-            INNER JOIN inventory_item ii ON iii.inventory_item_id = ii.id
-            LEFT JOIN inventory_item_storefront s ON ii.id = s.inventory_item_id
-            WHERE ii.status IN ('FOR_SALE', 'FOR_SALE_INVALID', 'FOR_SALE_VALIDATION') OR s.listing_status IN ('ACTIVE', 'RESERVED')
-            ORDER BY iii.is_primary DESC, iii.sort_order ASC
-        """.trimIndent()
+    override suspend fun getImageBytes(hash: String): ByteArray? =
+        imageLoader.getImageBytes(hash)
 
-        try {
-            conn.prepareStatement(sqlWithFilename).use { stmt ->
-                val rs = stmt.executeQuery()
-                while (rs.next()) {
-                    val itemId = rs.getString("inventory_item_id")
-                    val isPrim = rs.getInt("is_primary") == 1
-                    map.getOrPut(itemId) { mutableListOf() }.add(
-                        WarehouseImageInfo(
-                            hash = rs.getString("image_hash"),
-                            caption = rs.getString("caption"),
-                            filePath = rs.getString("original_filename"),
-                            isPrimary = isPrim,
-                            role = if (isPrim) "PRIMARY" else "ADDITIONAL",
-                        )
-                    )
-                }
-            }
-        } catch (_: Exception) {
-            try {
-                conn.prepareStatement(sqlWithoutFilename).use { stmt ->
-                    val rs = stmt.executeQuery()
-                    while (rs.next()) {
-                        val itemId = rs.getString("inventory_item_id")
-                        val isPrim = rs.getInt("is_primary") == 1
-                        map.getOrPut(itemId) { mutableListOf() }.add(
-                            WarehouseImageInfo(
-                                hash = rs.getString("image_hash"),
-                                caption = rs.getString("caption"),
-                                filePath = null,
-                                isPrimary = isPrim,
-                                role = if (isPrim) "PRIMARY" else "ADDITIONAL",
-                            )
-                        )
-                    }
-                }
-            } catch (_: Exception) {}
-        }
-        // Fall back to reference_item_image for any for-sale items that didn't have inventory images
-        val refSqlWithFilename = """
-            SELECT 
-                ii.id AS inventory_item_id,
-                rii.image_hash,
-                rii.caption,
-                rii.is_primary,
-                rii.sort_order,
-                rii.original_filename
-            FROM reference_item_image rii
-            INNER JOIN inventory_item ii ON rii.reference_item_id = ii.reference_item_id
-            LEFT JOIN inventory_item_storefront s ON ii.id = s.inventory_item_id
-            WHERE ii.status IN ('FOR_SALE', 'FOR_SALE_INVALID', 'FOR_SALE_VALIDATION') OR s.listing_status IN ('ACTIVE', 'RESERVED')
-            ORDER BY rii.is_primary DESC, rii.sort_order ASC
-        """.trimIndent()
-
-        val refSqlWithoutFilename = """
-            SELECT 
-                ii.id AS inventory_item_id,
-                rii.image_hash,
-                rii.caption,
-                rii.is_primary,
-                rii.sort_order
-            FROM reference_item_image rii
-            INNER JOIN inventory_item ii ON rii.reference_item_id = ii.reference_item_id
-            LEFT JOIN inventory_item_storefront s ON ii.id = s.inventory_item_id
-            WHERE ii.status IN ('FOR_SALE', 'FOR_SALE_INVALID', 'FOR_SALE_VALIDATION') OR s.listing_status IN ('ACTIVE', 'RESERVED')
-            ORDER BY rii.is_primary DESC, rii.sort_order ASC
-        """.trimIndent()
-
-        val itemsWithInventoryImages = map.keys.toSet()
-        try {
-            conn.prepareStatement(refSqlWithFilename).use { stmt ->
-                collectReferenceFallbackImages(
-                    rs = stmt.executeQuery(),
-                    itemsWithInventoryImages = itemsWithInventoryImages,
-                    map = map,
-                    includeFilename = true,
-                )
-            }
-        } catch (_: Exception) {
-            try {
-                conn.prepareStatement(refSqlWithoutFilename).use { stmt ->
-                    collectReferenceFallbackImages(
-                        rs = stmt.executeQuery(),
-                        itemsWithInventoryImages = itemsWithInventoryImages,
-                        map = map,
-                        includeFilename = false,
-                    )
-                }
-            } catch (_: Exception) {}
-        }
-
-        return map
-    }
-
-    private fun collectReferenceFallbackImages(
-        rs: ResultSet,
-        itemsWithInventoryImages: Set<String>,
-        map: MutableMap<String, MutableList<WarehouseImageInfo>>,
-        includeFilename: Boolean,
-    ) {
-        while (rs.next()) {
-            val itemId = rs.getString("inventory_item_id")
-            if (itemId !in itemsWithInventoryImages) {
-                val hash = rs.getString("image_hash")
-                val isPrim = rs.getInt("is_primary") == 1
-                val itemImages = map.getOrPut(itemId) { mutableListOf() }
-                if (itemImages.none { it.hash == hash }) {
-                    itemImages.add(
-                        WarehouseImageInfo(
-                            hash = hash,
-                            caption = rs.getString("caption"),
-                            filePath = if (includeFilename) rs.getString("original_filename") else null,
-                            isPrimary = isPrim,
-                            role = if (isPrim) "PRIMARY" else "ADDITIONAL",
-                        ),
-                    )
-                }
-            }
-        }
-    }
-
-    override suspend fun getImagesForItem(inventoryItemId: String): List<WarehouseImageInfo> = withContext(Dispatchers.IO) {
-        val files = resolveDatabaseFiles()
-        for (file in files) {
-            val conn = getConnection(file) ?: continue
-            val list = conn.use { c -> loadImagesForConn(c, inventoryItemId) }
-            if (list.isNotEmpty()) return@withContext list
-        }
-        emptyList()
-    }
-
-    private fun loadImagesForConn(conn: Connection, inventoryItemId: String): List<WarehouseImageInfo> {
-        val list = mutableListOf<WarehouseImageInfo>()
-        val sqlWithFilename = """
-            SELECT 
-                iii.image_hash,
-                iii.caption,
-                iii.is_primary,
-                iii.sort_order,
-                iii.original_filename
-            FROM inventory_item_image iii
-            WHERE iii.inventory_item_id = ?
-            ORDER BY iii.is_primary DESC, iii.sort_order ASC
-        """.trimIndent()
-
-        val sqlWithoutFilename = """
-            SELECT 
-                iii.image_hash,
-                iii.caption,
-                iii.is_primary,
-                iii.sort_order
-            FROM inventory_item_image iii
-            WHERE iii.inventory_item_id = ?
-            ORDER BY iii.is_primary DESC, iii.sort_order ASC
-        """.trimIndent()
-
-        try {
-            conn.prepareStatement(sqlWithFilename).use { stmt ->
-                stmt.setString(1, inventoryItemId)
-                val rs = stmt.executeQuery()
-                while (rs.next()) {
-                    val isPrim = rs.getInt("is_primary") == 1
-                    list.add(
-                        WarehouseImageInfo(
-                            hash = rs.getString("image_hash"),
-                            caption = rs.getString("caption"),
-                            filePath = rs.getString("original_filename"),
-                            isPrimary = isPrim,
-                            role = if (isPrim) "PRIMARY" else "ADDITIONAL",
-                        )
-                    )
-                }
-            }
-        } catch (_: Exception) {
-            try {
-                conn.prepareStatement(sqlWithoutFilename).use { stmt ->
-                    stmt.setString(1, inventoryItemId)
-                    val rs = stmt.executeQuery()
-                    while (rs.next()) {
-                        val isPrim = rs.getInt("is_primary") == 1
-                        list.add(
-                            WarehouseImageInfo(
-                                hash = rs.getString("image_hash"),
-                                caption = rs.getString("caption"),
-                                filePath = null,
-                                isPrimary = isPrim,
-                                role = if (isPrim) "PRIMARY" else "ADDITIONAL",
-                            )
-                        )
-                    }
-                }
-            } catch (_: Exception) {}
-        }
-        if (list.isEmpty()) {
-            val refSqlWithFilename = """
-                SELECT 
-                    rii.image_hash,
-                    rii.caption,
-                    rii.is_primary,
-                    rii.sort_order,
-                    rii.original_filename
-                FROM reference_item_image rii
-                JOIN inventory_item ii ON rii.reference_item_id = ii.reference_item_id
-                WHERE ii.id = ?
-                ORDER BY rii.is_primary DESC, rii.sort_order ASC
-            """.trimIndent()
-
-            val refSqlWithoutFilename = """
-                SELECT 
-                    rii.image_hash,
-                    rii.caption,
-                    rii.is_primary,
-                    rii.sort_order
-                FROM reference_item_image rii
-                JOIN inventory_item ii ON rii.reference_item_id = ii.reference_item_id
-                WHERE ii.id = ?
-                ORDER BY rii.is_primary DESC, rii.sort_order ASC
-            """.trimIndent()
-
-            try {
-                conn.prepareStatement(refSqlWithFilename).use { stmt ->
-                    stmt.setString(1, inventoryItemId)
-                    val rs = stmt.executeQuery()
-                    while (rs.next()) {
-                        val isPrim = rs.getInt("is_primary") == 1
-                        list.add(
-                            WarehouseImageInfo(
-                                hash = rs.getString("image_hash"),
-                                caption = rs.getString("caption"),
-                                filePath = rs.getString("original_filename"),
-                                isPrimary = isPrim,
-                                role = if (isPrim) "PRIMARY" else "ADDITIONAL",
-                            ),
-                        )
-                    }
-                }
-            } catch (_: Exception) {
-                try {
-                    conn.prepareStatement(refSqlWithoutFilename).use { stmt ->
-                        stmt.setString(1, inventoryItemId)
-                        val rs = stmt.executeQuery()
-                        while (rs.next()) {
-                            val isPrim = rs.getInt("is_primary") == 1
-                            list.add(
-                                WarehouseImageInfo(
-                                    hash = rs.getString("image_hash"),
-                                    caption = rs.getString("caption"),
-                                    filePath = null,
-                                    isPrimary = isPrim,
-                                    role = if (isPrim) "PRIMARY" else "ADDITIONAL",
-                                ),
-                            )
-                        }
-                    }
-                } catch (_: Exception) {}
-            }
-        }
-        return list
-    }
-
-    override suspend fun getImageBytes(hash: String): ByteArray? = withContext(Dispatchers.IO) {
-        val files = resolveDatabaseFiles()
-        for (file in files) {
-            val conn = getConnection(file) ?: continue
-            val bytes = conn.use { c ->
-                var found: ByteArray? = null
-                try {
-                    c.prepareStatement("SELECT image_data FROM images WHERE hash = ?").use { stmt ->
-                        stmt.setString(1, hash)
-                        val rs = stmt.executeQuery()
-                        if (rs.next()) {
-                            val blob = rs.getBytes("image_data")
-                            if (blob != null && blob.isNotEmpty()) {
-                                found = blob
-                            }
-                        }
-                    }
-                } catch (_: Exception) {
-                    try {
-                        c.prepareStatement("SELECT path, data FROM images WHERE hash = ?").use { stmt ->
-                            stmt.setString(1, hash)
-                            val rs = stmt.executeQuery()
-                            if (rs.next()) {
-                                val path = rs.getString("path")
-                                found = readConfinedImageFile(file, path)
-                                if (found == null) {
-                                    val blob = rs.getBytes("data")
-                                    if (blob != null && blob.isNotEmpty()) {
-                                        found = blob
-                                    }
-                                }
-                            }
-                        }
-                    } catch (_: Exception) {}
-                }
-                found
-            }
-            if (bytes != null) return@withContext bytes
-        }
-        null
-    }
-
-    override suspend fun getImageBytesBatch(hashes: List<String>): Map<String, ByteArray> = withContext(Dispatchers.IO) {
-        val uniqueHashes = hashes.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-        if (uniqueHashes.isEmpty()) return@withContext emptyMap()
-        val result = mutableMapOf<String, ByteArray>()
-        val files = resolveDatabaseFiles()
-        for (file in files) {
-            val remaining = uniqueHashes.filterNot { result.containsKey(it) }
-            if (remaining.isEmpty()) break
-            val conn = getConnection(file) ?: continue
-            conn.use { c ->
-                for (chunk in remaining.chunked(50)) {
-                    val placeholders = chunk.joinToString(",") { "?" }
-                    try {
-                        c.prepareStatement("SELECT hash, image_data FROM images WHERE hash IN ($placeholders)").use { stmt ->
-                            chunk.forEachIndexed { idx, h -> stmt.setString(idx + 1, h) }
-                            val rs = stmt.executeQuery()
-                            while (rs.next()) {
-                                val h = rs.getString("hash") ?: continue
-                                val blob = rs.getBytes("image_data")
-                                if (blob != null && blob.isNotEmpty()) {
-                                    result[h] = blob
-                                }
-                            }
-                        }
-                    } catch (_: Exception) {
-                        try {
-                            c.prepareStatement("SELECT hash, path, data FROM images WHERE hash IN ($placeholders)").use { stmt ->
-                                chunk.forEachIndexed { idx, h -> stmt.setString(idx + 1, h) }
-                                val rs = stmt.executeQuery()
-                                while (rs.next()) {
-                                    val h = rs.getString("hash") ?: continue
-                                    val path = rs.getString("path")
-                                    var found = readConfinedImageFile(file, path)
-                                    if (found == null) {
-                                        val blob = rs.getBytes("data")
-                                        if (blob != null && blob.isNotEmpty()) {
-                                            found = blob
-                                        }
-                                    }
-                                    if (found != null) {
-                                        result[h] = found
-                                    }
-                                }
-                            }
-                        } catch (_: Exception) {}
-                    }
-                }
-            }
-        }
-        result
-    }
+    override suspend fun getImageBytesBatch(hashes: List<String>): Map<String, ByteArray> =
+        imageLoader.getImageBytesBatch(hashes)
 
     override suspend fun markItemSold(
         inventoryItemId: String,
@@ -1088,12 +364,12 @@ class SqliteWarehouseGateway(
     ): Boolean = withContext(Dispatchers.IO) {
         val files = resolveDatabaseFiles()
         for (file in files) {
-            val conn = getConnection(file) ?: continue
+            val conn = locator.getConnection(file) ?: continue
             val handled = conn.use { c ->
-                if (!itemExists(c, inventoryItemId)) return@use false
+                if (!locator.itemExists(c, inventoryItemId)) return@use false
                 c.autoCommit = false
                 try {
-                    val dateNum = parseDateNum(soldDate)
+                    val dateNum = locator.parseDateNum(soldDate)
 
                     val updateItemSql = """
                         UPDATE inventory_item
@@ -1124,8 +400,8 @@ class SqliteWarehouseGateway(
                     }
 
                     if (soldPrice != null &&
-                        hasTable(c, "inventory_item_financial") &&
-                        hasColumn(c, "inventory_item_financial", "sold_price")
+                        locator.hasTable(c, "inventory_item_financial") &&
+                        locator.hasColumn(c, "inventory_item_financial", "sold_price")
                     ) {
                         val updatedRows = c.prepareStatement(
                             "UPDATE inventory_item_financial SET sold_price = ? WHERE inventory_item_id = ?"
@@ -1135,7 +411,7 @@ class SqliteWarehouseGateway(
                             stmt.executeUpdate()
                         }
                         if (updatedRows == 0) {
-                            val hasCurr = hasColumn(c, "inventory_item_financial", "currency")
+                            val hasCurr = locator.hasColumn(c, "inventory_item_financial", "currency")
                             val insertSql = if (hasCurr) {
                                 "INSERT INTO inventory_item_financial (inventory_item_id, sold_price, currency) VALUES (?, ?, 'GBP')"
                             } else {
@@ -1164,9 +440,9 @@ class SqliteWarehouseGateway(
     override suspend fun markItemReserved(inventoryItemId: String): Boolean = withContext(Dispatchers.IO) {
         val files = resolveDatabaseFiles()
         for (file in files) {
-            val conn = getConnection(file) ?: continue
+            val conn = locator.getConnection(file) ?: continue
             val handled = conn.use { c ->
-                if (!itemExists(c, inventoryItemId)) return@use false
+                if (!locator.itemExists(c, inventoryItemId)) return@use false
                 c.autoCommit = false
                 try {
                     try {
@@ -1204,9 +480,9 @@ class SqliteWarehouseGateway(
     override suspend fun markItemActive(inventoryItemId: String): Boolean = withContext(Dispatchers.IO) {
         val files = resolveDatabaseFiles()
         for (file in files) {
-            val conn = getConnection(file) ?: continue
+            val conn = locator.getConnection(file) ?: continue
             val handled = conn.use { c ->
-                if (!itemExists(c, inventoryItemId)) return@use false
+                if (!locator.itemExists(c, inventoryItemId)) return@use false
                 c.autoCommit = false
                 try {
                     try {
@@ -1259,9 +535,9 @@ class SqliteWarehouseGateway(
     ): Boolean = withContext(Dispatchers.IO) {
         val files = resolveDatabaseFiles()
         for (file in files) {
-            val conn = getConnection(file) ?: continue
+            val conn = locator.getConnection(file) ?: continue
             val handled = conn.use { c ->
-                if (!itemExists(c, inventoryItemId)) return@use false
+                if (!locator.itemExists(c, inventoryItemId)) return@use false
                 val sql = "UPDATE inventory_item SET status = ? WHERE id = ?"
                 c.prepareStatement(sql).use { stmt ->
                     stmt.setString(1, status)
@@ -1281,11 +557,11 @@ class SqliteWarehouseGateway(
         val normOverride = ChannelPolicy.normalizeChannel(channelOverride)
         val files = resolveDatabaseFiles()
         for (file in files) {
-            val conn = getConnection(file) ?: continue
+            val conn = locator.getConnection(file) ?: continue
             val handled = conn.use { c ->
-                if (!itemExists(c, inventoryItemId)) return@use false
+                if (!locator.itemExists(c, inventoryItemId)) return@use false
                 var updated = false
-                if (hasColumn(c, "inventory_item", "custom_attributes")) {
+                if (locator.hasColumn(c, "inventory_item", "custom_attributes")) {
                     val existingMap = mutableMapOf<String, JsonElement>()
                     c.prepareStatement("SELECT custom_attributes FROM inventory_item WHERE id = ?").use { stmt ->
                         stmt.setString(1, inventoryItemId)
@@ -1314,7 +590,7 @@ class SqliteWarehouseGateway(
                         updated = stmt.executeUpdate() > 0
                     }
                 }
-                if (normOverride != null && hasTable(c, "inventory_item_storefront") && hasColumn(c, "inventory_item_storefront", "target_channel")) {
+                if (normOverride != null && locator.hasTable(c, "inventory_item_storefront") && locator.hasColumn(c, "inventory_item_storefront", "target_channel")) {
                     try {
                         c.prepareStatement("UPDATE inventory_item_storefront SET target_channel = ?, updated_at = CURRENT_TIMESTAMP WHERE inventory_item_id = ?").use { stmt ->
                             stmt.setString(1, normOverride)
@@ -1338,11 +614,11 @@ class SqliteWarehouseGateway(
         val resolvedTitle = title ?: "Buyer Inquiry Provenance"
         val files = resolveDatabaseFiles()
         for (file in files) {
-            val conn = getConnection(file) ?: continue
+            val conn = locator.getConnection(file) ?: continue
             val handled = conn.use { c ->
-                if (!itemExists(c, inventoryItemId)) return@use false
+                if (!locator.itemExists(c, inventoryItemId)) return@use false
                 val nowStr = LocalDate.now().toString()
-                val dateNum = parseDateNum(nowStr) ?: 0
+                val dateNum = locator.parseDateNum(nowStr) ?: 0
 
                 // Deduplicate identical notes on the same item by updating the timestamp instead of inserting duplicates
                 val existingId = c.prepareStatement(
@@ -1421,9 +697,9 @@ class SqliteWarehouseGateway(
         """.trimIndent()
 
         for (file in files) {
-            val conn = getConnection(file) ?: continue
+            val conn = locator.getConnection(file) ?: continue
             conn.use { c ->
-                if (!hasTable(c, "inventory_item_note")) return@use
+                if (!locator.hasTable(c, "inventory_item_note")) return@use
                 val sql = if (!inventoryItemId.isNullOrBlank()) {
                     "DELETE FROM inventory_item_note WHERE inventory_item_id = ? AND $systemFilterCondition"
                 } else {
@@ -1471,10 +747,10 @@ class SqliteWarehouseGateway(
     ): Boolean = withContext(Dispatchers.IO) {
         val files = resolveDatabaseFiles()
         for (file in files) {
-            val conn = getConnection(file) ?: continue
+            val conn = locator.getConnection(file) ?: continue
             val handled = conn.use { c ->
-                if (!itemExists(c, inventoryItemId)) return@use false
-                val hasTargetChannelCol = hasColumn(c, "inventory_item_storefront", "target_channel")
+                if (!locator.itemExists(c, inventoryItemId)) return@use false
+                val hasTargetChannelCol = locator.hasColumn(c, "inventory_item_storefront", "target_channel")
                 if (hasTargetChannelCol) {
                     val sql = """
                         INSERT INTO inventory_item_storefront (
@@ -1583,9 +859,9 @@ class SqliteWarehouseGateway(
 
         val ids = items.map { it.inventoryItemId }.distinct()
         for (file in files) {
-            val conn = getConnection(file) ?: continue
+            val conn = locator.getConnection(file) ?: continue
             conn.use { c ->
-                if (!hasTable(c, "inventory_item") || !hasTable(c, "inventory_item_storefront")) return@use
+                if (!locator.hasTable(c, "inventory_item") || !locator.hasTable(c, "inventory_item_storefront")) return@use
                 val existingIds = mutableSetOf<String>()
                 for (chunk in ids.chunked(200)) {
                     val placeholders = chunk.joinToString(",") { "?" }
@@ -1631,9 +907,9 @@ class SqliteWarehouseGateway(
         val files = resolveDatabaseFiles()
         var cleared = 0
         for (file in files) {
-            val conn = getConnection(file) ?: continue
+            val conn = locator.getConnection(file) ?: continue
             conn.use { c ->
-                if (!hasTable(c, "inventory_item_storefront")) return@use
+                if (!locator.hasTable(c, "inventory_item_storefront")) return@use
                 try {
                     c.createStatement().use { stmt ->
                         cleared += stmt.executeUpdate("DELETE FROM inventory_item_storefront")
@@ -1646,183 +922,10 @@ class SqliteWarehouseGateway(
         cleared
     }
 
-    private fun mapRowToSummary(rs: ResultSet): WarehouseItemSummary {
-        val detailsJson = rs.getString("details")
-        val detailsMap = mutableMapOf<String, String>()
-        if (!detailsJson.isNullOrBlank()) {
-            try {
-                val element = json.parseToJsonElement(detailsJson)
-                if (element is JsonObject) {
-                    for ((k, v) in element) {
-                        try {
-                            detailsMap[k] = v.jsonPrimitive.content
-                        } catch (_: Exception) {
-                            detailsMap[k] = v.toString()
-                        }
-                    }
-                }
-            } catch (_: Exception) {}
-        }
-
-        val asking = rs.getDouble("asking_price")
-        var askingPrice = if (rs.wasNull()) null else asking
-        if (askingPrice == null || askingPrice <= 0.0) {
-            val rawPrice = detailsMap["Price"] ?: detailsMap["price"]
-            if (!rawPrice.isNullOrBlank()) {
-                val cleaned = rawPrice.replace("GBP", "", ignoreCase = true)
-                    .replace("£", "")
-                    .replace("$", "")
-                    .replace("EUR", "", ignoreCase = true)
-                    .replace("€", "")
-                    .trim()
-                val parsed = cleaned.toDoubleOrNull()
-                if (parsed != null && parsed > 0.0) {
-                    askingPrice = parsed
-                }
-            }
-        }
-
-        val yearVal = rs.getLong("issue_year")
-        val issueYear = if (rs.wasNull()) null else yearVal
-
-        val rawTitle = rs.getString("title")?.trim()
-        val addText = rs.getString("additional_text")?.trim()
-        val cName = rs.getString("country_name")?.trim()
-        val fVal = rs.getString("face_value")?.trim()
-        val yStr = issueYear?.toString()
-        val sec = rs.getString("section_name")?.trim()
-
-        val issuer = detailsMap["Issuer"] ?: detailsMap["Brand"] ?: detailsMap["Publisher"]
-        val series = detailsMap["Series"] ?: detailsMap["Set"]
-        val cardNum = detailsMap["Card Number"] ?: detailsMap["Card #"] ?: detailsMap["Number"]
-        val subject = detailsMap["Subject"] ?: detailsMap["Title"] ?: detailsMap["Name"]
-
-        val derivedTitle = when {
-            !rawTitle.isNullOrBlank() -> rawTitle
-            !addText.isNullOrBlank() -> {
-                val parts = listOfNotNull(cName, issuer, fVal, yStr).filter { it.isNotBlank() }
-                if (parts.isNotEmpty()) {
-                    parts.joinToString(" ")
-                } else addText
-            }
-            !subject.isNullOrBlank() -> {
-                val prefix = listOfNotNull(issuer, series, cardNum?.let { "#$it" }, yStr).filter { it.isNotBlank() }
-                if (prefix.isNotEmpty()) "${prefix.joinToString(" ")} - $subject" else subject
-            }
-            else -> {
-                val parts = listOfNotNull(cName, issuer, series, fVal, yStr).filter { it.isNotBlank() }
-                if (parts.isNotEmpty()) {
-                    parts.joinToString(" ")
-                } else if (!sec.isNullOrBlank()) {
-                    sec
-                } else {
-                    "Untitled Item"
-                }
-            }
-        }
-
-        val countryCode = rs.getString("country_code")
-        val countryName = rs.getString("country_name")
-        val countryDefChannel = try { rs.getString("country_default_channel") } catch (_: Exception) { null }
-        val dbTargetChannel = rs.getString("target_channel")
-
-        var customChannelOverride: String? = detailsMap["channel_override"]
-        val customAttrsJson = try { rs.getString("custom_attributes") } catch (_: Exception) { null }
-        if (!customAttrsJson.isNullOrBlank()) {
-            try {
-                val elem = json.parseToJsonElement(customAttrsJson)
-                if (elem is JsonObject) {
-                    elem["channel_override"]?.jsonPrimitive?.content?.let {
-                        customChannelOverride = it
-                    }
-                }
-            } catch (_: Exception) {}
-        }
-
-        val evaluatedCountryDefault = JurisdictionPolicy.evaluateChannel(
-            requestedChannel = countryDefChannel?.takeIf { it.isNotBlank() } ?: "DIRECT",
-            countryCode = countryCode,
-            countryName = countryName,
-        ).effectiveChannel
-
-        val cleanOverride = ChannelPolicy.normalizeChannel(customChannelOverride)
-
-        val rawChannel = cleanOverride
-            ?: dbTargetChannel?.takeIf { it.isNotBlank() }
-            ?: countryDefChannel?.takeIf { it.isNotBlank() }
-            ?: "DIRECT"
-
-        val evaluatedChannel = JurisdictionPolicy.evaluateChannel(
-            requestedChannel = rawChannel,
-            countryCode = countryCode,
-            countryName = countryName,
-        ).effectiveChannel
-
-        val rawStatus = rs.getString("status") ?: "OWNED"
-        val sfStatus = rs.getString("listing_status")
-        val storageLocation = try { rs.getString("storage_location")?.takeIf { it.isNotBlank() } } catch (_: Exception) { null }
-        // If an item has zero or missing asking price on migration/warehouse without active listing, it must be flagged FOR_SALE_INVALID
-        val normalizedRawStatus = if (rawStatus == "FOR_SALE_VALIDATION") "FOR_SALE_INVALID" else rawStatus
-        val effectiveStatus = if ((normalizedRawStatus == "FOR_SALE" || normalizedRawStatus == "FOR_SALE_INVALID") && (askingPrice == null || askingPrice <= 0.0) && sfStatus != "ACTIVE") {
-            "FOR_SALE_INVALID"
-        } else {
-            normalizedRawStatus
-        }
-
-        val purchasePrice = try {
-            val v = rs.getDouble("purchase_price")
-            if (rs.wasNull()) null else v
-        } catch (_: Exception) {
-            null
-        }
-        val soldPrice = try {
-            val v = rs.getDouble("sold_price")
-            if (rs.wasNull()) null else v
-        } catch (_: Exception) {
-            null
-        }
-
-        return WarehouseItemSummary(
-            inventoryItemId = rs.getString("inventory_item_id"),
-            referenceItemId = rs.getString("reference_item_id"),
-            categoryCode = rs.getString("category_code"),
-            categoryName = rs.getString("category_name"),
-            title = derivedTitle,
-            countryCode = countryCode,
-            countryName = countryName,
-            section = rs.getString("section_name"),
-            storageLocation = storageLocation,
-            issueYear = issueYear,
-            faceValue = rs.getString("face_value"),
-            faceValueInscription = rs.getString("face_value_inscription"),
-            additionalText = rs.getString("additional_text")?.takeIf { it.isNotBlank() }
-                ?: rs.getString("section_name")?.takeIf { it.isNotBlank() },
-            conditionCode = rs.getString("condition_code"),
-            conditionName = rs.getString("condition_name"),
-            status = effectiveStatus,
-            acquisitionDate = rs.getString("acquisition_date"),
-            acquiredFrom = rs.getString("acquired_from"),
-            purchasePrice = purchasePrice,
-            askingPrice = askingPrice,
-            soldPrice = soldPrice,
-            soldDate = rs.getString("sold_date"),
-            soldTo = rs.getString("sold_to"),
-            sku = rs.getString("sku"),
-            storefrontListingId = rs.getString("storefront_listing_id"),
-            storefrontStatus = sfStatus,
-            countryDefaultChannel = evaluatedCountryDefault,
-            channelOverride = cleanOverride,
-            targetChannel = evaluatedChannel,
-            sellerNotes = rs.getString("seller_notes"),
-            lastErrorMessage = try { rs.getString("last_error_message") } catch (_: Exception) { null },
-            details = detailsMap,
-        )
-    }
-
     override suspend fun findItemIdByStorefrontOrSku(identifier: String): String? = withContext(Dispatchers.IO) {
         val files = resolveDatabaseFiles()
         for (file in files) {
-            val conn = getConnection(file) ?: continue
+            val conn = locator.getConnection(file) ?: continue
             val found = conn.use { c ->
                 try {
                     val sql = "SELECT inventory_item_id FROM inventory_item_storefront WHERE storefront_listing_id = ? OR sku = ? LIMIT 1"
@@ -1845,10 +948,10 @@ class SqliteWarehouseGateway(
         val countries = mutableSetOf("Various")
         val files = resolveDatabaseFiles()
         for (file in files) {
-            val conn = getConnection(file) ?: continue
+            val conn = locator.getConnection(file) ?: continue
             conn.use { c ->
-                if (!hasTable(c, "country")) return@use
-                val hasDisplayName = hasColumn(c, "country", "display_name")
+                if (!locator.hasTable(c, "country")) return@use
+                val hasDisplayName = locator.hasColumn(c, "country", "display_name")
                 val sql = if (hasDisplayName) {
                     "SELECT name, display_name FROM country"
                 } else {
@@ -1880,9 +983,9 @@ class SqliteWarehouseGateway(
         val files = resolveDatabaseFiles()
         var updatedAny = false
         for (file in files) {
-            val conn = getConnection(file) ?: continue
+            val conn = locator.getConnection(file) ?: continue
             val handled = conn.use { c ->
-                if (!itemExists(c, fix.inventoryItemId)) return@use false
+                if (!locator.itemExists(c, fix.inventoryItemId)) return@use false
                 val prevAuto = c.autoCommit
                 c.autoCommit = false
                 try {
@@ -1892,7 +995,7 @@ class SqliteWarehouseGateway(
                         if (rs.next()) rs.getString(1)?.takeIf { it.isNotBlank() } else null
                     }
 
-                    val hasRefUpdatedAt = hasColumn(c, "reference_item", "updated_at")
+                    val hasRefUpdatedAt = locator.hasColumn(c, "reference_item", "updated_at")
                     val updatedAtClause = if (hasRefUpdatedAt) ", updated_at = CURRENT_TIMESTAMP" else ""
 
                     if (refId != null) {
@@ -1924,7 +1027,7 @@ class SqliteWarehouseGateway(
                                 currentCountryName.equals("Unknown", ignoreCase = true)
 
                             if (isCurrentCountryUnknown) {
-                                val resolvedCountryId = resolveOrCreateCountryId(c, requestedCountry)
+                                val resolvedCountryId = rowMapper.resolveOrCreateCountryId(c, requestedCountry)
                                 c.prepareStatement("UPDATE reference_item SET country_id = ?$updatedAtClause WHERE id = ?").use { stmt ->
                                     stmt.setString(1, resolvedCountryId)
                                     stmt.setString(2, refId)
@@ -1954,7 +1057,7 @@ class SqliteWarehouseGateway(
 
                         val requestedFaceValue = fix.faceValue?.trim()?.takeIf { it.isNotBlank() }
                         if (requestedFaceValue != null) {
-                            if (hasColumn(c, "reference_item", "face_value_inscription")) {
+                            if (locator.hasColumn(c, "reference_item", "face_value_inscription")) {
                                 c.prepareStatement(
                                     "UPDATE reference_item SET face_value = ?, face_value_inscription = ?$updatedAtClause WHERE id = ?"
                                 ).use { stmt ->
@@ -2004,7 +1107,7 @@ class SqliteWarehouseGateway(
 
                     if (fix.askingPrice != null && fix.askingPrice > 0.0) {
                         var savedInFinancial = false
-                        if (hasTable(c, "inventory_item_financial")) {
+                        if (locator.hasTable(c, "inventory_item_financial")) {
                             val updatedRows = c.prepareStatement(
                                 "UPDATE inventory_item_financial SET current_value = ? WHERE inventory_item_id = ?"
                             ).use { stmt ->
@@ -2023,8 +1126,8 @@ class SqliteWarehouseGateway(
                             }
                             savedInFinancial = true
                         }
-                        if (hasTable(c, "inventory_item_storefront")) {
-                            val hasUpdatedAt = hasColumn(c, "inventory_item_storefront", "updated_at")
+                        if (locator.hasTable(c, "inventory_item_storefront")) {
+                            val hasUpdatedAt = locator.hasColumn(c, "inventory_item_storefront", "updated_at")
                             val sfUpdSql = if (hasUpdatedAt) {
                                 "UPDATE inventory_item_storefront SET asking_price = ?, updated_at = CURRENT_TIMESTAMP WHERE inventory_item_id = ?"
                             } else {
@@ -2064,64 +1167,5 @@ class SqliteWarehouseGateway(
             }
         }
         updatedAny
-    }
-
-    private fun resolveOrCreateCountryId(conn: Connection, countryName: String): String {
-        val trimmed = countryName.trim()
-        val hasDisplayName = hasColumn(conn, "country", "display_name")
-        val hasDefaultChannel = hasColumn(conn, "country", "default_channel")
-        val lookupSql = if (hasDisplayName) {
-            "SELECT id FROM country WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)) OR LOWER(TRIM(COALESCE(display_name, ''))) = LOWER(TRIM(?)) OR LOWER(TRIM(COALESCE(code, ''))) = LOWER(TRIM(?)) LIMIT 1"
-        } else {
-            "SELECT id FROM country WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)) OR LOWER(TRIM(COALESCE(code, ''))) = LOWER(TRIM(?)) LIMIT 1"
-        }
-        conn.prepareStatement(lookupSql).use { stmt ->
-            stmt.setString(1, trimmed)
-            stmt.setString(2, trimmed)
-            if (hasDisplayName) {
-                stmt.setString(3, trimmed)
-            }
-            val rs = stmt.executeQuery()
-            if (rs.next()) {
-                return rs.getString(1)
-            }
-        }
-
-        val slug = trimmed.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
-        val newId = if (trimmed.equals("Various", ignoreCase = true)) "co_various" else "co_${slug.ifBlank { UUID.randomUUID().toString().take(8) }}"
-        val code = if (trimmed.equals("Various", ignoreCase = true)) "VAR" else null
-        val defChannel = JurisdictionPolicy.evaluateChannel("DIRECT", code, trimmed).effectiveChannel
-
-        val insertSql = when {
-            hasDisplayName && hasDefaultChannel ->
-                "INSERT OR IGNORE INTO country (id, name, code, display_name, default_channel) VALUES (?, ?, ?, ?, ?)"
-            hasDisplayName ->
-                "INSERT OR IGNORE INTO country (id, name, code, display_name) VALUES (?, ?, ?, ?)"
-            else ->
-                "INSERT OR IGNORE INTO country (id, name, code) VALUES (?, ?, ?)"
-        }
-        conn.prepareStatement(insertSql).use { stmt ->
-            stmt.setString(1, newId)
-            stmt.setString(2, trimmed)
-            stmt.setString(3, code)
-            if (hasDisplayName) {
-                stmt.setString(4, trimmed)
-            }
-            if (hasDisplayName && hasDefaultChannel) {
-                stmt.setString(5, defChannel)
-            }
-            stmt.executeUpdate()
-        }
-        return newId
-    }
-
-    private fun parseDateNum(dateStr: String?): Int? {
-        if (dateStr.isNullOrBlank()) return null
-        return try {
-            val date = LocalDate.parse(dateStr.take(10), DateTimeFormatter.ISO_LOCAL_DATE)
-            date.year * 10000 + date.monthValue * 100 + date.dayOfMonth
-        } catch (_: Exception) {
-            null
-        }
     }
 }

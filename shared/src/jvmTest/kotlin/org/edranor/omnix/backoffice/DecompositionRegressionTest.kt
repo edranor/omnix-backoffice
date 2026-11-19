@@ -1,0 +1,417 @@
+/*
+ * Copyright (C) 2026 Robert Scott
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package org.edranor.omnix.backoffice
+
+import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
+import org.edranor.omnix.backoffice.database.BackofficeDatabaseManager
+import org.edranor.omnix.backoffice.database.Storefront_inquiry
+import org.edranor.omnix.backoffice.database.Storefront_reservation
+import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
+import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.storefront.domain.OrderSlipLineItem
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontAboutPage
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontBranding
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontConfigPayload
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontContactPage
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontTermsPage
+import org.edranor.omnix.backoffice.ui.fulfillment.FulfillmentViewModel
+import org.edranor.omnix.backoffice.ui.fulfillment.applyInquiryFilter
+import org.edranor.omnix.backoffice.ui.fulfillment.applyReservationFilter
+import org.edranor.omnix.backoffice.ui.fulfillment.applyReservationGroupFilter
+import org.edranor.omnix.backoffice.ui.fulfillment.buildReservationGroups
+import org.edranor.omnix.backoffice.ui.fulfillment.reservationItemSequenceIndex
+import org.edranor.omnix.backoffice.ui.fulfillment.resolveOrderReference
+import org.edranor.omnix.backoffice.ui.settings.SettingsViewModel
+import org.edranor.omnix.backoffice.ui.settings.buildPulsePairingUri
+import org.edranor.omnix.backoffice.ui.settings.formatBackupEpoch
+import org.edranor.omnix.backoffice.ui.settings.formatKeyFingerprint
+import org.edranor.omnix.backoffice.warehouse.SqliteWarehouseGateway
+import org.edranor.omnix.backoffice.warehouse.isValidImageMagic
+import org.edranor.omnix.backoffice.warehouse.readConfinedImageFile
+import org.junit.After
+import org.junit.Before
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+import java.sql.DriverManager
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class DecompositionRegressionTest {
+
+    private lateinit var driver: JdbcSqliteDriver
+    private lateinit var repository: BackofficeRepository
+    private lateinit var apiClient: StorefrontApiClient
+    private lateinit var tempDir: File
+    private lateinit var tempWhDb: File
+    private lateinit var warehouseGateway: SqliteWarehouseGateway
+
+    @Before
+    fun setUp() {
+        driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+        val db = BackofficeDatabaseManager.initializeDatabase(driver)
+        repository = BackofficeRepository(db)
+        apiClient = StorefrontApiClient()
+        tempDir = Files.createTempDirectory("omnix_decomp_test").toFile()
+        tempWhDb = File(tempDir, "warehouse.db")
+        DriverManager.getConnection("jdbc:sqlite:${tempWhDb.absolutePath}").use { conn ->
+            conn.createStatement().use { stmt ->
+                stmt.execute(
+                    """
+                    CREATE TABLE country (
+                        id TEXT PRIMARY KEY,
+                        code TEXT,
+                        name TEXT NOT NULL,
+                        display_name TEXT,
+                        default_channel TEXT
+                    );
+                    """.trimIndent(),
+                )
+                stmt.execute(
+                    """
+                    CREATE TABLE inventory_item (
+                        id TEXT PRIMARY KEY,
+                        reference_item_id TEXT,
+                        condition_id INTEGER,
+                        status TEXT DEFAULT 'FOR_SALE'
+                    );
+                    """.trimIndent(),
+                )
+            }
+        }
+        warehouseGateway = SqliteWarehouseGateway(explicitDatabasePath = tempWhDb.absolutePath)
+    }
+
+    @After
+    fun tearDown() {
+        driver.close()
+        tempDir.deleteRecursively()
+    }
+
+    @Test
+    fun `AuditAndSettingsScreen extracted helpers preserve formatting and URI encoding`() {
+        assertNull(formatKeyFingerprint("short"))
+        assertEquals("omnix_sk_…abcdef", formatKeyFingerprint("omnix_sk_1234567890abcdef"))
+        assertEquals("omnix_pk_…654321", formatKeyFingerprint("omnix_pk_abcdef12345654321"))
+
+        val uri = buildPulsePairingUri(
+            name = "Sample Coin Shop",
+            url = "https://store.example.com/",
+            token = "omnix_pk_test123",
+        )
+        assertTrue(uri.startsWith("omnixpulse://pair?v=1&"))
+        assertTrue(uri.contains("name=Sample+Coin+Shop"))
+        assertTrue(uri.contains("url=https%3A%2F%2Fstore.example.com"))
+        assertTrue(uri.contains("token=omnix_pk_test123"))
+
+        val formattedEpoch = formatBackupEpoch(1_700_000_000_000L)
+        assertTrue(formattedEpoch.matches(Regex("""\d{4}-\d{2}-\d{2} \d{2}:\d{2}""")))
+    }
+
+    @Test
+    fun `SettingsViewModel delegates to templates print drift and backup coordinators`() = runTest {
+        val testScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+        val orchestrator = StorefrontSyncOrchestrator(
+            apiClient = apiClient,
+            repository = repository,
+            warehouseGateway = warehouseGateway,
+            scope = testScope,
+        )
+        val vm = SettingsViewModel(
+            repository = repository,
+            warehouseGateway = warehouseGateway,
+            apiClient = apiClient,
+            orchestrator = orchestrator,
+            scope = testScope,
+        )
+
+        vm.savePrinterSettings(
+            documentPrinter = "HP_LaserJet",
+            labelPrinter = "Zebra_ZD420",
+            invoicePrinter = "Office_A4",
+            outputMode = "DIRECT",
+        )
+        assertEquals("HP_LaserJet", vm.uiState.value.documentPrinter)
+        assertEquals("Zebra_ZD420", vm.uiState.value.labelPrinter)
+        assertEquals("Office_A4", vm.uiState.value.printerInvoice)
+        assertEquals("DIRECT", vm.uiState.value.printOutputMode)
+        assertEquals("HP_LaserJet", repository.getSetting("printer_document"))
+
+        vm.saveInvoiceSettings(
+            prefix = "INV-2026-",
+            dueDays = 14,
+            vatNumber = "GB123456789",
+            bankName = "Barclays",
+            accountName = "Coins Ltd",
+            sortCode = "20-00-00",
+            accountNumber = "87654321",
+            iban = "GB29BARC",
+            footerNote = "Prompt payment appreciated",
+        )
+        assertEquals("INV-2026-", vm.uiState.value.invoicePrefix)
+        assertEquals(14, vm.uiState.value.invoiceDueDays)
+        assertEquals("GB123456789", repository.getSetting("invoice_vat_number"))
+
+        vm.openEncryptionSetupPrompt()
+        assertTrue(vm.uiState.value.showEncryptionSetupPrompt)
+        assertTrue(vm.uiState.value.suggestedRecoveryPassphrase.isNotBlank())
+        vm.dismissEncryptionSetupPrompt()
+        assertFalse(vm.uiState.value.showEncryptionSetupPrompt)
+
+        assertEquals(
+            "/backups/archive.omnixbak",
+            vm.backupVaultCoordinator.ensureOmnixBakExtension("/backups/archive.db"),
+        )
+        assertEquals(
+            "/backups/suite.omnixbak",
+            vm.backupVaultCoordinator.ensureOmnixBakExtension("/backups/suite.zip"),
+        )
+    }
+
+    @Test
+    fun `StorefrontSyncOrchestrator delegates to masterMirrorService eventProcessor and catalogSyncService`() = runTest {
+        val testScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+        val orchestrator = StorefrontSyncOrchestrator(
+            apiClient = apiClient,
+            repository = repository,
+            warehouseGateway = warehouseGateway,
+            scope = testScope,
+        )
+
+        val config = StorefrontConfigPayload(
+            branding = StorefrontBranding(
+                storeName = "Omnix Store",
+                logoImageHash = "/api/v1/images/abcdef0123456789abcdef?v=1",
+                heroBannerImageHash = "1234567890abcdef123456",
+            ),
+            aboutPage = StorefrontAboutPage(
+                bodyMarkdown = "Welcome! ![Banner](/api/v1/images/fedcba9876543210fedcba)",
+            ),
+            termsPage = StorefrontTermsPage(),
+            contactPage = StorefrontContactPage(),
+        )
+        val hashes = orchestrator.extractCmsImageHashes(config)
+        assertEquals(
+            setOf("abcdef0123456789abcdef", "1234567890abcdef123456", "fedcba9876543210fedcba"),
+            hashes,
+        )
+
+        assertTrue(orchestrator.isConnectivityFailure("java.net.ConnectException: Connection refused"))
+        assertTrue(orchestrator.isConnectivityFailure("SocketTimeoutException: Read timed out"))
+        assertFalse(orchestrator.isConnectivityFailure("HTTP 400: Invalid price"))
+
+        repository.saveListing(
+            inventoryItemId = "item_99",
+            storefrontListingId = "sf_99",
+            sku = "COIN-0099",
+            targetChannel = "DIRECT",
+            listingStatus = "ACTIVE",
+            askingPrice = 120.0,
+            listingTitleOverride = "1887 Sovereign",
+            payloadJson = "{}",
+        )
+        val label = orchestrator.eventProcessor.resolveHumanItemLabel(
+            inventoryItemId = "item_99",
+            payloadJson = null,
+            sku = null,
+        )
+        assertTrue(label.contains("1887 Sovereign") || label.contains("COIN-0099"))
+    }
+
+    @Test
+    fun `SqliteWarehouseGateway delegates to locator imageLoader and rowMapper`() = runTest {
+        val usedNames = mutableSetOf<String>()
+        assertEquals("coins.db", warehouseGateway.locator.deduplicateSnapshotName("coins.db", usedNames))
+        assertEquals("coins_2.db", warehouseGateway.locator.deduplicateSnapshotName("coins.db", usedNames))
+        assertEquals("coins_3.db", warehouseGateway.locator.deduplicateSnapshotName("coins.db", usedNames))
+
+        assertEquals(20261117, warehouseGateway.locator.parseDateNum("2026-11-17T10:15:00Z"))
+        assertNull(warehouseGateway.locator.parseDateNum("invalid-date"))
+
+        val jpegBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x00, 0x10)
+        assertTrue(isValidImageMagic(jpegBytes))
+        assertFalse(isValidImageMagic(byteArrayOf(0x00, 0x01, 0x02, 0x03)))
+
+        val imgFile = File(tempDir, "coin_photo.jpg")
+        imgFile.writeBytes(jpegBytes)
+        val loadedBytes = readConfinedImageFile(tempWhDb, "coin_photo.jpg")
+        assertNotNull(loadedBytes)
+        assertEquals(jpegBytes.toList(), loadedBytes.toList())
+        assertNull(readConfinedImageFile(tempWhDb, "../outside.jpg"))
+
+        DriverManager.getConnection("jdbc:sqlite:${tempWhDb.absolutePath}").use { conn ->
+            val createdId = warehouseGateway.rowMapper.resolveOrCreateCountryId(conn, "United Kingdom")
+            assertEquals("co_united_kingdom", createdId)
+            val resolvedAgain = warehouseGateway.rowMapper.resolveOrCreateCountryId(conn, "united kingdom")
+            assertEquals(createdId, resolvedAgain)
+        }
+    }
+
+    @Test
+    fun `FulfillmentViewModel delegates to FulfillmentModelsAndFilters and FulfillmentDocumentCoordinator`() = runTest {
+        val testScope = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+        repository.setSetting("storefront_name", "Sample Coin Shop")
+        repository.setSetting("packing_slip_header", "Sample Coin Shop")
+
+        val res1 = Storefront_reservation(
+            reservation_id = "res_ord100",
+            inventory_item_id = "inv_1",
+            storefront_listing_id = "sf_1",
+            sku = "COIN-0001",
+            item_title = "1887 Victoria Crown",
+            buyer_name = "Alice Collector",
+            buyer_email = "alice@example.com",
+            buyer_postal_address = "10 High St\nLondon",
+            payment_method = "CHEQUE",
+            agreed_price = 125.0,
+            postage_amount = 4.5,
+            currency = "GBP",
+            payment_reference = "ORD-2026-0100",
+            status = "PENDING_PAYMENT",
+            reserved_at = "2026-11-17T09:00:00Z",
+            hold_expires_at = "2026-11-24T09:00:00Z",
+            completed_at = null,
+            notes = "First item",
+            source_inquiry_id = null,
+        )
+        val res2 = res1.copy(
+            reservation_id = "res_ord100_2",
+            inventory_item_id = "inv_2",
+            sku = "COIN-0002",
+            item_title = "1889 Victoria Double Florin",
+            agreed_price = 75.0,
+            postage_amount = 0.0,
+        )
+
+        assertEquals("ORD-2026-0100", resolveOrderReference(res1))
+        assertEquals(1, reservationItemSequenceIndex("res_ord100"))
+        assertEquals(2, reservationItemSequenceIndex("res_ord100_2"))
+
+        val groups = buildReservationGroups(listOf(res2, res1))
+        assertEquals(1, groups.size)
+        val grp = groups.first()
+        assertTrue(grp.isBasketOrder)
+        assertEquals(2, grp.itemCount)
+        assertEquals(200.0, grp.itemsSubtotal, 0.001)
+        assertEquals(4.5, grp.postageAmount, 0.001)
+        assertEquals(204.5, grp.totalAmount, 0.001)
+
+        assertEquals(1, applyReservationGroupFilter(groups, "ACTIVE", "Alice").size)
+        assertEquals(0, applyReservationGroupFilter(groups, "DISPATCHED", "Alice").size)
+        assertEquals(2, applyReservationFilter(listOf(res1, res2), "ACTIVE", "COIN-000").size)
+
+        val inq = Storefront_inquiry(
+            inquiry_id = "inq_1",
+            inventory_item_id = "inv_3",
+            sku = "COIN-0003",
+            item_title = "1902 Crown",
+            channel = "showcase",
+            sender_name = "Bob Buyer",
+            sender_email = "bob@example.com",
+            message = "Is the rim free of knocks?",
+            status = "UNREAD",
+            seller_reply_notes = null,
+            received_at = "2026-11-17T10:00:00Z",
+            updated_at = "2026-11-17T10:00:00Z",
+        )
+        assertEquals(1, applyInquiryFilter(listOf(inq), "UNREAD", "rim", emptyList()).size)
+
+        val vm = FulfillmentViewModel(
+            repository = repository,
+            warehouseGateway = warehouseGateway,
+            apiClient = apiClient,
+            scope = testScope,
+        )
+        val slip = vm.documentCoordinator.buildOrderSlipData(
+            reservation = res1,
+            relatedReservations = listOf(res1, res2),
+            lineItems = listOf(
+                OrderSlipLineItem(sku = res1.sku, title = res1.item_title, price = res1.agreed_price),
+                OrderSlipLineItem(sku = res2.sku, title = res2.item_title, price = res2.agreed_price),
+            ),
+            totalPostage = 4.5,
+            orderRef = "ORD-2026-0100",
+            isPaid = false,
+            deliveryMethod = "Royal Mail Tracked",
+        )
+        assertEquals("Sample Coin Shop", slip.storeName)
+        assertEquals(200.0, slip.agreedPrice, 0.001)
+        assertEquals(4.5, slip.postageAmount, 0.001)
+
+        val mailto = vm.buildEnquiryMailtoUrl(
+            recipientEmail = "bob@example.com",
+            senderName = "Bob Buyer",
+            sku = "COIN-0003",
+            itemTitle = "1902 Crown",
+        )
+        assertTrue(mailto.startsWith("mailto:bob@example.com?subject="))
+        assertTrue(mailto.contains("COIN-0003"))
+        assertEquals("COIN-0003", vm.documentCoordinator.resolveInquiryDisplayRef(inq))
+
+        // Verify loadData() immediately populates orders from local SQLite mirror without network round-trip
+        repository.setSetting("storefront_url", "https://remote-storefront.example.com")
+        repository.upsertStorefrontOrders(
+            listOf(
+                StorefrontOrderDto(
+                    id = "ord_fast_1",
+                    orderNumber = "ORD-2026-0999",
+                    customerId = "cust_1",
+                    customerEmail = "fast@example.com",
+                    customerName = "Fast Buyer",
+                    status = "PAID",
+                    paymentMethod = "STRIPE",
+                    subtotalAmount = 55.0,
+                    shippingOptionId = "std",
+                    shippingLabel = "Tracked",
+                    shippingAmount = 3.5,
+                    totalAmount = 58.5,
+                    currency = "GBP",
+                    createdAt = "2026-11-18T12:00:00Z",
+                    updatedAt = "2026-11-18T12:00:00Z",
+                    items = listOf(
+                        StorefrontOrderItemDto(
+                            id = "oi_1",
+                            orderId = "ord_fast_1",
+                            inventoryItemId = "inv_fast_1",
+                            listingId = "sf_fast_1",
+                            sku = "COIN-0999",
+                            title = "1893 Crown",
+                            price = 55.0,
+                            currency = "GBP",
+                        ),
+                    ),
+                ),
+            ),
+        )
+        vm.loadData()
+        assertFalse(vm.uiState.value.isLoading)
+        assertTrue(vm.uiState.value.reservationGroups.any { it.orderRef == "ORD-2026-0999" })
+    }
+}

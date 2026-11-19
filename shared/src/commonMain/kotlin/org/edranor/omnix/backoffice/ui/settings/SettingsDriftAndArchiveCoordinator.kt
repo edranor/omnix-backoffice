@@ -1,0 +1,397 @@
+package org.edranor.omnix.backoffice.ui.settings
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import org.edranor.omnix.backoffice.export.ShopDataExporter
+import org.edranor.omnix.backoffice.export.ShopExportOptions
+import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
+import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails
+import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
+import org.edranor.omnix.backoffice.storefront.domain.ListingPricing
+import org.edranor.omnix.backoffice.storefront.domain.OcfArchiveParser
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
+import org.edranor.omnix.backoffice.storefront.domain.expandUserHomePath
+import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
+import java.io.File
+
+internal class SettingsDriftAndArchiveCoordinator(
+    private val repository: BackofficeRepository,
+    private val warehouseGateway: WarehouseGateway,
+    private val apiClient: StorefrontApiClient,
+    private val orchestrator: StorefrontSyncOrchestrator?,
+    private val scope: CoroutineScope,
+    private val uiState: MutableStateFlow<SettingsUiState>,
+) {
+    fun runDriftAudit() {
+        scope.launch {
+            uiState.update { it.copy(isAuditing = true, auditIssues = emptyList()) }
+            val url = uiState.value.storefrontUrl
+            val token = uiState.value.storefrontToken
+
+            val res = apiClient.getListings(url, token, status = "all")
+            if (res.isFailure) {
+                uiState.update {
+                    it.copy(
+                        isAuditing = false,
+                        feedbackMessage = "Audit failed: Could not retrieve listings from storefront (${res.exceptionOrNull()?.message})",
+                        isError = true,
+                    )
+                }
+                return@launch
+            }
+
+            val remoteListings = res.getOrThrow()
+            val issues = mutableListOf<AuditIssue>()
+
+            for (remote in remoteListings) {
+                val itemId = remote.inventoryItemId
+                if (itemId.isNullOrBlank()) {
+                    issues.add(
+                        AuditIssue(
+                            issueType = AuditIssueType.ORPHAN_LISTING,
+                            storefrontListingId = remote.storefrontListingId,
+                            inventoryItemId = null,
+                            sku = remote.sku,
+                            title = remote.item?.title ?: "Unknown Listing",
+                            remotePrice = remote.pricing?.askingPrice,
+                            localPrice = null,
+                            remoteStatus = remote.status,
+                            description = "Listing on storefront is missing a local item link.",
+                        ),
+                    )
+                    continue
+                }
+
+                // Check local warehouse
+                val warehouseItem = warehouseGateway.getItemById(itemId)
+                if (warehouseItem == null) {
+                    issues.add(
+                        AuditIssue(
+                            issueType = AuditIssueType.ORPHAN_LISTING,
+                            storefrontListingId = remote.storefrontListingId,
+                            inventoryItemId = itemId,
+                            sku = remote.sku,
+                            title = remote.item?.title ?: "Orphan Item",
+                            remotePrice = remote.pricing?.askingPrice,
+                            localPrice = null,
+                            remoteStatus = remote.status,
+                            description = "Remote listing (${remote.sku ?: remote.item?.title ?: "unassigned"}) is not found in Omnix DB.",
+                        ),
+                    )
+                    continue
+                }
+
+                // Check price drift
+                val remPrice = remote.pricing?.askingPrice
+                val locPrice = warehouseItem.askingPrice
+                if (remPrice != null && locPrice != null && kotlin.math.abs(remPrice - locPrice) > 0.01) {
+                    issues.add(
+                        AuditIssue(
+                            issueType = AuditIssueType.PRICE_DRIFT,
+                            storefrontListingId = remote.storefrontListingId,
+                            inventoryItemId = itemId,
+                            sku = remote.sku ?: warehouseItem.sku,
+                            title = warehouseItem.title,
+                            remotePrice = remPrice,
+                            localPrice = locPrice,
+                            remoteStatus = remote.status,
+                            description = "Price mismatch: Remote £%.2f vs Local £%.2f".format(remPrice, locPrice),
+                        ),
+                    )
+                }
+
+                // Check Ghost Holds
+                if (remote.status.equals("RESERVED", ignoreCase = true)) {
+                    val activeReservation = repository.getReservationForInventoryItem(itemId)
+                    if (activeReservation == null || activeReservation.status != "PENDING_PAYMENT") {
+                        issues.add(
+                            AuditIssue(
+                                issueType = AuditIssueType.GHOST_HOLD,
+                                storefrontListingId = remote.storefrontListingId,
+                                inventoryItemId = itemId,
+                                sku = remote.sku ?: warehouseItem.sku,
+                                title = warehouseItem.title,
+                                remotePrice = remPrice,
+                                localPrice = locPrice,
+                                remoteStatus = remote.status,
+                                description = "Item marked ON HOLD on storefront without an active backoffice hold.",
+                            ),
+                        )
+                    }
+                }
+            }
+
+            uiState.update {
+                it.copy(
+                    isAuditing = false,
+                    auditIssues = issues,
+                    feedbackMessage = "Audit complete. Found ${issues.size} integrity issues.",
+                    isError = false,
+                )
+            }
+        }
+    }
+
+    fun reconcileCatalog() {
+        if (orchestrator == null) return
+        scope.launch {
+            uiState.update { it.copy(isAuditing = true, feedbackMessage = "Reconciling catalog with Storefront & Omnix DB...") }
+            val url = uiState.value.storefrontUrl
+            val token = uiState.value.storefrontToken
+            val result = orchestrator.reconcileCatalog(url, token)
+            if (result.isSuccess) {
+                val count = result.getOrThrow()
+                uiState.update {
+                    it.copy(
+                        isAuditing = false,
+                        feedbackMessage = "Catalog reconciliation complete: $count listings synchronized.",
+                        isError = false,
+                    )
+                }
+            } else {
+                uiState.update {
+                    it.copy(
+                        isAuditing = false,
+                        feedbackMessage = "Reconciliation failed: ${result.exceptionOrNull()?.message}",
+                        isError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    fun resolveAuditIssue(issue: AuditIssue, action: String) {
+        scope.launch {
+            val url = uiState.value.storefrontUrl
+            val token = uiState.value.storefrontToken
+
+            when (action) {
+                "RE_SYNC_PRICE" -> {
+                    if (issue.localPrice != null && issue.inventoryItemId != null) {
+                        val payload = ListingPayload(
+                            inventoryItemId = issue.inventoryItemId,
+                            targetChannel = "DIRECT",
+                            pricing = ListingPricing(askingPrice = issue.localPrice),
+                            item = ListingItemDetails(title = issue.title, sku = issue.sku ?: "SKU"),
+                            sku = issue.sku ?: "SKU",
+                            storefrontListingId = issue.storefrontListingId,
+                            status = issue.remoteStatus,
+                        )
+                        val res = apiClient.updateListing(url, token, issue.storefrontListingId, payload)
+                        if (res.isSuccess) {
+                            uiState.update { current ->
+                                current.copy(
+                                    auditIssues = current.auditIssues.filter { it.storefrontListingId != issue.storefrontListingId },
+                                    feedbackMessage = "Price re-synced to £%.2f for ${issue.title}.".format(issue.localPrice),
+                                )
+                            }
+                        }
+                    }
+                }
+                "FORCE_TAKEDOWN" -> {
+                    val payload = ListingPayload(
+                        inventoryItemId = issue.inventoryItemId ?: "ORPHAN",
+                        targetChannel = "DIRECT",
+                        pricing = ListingPricing(askingPrice = issue.remotePrice ?: 0.0),
+                        item = ListingItemDetails(title = issue.title, sku = issue.sku ?: "SKU"),
+                        sku = issue.sku ?: "SKU",
+                        storefrontListingId = issue.storefrontListingId,
+                        status = "INACTIVE",
+                    )
+                    val res = apiClient.updateListing(url, token, issue.storefrontListingId, payload)
+                    if (res.isSuccess) {
+                        uiState.update { current ->
+                            current.copy(
+                                auditIssues = current.auditIssues.filter { it.storefrontListingId != issue.storefrontListingId },
+                                feedbackMessage = "Listing ${issue.sku?.takeIf { it.isNotBlank() } ?: issue.title} forced inactive.",
+                            )
+                        }
+                    }
+                }
+                "RELEASE_GHOST_HOLD" -> {
+                    val payload = ListingPayload(
+                        inventoryItemId = issue.inventoryItemId ?: "",
+                        targetChannel = "DIRECT",
+                        pricing = ListingPricing(askingPrice = issue.localPrice ?: issue.remotePrice ?: 0.0),
+                        item = ListingItemDetails(title = issue.title, sku = issue.sku ?: "SKU"),
+                        sku = issue.sku ?: "SKU",
+                        storefrontListingId = issue.storefrontListingId,
+                        status = "ACTIVE",
+                    )
+                    val res = apiClient.updateListing(url, token, issue.storefrontListingId, payload)
+                    if (res.isSuccess) {
+                        uiState.update { current ->
+                            current.copy(
+                                auditIssues = current.auditIssues.filter { it.storefrontListingId != issue.storefrontListingId },
+                                feedbackMessage = "Ghost hold released: Listing restored to ACTIVE.",
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun importOcfArchive(customPath: String? = null, onImported: (() -> Unit)? = null) {
+        scope.launch {
+            val rawInput = (customPath ?: uiState.value.ocfImportPath).trim()
+            val targetPath = expandUserHomePath(rawInput)
+            val file = File(targetPath)
+            if (targetPath.isBlank() || !file.exists() || !file.isFile) {
+                uiState.update {
+                    it.copy(
+                        feedbackMessage = "OCF import file not found at: ${targetPath.ifBlank { "(none)" }}",
+                        isError = true,
+                    )
+                }
+                return@launch
+            }
+
+            uiState.update {
+                it.copy(
+                    isImportingArchive = true,
+                    ocfImportPath = file.absolutePath,
+                    feedbackMessage = "Importing Omnix Common Format (OCF) commerce data...",
+                    isError = false,
+                )
+            }
+
+            try {
+                val rawJson = file.readText()
+                val existingListingsBySku = repository.getAllListings().associateBy { it.sku }
+                val mirrorSummary = OcfArchiveParser.applyToLocalMirror(
+                    rawJson = rawJson,
+                    warehouseGateway = warehouseGateway,
+                    existingListingsBySku = existingListingsBySku,
+                    existingConfig = repository.getStorefrontConfigSnapshot(),
+                    upsertCustomers = { repository.upsertStorefrontCustomers(it) },
+                    upsertOrders = { repository.upsertStorefrontOrders(it) },
+                    saveConfig = { repository.saveStorefrontConfigSnapshot(it) },
+                )
+                val parsed = mirrorSummary.parsed
+                orchestrator?.reloadLocalMirrors()
+                repository.setSetting("ocf_import_path", file.absolutePath)
+
+                val custCount = repository.countStorefrontCustomers()
+                val ordCount = repository.countStorefrontOrders()
+
+                val baseUrl = repository.getSetting("storefront_url")?.trim().orEmpty()
+                val token = repository.getSetting("storefront_token")?.trim().orEmpty()
+                val canPushRemote = baseUrl.isNotBlank() &&
+                    !baseUrl.contains("example.com", ignoreCase = true) &&
+                    token.isNotBlank()
+
+                if (canPushRemote) {
+                    val remoteRes = apiClient.importOcfArchive(baseUrl, token, rawJson)
+                    if (remoteRes.isFailure) {
+                        uiState.update {
+                            it.copy(
+                                isImportingArchive = false,
+                                mirroredCustomerCount = custCount,
+                                mirroredOrderCount = ordCount,
+                                feedbackMessage = "Imported +${parsed.customers.size} customer(s) and +${parsed.orders.size} order(s) into local BackOffice mirror, but Storefront push failed: ${remoteRes.exceptionOrNull()?.message}",
+                                isError = false,
+                            )
+                        }
+                        onImported?.invoke()
+                        return@launch
+                    }
+                    val summary = remoteRes.getOrThrow()
+                    orchestrator?.pushSyncHeartbeat(
+                        baseUrl = baseUrl,
+                        token = token,
+                        syncStatus = "ok",
+                        lastSummary = "Imported OCF archive",
+                    )
+                    val pageSuffix = if (summary.updatedPages || mirrorSummary.updatedLocalPages) ", updated CMS pages" else ""
+                    uiState.update {
+                        it.copy(
+                            isImportingArchive = false,
+                            mirroredCustomerCount = custCount,
+                            mirroredOrderCount = ordCount,
+                            feedbackMessage = "OCF imported! Local mirror: +${parsed.customers.size} customer(s), +${parsed.orders.size} order(s). Storefront: +${summary.importedCustomers} customer(s), +${summary.importedOrders} order(s) (${summary.importedItems} items)$pageSuffix.",
+                            isError = false,
+                        )
+                    }
+                } else {
+                    val pageSuffix = if (mirrorSummary.updatedLocalPages) ", updated local CMS pages" else ""
+                    uiState.update {
+                        it.copy(
+                            isImportingArchive = false,
+                            mirroredCustomerCount = custCount,
+                            mirroredOrderCount = ordCount,
+                            feedbackMessage = "OCF imported offline into local BackOffice mirror (+${parsed.customers.size} customer(s), +${parsed.orders.size} order(s)$pageSuffix).",
+                            isError = false,
+                        )
+                    }
+                }
+                onImported?.invoke()
+            } catch (e: Exception) {
+                uiState.update {
+                    it.copy(
+                        isImportingArchive = false,
+                        feedbackMessage = "Failed to import OCF archive: ${e.message}",
+                        isError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    fun exportShopData(customDirectory: String? = null) {
+        scope.launch {
+            val rawDir = (customDirectory ?: uiState.value.shopExportPath).trim()
+            val expandedDir = expandUserHomePath(rawDir)
+            if (expandedDir.isBlank()) {
+                uiState.update {
+                    it.copy(
+                        feedbackMessage = "Choose an export destination folder before exporting shop data.",
+                        isError = true,
+                    )
+                }
+                return@launch
+            }
+
+            val stateSnapshot = uiState.value
+            uiState.update {
+                it.copy(
+                    isExportingShopData = true,
+                    shopExportPath = expandedDir,
+                    feedbackMessage = "Exporting Open Shop Data (OCF, CSVs, and Markdown pages)...",
+                    isError = false,
+                )
+            }
+
+            try {
+                val exporter = ShopDataExporter(repository = repository, warehouseGateway = warehouseGateway)
+                val result = exporter.export(
+                    ShopExportOptions(
+                        outputDirectory = expandedDir,
+                        includeImages = stateSnapshot.shopExportIncludeImages,
+                        createZipArchive = stateSnapshot.shopExportCreateZip,
+                    ),
+                )
+                repository.setSetting("shop_export_path", expandedDir)
+                val imgPart = if (result.imageCount > 0) ", ${result.imageCount} image(s)" else ""
+                uiState.update {
+                    it.copy(
+                        isExportingShopData = false,
+                        feedbackMessage = "Open Shop Data exported to ${result.outputPath} (${result.productCount} item(s), ${result.customerCount} customer(s), ${result.orderCount} order(s), ${result.pageCount} page(s)$imgPart).",
+                        isError = false,
+                    )
+                }
+            } catch (e: Exception) {
+                uiState.update {
+                    it.copy(
+                        isExportingShopData = false,
+                        feedbackMessage = "Failed to export shop data: ${e.message}",
+                        isError = true,
+                    )
+                }
+            }
+        }
+    }
+}
