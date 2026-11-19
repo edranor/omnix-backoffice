@@ -34,13 +34,13 @@ import kotlinx.serialization.json.contentOrNull
 import org.edranor.omnix.backoffice.storefront.domain.ChannelPolicy
 import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails
 import org.edranor.omnix.backoffice.storefront.domain.ListingLifecycleCoordinator
-import org.edranor.omnix.backoffice.storefront.domain.OcfArchiveParser
 import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
 import org.edranor.omnix.backoffice.storefront.domain.ListingPricing
 import org.edranor.omnix.backoffice.storefront.domain.SkuGenerator
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontPayloadBuilder
 import org.edranor.omnix.backoffice.storefront.domain.ThresholdDriftEvaluation
 import org.edranor.omnix.backoffice.storefront.domain.ThresholdDriftType
+import org.edranor.omnix.backoffice.storefront.domain.UnifiedOrderAggregator
 import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
@@ -97,6 +97,7 @@ class ListingsViewModel(
         apiClient = apiClient,
         json = json,
     )
+    internal val orderAggregator = UnifiedOrderAggregator(repository)
     private val _uiState = MutableStateFlow(ListingsUiState())
     val uiState: StateFlow<ListingsUiState> = _uiState.asStateFlow()
     private val publishMutex = Mutex()
@@ -171,7 +172,9 @@ class ListingsViewModel(
                 ?.toDoubleOrNull()
                 ?: ChannelPolicy.DEFAULT_MIN_EBAY_VALUE
 
-            val boListings = repository.getAllListings()
+            val boListings = orderAggregator.mergeListingsWithCompletedOrderItems(
+                existingListings = repository.getAllListings(),
+            )
             val boActiveItemIds = boListings
                 .filter { it.listing_status == "ACTIVE" }
                 .map { it.inventory_item_id }
@@ -198,64 +201,13 @@ class ListingsViewModel(
                 descriptions[item.inventoryItemId] = item.toDerivedDescription()
             }
 
-            val reservations = try {
-                repository.getAllReservations()
-            } catch (_: Exception) {
-                emptyList()
-            }
-            val rawRefByItemId = mutableMapOf<String, String>()
-            val rawRefBySku = mutableMapOf<String, String>()
-            val sortedReservations = reservations.sortedByDescending {
-                when (it.status.uppercase()) {
-                    "PAID_SOLD" -> 2
-                    "PENDING_PAYMENT" -> 1
-                    else -> 0
-                }
-            }
-            for (res in sortedReservations) {
-                if (res.status.uppercase() == "EXPIRED_RELEASED") continue
-                val ref = res.payment_reference?.takeIf { it.isNotBlank() }?.removePrefix("REF-") ?: res.reservation_id
-                if (res.inventory_item_id.isNotBlank() && !rawRefByItemId.containsKey(res.inventory_item_id)) {
-                    rawRefByItemId[res.inventory_item_id] = ref
-                }
-                if (res.sku.isNotBlank() && !rawRefBySku.containsKey(res.sku.uppercase())) {
-                    rawRefBySku[res.sku.uppercase()] = ref
-                }
-            }
-            val archivePath = repository.getSetting("ocf_import_path")?.takeIf { it.isNotBlank() }
-                ?: repository.getSetting("drupal_archive_orders_path")?.takeIf { it.isNotBlank() }
-            val archiveFile = archivePath?.let { java.io.File(it) }
-            if (archiveFile != null && archiveFile.exists() && archiveFile.isFile) {
-                try {
-                    val archive = OcfArchiveParser.parse(archiveFile.readText())
-                    for (ord in archive.orders) {
-                        val rawOrderId = ord.orderId?.contentOrNull?.takeIf { it.isNotBlank() }
-                        val ref = ord.orderNumber?.takeIf { it.isNotBlank() }
-                            ?: ord.orderReference?.takeIf { it.isNotBlank() }
-                            ?: rawOrderId?.let { "LEGACY-$it" }
-                            ?: ord.id?.takeIf { it.isNotBlank() }
-                            ?: continue
-                        for (item in ord.items) {
-                            val refItemId = (item.inventoryItemId ?: item.referenceItemId)?.takeIf { it.isNotBlank() }
-                            if (refItemId != null && !rawRefByItemId.containsKey(refItemId)) {
-                                rawRefByItemId[refItemId] = ref
-                            }
-                            val itemSku = item.sku?.takeIf { it.isNotBlank() }
-                            if (itemSku != null && !rawRefBySku.containsKey(itemSku.uppercase())) {
-                                rawRefBySku[itemSku.uppercase()] = ref
-                            }
-                        }
-                    }
-                } catch (_: Exception) {
-                }
-            }
+            val orderRefLookup = orderAggregator.buildOrderReferenceLookup()
 
             val driftMap = mutableMapOf<String, ThresholdDriftEvaluation>()
             val prices = mutableMapOf<String, Double>()
             val orderRefs = mutableMapOf<String, String>()
             for (listing in boListings) {
-                val resolvedOrderRef = rawRefByItemId[listing.inventory_item_id]
-                    ?: rawRefBySku[listing.sku.uppercase()]
+                val resolvedOrderRef = orderRefLookup.resolveForListing(listing)
                 if (resolvedOrderRef != null) {
                     orderRefs[listing.inventory_item_id] = resolvedOrderRef
                 }
@@ -294,7 +246,8 @@ class ListingsViewModel(
                 }
             }
 
-            val archiveWin = repository.getSetting("listings_archive_window")?.trim('\'', '"', ' ') ?: "90"
+            val configuredArchiveWin = repository.getSetting("listings_archive_window")?.trim('\'', '"', ' ')
+            var archiveWin = configuredArchiveWin ?: "90"
 
             val active = boListings.filter { listing ->
                 val whItem = whById[listing.inventory_item_id]
@@ -306,23 +259,28 @@ class ListingsViewModel(
             }
             val soldAndEnded = boListings.filter { it.listing_status == "SOLD" || it.listing_status == "ENDED" }
 
-            val filteredSold = if (archiveWin.equals("ALL", ignoreCase = true)) {
-                soldAndEnded
-            } else {
-                val days = archiveWin.toLongOrNull() ?: 90L
+            fun filterByWindow(windowCode: String): List<Storefront_listing> {
+                if (windowCode.equals("ALL", ignoreCase = true)) return soldAndEnded
+                val days = windowCode.toLongOrNull() ?: 90L
                 val cutoff = try {
                     java.time.LocalDateTime.now().minusDays(days)
                         .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
                 } catch (_: Exception) {
                     "2000-01-01T00:00:00"
                 }
-                soldAndEnded.filter { listing ->
+                return soldAndEnded.filter { listing ->
                     val raw = listing.last_synced_at?.takeIf { it.isNotBlank() }
                         ?: listing.updated_at.takeIf { it.isNotBlank() }
                         ?: listing.created_at
                     val clean = raw.replace(" ", "T")
                     clean >= cutoff
                 }
+            }
+
+            var filteredSold = filterByWindow(archiveWin)
+            if (filteredSold.isEmpty() && soldAndEnded.isNotEmpty() && configuredArchiveWin == null) {
+                archiveWin = "ALL"
+                filteredSold = soldAndEnded
             }
 
             _uiState.value = _uiState.value.copy(

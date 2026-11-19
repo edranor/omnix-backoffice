@@ -36,10 +36,9 @@ import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails
 import org.edranor.omnix.backoffice.storefront.domain.ListingLifecycleCoordinator
 import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
 import org.edranor.omnix.backoffice.storefront.domain.ListingPricing
-import org.edranor.omnix.backoffice.storefront.domain.OcfArchiveParser
-import org.edranor.omnix.backoffice.storefront.domain.OcfDocument
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
+import org.edranor.omnix.backoffice.storefront.domain.UnifiedOrderAggregator
 import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontOrderRequest
 import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
@@ -65,15 +64,9 @@ class FulfillmentViewModel(
         apiClient = apiClient,
         json = json,
     )
+    internal val orderAggregator = UnifiedOrderAggregator(repository)
     private val _uiState = MutableStateFlow(FulfillmentUiState())
     val uiState: StateFlow<FulfillmentUiState> = _uiState.asStateFlow()
-
-    @Volatile
-    private var cachedArchivePath: String? = null
-    @Volatile
-    private var cachedArchiveLastModified: Long = -1L
-    @Volatile
-    private var cachedArchiveDoc: OcfDocument? = null
 
     internal val documentCoordinator = FulfillmentDocumentCoordinator(
         repository = repository,
@@ -217,127 +210,10 @@ class FulfillmentViewModel(
     private fun mergeRemoteAndArchiveReservations(
         localReservations: List<Storefront_reservation>,
         mirroredOrders: List<StorefrontOrderDto>,
-    ): List<Storefront_reservation> {
-        val sfUrl = repository.getSetting("storefront_url")
-        if (sfUrl.isNullOrBlank() || sfUrl.contains("127.0.0.1") || sfUrl.contains("localhost")) {
-            return localReservations
-        }
-        val existingRefs = localReservations.mapNotNull {
-            it.payment_reference?.trim()?.removePrefix("REF-")?.uppercase()?.takeIf { r -> r.isNotBlank() }
-        }.toMutableSet()
-
-        val result = localReservations.toMutableList()
-        for (ord in mirroredOrders) {
-            val normRef = ord.orderNumber.trim().removePrefix("REF-").uppercase()
-            if (normRef.isBlank() || normRef in existingRefs) continue
-            existingRefs.add(normRef)
-            val isDispatched = ord.status.uppercase() in listOf("DISPATCHED", "COMPLETED")
-            val mappedStatus = when {
-                isDispatched || ord.status.uppercase() == "PAID" -> "PAID_SOLD"
-                ord.status.uppercase() in listOf("CANCELLED", "EXPIRED", "RELEASED") -> "EXPIRED_RELEASED"
-                else -> "PENDING_PAYMENT"
-            }
-            val baseNotes = ord.customerNote?.takeIf { it.isNotBlank() } ?: "Order ${ord.orderNumber}"
-            val notes = if (isDispatched && !baseNotes.contains("[Dispatched")) {
-                "$baseNotes [Dispatched]"
-            } else {
-                baseNotes
-            }
-            val items = ord.items
-            if (items.isNotEmpty()) {
-                items.forEachIndexed { idx, item ->
-                    result.add(
-                        Storefront_reservation(
-                            reservation_id = if (idx == 0) "res_${ord.id}" else "res_${ord.id}_${idx + 1}",
-                            inventory_item_id = item.inventoryItemId,
-                            storefront_listing_id = item.listingId,
-                            sku = item.sku?.takeIf { it.isNotBlank() } ?: "ITEM-${idx + 1}",
-                            item_title = item.title,
-                            buyer_name = ord.customerName.ifBlank { ord.customerEmail },
-                            buyer_email = ord.customerEmail,
-                            buyer_postal_address = null,
-                            payment_method = ord.paymentMethod.ifBlank { "INVOICE" },
-                            agreed_price = item.price,
-                            postage_amount = if (idx == 0) ord.shippingAmount else 0.0,
-                            currency = item.currency.ifBlank { ord.currency },
-                            payment_reference = ord.orderNumber,
-                            status = mappedStatus,
-                            reserved_at = ord.createdAt,
-                            hold_expires_at = ord.expiresAt ?: ord.createdAt,
-                            completed_at = ord.dispatchedAt ?: ord.paidAt ?: ord.updatedAt,
-                            notes = notes,
-                            source_inquiry_id = null,
-                        ),
-                    )
-                }
-            }
-        }
-
-        val archivePath = repository.getSetting("ocf_import_path")?.takeIf { it.isNotBlank() }
-            ?: repository.getSetting("drupal_archive_orders_path")?.takeIf { it.isNotBlank() }
-        val archiveFile = archivePath?.let { File(it) }
-        if (archiveFile != null && archiveFile.exists() && archiveFile.isFile) {
-            try {
-                val lastMod = archiveFile.lastModified()
-                val archive = if (cachedArchivePath == archiveFile.absolutePath && cachedArchiveLastModified == lastMod && cachedArchiveDoc != null) {
-                    cachedArchiveDoc!!
-                } else {
-                    OcfArchiveParser.parse(archiveFile.readText()).also { parsed ->
-                        cachedArchivePath = archiveFile.absolutePath
-                        cachedArchiveLastModified = lastMod
-                        cachedArchiveDoc = parsed
-                    }
-                }
-                for (ord in archive.orders) {
-                    if (ord.customerEmail.isBlank()) continue
-                    val rawOrderId = ord.orderId?.contentOrNull?.takeIf { it.isNotBlank() }
-                    val orderRef = ord.orderNumber?.takeIf { it.isNotBlank() }
-                        ?: ord.orderReference?.takeIf { it.isNotBlank() }
-                        ?: rawOrderId?.let { "LEGACY-$it" }
-                        ?: ord.id?.takeIf { it.isNotBlank() }
-                        ?: continue
-                    val normRef = orderRef.trim().removePrefix("REF-").uppercase()
-                    if (normRef in existingRefs) continue
-                    existingRefs.add(normRef)
-                    val ordKey = rawOrderId ?: ord.id ?: orderRef.replace(Regex("[^A-Za-z0-9_-]"), "_")
-                    val orderDate = ord.createdAt?.takeIf { it.isNotBlank() }
-                        ?: ord.orderDate?.takeIf { it.isNotBlank() }
-                        ?: ""
-                    val items = ord.items
-                    items.forEachIndexed { idx, item ->
-                        result.add(
-                            Storefront_reservation(
-                                reservation_id = if (idx == 0) "res_ocf_$ordKey" else "res_ocf_${ordKey}_${idx + 1}",
-                                inventory_item_id = item.inventoryItemId
-                                    ?: item.referenceItemId
-                                    ?: "ocf_${item.drupalNid?.contentOrNull ?: idx}",
-                                storefront_listing_id = item.listingId,
-                                sku = item.sku?.takeIf { it.isNotBlank() } ?: "ARCHIVE-${idx + 1}",
-                                item_title = item.title,
-                                buyer_name = ord.customerName.ifBlank { ord.customerEmail },
-                                buyer_email = ord.customerEmail.trim(),
-                                buyer_postal_address = null,
-                                payment_method = ord.paymentMethod.ifBlank { "ARCHIVE" },
-                                agreed_price = item.resolvedPrice(),
-                                postage_amount = if (idx == 0) ord.shippingAmount else 0.0,
-                                currency = item.currency.ifBlank { ord.currency },
-                                payment_reference = orderRef,
-                                status = "PAID_SOLD",
-                                reserved_at = orderDate,
-                                hold_expires_at = orderDate,
-                                completed_at = ord.dispatchedAt ?: ord.paidAt ?: orderDate,
-                                notes = "Archived Order $orderRef [Dispatched]",
-                                source_inquiry_id = null,
-                            ),
-                        )
-                    }
-                }
-            } catch (_: Exception) {
-            }
-        }
-
-        return result
-    }
+    ): List<Storefront_reservation> = orderAggregator.mergeReservationsWithMirrorAndArchive(
+        localReservations = localReservations,
+        mirroredOrders = mirroredOrders,
+    )
 
     fun selectInquiry(inquiry: Storefront_inquiry) {
         val initialReserved = checkIsItemReserved(inquiry, null)

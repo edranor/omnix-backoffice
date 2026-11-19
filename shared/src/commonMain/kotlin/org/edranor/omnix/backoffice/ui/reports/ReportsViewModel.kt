@@ -28,11 +28,9 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
-import kotlinx.serialization.json.contentOrNull
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
-import org.edranor.omnix.backoffice.storefront.domain.OcfArchiveParser
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto
-import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto
+import org.edranor.omnix.backoffice.storefront.domain.UnifiedOrderAggregator
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import java.io.File
 import java.time.LocalDate
@@ -79,6 +77,7 @@ class ReportsViewModel(
     private val referenceDateProvider: () -> LocalDate = { LocalDate.now() },
 ) {
     private val json = Json { ignoreUnknownKeys = true }
+    internal val orderAggregator = UnifiedOrderAggregator(repository)
 
     private val _uiState = MutableStateFlow(ReportsUiState())
     val uiState: StateFlow<ReportsUiState> = _uiState.asStateFlow()
@@ -166,177 +165,18 @@ class ReportsViewModel(
         _uiState.update { it.copy(feedbackMessage = null, isError = false) }
     }
 
-    private suspend fun gatherCompletedOrders(
+    private fun gatherCompletedOrders(
         remoteOrders: List<StorefrontOrderDto>,
         baseUrl: String,
-    ): List<StorefrontOrderDto> {
-        val byOrderNumber = mutableMapOf<String, StorefrontOrderDto>()
-
-        for (ord in remoteOrders) {
-            if (ord.status.uppercase() in listOf("PAID", "DISPATCHED", "COMPLETED", "PAID_SOLD")) {
-                byOrderNumber[ord.orderNumber] = ord
-            }
-        }
-
-        // Merge local PAID_SOLD reservations not already represented by a remote order
-        val paidReservations = repository.getAllReservations()
-            .filter { it.status.uppercase() == "PAID_SOLD" }
-        val groupedReservations = paidReservations.groupBy {
-            it.payment_reference?.takeIf { ref -> ref.isNotBlank() } ?: it.reservation_id
-        }
-
-        for ((ref, grp) in groupedReservations) {
-            if (!byOrderNumber.containsKey(ref)) {
-                val first = grp.first()
-                val subtotal = grp.sumOf { it.agreed_price }
-                val shipping = grp.maxOfOrNull { it.postage_amount } ?: 0.0
-                val ordId = "ord_local_${first.reservation_id}"
-                val dateStr = (first.completed_at ?: first.reserved_at).take(10)
-                byOrderNumber[ref] = StorefrontOrderDto(
-                    id = ordId,
-                    orderNumber = ref,
-                    customerId = "cust_local_${first.reservation_id}",
-                    customerEmail = first.buyer_email ?: "",
-                    customerName = first.buyer_name,
-                    status = "PAID",
-                    paymentMethod = first.payment_method,
-                    paymentReference = ref,
-                    subtotalAmount = subtotal,
-                    shippingOptionId = "standard",
-                    shippingLabel = "Postal Delivery",
-                    shippingAmount = shipping,
-                    taxAmount = 0.0,
-                    taxLabel = null,
-                    totalAmount = subtotal + shipping,
-                    currency = first.currency,
-                    createdAt = dateStr,
-                    updatedAt = dateStr,
-                    items = grp.mapIndexed { idx, res ->
-                        StorefrontOrderItemDto(
-                            id = "${ordId}_item_$idx",
-                            orderId = ordId,
-                            inventoryItemId = res.inventory_item_id,
-                            sku = res.sku,
-                            title = res.item_title,
-                            price = res.agreed_price,
-                            currency = res.currency,
-                        )
-                    },
-                )
-            }
-        }
-
-        // Also include SOLD listings from storefront_listing (e.g. eBay / Colnect direct sales) not already in orders
-        val coveredItemIds = byOrderNumber.values.flatMap { ord -> ord.items.map { it.inventoryItemId } }.toSet()
-        val soldListings = repository.getListingsByStatus("SOLD")
-        for (lst in soldListings) {
-            if (lst.inventory_item_id !in coveredItemIds) {
-                val ordNum = lst.external_listing_id?.takeIf { it.isNotBlank() } ?: "SALE-${lst.sku}"
-                if (!byOrderNumber.containsKey(ordNum)) {
-                    val price = lst.asking_price ?: 0.0
-                    val dateStr = (lst.last_synced_at ?: lst.updated_at).take(10)
-                    val ordId = "ord_listing_${lst.inventory_item_id}"
-                    byOrderNumber[ordNum] = StorefrontOrderDto(
-                        id = ordId,
-                        orderNumber = ordNum,
-                        customerId = "cust_channel_${lst.target_channel.lowercase()}",
-                        customerEmail = "",
-                        customerName = "${lst.target_channel.uppercase()} Buyer",
-                        status = "PAID",
-                        paymentMethod = lst.target_channel.uppercase(),
-                        paymentReference = ordNum,
-                        subtotalAmount = price,
-                        shippingOptionId = "channel",
-                        shippingLabel = "${lst.target_channel} Shipping",
-                        shippingAmount = 0.0,
-                        taxAmount = 0.0,
-                        taxLabel = null,
-                        totalAmount = price,
-                        currency = lst.currency,
-                        createdAt = dateStr,
-                        updatedAt = dateStr,
-                        items = listOf(
-                            StorefrontOrderItemDto(
-                                id = "${ordId}_item_0",
-                                orderId = ordId,
-                                inventoryItemId = lst.inventory_item_id,
-                                sku = lst.sku,
-                                title = lst.listing_title_override ?: lst.sku,
-                                price = price,
-                                currency = lst.currency,
-                            ),
-                        ),
-                    )
-                }
-            }
-        }
-
-        // Optional local OCF archive orders when running against production/non-mock URL
-        val isLocalTestMock = baseUrl.contains("127.0.0.1") || baseUrl.contains("localhost")
-        if (!isLocalTestMock && baseUrl.isNotBlank()) {
-            val archivePath = repository.getSetting("ocf_import_path")?.takeIf { it.isNotBlank() }
-                ?: repository.getSetting("drupal_archive_orders_path")?.takeIf { it.isNotBlank() }
-            val archiveFile = archivePath?.let { File(it) }
-            if (archiveFile != null && archiveFile.exists() && archiveFile.isFile) {
-                try {
-                    val archive = OcfArchiveParser.parse(archiveFile.readText())
-                    for (ord in archive.orders) {
-                        val normStatus = ord.status.trim().uppercase()
-                        if (normStatus.isNotEmpty() && normStatus !in listOf("PAID", "DISPATCHED", "COMPLETED", "PAID_SOLD")) {
-                            continue
-                        }
-                        val rawOrderId = ord.orderId?.contentOrNull?.takeIf { it.isNotBlank() }
-                        val orderNum = ord.orderNumber?.takeIf { it.isNotBlank() }
-                            ?: ord.orderReference?.takeIf { it.isNotBlank() }
-                            ?: rawOrderId?.let { "LEGACY-$it" }
-                            ?: ord.id?.takeIf { it.isNotBlank() }
-                            ?: continue
-                        if (!byOrderNumber.containsKey(orderNum)) {
-                            val ordKey = rawOrderId ?: ord.id ?: orderNum.replace(Regex("[^A-Za-z0-9_-]"), "_")
-                            val ordId = ord.id?.takeIf { it.isNotBlank() } ?: "ord_ocf_$ordKey"
-                            val custId = ord.customerId?.takeIf { it.isNotBlank() } ?: "cust_ocf_$ordKey"
-                            val orderDate = (ord.createdAt?.takeIf { it.isNotBlank() } ?: ord.orderDate)?.take(10).orEmpty()
-                            byOrderNumber[orderNum] = StorefrontOrderDto(
-                                id = ordId,
-                                orderNumber = orderNum,
-                                customerId = custId,
-                                customerEmail = ord.customerEmail.trim(),
-                                customerName = ord.customerName.ifBlank { "Archived Collector" },
-                                status = ord.status.ifBlank { "DISPATCHED" },
-                                paymentMethod = ord.paymentMethod.ifBlank { "ARCHIVE" },
-                                subtotalAmount = ord.subtotalAmount ?: ord.totalAmount,
-                                shippingOptionId = ord.shippingOptionId ?: "standard",
-                                shippingLabel = ord.shippingLabel ?: "Archived Delivery",
-                                shippingAmount = ord.shippingAmount,
-                                taxAmount = ord.taxAmount,
-                                taxLabel = ord.taxLabel,
-                                totalAmount = ord.totalAmount,
-                                currency = ord.currency.ifBlank { "GBP" },
-                                createdAt = orderDate,
-                                updatedAt = ord.updatedAt?.take(10) ?: orderDate,
-                                items = ord.items.mapIndexed { idx, item ->
-                                    StorefrontOrderItemDto(
-                                        id = item.id?.takeIf { it.isNotBlank() } ?: "${ordId}_item_$idx",
-                                        orderId = ordId,
-                                        inventoryItemId = item.inventoryItemId
-                                            ?: item.referenceItemId
-                                            ?: "ocf_${item.drupalNid?.contentOrNull ?: idx}",
-                                        listingId = item.listingId,
-                                        sku = item.sku,
-                                        title = item.title,
-                                        price = item.resolvedPrice(),
-                                        currency = item.currency.ifBlank { ord.currency.ifBlank { "GBP" } },
-                                    )
-                                },
-                            )
-                        }
-                    }
-                } catch (_: Exception) {}
-            }
-        }
-
-        return byOrderNumber.values.sortedByDescending { it.createdAt }
-    }
+    ): List<StorefrontOrderDto> = orderAggregator.aggregateStorefrontOrders(
+        mirroredOrders = remoteOrders,
+        completedOnly = true,
+        requireBuyerEmailForReservations = false,
+        includeSoldListings = true,
+        includeArchiveFile = true,
+        truncateDatesToIsoDay = true,
+        baseUrl = baseUrl,
+    )
 
     private suspend fun buildEnrichedLineItems(orders: List<StorefrontOrderDto>): List<SalesReportLineItem> {
         val result = mutableListOf<SalesReportLineItem>()

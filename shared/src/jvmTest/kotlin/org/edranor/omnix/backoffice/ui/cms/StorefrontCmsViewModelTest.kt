@@ -170,6 +170,13 @@ class StorefrontCmsViewModelTest {
 
     @Test
     fun testOfflineCmsSnapshotDirtyFlagAndLocalImagePreviewFallback() = runTest(testDispatcher) {
+        // Wait for initial loadConfig() launched in setUp() to finish before applying offline edits
+        var initAttempts = 0
+        while (viewModel.uiState.value.isLoading && initAttempts++ < 50) {
+            advanceUntilIdle()
+            Thread.sleep(10)
+        }
+
         // Seed local CMS asset and disconnect Storefront
         val hash = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4"
         val pngBytes = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)

@@ -21,6 +21,7 @@ import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.edranor.omnix.backoffice.database.BackofficeDatabaseManager
@@ -42,6 +43,7 @@ import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontTermsPage
+import org.edranor.omnix.backoffice.storefront.domain.UnifiedOrderAggregator
 import org.edranor.omnix.backoffice.ui.fulfillment.FulfillmentViewModel
 import org.edranor.omnix.backoffice.ui.fulfillment.applyInquiryFilter
 import org.edranor.omnix.backoffice.ui.fulfillment.applyReservationFilter
@@ -144,6 +146,7 @@ class DecompositionRegressionTest {
 
     @After
     fun tearDown() {
+        apiClient.close()
         driver.close()
         tempDir.deleteRecursively()
     }
@@ -226,6 +229,7 @@ class DecompositionRegressionTest {
             "/backups/suite.omnixbak",
             vm.backupVaultCoordinator.ensureOmnixBakExtension("/backups/suite.zip"),
         )
+        testScope.cancel()
     }
 
     @Test
@@ -276,6 +280,7 @@ class DecompositionRegressionTest {
             sku = null,
         )
         assertTrue(label.contains("1887 Sovereign") || label.contains("COIN-0099"))
+        testScope.cancel()
     }
 
     @Test
@@ -446,6 +451,7 @@ class DecompositionRegressionTest {
         vm.loadData()
         assertFalse(vm.uiState.value.isLoading)
         assertTrue(vm.uiState.value.reservationGroups.any { it.orderRef == "ORD-2026-0999" })
+        testScope.cancel()
     }
 
     @Test
@@ -610,5 +616,203 @@ class DecompositionRegressionTest {
                 assertEquals("ENDED", rs2.getString("listing_status"))
             }
         }
+    }
+
+    @Test
+    fun `UnifiedOrderAggregator unifies mirrored orders local reservations sold listings and OCF archives without duplicate counting`() = runTest {
+        repository.setSetting("storefront_url", "https://storefront.example.com")
+
+        // 1. Seed a mirrored Storefront order
+        repository.upsertStorefrontOrders(
+            listOf(
+                StorefrontOrderDto(
+                    id = "ord_mirror_100",
+                    orderNumber = "ORD-2026-0100",
+                    customerId = "cust_100",
+                    customerEmail = "alice@example.com",
+                    customerName = "Alice Collector",
+                    status = "PAID",
+                    paymentMethod = "STRIPE",
+                    subtotalAmount = 125.0,
+                    shippingOptionId = "uk_signed",
+                    shippingLabel = "Signed For",
+                    shippingAmount = 4.5,
+                    totalAmount = 129.5,
+                    currency = "GBP",
+                    createdAt = "2026-11-18T10:00:00Z",
+                    updatedAt = "2026-11-18T10:00:00Z",
+                    items = listOf(
+                        StorefrontOrderItemDto(
+                            id = "oi_100_1",
+                            orderId = "ord_mirror_100",
+                            inventoryItemId = "inv_100",
+                            listingId = "lst_100",
+                            sku = "COIN-0100",
+                            title = "1887 Victoria Crown",
+                            price = 125.0,
+                            currency = "GBP",
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        // 2. Seed a local reservation with "REF-ord-2026-0100" (case & REF- prefix difference) — must NOT duplicate ORD-2026-0100
+        repository.saveReservation(
+            reservationId = "res_100",
+            inventoryItemId = "inv_100",
+            storefrontListingId = "lst_100",
+            sku = "COIN-0100",
+            itemTitle = "1887 Victoria Crown",
+            buyerName = "Alice Collector",
+            buyerEmail = "alice@example.com",
+            buyerPostalAddress = "10 High St",
+            paymentMethod = "OTHER",
+            agreedPrice = 125.0,
+            postageAmount = 4.5,
+            currency = "GBP",
+            paymentReference = "REF-ord-2026-0100",
+            status = "PAID_SOLD",
+            reservedAt = "2026-11-18T10:00:00Z",
+            holdExpiresAt = "2026-11-25T10:00:00Z",
+            completedAt = "2026-11-18T10:05:00Z",
+            notes = "Paid online",
+            sourceInquiryId = null,
+        )
+
+        // 3. Seed a 2-item local basket reservation (not yet in storefront_order mirror) to verify postage sum
+        repository.saveReservation(
+            reservationId = "res_200",
+            inventoryItemId = "inv_201",
+            storefrontListingId = "lst_201",
+            sku = "COIN-0201",
+            itemTitle = "1889 Crown",
+            buyerName = "Bob Buyer",
+            buyerEmail = "bob@example.com",
+            buyerPostalAddress = "20 Low St",
+            paymentMethod = "BACS",
+            agreedPrice = 80.0,
+            postageAmount = 3.0,
+            currency = "GBP",
+            paymentReference = "ORD-2026-0200",
+            status = "PAID_SOLD",
+            reservedAt = "2026-11-18T11:00:00Z",
+            holdExpiresAt = "2026-11-25T11:00:00Z",
+            completedAt = "2026-11-18T11:30:00Z",
+            notes = "[Dispatched]",
+            sourceInquiryId = null,
+        )
+        repository.saveReservation(
+            reservationId = "res_200_2",
+            inventoryItemId = "inv_202",
+            storefrontListingId = "lst_202",
+            sku = "COIN-0202",
+            itemTitle = "1890 Crown",
+            buyerName = "Bob Buyer",
+            buyerEmail = "bob@example.com",
+            buyerPostalAddress = "20 Low St",
+            paymentMethod = "BACS",
+            agreedPrice = 70.0,
+            postageAmount = 1.5,
+            currency = "GBP",
+            paymentReference = "ORD-2026-0200",
+            status = "PAID_SOLD",
+            reservedAt = "2026-11-18T11:00:00Z",
+            holdExpiresAt = "2026-11-25T11:00:00Z",
+            completedAt = "2026-11-18T11:30:00Z",
+            notes = "[Dispatched]",
+            sourceInquiryId = null,
+        )
+
+        // 4. Write an OCF archive file with an archived order where subtotal=90, shipping=5, totalAmount=0 (verifies computed total = 95.0)
+        val ocfFile = File(tempDir, "archive_orders.json")
+        ocfFile.writeText(
+            """
+            {
+              "format": "omnix_common_v1",
+              "orders": [
+                {
+                  "orderNumber": "LEGACY-500",
+                  "customerEmail": "charlie@example.com",
+                  "customerName": "Charlie Legacy",
+                  "status": "DISPATCHED",
+                  "paymentMethod": "ARCHIVE",
+                  "shippingAmount": 5.0,
+                  "totalAmount": 0.0,
+                  "currency": "GBP",
+                  "createdAt": "2026-10-01T12:00:00Z",
+                  "items": [
+                    {
+                      "inventoryItemId": "inv_500",
+                      "sku": "COIN-0500",
+                      "title": "1847 Gothic Crown",
+                      "price": 90.0,
+                      "currency": "GBP"
+                    }
+                  ]
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        repository.setSetting("ocf_import_path", ocfFile.absolutePath)
+
+        // 5. Seed listings to test OrderReferenceLookup across reservations, mirror, and OCF archive
+        repository.saveListing(
+            inventoryItemId = "inv_100",
+            storefrontListingId = "lst_100",
+            sku = "COIN-0100",
+            targetChannel = "DIRECT",
+            listingStatus = "SOLD",
+            askingPrice = 125.0,
+            payloadJson = "{}",
+        )
+        repository.saveListing(
+            inventoryItemId = "inv_500",
+            storefrontListingId = "lst_500",
+            sku = "COIN-0500",
+            targetChannel = "DIRECT",
+            listingStatus = "SOLD",
+            askingPrice = 90.0,
+            payloadJson = "{}",
+        )
+
+        val aggregator = UnifiedOrderAggregator(repository)
+
+        // Verify unified StorefrontOrderDto aggregation (no duplicate for ORD-2026-0100, summed postage for ORD-2026-0200, computed total for LEGACY-500)
+        val unifiedOrders = aggregator.aggregateStorefrontOrders(
+            completedOnly = true,
+            includeSoldListings = true,
+            includeArchiveFile = true,
+            truncateDatesToIsoDay = true,
+        )
+        assertEquals(3, unifiedOrders.size)
+        val ord100 = unifiedOrders.first { it.orderNumber == "ORD-2026-0100" }
+        assertEquals(129.5, ord100.totalAmount, 0.001)
+
+        val ord200 = unifiedOrders.first { it.orderNumber == "ORD-2026-0200" }
+        assertEquals(150.0, ord200.subtotalAmount, 0.001)
+        assertEquals(4.5, ord200.shippingAmount, 0.001)
+        assertEquals(154.5, ord200.totalAmount, 0.001)
+
+        val ord500 = unifiedOrders.first { it.orderNumber == "LEGACY-500" }
+        assertEquals(90.0, ord500.subtotalAmount, 0.001)
+        assertEquals(5.0, ord500.shippingAmount, 0.001)
+        assertEquals(95.0, ord500.totalAmount, 0.001)
+
+        // Verify reservation merging for FulfillmentViewModel
+        val mergedReservations = aggregator.mergeReservationsWithMirrorAndArchive()
+        val refSet = mergedReservations.mapNotNull { UnifiedOrderAggregator.normalizeOrderReferenceKey(it.payment_reference) }.toSet()
+        assertEquals(setOf("ORD-2026-0100", "ORD-2026-0200", "LEGACY-500"), refSet)
+
+        // Verify OrderReferenceLookup for ListingsViewModel
+        val lookup = aggregator.buildOrderReferenceLookup()
+        assertEquals("ord-2026-0100", lookup.resolveForListing(repository.getListing("inv_100")!!)?.lowercase())
+        assertEquals("LEGACY-500", lookup.resolveForListing(repository.getListing("inv_500")!!))
+
+        // Verify mergeListingsWithCompletedOrderItems synthesizes SOLD listings for order items not in storefront_listing
+        val reconciledListings = aggregator.mergeListingsWithCompletedOrderItems()
+        val soldSkus = reconciledListings.filter { it.listing_status == "SOLD" }.map { it.sku }.toSet()
+        assertEquals(setOf("COIN-0100", "COIN-0201", "COIN-0202", "COIN-0500"), soldSkus)
     }
 }

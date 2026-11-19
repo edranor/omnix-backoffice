@@ -31,8 +31,8 @@ import org.edranor.omnix.backoffice.storefront.domain.OcfArchiveParser
 import org.edranor.omnix.backoffice.storefront.domain.expandUserHomePath
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontCustomerDto
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto
-import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
+import org.edranor.omnix.backoffice.storefront.domain.UnifiedOrderAggregator
 import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontCustomerRequest
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import java.io.File
@@ -64,6 +64,7 @@ class CustomersViewModel(
 ) {
     private val _uiState = MutableStateFlow(CustomersUiState())
     val uiState: StateFlow<CustomersUiState> = _uiState.asStateFlow()
+    internal val orderAggregator = UnifiedOrderAggregator(repository)
 
     init {
         try {
@@ -171,63 +172,15 @@ class CustomersViewModel(
     private fun mergeWithLocalAndArchiveOrders(
         remoteOrders: List<StorefrontOrderDto>,
         baseUrl: String,
-    ): List<StorefrontOrderDto> {
-        val byOrderNumber = remoteOrders.associateBy { it.orderNumber }.toMutableMap()
-
-        try {
-            val reservations = repository.getAllReservations()
-                .filter { !it.buyer_email.isNullOrBlank() && it.status in listOf("PAID_SOLD", "PENDING_PAYMENT") }
-            val byRef = reservations.groupBy { it.payment_reference?.takeIf { r -> r.isNotBlank() } ?: it.reservation_id }
-            for ((ref, grp) in byRef) {
-                if (!byOrderNumber.containsKey(ref)) {
-                    val first = grp.first()
-                    val subtotal = grp.sumOf { it.agreed_price }
-                    val shipping = grp.maxOfOrNull { it.postage_amount } ?: 0.0
-                    val ordId = "ord_local_${first.reservation_id}"
-                    val custId = "cust_local_${first.buyer_email!!.trim().lowercase().hashCode().toUInt().toString(16)}"
-                    val isDispatched = grp.any { it.notes?.contains("[DISPATCHED", ignoreCase = true) == true }
-                    val status = when {
-                        isDispatched -> "DISPATCHED"
-                        first.status == "PAID_SOLD" -> "PAID"
-                        else -> "AWAITING_INVOICE_PAYMENT"
-                    }
-                    byOrderNumber[ref] = StorefrontOrderDto(
-                        id = ordId,
-                        orderNumber = ref,
-                        customerId = custId,
-                        customerEmail = first.buyer_email.trim(),
-                        customerName = first.buyer_name,
-                        status = status,
-                        paymentMethod = first.payment_method,
-                        paymentReference = ref,
-                        subtotalAmount = subtotal,
-                        shippingOptionId = "standard",
-                        shippingLabel = "Standard Delivery",
-                        shippingAmount = shipping,
-                        totalAmount = subtotal + shipping,
-                        currency = first.currency,
-                        createdAt = first.reserved_at,
-                        updatedAt = first.completed_at ?: first.reserved_at,
-                        items = grp.mapIndexed { idx, r ->
-                            StorefrontOrderItemDto(
-                                id = "${ordId}_item_$idx",
-                                orderId = ordId,
-                                inventoryItemId = r.inventory_item_id,
-                                listingId = r.storefront_listing_id,
-                                sku = r.sku,
-                                title = r.item_title,
-                                price = r.agreed_price,
-                                currency = r.currency,
-                            )
-                        },
-                    )
-                }
-            }
-        } catch (_: Exception) {
-        }
-
-        return byOrderNumber.values.sortedByDescending { it.createdAt }
-    }
+    ): List<StorefrontOrderDto> = orderAggregator.aggregateStorefrontOrders(
+        mirroredOrders = remoteOrders,
+        completedOnly = false,
+        requireBuyerEmailForReservations = true,
+        includeSoldListings = false,
+        includeArchiveFile = true,
+        truncateDatesToIsoDay = false,
+        baseUrl = baseUrl,
+    )
 
     private fun applyCustomersList(list: List<StorefrontCustomerDto>) {
         _uiState.update { current ->
