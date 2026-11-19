@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -77,11 +78,13 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -1066,9 +1069,31 @@ private fun ReservationsTable(
     onUndoDispatch: (Storefront_reservation) -> Unit = {},
 ) {
     var expandedGroupKey by remember { mutableStateOf<String?>(null) }
+    val pageSize = 50
+    val listState = rememberLazyListState()
+    var visibleLimit by remember(reservationGroups) {
+        mutableStateOf(minOf(pageSize, reservationGroups.size))
+    }
+    val visibleGroups = remember(reservationGroups, visibleLimit) {
+        reservationGroups.take(visibleLimit)
+    }
 
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
-        item {
+    LaunchedEffect(listState, reservationGroups.size, visibleLimit) {
+        if (visibleLimit >= reservationGroups.size) return@LaunchedEffect
+        snapshotFlow {
+            listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+        }.collect { lastVisibleIndex ->
+            if (lastVisibleIndex >= visibleLimit - 10 && visibleLimit < reservationGroups.size) {
+                visibleLimit = minOf(reservationGroups.size, visibleLimit + pageSize)
+            }
+        }
+    }
+
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        item(key = "orders_header") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1087,7 +1112,10 @@ private fun ReservationsTable(
             HorizontalDivider()
         }
 
-        items(reservationGroups) { group ->
+        items(
+            items = visibleGroups,
+            key = { it.groupKey },
+        ) { group ->
             val res = group.primaryReservation
             val isExpanded = expandedGroupKey == group.groupKey
             val sym = if (group.currency == "GBP") "£" else if (group.currency == "EUR") "€" else "$"
@@ -1598,6 +1626,42 @@ private fun ReservationsTable(
                 }
 
                 HorizontalDivider()
+            }
+        }
+
+        if (visibleLimit < reservationGroups.size) {
+            item(key = "orders_pagination_footer") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = Dimens.paddingMedium, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Showing ${visibleGroups.size} of ${reservationGroups.size} orders (scroll to load more)",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                visibleLimit = minOf(reservationGroups.size, visibleLimit + pageSize)
+                            },
+                            shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text("Load $pageSize More", fontSize = 11.sp)
+                        }
+                        OutlinedButton(
+                            onClick = { visibleLimit = reservationGroups.size },
+                            shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text("Show All (${reservationGroups.size})", fontSize = 11.sp)
+                        }
+                    }
+                }
             }
         }
     }

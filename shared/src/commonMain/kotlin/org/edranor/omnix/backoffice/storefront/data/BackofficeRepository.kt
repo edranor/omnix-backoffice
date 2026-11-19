@@ -44,24 +44,29 @@ class BackofficeRepository(
     private val queries = db.backofficeDatabaseQueries
     private val json = Json { ignoreUnknownKeys = true }
     private val encodeJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val writeLock = Any()
 
     init {
-        try {
-            queries.repairSyncEventTimestamps()
-        } catch (_: Exception) {
-        }
-        try {
-            migratePlaintextSecretSettings()
-        } catch (_: Exception) {
+        synchronized(writeLock) {
+            try {
+                queries.repairSyncEventTimestamps()
+            } catch (_: Exception) {
+            }
+            try {
+                migratePlaintextSecretSettings()
+            } catch (_: Exception) {
+            }
         }
     }
 
     private fun migratePlaintextSecretSettings() {
-        for (secretKey in BackofficeSecretVault.SECRET_SETTING_KEYS) {
-            val stored = queries.getSetting(secretKey).executeAsOneOrNull() ?: continue
-            if (stored.isNotEmpty() && !stored.startsWith("enc:bo1:")) {
-                val encrypted = BackofficeSecretVault.encryptSettingValue(db, secretKey, stored)
-                queries.setSetting(secretKey, encrypted)
+        db.transaction {
+            for (secretKey in BackofficeSecretVault.SECRET_SETTING_KEYS) {
+                val stored = queries.getSetting(secretKey).executeAsOneOrNull() ?: continue
+                if (stored.isNotEmpty() && !stored.startsWith("enc:bo1:")) {
+                    val encrypted = BackofficeSecretVault.encryptSettingValue(db, secretKey, stored)
+                    queries.setSetting(secretKey, encrypted)
+                }
             }
         }
     }
@@ -71,17 +76,25 @@ class BackofficeRepository(
         if (!BackofficeSecretVault.isSecretSettingKey(key)) return stored
         val res = BackofficeSecretVault.decryptSettingValue(db, key, stored) ?: return null
         if (res.needsRewrap && res.plaintext.isNotEmpty()) {
-            try {
-                queries.setSetting(key, BackofficeSecretVault.encryptSettingValue(db, key, res.plaintext))
-            } catch (_: Exception) {
+            synchronized(writeLock) {
+                try {
+                    queries.setSetting(key, BackofficeSecretVault.encryptSettingValue(db, key, res.plaintext))
+                } catch (_: Exception) {
+                }
             }
         }
         return res.plaintext
     }
 
+    fun <T> withWriteLock(block: () -> T): T = synchronized(writeLock) {
+        block()
+    }
+
     fun transaction(block: () -> Unit) {
-        db.transaction {
-            block()
+        synchronized(writeLock) {
+            db.transaction {
+                block()
+            }
         }
     }
 
@@ -141,28 +154,30 @@ class BackofficeRepository(
         createdAt: String? = null,
     ) {
         val effectiveChannel = normalizeChannel(targetChannel)
-        queries.insertOrReplaceListing(
-            inventory_item_id = inventoryItemId,
-            storefront_listing_id = storefrontListingId,
-            sku = sku,
-            target_channel = effectiveChannel,
-            channel_custom_name = channelCustomName,
-            external_listing_id = externalListingId,
-            external_listing_url = externalListingUrl,
-            showcase_url = showcaseUrl,
-            listing_status = listingStatus,
-            asking_price = askingPrice,
-            currency = currency,
-            allow_best_offer = if (allowBestOffer) 1L else 0L,
-            auto_accept_price = autoAcceptPrice,
-            minimum_offer_price = minimumOfferPrice,
-            listing_title_override = listingTitleOverride,
-            seller_notes = sellerNotes,
-            payload_json = payloadJson,
-            last_error_message = lastErrorMessage,
-            last_synced_at = lastSyncedAt,
-            created_at = createdAt,
-        )
+        synchronized(writeLock) {
+            queries.insertOrReplaceListing(
+                inventory_item_id = inventoryItemId,
+                storefront_listing_id = storefrontListingId,
+                sku = sku,
+                target_channel = effectiveChannel,
+                channel_custom_name = channelCustomName,
+                external_listing_id = externalListingId,
+                external_listing_url = externalListingUrl,
+                showcase_url = showcaseUrl,
+                listing_status = listingStatus,
+                asking_price = askingPrice,
+                currency = currency,
+                allow_best_offer = if (allowBestOffer) 1L else 0L,
+                auto_accept_price = autoAcceptPrice,
+                minimum_offer_price = minimumOfferPrice,
+                listing_title_override = listingTitleOverride,
+                seller_notes = sellerNotes,
+                payload_json = payloadJson,
+                last_error_message = lastErrorMessage,
+                last_synced_at = lastSyncedAt,
+                created_at = createdAt,
+            )
+        }
     }
 
     fun updateListingStatus(
@@ -172,13 +187,15 @@ class BackofficeRepository(
         lastErrorMessage: String? = null,
         lastSyncedAt: String? = null,
     ) {
-        queries.updateListingStatus(
-            listing_status = listingStatus,
-            asking_price = askingPrice,
-            last_error_message = lastErrorMessage,
-            last_synced_at = lastSyncedAt,
-            inventory_item_id = inventoryItemId,
-        )
+        synchronized(writeLock) {
+            queries.updateListingStatus(
+                listing_status = listingStatus,
+                asking_price = askingPrice,
+                last_error_message = lastErrorMessage,
+                last_synced_at = lastSyncedAt,
+                inventory_item_id = inventoryItemId,
+            )
+        }
     }
 
     fun updateListingRemoteDetails(
@@ -190,23 +207,27 @@ class BackofficeRepository(
         listingStatus: String,
         lastSyncedAt: String?,
     ) {
-        queries.updateListingRemoteDetails(
-            storefront_listing_id = storefrontListingId,
-            showcase_url = showcaseUrl,
-            external_listing_id = externalListingId,
-            external_listing_url = externalListingUrl,
-            listing_status = listingStatus,
-            last_synced_at = lastSyncedAt,
-            inventory_item_id = inventoryItemId,
-        )
+        synchronized(writeLock) {
+            queries.updateListingRemoteDetails(
+                storefront_listing_id = storefrontListingId,
+                showcase_url = showcaseUrl,
+                external_listing_id = externalListingId,
+                external_listing_url = externalListingUrl,
+                listing_status = listingStatus,
+                last_synced_at = lastSyncedAt,
+                inventory_item_id = inventoryItemId,
+            )
+        }
     }
 
     fun deleteListing(inventoryItemId: String) {
-        queries.deleteListing(inventoryItemId)
+        synchronized(writeLock) {
+            queries.deleteListing(inventoryItemId)
+        }
     }
 
     fun clearAllStorefrontRecords() {
-        db.transaction {
+        transaction {
             queries.deleteAllReservations()
             queries.deleteAllInquiries()
             queries.deleteAllListings()
@@ -255,19 +276,21 @@ class BackofficeRepository(
         sellerReplyNotes: String? = null,
         receivedAt: String,
     ) {
-        queries.insertInquiry(
-            inquiry_id = inquiryId,
-            inventory_item_id = inventoryItemId,
-            sku = sku,
-            item_title = itemTitle,
-            channel = channel,
-            sender_name = senderName,
-            sender_email = senderEmail,
-            message = message,
-            status = status,
-            seller_reply_notes = sellerReplyNotes,
-            received_at = receivedAt,
-        )
+        synchronized(writeLock) {
+            queries.insertInquiry(
+                inquiry_id = inquiryId,
+                inventory_item_id = inventoryItemId,
+                sku = sku,
+                item_title = itemTitle,
+                channel = channel,
+                sender_name = senderName,
+                sender_email = senderEmail,
+                message = message,
+                status = status,
+                seller_reply_notes = sellerReplyNotes,
+                received_at = receivedAt,
+            )
+        }
     }
 
     fun updateInquiryStatus(
@@ -275,11 +298,13 @@ class BackofficeRepository(
         status: String,
         sellerReplyNotes: String? = null,
     ) {
-        queries.updateInquiryStatus(
-            status = status,
-            seller_reply_notes = sellerReplyNotes,
-            inquiry_id = inquiryId,
-        )
+        synchronized(writeLock) {
+            queries.updateInquiryStatus(
+                status = status,
+                seller_reply_notes = sellerReplyNotes,
+                inquiry_id = inquiryId,
+            )
+        }
     }
 
     // Reservations
@@ -334,31 +359,33 @@ class BackofficeRepository(
     ) {
         val resolvedDispatchedAt = dispatchedAt
             ?: if (notes?.contains("[Dispatched", ignoreCase = true) == true) (completedAt ?: reservedAt) else null
-        queries.insertOrReplaceReservation(
-            reservation_id = reservationId,
-            inventory_item_id = inventoryItemId,
-            storefront_listing_id = storefrontListingId,
-            sku = sku,
-            item_title = itemTitle,
-            buyer_name = buyerName,
-            buyer_email = buyerEmail,
-            buyer_postal_address = buyerPostalAddress,
-            payment_method = paymentMethod,
-            agreed_price = agreedPrice,
-            postage_amount = postageAmount,
-            currency = currency,
-            payment_reference = paymentReference,
-            status = status,
-            reserved_at = reservedAt,
-            hold_expires_at = holdExpiresAt,
-            completed_at = completedAt,
-            notes = notes,
-            source_inquiry_id = sourceInquiryId,
-            dispatched_at = resolvedDispatchedAt,
-            tracking_number = trackingNumber,
-            tracking_carrier = trackingCarrier,
-            delivery_method = deliveryMethod,
-        )
+        synchronized(writeLock) {
+            queries.insertOrReplaceReservation(
+                reservation_id = reservationId,
+                inventory_item_id = inventoryItemId,
+                storefront_listing_id = storefrontListingId,
+                sku = sku,
+                item_title = itemTitle,
+                buyer_name = buyerName,
+                buyer_email = buyerEmail,
+                buyer_postal_address = buyerPostalAddress,
+                payment_method = paymentMethod,
+                agreed_price = agreedPrice,
+                postage_amount = postageAmount,
+                currency = currency,
+                payment_reference = paymentReference,
+                status = status,
+                reserved_at = reservedAt,
+                hold_expires_at = holdExpiresAt,
+                completed_at = completedAt,
+                notes = notes,
+                source_inquiry_id = sourceInquiryId,
+                dispatched_at = resolvedDispatchedAt,
+                tracking_number = trackingNumber,
+                tracking_carrier = trackingCarrier,
+                delivery_method = deliveryMethod,
+            )
+        }
     }
 
     fun updateReservationStatus(
@@ -367,12 +394,14 @@ class BackofficeRepository(
         completedAt: String? = null,
         notes: String? = null,
     ) {
-        queries.updateReservationStatus(
-            status = status,
-            completed_at = completedAt,
-            notes = notes,
-            reservation_id = reservationId,
-        )
+        synchronized(writeLock) {
+            queries.updateReservationStatus(
+                status = status,
+                completed_at = completedAt,
+                notes = notes,
+                reservation_id = reservationId,
+            )
+        }
     }
 
     fun updateReservationDispatch(
@@ -384,35 +413,41 @@ class BackofficeRepository(
         trackingCarrier: String?,
         notes: String?,
     ) {
-        queries.updateReservationDispatch(
-            status = status,
-            completed_at = completedAt,
-            dispatched_at = dispatchedAt,
-            tracking_number = trackingNumber,
-            tracking_carrier = trackingCarrier,
-            notes = notes,
-            reservation_id = reservationId,
-        )
+        synchronized(writeLock) {
+            queries.updateReservationDispatch(
+                status = status,
+                completed_at = completedAt,
+                dispatched_at = dispatchedAt,
+                tracking_number = trackingNumber,
+                tracking_carrier = trackingCarrier,
+                notes = notes,
+                reservation_id = reservationId,
+            )
+        }
     }
 
     fun extendReservationHold(
         reservationId: String,
         holdExpiresAt: String,
     ) {
-        queries.extendReservationHold(
-            hold_expires_at = holdExpiresAt,
-            reservation_id = reservationId,
-        )
+        synchronized(writeLock) {
+            queries.extendReservationHold(
+                hold_expires_at = holdExpiresAt,
+                reservation_id = reservationId,
+            )
+        }
     }
 
     fun updateReservationPostage(
         reservationId: String,
         postageAmount: Double,
     ) {
-        queries.updateReservationPostage(
-            postage_amount = postageAmount,
-            reservation_id = reservationId,
-        )
+        synchronized(writeLock) {
+            queries.updateReservationPostage(
+                postage_amount = postageAmount,
+                reservation_id = reservationId,
+            )
+        }
     }
 
     // Sync Log
@@ -430,15 +465,17 @@ class BackofficeRepository(
         } else {
             timestamp
         }
-        queries.insertSyncEvent(
-            event_id = eventId,
-            timestamp = resolvedTimestamp,
-            event_type = eventType,
-            inventory_item_id = inventoryItemId,
-            channel = channel,
-            summary = summary,
-            raw_payload_json = rawPayloadJson,
-        )
+        synchronized(writeLock) {
+            queries.insertSyncEvent(
+                event_id = eventId,
+                timestamp = resolvedTimestamp,
+                event_type = eventType,
+                inventory_item_id = inventoryItemId,
+                channel = channel,
+                summary = summary,
+                raw_payload_json = rawPayloadJson,
+            )
+        }
     }
 
     companion object {
@@ -474,12 +511,14 @@ class BackofficeRepository(
     }
 
     fun setSetting(key: String, value: String) {
-        val storedValue = if (BackofficeSecretVault.isSecretSettingKey(key) && value.isNotEmpty()) {
-            BackofficeSecretVault.encryptSettingValue(db, key, value)
-        } else {
-            value
+        synchronized(writeLock) {
+            val storedValue = if (BackofficeSecretVault.isSecretSettingKey(key) && value.isNotEmpty()) {
+                BackofficeSecretVault.encryptSettingValue(db, key, value)
+            } else {
+                value
+            }
+            queries.setSetting(key, storedValue)
         }
-        queries.setSetting(key, storedValue)
     }
 
     fun isDaemonPaused(): Boolean {
@@ -523,7 +562,7 @@ class BackofficeRepository(
     }
 
     fun saveBackupEncryptionConfig(config: BackupEncryptionConfig) {
-        db.transaction {
+        transaction {
             queries.setSetting("backup_public_key", config.publicKeyBase64)
             queries.setSetting("backup_privkey_wrapped", config.wrappedPrivateKeyBase64)
             queries.setSetting("backup_kdf_salt", config.kdfSaltBase64)
@@ -578,7 +617,7 @@ class BackofficeRepository(
         syncedAt: Long = System.currentTimeMillis(),
     ) {
         if (customers.isEmpty()) return
-        db.transaction {
+        transaction {
             for (cust in customers) {
                 val cleanEmail = cust.email.trim().lowercase()
                 val existingHash = (
@@ -630,7 +669,9 @@ class BackofficeRepository(
     }
 
     fun deleteStorefrontCustomer(customerId: String) {
-        queries.deleteStorefrontCustomerById(customerId)
+        synchronized(writeLock) {
+            queries.deleteStorefrontCustomerById(customerId)
+        }
     }
 
     private fun toCustomerDto(row: Storefront_customer): StorefrontCustomerDto {
@@ -678,7 +719,7 @@ class BackofficeRepository(
         syncedAt: Long = System.currentTimeMillis(),
     ) {
         if (orders.isEmpty()) return
-        db.transaction {
+        transaction {
             for (ord in orders) {
                 if (ord.orderNumber.isNotBlank()) {
                     queries.deleteStorefrontOrderByNumberExceptId(orderNumber = ord.orderNumber, keepId = ord.id)
@@ -733,7 +774,9 @@ class BackofficeRepository(
     }
 
     fun deleteStorefrontOrder(orderId: String) {
-        queries.deleteStorefrontOrderById(orderId)
+        synchronized(writeLock) {
+            queries.deleteStorefrontOrderById(orderId)
+        }
     }
 
     private fun toOrderDto(row: Storefront_order): StorefrontOrderDto {
@@ -804,7 +847,7 @@ class BackofficeRepository(
 
     fun savePluginsSnapshot(plugins: List<PluginStateDto>) {
         val encoded = encodeJson.encodeToString(ListSerializer(PluginStateDto.serializer()), plugins)
-        queries.setSetting("storefront_plugins_json", encoded)
+        setSetting("storefront_plugins_json", encoded)
     }
 
     fun getPluginsSnapshot(): List<PluginStateDto> {
@@ -831,12 +874,14 @@ class BackofficeRepository(
         data: ByteArray,
         updatedAt: Long = System.currentTimeMillis(),
     ) {
-        queries.upsertStorefrontCmsAsset(
-            hash = hash,
-            content_type = contentType,
-            data = data,
-            updated_at = updatedAt,
-        )
+        synchronized(writeLock) {
+            queries.upsertStorefrontCmsAsset(
+                hash = hash,
+                content_type = contentType,
+                data = data,
+                updated_at = updatedAt,
+            )
+        }
     }
 
     fun getCmsAsset(hash: String): Storefront_cms_asset? {

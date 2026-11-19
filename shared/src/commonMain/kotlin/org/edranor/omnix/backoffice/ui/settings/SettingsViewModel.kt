@@ -17,6 +17,7 @@
 
 package org.edranor.omnix.backoffice.ui.settings
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -827,7 +828,10 @@ class SettingsViewModel(
             } else if (cleanUrl.isNotBlank() && cleanToken.isNotBlank()) {
                 try {
                     orchestrator?.runSyncCycle(cleanUrl, cleanToken, reconcileCatalog = true)
-                } catch (_: Exception) {}
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                }
             }
 
             val backups = try { backupController?.listLocalBackups().orEmpty() } catch (_: Exception) { emptyList() }
@@ -876,6 +880,8 @@ class SettingsViewModel(
             orchestrator?.stopSyncLoopAndAwait()
             try {
                 backupController?.createSafetySnapshot("backoffice-pre-reset")
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
             }
             val url = _uiState.value.storefrontUrl

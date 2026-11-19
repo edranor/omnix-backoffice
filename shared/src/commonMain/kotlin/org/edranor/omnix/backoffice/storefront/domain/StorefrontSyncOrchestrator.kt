@@ -17,10 +17,12 @@
 
 package org.edranor.omnix.backoffice.storefront.domain
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -120,7 +122,7 @@ class StorefrontSyncOrchestrator(
     fun reloadLocalMirrors() {
         _customers.value = repository.getAllStorefrontCustomers()
         _orders.value = repository.getAllStorefrontOrders()
-        _syncGeneration.value += 1L
+        _syncGeneration.update { it + 1L }
     }
 
     private fun updateProgress(
@@ -129,14 +131,16 @@ class StorefrontSyncOrchestrator(
         currentItem: Int = 0,
         totalItems: Int = 0,
     ) {
-        _syncProgress.value = _syncProgress.value.copy(
-            isSyncing = true,
-            phase = phase,
-            detail = detail,
-            currentItem = currentItem,
-            totalItems = totalItems,
-            isError = false,
-        )
+        _syncProgress.update {
+            it.copy(
+                isSyncing = true,
+                phase = phase,
+                detail = detail,
+                currentItem = currentItem,
+                totalItems = totalItems,
+                isError = false,
+            )
+        }
     }
 
     suspend fun refreshCustomers(
@@ -242,12 +246,20 @@ class StorefrontSyncOrchestrator(
         try {
             refreshCustomers(cleanUrl, token)
             refreshOrders(cleanUrl, token)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
         }
 
         // 2. Reconcile or auto-publish listings
         val warehouseItems = if (warehouseGateway.isAvailable()) {
-            try { warehouseGateway.getItemsForSale() } catch (_: Exception) { emptyList() }
+            try {
+                warehouseGateway.getItemsForSale()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
         } else emptyList()
 
         val shouldReconcile = reconcileCatalog ||
@@ -257,6 +269,8 @@ class StorefrontSyncOrchestrator(
         val reconciled = if (shouldReconcile) {
             try {
                 pullStorefrontConfigIfNeeded(cleanUrl, token)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
             }
             val recRes = reconcileCatalog(cleanUrl, token, warehouseItems)
@@ -286,6 +300,8 @@ class StorefrontSyncOrchestrator(
         try {
             refreshCustomers(cleanUrl, token)
             refreshOrders(cleanUrl, token)
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
         }
 
@@ -329,7 +345,7 @@ class StorefrontSyncOrchestrator(
                 notifyGeneration = false,
             )
         }
-        _syncGeneration.value += 1L
+        _syncGeneration.update { it + 1L }
         checkStorefrontPulseIntegrity(cleanUrl, token)
         Result.success(
             SyncCycleResult(
@@ -411,7 +427,7 @@ class StorefrontSyncOrchestrator(
                             if (!isStopped) {
                                 // Immediately notify UI observers (e.g. Dashboard health / checkout pulse)
                                 // before the full sync cycle completes.
-                                _syncGeneration.value += 1L
+                                _syncGeneration.update { it + 1L }
                                 sseTrigger.trySend(Unit)
                             }
                         }

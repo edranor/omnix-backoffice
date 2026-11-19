@@ -33,6 +33,17 @@ interface WarehouseGateway {
 
     suspend fun getItemById(inventoryItemId: String): WarehouseItemSummary?
 
+    suspend fun getItemsByIds(inventoryItemIds: Collection<String>): Map<String, WarehouseItemSummary> {
+        val result = mutableMapOf<String, WarehouseItemSummary>()
+        for (id in inventoryItemIds.distinct()) {
+            val item = getItemById(id)
+            if (item != null) {
+                result[id] = item
+            }
+        }
+        return result
+    }
+
     suspend fun getItemsForSale(): List<WarehouseItemSummary>
 
     suspend fun getImagesForItem(inventoryItemId: String): List<WarehouseImageInfo>

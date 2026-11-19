@@ -1,6 +1,8 @@
 package org.edranor.omnix.backoffice.storefront.domain
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
@@ -274,7 +276,7 @@ internal class StorefrontEventProcessor(
         }
 
         if (processedCount > 0) {
-            syncGeneration.value += 1L
+            syncGeneration.update { it + 1L }
         }
 
         return Result.success(processedCount)
@@ -485,6 +487,8 @@ internal class StorefrontEventProcessor(
         val whItem = inventoryItemId?.takeIf { it.isNotBlank() }?.let {
             try {
                 warehouseGateway.getItemById(it)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 null
             }

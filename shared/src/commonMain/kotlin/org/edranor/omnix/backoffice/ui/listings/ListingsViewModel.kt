@@ -19,9 +19,11 @@ package org.edranor.omnix.backoffice.ui.listings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -101,23 +103,30 @@ class ListingsViewModel(
     private val _uiState = MutableStateFlow(ListingsUiState())
     val uiState: StateFlow<ListingsUiState> = _uiState.asStateFlow()
     private val publishMutex = Mutex()
+    private val attemptedWarehouseEnrichmentIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    companion object {
+        const val HISTORICAL_PAGE_SIZE = 50
+    }
 
     init {
         loadData()
     }
 
     fun setTab(tab: ListingsTab) {
-        _uiState.value = _uiState.value.copy(currentTab = tab, statusFilter = "ALL")
+        _uiState.update { it.copy(currentTab = tab, statusFilter = "ALL") }
     }
 
     fun toggleSoldTab() {
         val newShow = !_uiState.value.showSoldTab
         repository.setSetting("listings_show_sold_tab", newShow.toString())
-        _uiState.value = _uiState.value.copy(
-            showSoldTab = newShow,
-            currentTab = if (!newShow && _uiState.value.currentTab == ListingsTab.SOLD_ARCHIVE) ListingsTab.ACTIVE else _uiState.value.currentTab,
-            statusFilter = "ALL",
-        )
+        _uiState.update { current ->
+            current.copy(
+                showSoldTab = newShow,
+                currentTab = if (!newShow && current.currentTab == ListingsTab.SOLD_ARCHIVE) ListingsTab.ACTIVE else current.currentTab,
+                statusFilter = "ALL",
+            )
+        }
     }
 
     fun setArchiveWindow(window: String) {
@@ -126,46 +135,51 @@ class ListingsViewModel(
     }
 
     fun setSearchQuery(query: String) {
-        _uiState.value = _uiState.value.copy(searchQuery = query)
+        _uiState.update { it.copy(searchQuery = query) }
     }
 
     fun setStatusFilter(status: String) {
-        _uiState.value = _uiState.value.copy(statusFilter = status)
+        _uiState.update { it.copy(statusFilter = status) }
     }
 
     fun setChannelFilter(channel: String) {
-        _uiState.value = _uiState.value.copy(channelFilter = channel)
+        _uiState.update { it.copy(channelFilter = channel) }
     }
 
     fun toggleItemSelection(id: String) {
-        val current = _uiState.value.selectedItemIds.toMutableSet()
-        if (current.contains(id)) current.remove(id) else current.add(id)
-        _uiState.value = _uiState.value.copy(selectedItemIds = current)
+        _uiState.update { current ->
+            val next = current.selectedItemIds.toMutableSet()
+            if (next.contains(id)) next.remove(id) else next.add(id)
+            current.copy(selectedItemIds = next)
+        }
     }
 
     fun selectAllExceptions() {
-        val allIds = _uiState.value.exceptionItems.map { it.inventoryItemId }.toSet()
-        _uiState.value = _uiState.value.copy(selectedItemIds = allIds)
+        _uiState.update { current ->
+            val allIds = current.exceptionItems.map { it.inventoryItemId }.toSet()
+            current.copy(selectedItemIds = allIds)
+        }
     }
 
     fun clearSelection() {
-        _uiState.value = _uiState.value.copy(selectedItemIds = emptySet())
+        _uiState.update { it.copy(selectedItemIds = emptySet()) }
     }
 
     fun dismissStatusMessage() {
-        _uiState.value = _uiState.value.copy(statusMessage = null)
+        _uiState.update { it.copy(statusMessage = null) }
     }
 
     suspend fun getImageBytes(hash: String): ByteArray? =
         warehouseGateway.getImageBytes(hash)
 
     fun setBulkDialogOpen(open: Boolean) {
-        _uiState.value = _uiState.value.copy(isBulkDialogOpen = open)
+        _uiState.update { it.copy(isBulkDialogOpen = open) }
     }
 
     fun loadData() {
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true)
+            _uiState.update { it.copy(isLoading = true) }
+            attemptedWarehouseEnrichmentIds.clear()
 
             val minEbayVal = repository.getSetting("min_ebay_item_value")
                 ?.trim('\'', '"', ' ')
@@ -179,10 +193,11 @@ class ListingsViewModel(
                 .filter { it.listing_status == "ACTIVE" }
                 .map { it.inventory_item_id }
                 .toSet()
-            val warehouseItems = if (warehouseGateway.isAvailable()) {
+            val warehouseAvailable = warehouseGateway.isAvailable()
+            val warehouseItems = if (warehouseAvailable) {
                 warehouseGateway.getItemsForSale()
             } else emptyList()
-            val availableCountries = if (warehouseGateway.isAvailable()) {
+            val availableCountries = if (warehouseAvailable) {
                 warehouseGateway.getAvailableCountries().ifEmpty { listOf("Various") }
             } else {
                 listOf("Various")
@@ -201,23 +216,78 @@ class ListingsViewModel(
                 descriptions[item.inventoryItemId] = item.toDerivedDescription()
             }
 
-            val orderRefLookup = orderAggregator.buildOrderReferenceLookup()
+            val configuredArchiveWin = repository.getSetting("listings_archive_window")?.trim('\'', '"', ' ')
+            var archiveWin = configuredArchiveWin ?: "90"
 
+            val activeCandidates = boListings.filter {
+                it.listing_status != "SOLD" &&
+                    it.listing_status != "ENDED" &&
+                    it.listing_status != "ERROR"
+            }
+            val soldAndEnded = boListings.filter { it.listing_status == "SOLD" || it.listing_status == "ENDED" }
+
+            fun filterByWindow(windowCode: String): List<Storefront_listing> {
+                if (windowCode.equals("ALL", ignoreCase = true)) return soldAndEnded
+                val days = windowCode.toLongOrNull() ?: 90L
+                val cutoff = try {
+                    java.time.LocalDateTime.now().minusDays(days)
+                        .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
+                } catch (_: Exception) {
+                    "2000-01-01T00:00:00"
+                }
+                return soldAndEnded.filter { listing ->
+                    val raw = listing.last_synced_at?.takeIf { it.isNotBlank() }
+                        ?: listing.updated_at.takeIf { it.isNotBlank() }
+                        ?: listing.created_at
+                    val clean = raw.replace(" ", "T")
+                    clean >= cutoff
+                }
+            }
+
+            var filteredSold = filterByWindow(archiveWin)
+            if (filteredSold.isEmpty() && soldAndEnded.isNotEmpty() && configuredArchiveWin == null) {
+                archiveWin = "ALL"
+                filteredSold = soldAndEnded
+            }
+            filteredSold = filteredSold.sortedByDescending { listing ->
+                (
+                    listing.last_synced_at?.takeIf { it.isNotBlank() }
+                        ?: listing.updated_at.takeIf { it.isNotBlank() }
+                        ?: listing.created_at
+                    ).replace(" ", "T")
+            }
+
+            // Batch-fetch any active/reserved items missing from getItemsForSale() in one query instead of N+1
+            if (warehouseAvailable) {
+                val missingActiveIds = activeCandidates
+                    .map { it.inventory_item_id }
+                    .filter { id ->
+                        !whById.containsKey(id) &&
+                            !id.startsWith("ocf_") &&
+                            !id.startsWith("ord_item_")
+                    }
+                if (missingActiveIds.isNotEmpty()) {
+                    try {
+                        whById.putAll(warehouseGateway.getItemsByIds(missingActiveIds))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+
+            val orderRefLookup = orderAggregator.buildOrderReferenceLookup()
             val driftMap = mutableMapOf<String, ThresholdDriftEvaluation>()
             val prices = mutableMapOf<String, Double>()
             val orderRefs = mutableMapOf<String, String>()
-            for (listing in boListings) {
+
+            // 1. Enrich active/reserved candidates
+            for (listing in activeCandidates) {
                 val resolvedOrderRef = orderRefLookup.resolveForListing(listing)
                 if (resolvedOrderRef != null) {
                     orderRefs[listing.inventory_item_id] = resolvedOrderRef
                 }
-                var whItem = whById[listing.inventory_item_id]
-                if (whItem == null && warehouseGateway.isAvailable()) {
-                    whItem = try { warehouseGateway.getItemById(listing.inventory_item_id) } catch (_: Exception) { null }
-                    if (whItem != null) {
-                        whById[listing.inventory_item_id] = whItem
-                    }
-                }
+                val whItem = whById[listing.inventory_item_id]
                 val p = listing.asking_price?.takeIf { it > 0.0 }
                     ?: whItem?.askingPrice?.takeIf { it > 0.0 }
                     ?: whItem?.purchasePrice?.takeIf { it > 0.0 }
@@ -246,59 +316,128 @@ class ListingsViewModel(
                 }
             }
 
-            val configuredArchiveWin = repository.getSetting("listings_archive_window")?.trim('\'', '"', ' ')
-            var archiveWin = configuredArchiveWin ?: "90"
-
-            val active = boListings.filter { listing ->
+            val active = activeCandidates.filter { listing ->
                 val whItem = whById[listing.inventory_item_id]
                 val hasFatalIssue = whItem?.images?.isEmpty() == true
-                listing.listing_status != "SOLD" &&
-                    listing.listing_status != "ENDED" &&
-                    listing.listing_status != "ERROR" &&
-                    !hasFatalIssue
+                !hasFatalIssue
             }
-            val soldAndEnded = boListings.filter { it.listing_status == "SOLD" || it.listing_status == "ENDED" }
 
-            fun filterByWindow(windowCode: String): List<Storefront_listing> {
-                if (windowCode.equals("ALL", ignoreCase = true)) return soldAndEnded
-                val days = windowCode.toLongOrNull() ?: 90L
-                val cutoff = try {
-                    java.time.LocalDateTime.now().minusDays(days)
-                        .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
+            // 2. Fast in-memory index for filtered Sold & Archive items (no N+1 warehouse queries; JSON payload parsed only for initial page)
+            filteredSold.forEachIndexed { index, listing ->
+                val itemId = listing.inventory_item_id
+                val resolvedOrderRef = orderRefLookup.resolveForListing(listing)
+                if (resolvedOrderRef != null) {
+                    orderRefs[itemId] = resolvedOrderRef
+                }
+                val whItem = whById[itemId]
+                val p = listing.asking_price?.takeIf { it > 0.0 }
+                    ?: whItem?.askingPrice?.takeIf { it > 0.0 }
+                    ?: whItem?.purchasePrice?.takeIf { it > 0.0 }
+                    ?: 0.0
+                prices[itemId] = p
+                if (!descriptions.containsKey(itemId)) {
+                    val fastDesc = whItem?.toDerivedDescription()
+                        ?: if (listing.payload_json.isBlank() || listing.payload_json == "{}") {
+                            listing.listing_title_override?.takeIf { it.isNotBlank() }
+                        } else if (index < HISTORICAL_PAGE_SIZE) {
+                            listing.toDerivedDescription(json)
+                        } else {
+                            listing.listing_title_override?.takeIf { it.isNotBlank() }
+                        }
+                    if (fastDesc != null) {
+                        descriptions[itemId] = fastDesc
+                    }
+                }
+            }
+
+            _uiState.update { current ->
+                current.copy(
+                    isLoading = false,
+                    currentTab = current.currentTab,
+                    showSoldTab = true,
+                    archiveWindow = archiveWin,
+                    minEbayItemValue = minEbayVal,
+                    exceptionItems = exceptions,
+                    historicalListings = boListings,
+                    activeListings = active,
+                    soldArchiveListings = filteredSold,
+                    itemDescriptions = descriptions,
+                    itemPrices = prices,
+                    orderRefByItemId = orderRefs,
+                    thresholdDriftByItemId = driftMap,
+                    availableCountries = availableCountries,
+                )
+            }
+
+            // Lazily enrich the initial page of Sold & Archive items if any need warehouse metadata
+            if (filteredSold.isNotEmpty()) {
+                ensureListingsEnriched(filteredSold.take(HISTORICAL_PAGE_SIZE))
+            }
+        }
+    }
+
+    /**
+     * Lazily enriches a visible page slice of [Storefront_listing] items (e.g., as the user scrolls
+     * or filters the Sold & Archive table), parsing deferred `payload_json` descriptions and batch-fetching
+     * any missing warehouse metadata in a single SQL query without blocking initial screen load.
+     */
+    fun ensureListingsEnriched(visibleListings: List<Storefront_listing>) {
+        if (visibleListings.isEmpty()) return
+        viewModelScope.launch {
+            val currentState = _uiState.value
+            val newDescriptions = mutableMapOf<String, String>()
+            val newPrices = mutableMapOf<String, Double>()
+            val idsNeedingWarehouse = mutableListOf<String>()
+
+            for (listing in visibleListings) {
+                val itemId = listing.inventory_item_id
+                val existingDesc = currentState.itemDescriptions[itemId]
+                val existingPrice = currentState.itemPrices[itemId] ?: listing.asking_price ?: 0.0
+                var resolvedDesc = existingDesc
+                if (resolvedDesc.isNullOrBlank()) {
+                    resolvedDesc = listing.toDerivedDescription(json)
+                    if (!resolvedDesc.isNullOrBlank() && resolvedDesc != existingDesc) {
+                        newDescriptions[itemId] = resolvedDesc
+                    }
+                }
+                val needsWarehouseLookup = (resolvedDesc.isNullOrBlank() || existingPrice <= 0.0) &&
+                    !itemId.startsWith("ocf_") &&
+                    !itemId.startsWith("ord_item_") &&
+                    attemptedWarehouseEnrichmentIds.add(itemId)
+                if (needsWarehouseLookup) {
+                    idsNeedingWarehouse.add(itemId)
+                }
+            }
+
+            if (idsNeedingWarehouse.isNotEmpty() && warehouseGateway.isAvailable()) {
+                val fetched = try {
+                    warehouseGateway.getItemsByIds(idsNeedingWarehouse)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Exception) {
-                    "2000-01-01T00:00:00"
+                    emptyMap()
                 }
-                return soldAndEnded.filter { listing ->
-                    val raw = listing.last_synced_at?.takeIf { it.isNotBlank() }
-                        ?: listing.updated_at.takeIf { it.isNotBlank() }
-                        ?: listing.created_at
-                    val clean = raw.replace(" ", "T")
-                    clean >= cutoff
+                for ((id, whItem) in fetched) {
+                    val desc = whItem.toDerivedDescription()
+                    if (desc.isNotBlank()) {
+                        newDescriptions[id] = desc
+                    }
+                    val p = whItem.askingPrice?.takeIf { it > 0.0 }
+                        ?: whItem.purchasePrice?.takeIf { it > 0.0 }
+                    if (p != null && (currentState.itemPrices[id] ?: 0.0) <= 0.0) {
+                        newPrices[id] = p
+                    }
                 }
             }
 
-            var filteredSold = filterByWindow(archiveWin)
-            if (filteredSold.isEmpty() && soldAndEnded.isNotEmpty() && configuredArchiveWin == null) {
-                archiveWin = "ALL"
-                filteredSold = soldAndEnded
+            if (newDescriptions.isNotEmpty() || newPrices.isNotEmpty()) {
+                _uiState.update { state ->
+                    state.copy(
+                        itemDescriptions = if (newDescriptions.isNotEmpty()) state.itemDescriptions + newDescriptions else state.itemDescriptions,
+                        itemPrices = if (newPrices.isNotEmpty()) state.itemPrices + newPrices else state.itemPrices,
+                    )
+                }
             }
-
-            _uiState.value = _uiState.value.copy(
-                isLoading = false,
-                currentTab = _uiState.value.currentTab,
-                showSoldTab = true,
-                archiveWindow = archiveWin,
-                minEbayItemValue = minEbayVal,
-                exceptionItems = exceptions,
-                historicalListings = boListings,
-                activeListings = active,
-                soldArchiveListings = filteredSold,
-                itemDescriptions = descriptions,
-                itemPrices = prices,
-                orderRefByItemId = orderRefs,
-                thresholdDriftByItemId = driftMap,
-                availableCountries = availableCountries,
-            )
         }
     }
 
@@ -315,9 +454,11 @@ class ListingsViewModel(
                 null -> "Default (Country & Price Threshold)"
                 else -> norm
             }
-            _uiState.value = _uiState.value.copy(
-                statusMessage = "Updated channel preference to $label.",
-            )
+            _uiState.update {
+                it.copy(
+                    statusMessage = "Updated channel preference to $label.",
+                )
+            }
             loadData()
         }
     }
@@ -339,7 +480,7 @@ class ListingsViewModel(
         reloadAfter: Boolean = true,
     ): Boolean = publishMutex.withLock {
         if (reloadAfter) {
-            _uiState.value = _uiState.value.copy(isLoading = true)
+            _uiState.update { it.copy(isLoading = true) }
         }
 
         val allowZeroPrice = repository.getSetting("allow_zero_price_items")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false
@@ -366,10 +507,12 @@ class ListingsViewModel(
                 note = "Publishing validation failed: Item asking price is £0.00 and zero-price listings are not permitted by policy.",
                 title = "Validation Failed: £0.00 Price",
             )
-            _uiState.value = _uiState.value.copy(
-                isLoading = if (reloadAfter) false else _uiState.value.isLoading,
-                errorMessage = "Validation failed for ${item.title}: £0.00 asking price is not permitted.",
-            )
+            _uiState.update { current ->
+                current.copy(
+                    isLoading = if (reloadAfter) false else current.isLoading,
+                    errorMessage = "Validation failed for ${item.title}: £0.00 asking price is not permitted.",
+                )
+            }
             if (reloadAfter) loadData()
             return@withLock false
         }
@@ -382,10 +525,12 @@ class ListingsViewModel(
                 note = "Publishing validation failed: Item has no images attached. At least one image is required.",
                 title = "Validation Failed: Missing Images",
             )
-            _uiState.value = _uiState.value.copy(
-                isLoading = if (reloadAfter) false else _uiState.value.isLoading,
-                errorMessage = "Validation failed for ${item.title}: Item has no images attached. At least one image is required.",
-            )
+            _uiState.update { current ->
+                current.copy(
+                    isLoading = if (reloadAfter) false else current.isLoading,
+                    errorMessage = "Validation failed for ${item.title}: Item has no images attached. At least one image is required.",
+                )
+            }
             if (reloadAfter) loadData()
             return@withLock false
         }
@@ -428,10 +573,12 @@ class ListingsViewModel(
                         note = "Storefront publishing rejected: $errorDetail",
                         title = "Publishing Error",
                     )
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = if (reloadAfter) false else _uiState.value.isLoading,
-                        errorMessage = "Publishing failed for ${item.title}: $errorDetail",
-                    )
+                    _uiState.update { current ->
+                        current.copy(
+                            isLoading = if (reloadAfter) false else current.isLoading,
+                            errorMessage = "Publishing failed for ${item.title}: $errorDetail",
+                        )
+                    }
                     if (reloadAfter) loadData()
                     return@withLock false
                 }
@@ -478,13 +625,17 @@ class ListingsViewModel(
             )
 
             if (reloadAfter) {
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    statusMessage = "Item published successfully with SKU $assignedSku!",
-                )
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        statusMessage = "Item published successfully with SKU $assignedSku!",
+                    )
+                }
                 loadData()
             }
             true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_INVALID")
             warehouseGateway.addProvenanceNote(
@@ -492,10 +643,12 @@ class ListingsViewModel(
                 note = "Publishing error: ${e.message}",
                 title = "Publishing Pipeline Error",
             )
-            _uiState.value = _uiState.value.copy(
-                isLoading = if (reloadAfter) false else _uiState.value.isLoading,
-                errorMessage = "Error publishing ${item.title}: ${e.message}",
-            )
+            _uiState.update { current ->
+                current.copy(
+                    isLoading = if (reloadAfter) false else current.isLoading,
+                    errorMessage = "Error publishing ${item.title}: ${e.message}",
+                )
+            }
             if (reloadAfter) loadData()
             false
         }
@@ -517,7 +670,7 @@ class ListingsViewModel(
         channel: String? = null,
     ) {
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true)
+            _uiState.update { it.copy(isLoading = true) }
             warehouseGateway.applyValidationFixes(fix)
             val refreshed = warehouseGateway.getItemById(item.inventoryItemId)
                 ?: item.copy(
@@ -535,10 +688,12 @@ class ListingsViewModel(
                     askingPrice = targetPrice,
                 )
             } else {
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    statusMessage = "Saved validation fixes to Omnix database.",
-                )
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        statusMessage = "Saved validation fixes to Omnix database.",
+                    )
+                }
                 loadData()
             }
         }
@@ -546,18 +701,20 @@ class ListingsViewModel(
 
     fun dismissToOwned(inventoryItemId: String) {
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true)
+            _uiState.update { it.copy(isLoading = true) }
             warehouseGateway.markItemStatus(inventoryItemId, "OWNED")
             warehouseGateway.addProvenanceNote(
                 inventoryItemId = inventoryItemId,
                 note = "Validation exception dismissed: Item returned to Owned inventory status.",
                 title = "Validation Exception Dismissed",
             )
-            _uiState.value = _uiState.value.copy(
-                isLoading = false,
-                selectedItemIds = _uiState.value.selectedItemIds - inventoryItemId,
-                statusMessage = "Item dismissed back to Owned inventory.",
-            )
+            _uiState.update { current ->
+                current.copy(
+                    isLoading = false,
+                    selectedItemIds = current.selectedItemIds - inventoryItemId,
+                    statusMessage = "Item dismissed back to Owned inventory.",
+                )
+            }
             loadData()
         }
     }
@@ -566,7 +723,7 @@ class ListingsViewModel(
         viewModelScope.launch {
             val ids = _uiState.value.selectedItemIds
             if (ids.isEmpty()) return@launch
-            _uiState.value = _uiState.value.copy(isLoading = true)
+            _uiState.update { it.copy(isLoading = true) }
             for (id in ids) {
                 warehouseGateway.markItemStatus(id, "OWNED")
                 warehouseGateway.addProvenanceNote(
@@ -575,11 +732,13 @@ class ListingsViewModel(
                     title = "Validation Exception Dismissed",
                 )
             }
-            _uiState.value = _uiState.value.copy(
-                isLoading = false,
-                selectedItemIds = emptySet(),
-                statusMessage = "Dismissed ${ids.size} items back to Owned inventory.",
-            )
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    selectedItemIds = emptySet(),
+                    statusMessage = "Dismissed ${ids.size} items back to Owned inventory.",
+                )
+            }
             loadData()
         }
     }
@@ -590,10 +749,11 @@ class ListingsViewModel(
         routeBelowThresholdToDirect: Boolean = true,
     ) {
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true)
+            _uiState.update { it.copy(isLoading = true) }
 
-            val selectedItems = _uiState.value.exceptionItems.filter {
-                _uiState.value.selectedItemIds.contains(it.inventoryItemId)
+            val stateSnapshot = _uiState.value
+            val selectedItems = stateSnapshot.exceptionItems.filter {
+                stateSnapshot.selectedItemIds.contains(it.inventoryItemId)
             }
 
             val allowZeroPrice = repository.getSetting("allow_zero_price_items")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false
@@ -645,12 +805,14 @@ class ListingsViewModel(
                 "Successfully published $count items!"
             }
 
-            _uiState.value = _uiState.value.copy(
-                isLoading = false,
-                isBulkDialogOpen = false,
-                selectedItemIds = emptySet(),
-                statusMessage = msg,
-            )
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    isBulkDialogOpen = false,
+                    selectedItemIds = emptySet(),
+                    statusMessage = msg,
+                )
+            }
             loadData()
         }
     }
@@ -660,9 +822,11 @@ class ListingsViewModel(
             val listing = repository.getListing(inventoryItemId) ?: return@launch
             val norm = ChannelPolicy.normalizeChannel(listing.target_channel) ?: "DIRECT"
             warehouseGateway.setItemChannelOverride(inventoryItemId, norm)
-            _uiState.value = _uiState.value.copy(
-                statusMessage = "Pinned ${listing.sku} to $norm (threshold drift dismissed).",
-            )
+            _uiState.update {
+                it.copy(
+                    statusMessage = "Pinned ${listing.sku} to $norm (threshold drift dismissed).",
+                )
+            }
             loadData()
         }
     }
@@ -674,11 +838,17 @@ class ListingsViewModel(
         viewModelScope.launch {
             val listing = repository.getListing(inventoryItemId) ?: return@launch
             val normChannel = ChannelPolicy.normalizeChannel(newChannel) ?: return@launch
-            _uiState.value = _uiState.value.copy(isLoading = true)
+            _uiState.update { it.copy(isLoading = true) }
             val nowStr = BackofficeRepository.currentIsoTimestamp()
 
             val whItem = if (warehouseGateway.isAvailable()) {
-                try { warehouseGateway.getItemById(inventoryItemId) } catch (_: Exception) { null }
+                try {
+                    warehouseGateway.getItemById(inventoryItemId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
             } else null
 
             val existingPayload = listing.payload_json.let { raw ->
@@ -710,13 +880,20 @@ class ListingsViewModel(
             val sfToken = repository.getSetting("storefront_token")
             val remoteId = listing.storefront_listing_id?.takeIf { it.isNotBlank() } ?: inventoryItemId
             var showcaseUrl = listing.showcase_url
+            var remoteWarning: String? = null
             if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank()) {
                 try {
                     val updRes = apiClient.updateListing(sfUrl, sfToken, remoteId, updatedPayload)
                     if (updRes.isSuccess) {
                         showcaseUrl = updRes.getOrThrow().showcaseUrl ?: showcaseUrl
+                    } else {
+                        remoteWarning = updRes.exceptionOrNull()?.message ?: "Storefront channel sync failed"
                     }
-                } catch (_: Exception) {}
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    remoteWarning = e.message ?: "Storefront channel sync failed"
+                }
             }
 
             val payloadJson = json.encodeToString(ListingPayload.serializer(), updatedPayload)
@@ -755,10 +932,13 @@ class ListingsViewModel(
                 rawPayloadJson = payloadJson,
             )
 
-            _uiState.value = _uiState.value.copy(
-                isLoading = false,
-                statusMessage = "Migrated ${listing.sku} to $normChannel.",
-            )
+            val warnSuffix = remoteWarning?.let { " (Storefront sync warning: $it)" }.orEmpty()
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    statusMessage = "Migrated ${listing.sku} to $normChannel.$warnSuffix",
+                )
+            }
             loadData()
         }
     }
@@ -768,7 +948,13 @@ class ListingsViewModel(
             val nowStr = BackofficeRepository.currentIsoTimestamp()
             val listing = repository.getListing(inventoryItemId)
             val whItem = if (warehouseGateway.isAvailable()) {
-                try { warehouseGateway.getItemById(inventoryItemId) } catch (_: Exception) { null }
+                try {
+                    warehouseGateway.getItemById(inventoryItemId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
             } else null
             val effectivePrice = price?.takeIf { it > 0.0 }
                 ?: listing?.asking_price?.takeIf { it > 0.0 }
@@ -776,6 +962,7 @@ class ListingsViewModel(
                 ?: whItem?.purchasePrice?.takeIf { it > 0.0 }
                 ?: 0.0
 
+            var remoteWarning: String? = null
             lifecycleCoordinator.transitionToSold(
                 inventoryItemId = inventoryItemId,
                 soldPrice = effectivePrice,
@@ -784,6 +971,7 @@ class ListingsViewModel(
                 fallbackSku = listing?.sku ?: whItem?.sku,
                 fallbackTitle = listing?.listing_title_override ?: whItem?.title,
                 updateListingAskingPrice = true,
+                onRemoteWarning = { remoteWarning = it },
             )
             val displayRef = resolveListingDisplayRef(inventoryItemId, listing)
             repository.logSyncEvent(
@@ -794,9 +982,12 @@ class ListingsViewModel(
                 channel = listing?.target_channel ?: "DIRECT",
                 summary = "Marked $displayRef as SOLD (£%.2f).".format(effectivePrice),
             )
-            _uiState.value = _uiState.value.copy(
-                statusMessage = "Marked $displayRef as SOLD (£%.2f).".format(effectivePrice),
-            )
+            val warnSuffix = remoteWarning?.let { " (Storefront sync warning: $it)" }.orEmpty()
+            _uiState.update {
+                it.copy(
+                    statusMessage = "Marked $displayRef as SOLD (£%.2f).$warnSuffix".format(effectivePrice),
+                )
+            }
             loadData()
         }
     }
@@ -804,9 +995,11 @@ class ListingsViewModel(
     fun markReserved(inventoryItemId: String) {
         viewModelScope.launch {
             val nowStr = BackofficeRepository.currentIsoTimestamp()
+            var remoteWarning: String? = null
             val listing = lifecycleCoordinator.transitionToReserved(
                 inventoryItemId = inventoryItemId,
                 timestamp = nowStr,
+                onRemoteWarning = { remoteWarning = it },
             )
 
             warehouseGateway.addProvenanceNote(
@@ -823,6 +1016,11 @@ class ListingsViewModel(
                 channel = listing?.target_channel ?: "DIRECT",
                 summary = "Placed $displayRef on hold.",
             )
+            if (remoteWarning != null) {
+                _uiState.update {
+                    it.copy(statusMessage = "Placed $displayRef on hold locally (Storefront sync warning: $remoteWarning).")
+                }
+            }
             loadData()
         }
     }
@@ -831,13 +1029,15 @@ class ListingsViewModel(
 
     fun unreserveItem(inventoryItemId: String) {
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true)
+            _uiState.update { it.copy(isLoading = true) }
             val nowStr = BackofficeRepository.currentIsoTimestamp()
 
+            var remoteWarning: String? = null
             val listing = lifecycleCoordinator.transitionToActive(
                 inventoryItemId = inventoryItemId,
                 timestamp = nowStr,
                 expirePendingReservationNotesSuffix = "[Hold Released from Listings]",
+                onRemoteWarning = { remoteWarning = it },
             )
 
             warehouseGateway.addProvenanceNote(
@@ -856,22 +1056,27 @@ class ListingsViewModel(
                 summary = "Released hold on $displayRef; restored to Active status.",
             )
 
-            _uiState.value = _uiState.value.copy(
-                isLoading = false,
-                statusMessage = "Hold released. Item restored to Active status.",
-            )
+            val warnSuffix = remoteWarning?.let { " (Storefront sync warning: $it)" }.orEmpty()
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    statusMessage = "Hold released. Item restored to Active status.$warnSuffix",
+                )
+            }
             loadData()
         }
     }
 
     fun relistItem(inventoryItemId: String) {
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isLoading = true)
+            _uiState.update { it.copy(isLoading = true) }
             val nowStr = BackofficeRepository.currentIsoTimestamp()
 
+            var remoteWarning: String? = null
             val listing = lifecycleCoordinator.transitionToActive(
                 inventoryItemId = inventoryItemId,
                 timestamp = nowStr,
+                onRemoteWarning = { remoteWarning = it },
             )
 
             warehouseGateway.addProvenanceNote(
@@ -890,10 +1095,13 @@ class ListingsViewModel(
                 summary = "Relisted $displayRef; returned to Active status.",
             )
 
-            _uiState.value = _uiState.value.copy(
-                isLoading = false,
-                statusMessage = "Item relisted and returned to Active inventory.",
-            )
+            val warnSuffix = remoteWarning?.let { " (Storefront sync warning: $it)" }.orEmpty()
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    statusMessage = "Item relisted and returned to Active inventory.$warnSuffix",
+                )
+            }
             loadData()
         }
     }
@@ -901,9 +1109,11 @@ class ListingsViewModel(
     fun endListing(inventoryItemId: String) {
         viewModelScope.launch {
             val nowStr = BackofficeRepository.currentIsoTimestamp()
+            var remoteWarning: String? = null
             val listing = lifecycleCoordinator.transitionToEnded(
                 inventoryItemId = inventoryItemId,
                 timestamp = nowStr,
+                onRemoteWarning = { remoteWarning = it },
             )
             val displayRef = resolveListingDisplayRef(inventoryItemId, listing)
             repository.logSyncEvent(
@@ -914,6 +1124,11 @@ class ListingsViewModel(
                 channel = listing?.target_channel ?: "DIRECT",
                 summary = "Ended listing $displayRef and returned item to Owned status.",
             )
+            if (remoteWarning != null) {
+                _uiState.update {
+                    it.copy(statusMessage = "Ended listing locally (Storefront sync warning: $remoteWarning).")
+                }
+            }
             loadData()
         }
     }
@@ -926,10 +1141,12 @@ class ListingsViewModel(
             } else {
                 "Cleared $cleared system-generated note(s) across Omnix inventory (user notes preserved)."
             }
-            _uiState.value = _uiState.value.copy(
-                statusMessage = msg,
-                errorMessage = null,
-            )
+            _uiState.update {
+                it.copy(
+                    statusMessage = msg,
+                    errorMessage = null,
+                )
+            }
             loadData()
         }
     }
@@ -942,6 +1159,8 @@ class ListingsViewModel(
         val whItem = if (warehouseGateway.isAvailable()) {
             try {
                 warehouseGateway.getItemById(inventoryItemId)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 null
             }

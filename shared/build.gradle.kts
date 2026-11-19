@@ -41,6 +41,7 @@ kotlin {
             implementation(libs.pdfbox)
             implementation(libs.zxing.core)
             implementation(libs.zxing.javase)
+            implementation(libs.slf4j.nop)
         }
         jvmTest.dependencies {
             implementation(libs.ktor.server.test.host)

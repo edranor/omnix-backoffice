@@ -1,11 +1,13 @@
 package org.edranor.omnix.backoffice.storefront.domain
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
@@ -34,7 +36,13 @@ internal class StorefrontCatalogSyncService(
 
             val whAvailable = warehouseGateway.isAvailable()
             val warehouseItems = preloadedWarehouseItems ?: if (whAvailable) {
-                try { warehouseGateway.getItemsForSale() } catch (_: Exception) { emptyList() }
+                try {
+                    warehouseGateway.getItemsForSale()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
+                }
             } else emptyList()
             val whById = warehouseItems.associateBy { it.inventoryItemId }
             val existingById = repository.getAllListings().associateBy { it.inventory_item_id }.toMutableMap()
@@ -184,7 +192,10 @@ internal class StorefrontCatalogSyncService(
             if (whAvailable && warehouseUpdates.isNotEmpty()) {
                 try {
                     warehouseGateway.updateStorefrontTrackingBatch(warehouseUpdates)
-                } catch (_: Exception) {}
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                }
             }
 
             // 2. Backfill any missing image binaries on Storefront for active listings
@@ -207,6 +218,8 @@ internal class StorefrontCatalogSyncService(
                         )
                         val bytesByHash = try {
                             warehouseGateway.getImageBytesBatch(missingOnStorefront)
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (_: Exception) {
                             emptyMap()
                         }
@@ -214,7 +227,10 @@ internal class StorefrontCatalogSyncService(
                             val bytes = bytesByHash[missingHash] ?: continue
                             try {
                                 apiClient.uploadImage(baseUrl, token, missingHash, bytes)
-                            } catch (_: Exception) {}
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                            }
                         }
                     }
                 }
@@ -284,7 +300,13 @@ internal class StorefrontCatalogSyncService(
                     val itemNum = index + 1
                     val itemId = local.inventory_item_id
                     val whItem = whById[itemId] ?: if (whAvailable) {
-                        try { warehouseGateway.getItemById(itemId) } catch (_: Exception) { null }
+                        try {
+                            warehouseGateway.getItemById(itemId)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
                     } else null
 
                     val effectivePrice = local.asking_price ?: whItem?.askingPrice ?: whItem?.purchasePrice ?: 0.0
@@ -349,6 +371,8 @@ internal class StorefrontCatalogSyncService(
                         )
                         val bytesByHash = try {
                             warehouseGateway.getImageBytesBatch(missing)
+                        } catch (e: CancellationException) {
+                            throw e
                         } catch (_: Exception) {
                             emptyMap()
                         }
@@ -441,20 +465,27 @@ internal class StorefrontCatalogSyncService(
                                             resItem.storefrontListingId,
                                             prep.payload.copy(storefrontListingId = resItem.storefrontListingId, status = "RESERVED"),
                                         )
-                                    } catch (_: Exception) {}
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Exception) {
+                                    }
                                 }
                             }
 
                             if (whAvailable && whTrackBatch.isNotEmpty()) {
                                 try {
                                     warehouseGateway.updateStorefrontTrackingBatch(whTrackBatch)
-                                } catch (_: Exception) {}
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    // Best-effort local warehouse tracking sync
+                                }
                             }
                             if (batchBody.errors.isNotEmpty()) {
                                 failedPushCount += batchBody.errors.size
                                 lastPushError = batchBody.errors.first().error
                             }
-                            syncGeneration.value += 1L
+                            syncGeneration.update { it + 1L }
                         }
                     }
                 }
@@ -491,7 +522,10 @@ internal class StorefrontCatalogSyncService(
                                         remoteId,
                                         payload.copy(storefrontListingId = remoteId, status = "RESERVED"),
                                     )
-                                } catch (_: Exception) {}
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                }
                             }
                             val updatedPayloadJson = json.encodeToString(
                                 ListingPayload.serializer(),
@@ -528,11 +562,14 @@ internal class StorefrontCatalogSyncService(
                                         showcaseUrl = resp.showcaseUrl ?: local.showcase_url,
                                         targetChannel = local.target_channel,
                                     )
-                                } catch (_: Exception) {}
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                }
                             }
                             reconciledCount++
                             if (prep.itemNum % 5 == 0) {
-                                syncGeneration.value += 1L
+                                syncGeneration.update { it + 1L }
                             }
                         } else {
                             failedPushCount++
@@ -560,6 +597,8 @@ internal class StorefrontCatalogSyncService(
             }
 
             Result.success(reconciledCount)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -579,6 +618,8 @@ internal class StorefrontCatalogSyncService(
 
         val warehouseItems = preloadedWarehouseItems ?: try {
             warehouseGateway.getItemsForSale()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             emptyList()
         }
@@ -798,6 +839,8 @@ internal class StorefrontCatalogSyncService(
         val allowZeroPrice = repository.getSetting("allow_zero_price_items")?.toBooleanStrictOrNull() ?: false
         val warehouseItems = preloadedWarehouseItems ?: try {
             warehouseGateway.getItemsForSale()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             emptyList()
         }

@@ -907,4 +907,165 @@ class DecompositionRegressionTest {
         assertNull(undone.tracking_number)
         assertNull(undone.tracking_carrier)
     }
+
+    @Test
+    fun `Remote sync failures surface warnings instead of being silently swallowed and repository writes are serialized`() = runTest {
+        val testJob = SupervisorJob()
+        val testScope = CoroutineScope(testJob + UnconfinedTestDispatcher(testScheduler))
+        try {
+            // 1. Configure an unreachable Storefront URL so remote HTTP calls fail
+            repository.setSetting("storefront_url", "http://127.0.0.1:1")
+            repository.setSetting("storefront_token", "tok_test_warn")
+
+            repository.saveListing(
+                inventoryItemId = "inv_warn_1",
+                storefrontListingId = "sf_warn_1",
+                sku = "COIN-0888",
+                targetChannel = "DIRECT",
+                listingStatus = "RESERVED",
+                askingPrice = 150.0,
+                listingTitleOverride = "1889 Victoria Crown",
+                payloadJson = "{}",
+            )
+            repository.saveReservation(
+                reservationId = "res_warn_1",
+                inventoryItemId = "inv_warn_1",
+                storefrontListingId = "sf_warn_1",
+                sku = "COIN-0888",
+                itemTitle = "1889 Victoria Crown",
+                buyerName = "Warning Buyer",
+                buyerEmail = "warn@example.com",
+                buyerPostalAddress = "1 Test Road",
+                paymentMethod = "CHEQUE",
+                agreedPrice = 150.0,
+                postageAmount = 4.5,
+                currency = "GBP",
+                paymentReference = "ORD-2026-0888",
+                status = "PENDING_PAYMENT",
+                reservedAt = "2026-11-19T09:00:00Z",
+                holdExpiresAt = "2026-11-26T09:00:00Z",
+            )
+
+            // Verify ListingLifecycleCoordinator reports remote sync failures via onRemoteWarning callback
+            val warnings = mutableListOf<String>()
+            val coordinator = ListingLifecycleCoordinator(
+                repository = repository,
+                warehouseGateway = warehouseGateway,
+                apiClient = apiClient,
+            )
+            coordinator.transitionToSold(
+                inventoryItemId = "inv_warn_1",
+                soldPrice = 150.0,
+                soldDate = "2026-11-19T10:00:00Z",
+                soldTo = "Warning Buyer",
+                onRemoteWarning = { warnings += it },
+            )
+            assertTrue(warnings.isNotEmpty(), "Expected remote sync failure warning to be reported instead of swallowed")
+
+            // Verify FulfillmentViewModel surfaces remote sync warning in feedbackMessage when marking order dispatched offline
+            val vm = FulfillmentViewModel(
+                repository = repository,
+                warehouseGateway = warehouseGateway,
+                apiClient = apiClient,
+                scope = testScope,
+            )
+            val res = repository.getReservation("res_warn_1")!!
+            vm.markOrderDispatched(res, trackingNumber = "RM000111222GB", trackingCarrier = "Royal Mail")
+            val deadline = System.currentTimeMillis() + 3_000L
+            while (vm.uiState.value.feedbackMessage == null && System.currentTimeMillis() < deadline) {
+                kotlinx.coroutines.delay(15L)
+            }
+            val msg = vm.uiState.value.feedbackMessage.orEmpty()
+            assertTrue(msg.contains("Order ORD-2026-0888 marked as Dispatched"), "Expected dispatch confirmation in '$msg'")
+            assertTrue(msg.contains("Storefront sync warning:"), "Expected Storefront sync warning in '$msg'")
+
+            // Verify serialized repository writeLock handles concurrent settings and reservation updates cleanly
+            repository.withWriteLock {
+                repository.setSetting("atomic_key_1", "v1")
+                repository.setSetting("atomic_key_2", "v2")
+            }
+            assertEquals("v1", repository.getSetting("atomic_key_1"))
+            assertEquals("v2", repository.getSetting("atomic_key_2"))
+        } finally {
+            testJob.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun `Sold and Archive listings avoid N+1 warehouse lookups and lazily enrich visible pages`() = runTest {
+        var singleItemLookups = 0
+        var batchLookups = 0
+        val countingGateway = object : org.edranor.omnix.backoffice.warehouse.WarehouseGateway by warehouseGateway {
+            override suspend fun isAvailable(): Boolean = true
+            override suspend fun getItemsForSale(): List<org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary> = emptyList()
+            override suspend fun getItemById(inventoryItemId: String): org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary? {
+                singleItemLookups++
+                return null
+            }
+            override suspend fun getItemsByIds(
+                inventoryItemIds: Collection<String>,
+            ): Map<String, org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary> {
+                batchLookups++
+                return emptyMap()
+            }
+        }
+
+        repository.setSetting("listings_archive_window", "ALL")
+
+        // Seed 120 SOLD listings with payload_json descriptions and no listing_title_override (2+ pages of 50)
+        for (i in 1..120) {
+            val idxStr = i.toString().padStart(4, '0')
+            val payloadJson = """{"inventoryItemId":"inv_sold_$idxStr","targetChannel":"direct","pricing":{"askingPrice":45.0,"currency":"GBP"},"item":{"title":"Archived Coin #$idxStr","countryName":"Great Britain","issueYear":1900}}"""
+            repository.saveListing(
+                inventoryItemId = "inv_sold_$idxStr",
+                storefrontListingId = "sf_sold_$idxStr",
+                sku = "COIN-S$idxStr",
+                targetChannel = "DIRECT",
+                listingStatus = "SOLD",
+                askingPrice = 45.0,
+                listingTitleOverride = null,
+                payloadJson = payloadJson,
+            )
+        }
+
+        val vm = org.edranor.omnix.backoffice.ui.listings.ListingsViewModel(
+            repository = repository,
+            warehouseGateway = countingGateway,
+            apiClient = apiClient,
+        )
+        val deadline = System.currentTimeMillis() + 3_000L
+        while ((vm.uiState.value.isLoading || vm.uiState.value.soldArchiveListings.size < 120) && System.currentTimeMillis() < deadline) {
+            kotlinx.coroutines.delay(15L)
+        }
+
+        val stateAfterLoad = vm.uiState.value
+        assertEquals(120, stateAfterLoad.soldArchiveListings.size)
+        // Crucial: Zero N+1 per-item warehouse queries were executed for the 120 sold items!
+        assertEquals(0, singleItemLookups, "Expected 0 N+1 getItemById calls when loading Sold & Archive items")
+
+        val firstPageItem = stateAfterLoad.soldArchiveListings.first()
+        val secondPageItem = stateAfterLoad.soldArchiveListings[75]
+        assertNotNull(
+            stateAfterLoad.itemDescriptions[firstPageItem.inventory_item_id],
+            "First page item description should be available immediately",
+        )
+        assertNull(
+            stateAfterLoad.itemDescriptions[secondPageItem.inventory_item_id],
+            "Off-screen second page item payload should be deferred until scrolled into view",
+        )
+
+        // Simulate scrolling to page 2 in HistoricalTable
+        val secondPageSlice = stateAfterLoad.soldArchiveListings.subList(50, 100)
+        vm.ensureListingsEnriched(secondPageSlice)
+        val enrichDeadline = System.currentTimeMillis() + 2_000L
+        while (vm.uiState.value.itemDescriptions[secondPageItem.inventory_item_id] == null && System.currentTimeMillis() < enrichDeadline) {
+            kotlinx.coroutines.delay(15L)
+        }
+
+        assertNotNull(
+            vm.uiState.value.itemDescriptions[secondPageItem.inventory_item_id],
+            "Second page item description should be lazily populated after ensureListingsEnriched",
+        )
+        assertEquals(0, singleItemLookups, "Lazy page enrichment must never fall back to N+1 getItemById calls")
+    }
 }

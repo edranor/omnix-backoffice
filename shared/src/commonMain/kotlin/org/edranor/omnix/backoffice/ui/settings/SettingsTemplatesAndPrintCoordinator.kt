@@ -1,5 +1,6 @@
 package org.edranor.omnix.backoffice.ui.settings
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -210,6 +211,7 @@ internal class SettingsTemplatesAndPrintCoordinator(
 
             val sfUrl = uiState.value.storefrontUrl
             val sfToken = uiState.value.storefrontToken
+            var remoteWarning: String? = null
             if (sfUrl.isNotBlank() && sfToken.isNotBlank()) {
                 try {
                     val cfgRes = apiClient.getStorefrontConfig(sfUrl, sfToken)
@@ -227,11 +229,21 @@ internal class SettingsTemplatesAndPrintCoordinator(
                                 enquiryReplyBody = emailEnquiryBody,
                             ),
                         )
-                        apiClient.updateStorefrontConfig(sfUrl, sfToken, updated)
+                        val updRes = apiClient.updateStorefrontConfig(sfUrl, sfToken, updated)
+                        if (updRes.isFailure) {
+                            remoteWarning = updRes.exceptionOrNull()?.message
+                        }
+                    } else {
+                        remoteWarning = cfgRes.exceptionOrNull()?.message
                     }
-                } catch (_: Exception) {}
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    remoteWarning = e.message
+                }
             }
 
+            val warnSuffix = remoteWarning?.takeIf { it.isNotBlank() }?.let { " (Storefront sync warning: $it)" }.orEmpty()
             uiState.update {
                 it.copy(
                     shippingLabelReturnEnabled = shippingLabelReturnEnabled,
@@ -253,7 +265,7 @@ internal class SettingsTemplatesAndPrintCoordinator(
                     emailPaymentBody = emailPaymentBody,
                     emailEnquirySubject = emailEnquirySubject.trim(),
                     emailEnquiryBody = emailEnquiryBody,
-                    feedbackMessage = "Templates saved and updated successfully.",
+                    feedbackMessage = "Templates saved and updated successfully.$warnSuffix",
                     isError = false,
                 )
             }

@@ -19,9 +19,11 @@ package org.edranor.omnix.backoffice.ui.dashboard
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.database.Sync_event_log
@@ -94,6 +96,8 @@ class DashboardViewModel(
                 lastExternalEncryptedEpochMs = repository.getLastExternalEncryptedBackupEpochMs(),
                 vaultLastUploadedEpochMs = repository.getVaultLastUploadedEpochMs(),
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
@@ -129,37 +133,47 @@ class DashboardViewModel(
                 if (!sfUrl.isNullOrBlank() && nowMs - lastHealthCheckMs >= 3_500L) {
                     lastHealthCheckMs = nowMs
                     val healthRes = apiClient.getHealth(sfUrl, sfToken?.ifBlank { null })
-                    _uiState.value = _uiState.value.copy(
-                        isDaemonRunning = !daemonPaused,
-                        isWarehouseConnected = warehouseAvailable,
-                        databaseName = effectiveDbName,
-                        isStorefrontConnected = healthRes.isSuccess,
-                        storefrontHealth = healthRes.getOrNull() ?: _uiState.value.storefrontHealth,
-                        backupHealth = bHealth ?: _uiState.value.backupHealth,
-                    )
+                    _uiState.update { current ->
+                        current.copy(
+                            isDaemonRunning = !daemonPaused,
+                            isWarehouseConnected = warehouseAvailable,
+                            databaseName = effectiveDbName,
+                            isStorefrontConnected = healthRes.isSuccess,
+                            storefrontHealth = healthRes.getOrNull() ?: current.storefrontHealth,
+                            backupHealth = bHealth ?: current.backupHealth,
+                        )
+                    }
                 } else {
-                    _uiState.value = _uiState.value.copy(
+                    _uiState.update { current ->
+                        current.copy(
+                            isDaemonRunning = !daemonPaused,
+                            isWarehouseConnected = warehouseAvailable,
+                            databaseName = effectiveDbName,
+                            backupHealth = bHealth ?: current.backupHealth,
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _uiState.update { current ->
+                    current.copy(
                         isDaemonRunning = !daemonPaused,
-                        isWarehouseConnected = warehouseAvailable,
-                        databaseName = effectiveDbName,
-                        backupHealth = bHealth ?: _uiState.value.backupHealth,
+                        isWarehouseConnected = false,
                     )
                 }
-            } catch (_: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    isDaemonRunning = !daemonPaused,
-                    isWarehouseConnected = false,
-                )
             }
         }
     }
 
     fun refresh() {
         val initialDaemonPaused = repository.isDaemonPaused()
-        _uiState.value = _uiState.value.copy(
-            isLoading = true,
-            isDaemonRunning = !initialDaemonPaused,
-        )
+        _uiState.update { current ->
+            current.copy(
+                isLoading = true,
+                isDaemonRunning = !initialDaemonPaused,
+            )
+        }
         viewModelScope.launch {
             try {
                 val daemonPaused = repository.isDaemonPaused()
@@ -196,13 +210,30 @@ class DashboardViewModel(
                 val allListings = repository.getAllListings()
                 val activeListings = allListings.filter { it.listing_status == "ACTIVE" }
                 val activeCount = activeListings.size
+                val soldListings = allListings.filter { it.listing_status == "SOLD" }
+                val soldCount = soldListings.size
+                val events = repository.getRecentSyncEvents(30L)
+                val eventItemIds = events.mapNotNull { it.inventory_item_id?.takeIf { id -> id.isNotBlank() } }.distinct()
+
+                val missingPriceIds = (activeListings + soldListings)
+                    .filter { (it.asking_price ?: 0.0) <= 0.0 }
+                    .map { it.inventory_item_id }
+                val batchLookupIds = (missingPriceIds + eventItemIds).distinct()
+                val batchWhItems = if (warehouseAvailable && batchLookupIds.isNotEmpty()) {
+                    try {
+                        warehouseGateway.getItemsByIds(batchLookupIds)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyMap()
+                    }
+                } else {
+                    emptyMap()
+                }
+
                 val activeVal = activeListings.sumOf { listing ->
                     val p = listing.asking_price
-                    if (p != null && p > 0.0) p else {
-                        if (warehouseAvailable) {
-                            try { warehouseGateway.getItemById(listing.inventory_item_id)?.askingPrice ?: 0.0 } catch (_: Exception) { 0.0 }
-                        } else 0.0
-                    }
+                    if (p != null && p > 0.0) p else (batchWhItems[listing.inventory_item_id]?.askingPrice ?: 0.0)
                 }
 
                 val activeIds = activeListings.map { it.inventory_item_id }.toSet()
@@ -213,6 +244,8 @@ class DashboardViewModel(
                                 !activeIds.contains(it.inventoryItemId) &&
                                 it.storefrontStatus != "ACTIVE"
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (_: Exception) {
                         0
                     }
@@ -228,9 +261,6 @@ class DashboardViewModel(
                 val activeOrdersCount = pendingHolds + needsDispatch
 
                 // Events & Sales
-                val events = repository.getRecentSyncEvents(30L)
-                val soldListings = allListings.filter { it.listing_status == "SOLD" }
-                val soldCount = soldListings.size
                 val localSoldOrdersCount = orderGroups.count { it.status.equals("PAID_SOLD", ignoreCase = true) }
                 val soldOrdersCount = if (localSoldOrdersCount > 0) {
                     localSoldOrdersCount
@@ -240,20 +270,13 @@ class DashboardViewModel(
                 }
                 val soldRevenue = soldListings.sumOf { listing ->
                     val p = listing.asking_price
-                    if (p != null && p > 0.0) p else {
-                        if (warehouseAvailable) {
-                            try { warehouseGateway.getItemById(listing.inventory_item_id)?.askingPrice ?: 0.0 } catch (_: Exception) { 0.0 }
-                        } else 0.0
-                    }
+                    if (p != null && p > 0.0) p else (batchWhItems[listing.inventory_item_id]?.askingPrice ?: 0.0)
                 }
 
-                val eventItemIds = events.mapNotNull { it.inventory_item_id?.takeIf { id -> id.isNotBlank() } }.distinct()
                 val listingsById = allListings.associateBy { it.inventory_item_id }
                 val descriptions = mutableMapOf<String, String>()
                 for (itemId in eventItemIds) {
-                    val whItem = if (warehouseAvailable) {
-                        try { warehouseGateway.getItemById(itemId) } catch (_: Exception) { null }
-                    } else null
+                    val whItem = batchWhItems[itemId]
                     val desc = whItem?.toDerivedDescription()
                         ?: listingsById[itemId]?.toDerivedDescription(json)
                     if (desc != null) {
@@ -277,44 +300,56 @@ class DashboardViewModel(
                 }
 
                 val bHealth = computeBackupHealthSafe()
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    isDaemonRunning = !daemonPaused,
-                    databaseName = effectiveDbName,
-                    isWarehouseConnected = warehouseAvailable,
-                    isStorefrontConnected = sfOnline,
-                    storefrontHealth = sfHealth,
-                    backupHealth = bHealth ?: _uiState.value.backupHealth,
-                    exceptionsCount = exceptionsInWarehouse,
-                    activeCount = activeCount,
-                    activeTotalValue = activeVal,
-                    pendingReservationsCount = activeOrdersCount,
-                    pendingHoldsCount = pendingHolds,
-                    needsDispatchCount = needsDispatch,
-                    expiringReservationsCount = 0,
-                    unreadInquiriesCount = unreadInquiries,
-                    recentSalesCount = soldCount,
-                    recentSalesOrdersCount = soldOrdersCount,
-                    recentSalesItemsCount = soldCount,
-                    recentSalesRevenue = soldRevenue,
-                    recentEvents = sanitizedEvents,
-                    itemDescriptions = descriptions,
-                )
+                _uiState.update { current ->
+                    current.copy(
+                        isLoading = false,
+                        isDaemonRunning = !daemonPaused,
+                        databaseName = effectiveDbName,
+                        isWarehouseConnected = warehouseAvailable,
+                        isStorefrontConnected = sfOnline,
+                        storefrontHealth = sfHealth,
+                        backupHealth = bHealth ?: current.backupHealth,
+                        exceptionsCount = exceptionsInWarehouse,
+                        activeCount = activeCount,
+                        activeTotalValue = activeVal,
+                        pendingReservationsCount = activeOrdersCount,
+                        pendingHoldsCount = pendingHolds,
+                        needsDispatchCount = needsDispatch,
+                        expiringReservationsCount = 0,
+                        unreadInquiriesCount = unreadInquiries,
+                        recentSalesCount = soldCount,
+                        recentSalesOrdersCount = soldOrdersCount,
+                        recentSalesItemsCount = soldCount,
+                        recentSalesRevenue = soldRevenue,
+                        recentEvents = sanitizedEvents,
+                        itemDescriptions = descriptions,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 val daemonPaused = try {
                     repository.getSetting("sync_daemon_paused")?.trim()?.toBooleanStrictOrNull() ?: false
                 } catch (_: Exception) {
                     false
                 }
-                val dbAvail = try { warehouseGateway.isAvailable() } catch (_: Exception) { false }
+                val dbAvail = try {
+                    warehouseGateway.isAvailable()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    false
+                }
                 val dbNames = try { warehouseGateway.getResolvedDatabaseNames() } catch (_: Exception) { emptyList() }
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    isDaemonRunning = !daemonPaused,
-                    isWarehouseConnected = dbAvail,
-                    databaseName = dbNames.firstOrNull() ?: "omnix.db",
-                    statusMessage = "Refresh error: ${e.message}",
-                )
+                _uiState.update { current ->
+                    current.copy(
+                        isLoading = false,
+                        isDaemonRunning = !daemonPaused,
+                        isWarehouseConnected = dbAvail,
+                        databaseName = dbNames.firstOrNull() ?: "omnix.db",
+                        statusMessage = "Refresh error: ${e.message}",
+                    )
+                }
             }
         }
     }
@@ -324,11 +359,11 @@ class DashboardViewModel(
             val sfUrl = repository.getSetting("storefront_url")
             val sfToken = repository.getSetting("storefront_token")
             if (sfUrl.isNullOrBlank() || sfToken.isNullOrBlank()) {
-                _uiState.value = _uiState.value.copy(statusMessage = "Storefront connection not configured.")
+                _uiState.update { it.copy(statusMessage = "Storefront connection not configured.") }
                 return@launch
             }
 
-            _uiState.value = _uiState.value.copy(isLoading = true, statusMessage = "Sync in progress...")
+            _uiState.update { it.copy(isLoading = true, statusMessage = "Sync in progress...") }
             val result = orchestrator.runSyncCycle(sfUrl, sfToken, reconcileCatalog = true)
             if (result.isSuccess) {
                 val syncResult = result.getOrThrow()
@@ -350,16 +385,20 @@ class DashboardViewModel(
                         append("${syncResult.polledCount} updates received.")
                     }
                 }
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    statusMessage = msg,
-                )
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        statusMessage = msg,
+                    )
+                }
                 refresh()
             } else {
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    statusMessage = "Sync failed: ${result.exceptionOrNull()?.message}",
-                )
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        statusMessage = "Sync failed: ${result.exceptionOrNull()?.message}",
+                    )
+                }
             }
         }
     }

@@ -17,6 +17,7 @@
 
 package org.edranor.omnix.backoffice.storefront.domain
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.database.Storefront_listing
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
@@ -116,6 +117,7 @@ class ListingLifecycleCoordinator(
         syncRemote: Boolean = true,
         baseUrlOverride: String? = null,
         tokenOverride: String? = null,
+        onRemoteWarning: ((String) -> Unit)? = null,
     ): Storefront_listing? {
         val listing = repository.getListing(inventoryItemId)
         repository.updateListingStatus(
@@ -135,7 +137,7 @@ class ListingLifecycleCoordinator(
         )
 
         if (syncRemote) {
-            pushRemoteStatusUpdate(
+            val remoteRes = pushRemoteStatusUpdate(
                 inventoryItemId = inventoryItemId,
                 targetStatus = "RESERVED",
                 existingListing = listing,
@@ -146,6 +148,11 @@ class ListingLifecycleCoordinator(
                 baseUrlOverride = baseUrlOverride,
                 tokenOverride = tokenOverride,
             )
+            if (remoteRes?.isFailure == true) {
+                onRemoteWarning?.invoke(
+                    remoteRes.exceptionOrNull()?.message ?: "Storefront hold sync failed",
+                )
+            }
         }
         return listing
     }
@@ -165,6 +172,7 @@ class ListingLifecycleCoordinator(
         syncRemote: Boolean = true,
         baseUrlOverride: String? = null,
         tokenOverride: String? = null,
+        onRemoteWarning: ((String) -> Unit)? = null,
     ): Storefront_listing? {
         val listing = repository.getListing(inventoryItemId)
         repository.updateListingStatus(
@@ -190,7 +198,7 @@ class ListingLifecycleCoordinator(
         )
 
         if (syncRemote) {
-            pushRemoteStatusUpdate(
+            val remoteRes = pushRemoteStatusUpdate(
                 inventoryItemId = inventoryItemId,
                 targetStatus = "SOLD",
                 existingListing = listing,
@@ -201,6 +209,11 @@ class ListingLifecycleCoordinator(
                 baseUrlOverride = baseUrlOverride,
                 tokenOverride = tokenOverride,
             )
+            if (remoteRes?.isFailure == true) {
+                onRemoteWarning?.invoke(
+                    remoteRes.exceptionOrNull()?.message ?: "Storefront sold sync failed",
+                )
+            }
         }
         return listing
     }
@@ -220,6 +233,7 @@ class ListingLifecycleCoordinator(
         syncRemote: Boolean = true,
         baseUrlOverride: String? = null,
         tokenOverride: String? = null,
+        onRemoteWarning: ((String) -> Unit)? = null,
     ): Storefront_listing? {
         val listing = repository.getListing(inventoryItemId)
         repository.updateListingStatus(
@@ -251,7 +265,7 @@ class ListingLifecycleCoordinator(
         }
 
         if (syncRemote) {
-            pushRemoteStatusUpdate(
+            val remoteRes = pushRemoteStatusUpdate(
                 inventoryItemId = inventoryItemId,
                 targetStatus = "ACTIVE",
                 existingListing = listing,
@@ -263,6 +277,11 @@ class ListingLifecycleCoordinator(
                 baseUrlOverride = baseUrlOverride,
                 tokenOverride = tokenOverride,
             )
+            if (remoteRes?.isFailure == true) {
+                onRemoteWarning?.invoke(
+                    remoteRes.exceptionOrNull()?.message ?: "Storefront activation sync failed",
+                )
+            }
         }
         return listing
     }
@@ -279,6 +298,7 @@ class ListingLifecycleCoordinator(
         syncRemote: Boolean = true,
         baseUrlOverride: String? = null,
         tokenOverride: String? = null,
+        onRemoteWarning: ((String) -> Unit)? = null,
     ): Storefront_listing? {
         val listing = inventoryItemId?.takeIf { it.isNotBlank() }?.let { repository.getListing(it) }
             ?: storefrontListingIdOverride?.takeIf { it.isNotBlank() }?.let { repository.getListingByStorefrontId(it) }
@@ -290,8 +310,14 @@ class ListingLifecycleCoordinator(
             val (sfUrl, sfToken) = resolveCredentials(baseUrlOverride, tokenOverride)
             if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank()) {
                 try {
-                    apiClient.endListing(sfUrl, sfToken, remoteListingId, purge)
-                } catch (_: Exception) {
+                    val res = apiClient.endListing(sfUrl, sfToken, remoteListingId, purge)
+                    if (res.isFailure) {
+                        onRemoteWarning?.invoke(res.exceptionOrNull()?.message ?: "Storefront end-listing sync failed")
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    onRemoteWarning?.invoke(e.message ?: "Storefront end-listing sync failed")
                 }
             }
         }
@@ -359,6 +385,8 @@ class ListingLifecycleCoordinator(
                 fallbackCurrency = fallbackCurrency,
             )
             apiClient.updateListing(sfUrl, sfToken, remoteId, payload)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }

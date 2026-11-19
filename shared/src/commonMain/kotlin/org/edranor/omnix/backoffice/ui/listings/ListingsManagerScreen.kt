@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Archive
@@ -66,11 +67,13 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -373,8 +376,8 @@ fun ListingsManagerScreen(
         ) {
             when (state.currentTab) {
                 ListingsTab.EXCEPTIONS -> {
-                    ExceptionsTable(
-                        items = state.exceptionItems.filter {
+                    val filteredExceptions = remember(state.exceptionItems, state.searchQuery) {
+                        state.exceptionItems.filter {
                             if (state.searchQuery.isBlank()) true else {
                                 val issuesText = it.validationIssues().joinToString(" ")
                                 it.title.contains(state.searchQuery, ignoreCase = true) ||
@@ -383,7 +386,10 @@ fun ListingsManagerScreen(
                                     it.inventoryItemId.contains(state.searchQuery, ignoreCase = true) ||
                                     issuesText.contains(state.searchQuery, ignoreCase = true)
                             }
-                        },
+                        }
+                    }
+                    ExceptionsTable(
+                        items = filteredExceptions,
                         minEbayItemValue = state.minEbayItemValue,
                         selectedIds = state.selectedItemIds,
                         onToggleSelect = { viewModel.toggleItemSelection(it) },
@@ -399,19 +405,27 @@ fun ListingsManagerScreen(
                     )
                 }
                 ListingsTab.SOLD_ARCHIVE -> {
-                    val listingsToShow = state.soldArchiveListings.filter {
-                        val matchesSearch = if (state.searchQuery.isBlank()) true else {
-                            (it.listing_title_override ?: "").contains(state.searchQuery, ignoreCase = true) ||
-                                it.sku.contains(state.searchQuery, ignoreCase = true) ||
-                                it.inventory_item_id.contains(state.searchQuery, ignoreCase = true) ||
-                                (state.itemDescriptions[it.inventory_item_id] ?: "").contains(state.searchQuery, ignoreCase = true) ||
-                                (state.orderRefByItemId[it.inventory_item_id] ?: "").contains(state.searchQuery, ignoreCase = true)
+                    val listingsToShow = remember(
+                        state.soldArchiveListings,
+                        state.searchQuery,
+                        state.statusFilter,
+                        state.itemDescriptions,
+                        state.orderRefByItemId,
+                    ) {
+                        state.soldArchiveListings.filter {
+                            val matchesSearch = if (state.searchQuery.isBlank()) true else {
+                                (it.listing_title_override ?: "").contains(state.searchQuery, ignoreCase = true) ||
+                                    it.sku.contains(state.searchQuery, ignoreCase = true) ||
+                                    it.inventory_item_id.contains(state.searchQuery, ignoreCase = true) ||
+                                    (state.itemDescriptions[it.inventory_item_id] ?: "").contains(state.searchQuery, ignoreCase = true) ||
+                                    (state.orderRefByItemId[it.inventory_item_id] ?: "").contains(state.searchQuery, ignoreCase = true)
+                            }
+                            val matchesStatus = when (state.statusFilter) {
+                                "ALL" -> true
+                                else -> it.listing_status.equals(state.statusFilter, ignoreCase = true)
+                            }
+                            matchesSearch && matchesStatus
                         }
-                        val matchesStatus = when (state.statusFilter) {
-                            "ALL" -> true
-                            else -> it.listing_status.equals(state.statusFilter, ignoreCase = true)
-                        }
-                        matchesSearch && matchesStatus
                     }
                     HistoricalTable(
                         listings = listingsToShow,
@@ -420,6 +434,7 @@ fun ListingsManagerScreen(
                         itemPrices = state.itemPrices,
                         orderRefByItemId = state.orderRefByItemId,
                         thresholdDriftByItemId = state.thresholdDriftByItemId,
+                        onVisibleListingsChanged = { visible -> viewModel.ensureListingsEnriched(visible) },
                         onMarkSold = { listing ->
                             val p = listing.asking_price?.takeIf { it > 0.0 }
                                 ?: state.itemPrices[listing.inventory_item_id]
@@ -439,20 +454,29 @@ fun ListingsManagerScreen(
                     )
                 }
                 ListingsTab.ACTIVE -> {
-                    val listingsToShow = state.activeListings.filter {
-                        val matchesSearch = if (state.searchQuery.isBlank()) true else {
-                            (it.listing_title_override ?: "").contains(state.searchQuery, ignoreCase = true) ||
-                                it.sku.contains(state.searchQuery, ignoreCase = true) ||
-                                it.inventory_item_id.contains(state.searchQuery, ignoreCase = true) ||
-                                (state.itemDescriptions[it.inventory_item_id] ?: "").contains(state.searchQuery, ignoreCase = true) ||
-                                (state.orderRefByItemId[it.inventory_item_id] ?: "").contains(state.searchQuery, ignoreCase = true)
+                    val listingsToShow = remember(
+                        state.activeListings,
+                        state.searchQuery,
+                        state.statusFilter,
+                        state.itemDescriptions,
+                        state.orderRefByItemId,
+                        state.thresholdDriftByItemId,
+                    ) {
+                        state.activeListings.filter {
+                            val matchesSearch = if (state.searchQuery.isBlank()) true else {
+                                (it.listing_title_override ?: "").contains(state.searchQuery, ignoreCase = true) ||
+                                    it.sku.contains(state.searchQuery, ignoreCase = true) ||
+                                    it.inventory_item_id.contains(state.searchQuery, ignoreCase = true) ||
+                                    (state.itemDescriptions[it.inventory_item_id] ?: "").contains(state.searchQuery, ignoreCase = true) ||
+                                    (state.orderRefByItemId[it.inventory_item_id] ?: "").contains(state.searchQuery, ignoreCase = true)
+                            }
+                            val matchesStatus = when (state.statusFilter) {
+                                "ALL" -> true
+                                "THRESHOLD_DRIFT" -> state.thresholdDriftByItemId.containsKey(it.inventory_item_id)
+                                else -> it.listing_status.equals(state.statusFilter, ignoreCase = true)
+                            }
+                            matchesSearch && matchesStatus
                         }
-                        val matchesStatus = when (state.statusFilter) {
-                            "ALL" -> true
-                            "THRESHOLD_DRIFT" -> state.thresholdDriftByItemId.containsKey(it.inventory_item_id)
-                            else -> it.listing_status.equals(state.statusFilter, ignoreCase = true)
-                        }
-                        matchesSearch && matchesStatus
                     }
                     HistoricalTable(
                         listings = listingsToShow,
@@ -461,6 +485,7 @@ fun ListingsManagerScreen(
                         itemPrices = state.itemPrices,
                         orderRefByItemId = state.orderRefByItemId,
                         thresholdDriftByItemId = state.thresholdDriftByItemId,
+                        onVisibleListingsChanged = { visible -> viewModel.ensureListingsEnriched(visible) },
                         onMarkSold = { listing ->
                             val p = listing.asking_price?.takeIf { it > 0.0 }
                                 ?: state.itemPrices[listing.inventory_item_id]
@@ -654,7 +679,7 @@ private fun ExceptionsTable(
             HorizontalDivider()
         }
 
-        items(items) { item ->
+        items(items, key = { it.inventoryItemId }) { item ->
             val isSelected = selectedIds.contains(item.inventoryItemId)
             Row(
                 modifier = Modifier
@@ -786,6 +811,7 @@ private fun HistoricalTable(
     itemPrices: Map<String, Double> = emptyMap(),
     orderRefByItemId: Map<String, String> = emptyMap(),
     thresholdDriftByItemId: Map<String, ThresholdDriftEvaluation> = emptyMap(),
+    onVisibleListingsChanged: (List<org.edranor.omnix.backoffice.database.Storefront_listing>) -> Unit = {},
     onMarkSold: (org.edranor.omnix.backoffice.database.Storefront_listing) -> Unit,
     onMarkReserved: (String) -> Unit,
     onRelease: (String) -> Unit,
@@ -802,8 +828,34 @@ private fun HistoricalTable(
         return
     }
 
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
-        item {
+    val listState = rememberLazyListState()
+    var visibleLimit by remember(listings) {
+        mutableStateOf(minOf(ListingsViewModel.HISTORICAL_PAGE_SIZE, listings.size))
+    }
+    val visibleListings = remember(listings, visibleLimit) {
+        listings.take(visibleLimit)
+    }
+
+    LaunchedEffect(visibleListings) {
+        onVisibleListingsChanged(visibleListings)
+    }
+
+    LaunchedEffect(listState, listings.size, visibleLimit) {
+        if (visibleLimit >= listings.size) return@LaunchedEffect
+        snapshotFlow {
+            listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+        }.collect { lastVisibleIndex ->
+            if (lastVisibleIndex >= visibleLimit - 10 && visibleLimit < listings.size) {
+                visibleLimit = minOf(listings.size, visibleLimit + ListingsViewModel.HISTORICAL_PAGE_SIZE)
+            }
+        }
+    }
+
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        item(key = "header") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -825,7 +877,10 @@ private fun HistoricalTable(
             HorizontalDivider()
         }
 
-        items(listings) { listing ->
+        items(
+            items = visibleListings,
+            key = { "${it.inventory_item_id}_${it.storefront_listing_id}" },
+        ) { listing ->
             val drift = thresholdDriftByItemId[listing.inventory_item_id]
             val orderRef = orderRefByItemId[listing.inventory_item_id]
             Row(
@@ -848,8 +903,10 @@ private fun HistoricalTable(
                         .padding(end = 20.dp),
                 ) {
                     val derivedDesc = itemDescriptions[listing.inventory_item_id]
-                    val overrideTitle = listing.listing_title_override?.takeIf { it.isNotBlank() }?.let {
-                        org.edranor.omnix.backoffice.storefront.domain.formatNumismaticTitle(it)
+                    val overrideTitle = remember(listing.listing_title_override) {
+                        listing.listing_title_override?.takeIf { it.isNotBlank() }?.let {
+                            org.edranor.omnix.backoffice.storefront.domain.formatNumismaticTitle(it)
+                        }
                     }
                     val title = derivedDesc ?: overrideTitle ?: "Item Listing"
                     Text(
@@ -999,6 +1056,42 @@ private fun HistoricalTable(
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        }
+
+        if (visibleLimit < listings.size) {
+            item(key = "pagination_footer") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = Dimens.paddingMedium, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Showing ${visibleListings.size} of ${listings.size} items (scroll to load more)",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                visibleLimit = minOf(listings.size, visibleLimit + ListingsViewModel.HISTORICAL_PAGE_SIZE)
+                            },
+                            shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text("Load ${ListingsViewModel.HISTORICAL_PAGE_SIZE} More", fontSize = 11.sp)
+                        }
+                        OutlinedButton(
+                            onClick = { visibleLimit = listings.size },
+                            shape = RoundedCornerShape(6.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text("Show All (${listings.size})", fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
         }
     }
 }

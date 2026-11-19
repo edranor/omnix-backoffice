@@ -17,6 +17,7 @@
 
 package org.edranor.omnix.backoffice.ui.reports
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -109,6 +110,8 @@ class ReportsViewModel(
                 _uiState.update { current ->
                     recomputeDerivedState(current.copy(isLoading = false, allLineItems = lineItems))
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -188,6 +191,8 @@ class ReportsViewModel(
             for ((idx, item) in items.withIndex()) {
                 val whItem = try {
                     warehouseGateway.getItemById(item.inventoryItemId)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Exception) {
                     null
                 }

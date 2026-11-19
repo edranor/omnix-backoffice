@@ -1,6 +1,8 @@
 package org.edranor.omnix.backoffice.storefront.domain
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import org.edranor.omnix.backoffice.platform.BackupStorageTopology
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
 import org.edranor.omnix.backoffice.platform.sha256Hex
@@ -49,6 +51,8 @@ internal class StorefrontMasterMirrorService(
             if (missingOnRemote.isNotEmpty()) {
                 try {
                     apiClient.restoreCustomers(baseUrl, token, missingOnRemote)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Exception) {
                 }
             }
@@ -79,6 +83,8 @@ internal class StorefrontMasterMirrorService(
             if (missingOnRemote.isNotEmpty()) {
                 try {
                     apiClient.restoreOrders(baseUrl, token, missingOnRemote)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Exception) {
                 }
             }
@@ -245,7 +251,13 @@ internal class StorefrontMasterMirrorService(
 
         // 4. Push local active/reserved/queued catalog listings + warehouse images
         val warehouseItems = if (warehouseGateway.isAvailable()) {
-            try { warehouseGateway.getItemsForSale() } catch (_: Exception) { emptyList() }
+            try {
+                warehouseGateway.getItemsForSale()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
         } else emptyList()
         val recRes = reconcileCatalog(cleanUrl, token, warehouseItems)
         var listingsPushed = recRes.getOrDefault(0)
@@ -282,7 +294,7 @@ internal class StorefrontMasterMirrorService(
             }
         }
 
-        syncGeneration.value += 1L
+        syncGeneration.update { it + 1L }
         pushSyncHeartbeat(
             baseUrl = cleanUrl,
             token = token,
@@ -386,6 +398,8 @@ internal class StorefrontMasterMirrorService(
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
         }
     }
@@ -431,6 +445,8 @@ internal class StorefrontMasterMirrorService(
                     lastExternalEncryptedEpochMs = repository.getLastExternalEncryptedBackupEpochMs(),
                     vaultLastUploadedEpochMs = repository.getVaultLastUploadedEpochMs(),
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 null
             }
@@ -461,8 +477,10 @@ internal class StorefrontMasterMirrorService(
                 ),
             )
             if (res.isSuccess && notifyGeneration) {
-                syncGeneration.value += 1L
+                syncGeneration.update { it + 1L }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
         }
     }
@@ -519,6 +537,8 @@ internal class StorefrontMasterMirrorService(
                     }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
         }
     }

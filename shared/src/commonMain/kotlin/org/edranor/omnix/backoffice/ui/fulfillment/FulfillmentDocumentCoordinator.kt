@@ -1,5 +1,6 @@
 package org.edranor.omnix.backoffice.ui.fulfillment
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -32,7 +33,13 @@ internal class FulfillmentDocumentCoordinator(
             val relatedReservations = getRelatedOrderReservations(reservation)
             val lineItems = relatedReservations.map { r ->
                 val whItem = if (warehouseGateway.isAvailable() && r.inventory_item_id.isNotBlank()) {
-                    try { warehouseGateway.getItemById(r.inventory_item_id) } catch (_: Exception) { null }
+                    try {
+                        warehouseGateway.getItemById(r.inventory_item_id)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
                 } else null
                 OrderSlipLineItem(
                     sku = r.sku,
@@ -87,7 +94,13 @@ internal class FulfillmentDocumentCoordinator(
             val relatedReservations = getRelatedOrderReservations(reservation)
             val lineItems = relatedReservations.map { r ->
                 val whItem = if (warehouseGateway.isAvailable() && r.inventory_item_id.isNotBlank()) {
-                    try { warehouseGateway.getItemById(r.inventory_item_id) } catch (_: Exception) { null }
+                    try {
+                        warehouseGateway.getItemById(r.inventory_item_id)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
                 } else null
                 OrderSlipLineItem(
                     sku = r.sku,
@@ -159,6 +172,7 @@ internal class FulfillmentDocumentCoordinator(
             }
 
             var emailNotified = false
+            var emailWarning: String? = null
             if (sendEmailToBuyer) {
                 val cleanOrderRef = orderRef.removePrefix("REF-")
                 val sfUrl = repository.getSetting("storefront_url")
@@ -174,8 +188,13 @@ internal class FulfillmentDocumentCoordinator(
                             ),
                         )
                         emailNotified = resp.isSuccess
-                    } catch (_: Exception) {
-                        // Keep going even if storefront sync fails
+                        if (resp.isFailure) {
+                            emailWarning = resp.exceptionOrNull()?.message
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        emailWarning = e.message
                     }
                 }
             }
@@ -197,7 +216,11 @@ internal class FulfillmentDocumentCoordinator(
 
             loadData()
 
-            val emailSuffix = if (emailNotified) " & emailed to buyer" else ""
+            val emailSuffix = when {
+                emailNotified -> " & emailed to buyer"
+                emailWarning != null -> " (Storefront email notification warning: $emailWarning)"
+                else -> ""
+            }
             val statusMsg = if (printedOk) {
                 "Commercial invoice $invNumber generated$emailSuffix."
             } else {
@@ -212,7 +235,13 @@ internal class FulfillmentDocumentCoordinator(
             val relatedReservations = getRelatedOrderReservations(reservation)
             val lineItems = relatedReservations.map { r ->
                 val whItem = if (warehouseGateway.isAvailable() && r.inventory_item_id.isNotBlank()) {
-                    try { warehouseGateway.getItemById(r.inventory_item_id) } catch (_: Exception) { null }
+                    try {
+                        warehouseGateway.getItemById(r.inventory_item_id)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
                 } else null
                 OrderSlipLineItem(
                     sku = r.sku,

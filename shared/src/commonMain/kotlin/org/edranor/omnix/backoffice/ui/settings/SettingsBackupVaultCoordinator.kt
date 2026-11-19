@@ -1,5 +1,6 @@
 package org.edranor.omnix.backoffice.ui.settings
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -41,6 +42,8 @@ internal class SettingsBackupVaultCoordinator(
             ) ?: BackupHealthSummary(
                 isEncryptionConfigured = repository.loadBackupEncryptionConfig() != null,
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             BackupHealthSummary(
                 isEncryptionConfigured = repository.loadBackupEncryptionConfig() != null,
@@ -182,6 +185,8 @@ internal class SettingsBackupVaultCoordinator(
                     }
                 }
                 onConfigured?.invoke()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 uiState.update {
                     it.copy(
@@ -723,6 +728,8 @@ internal class SettingsBackupVaultCoordinator(
                     isError = false,
                 )
             }
+            val wasDaemonRunning = uiState.value.isDaemonRunning && !repository.isDaemonPaused()
+            orchestrator?.stopSyncLoopAndAwait()
             val passphraseChars = passphrase?.takeIf { it.isNotEmpty() }?.toCharArray()
             val res = try {
                 controller.restoreFromBackup(
@@ -768,8 +775,22 @@ internal class SettingsBackupVaultCoordinator(
                         isError = false,
                     )
                 }
+                if (wasDaemonRunning && !repository.isDaemonPaused()) {
+                    orchestrator?.startSyncLoop(
+                        baseUrlProvider = { repository.getSetting("storefront_url") },
+                        tokenProvider = { repository.getSetting("storefront_token") },
+                        intervalMs = (uiState.value.syncIntervalSeconds * 1000L),
+                    )
+                }
                 onRestored?.invoke()
             } else {
+                if (wasDaemonRunning && !repository.isDaemonPaused()) {
+                    orchestrator?.startSyncLoop(
+                        baseUrlProvider = { repository.getSetting("storefront_url") },
+                        tokenProvider = { repository.getSetting("storefront_token") },
+                        intervalMs = (uiState.value.syncIntervalSeconds * 1000L),
+                    )
+                }
                 val backups = try { controller.listLocalBackups() } catch (_: Exception) { emptyList() }
                 uiState.update {
                     it.copy(
@@ -969,6 +990,8 @@ internal class SettingsBackupVaultCoordinator(
                     return@launch
                 }
                 tempFile.writeBytes(dlRes.getOrThrow())
+                val wasDaemonRunning = uiState.value.isDaemonRunning && !repository.isDaemonPaused()
+                orchestrator?.stopSyncLoopAndAwait()
                 val restoreRes = controller.restoreFromBackup(
                     backupPath = tempFile.absolutePath,
                     passphrase = passphraseChars,
@@ -1007,8 +1030,22 @@ internal class SettingsBackupVaultCoordinator(
                             isError = false,
                         )
                     }
+                    if (wasDaemonRunning && !repository.isDaemonPaused()) {
+                        orchestrator?.startSyncLoop(
+                            baseUrlProvider = { repository.getSetting("storefront_url") },
+                            tokenProvider = { repository.getSetting("storefront_token") },
+                            intervalMs = (uiState.value.syncIntervalSeconds * 1000L),
+                        )
+                    }
                     onRestored?.invoke()
                 } else {
+                    if (wasDaemonRunning && !repository.isDaemonPaused()) {
+                        orchestrator?.startSyncLoop(
+                            baseUrlProvider = { repository.getSetting("storefront_url") },
+                            tokenProvider = { repository.getSetting("storefront_token") },
+                            intervalMs = (uiState.value.syncIntervalSeconds * 1000L),
+                        )
+                    }
                     uiState.update {
                         it.copy(
                             isRestoringFromVault = false,

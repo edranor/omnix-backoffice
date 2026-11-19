@@ -17,6 +17,7 @@
 
 package org.edranor.omnix.backoffice.ui.cms
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,6 +26,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.PaymentMethodConfig
@@ -159,6 +162,7 @@ class StorefrontCmsViewModel(
     private val _uiState = MutableStateFlow(StorefrontCmsUiState())
     val uiState: StateFlow<StorefrontCmsUiState> = _uiState.asStateFlow()
     private val imageCache = ConcurrentHashMap<String, ByteArray>()
+    private val saveMutex = Mutex()
 
     init {
         loadConfig()
@@ -536,7 +540,7 @@ class StorefrontCmsViewModel(
         }
     }
 
-    private suspend fun saveAndPublishInternal(): Result<Unit> {
+    private suspend fun saveAndPublishInternal(): Result<Unit> = saveMutex.withLock {
         _uiState.update { it.copy(isSaving = true) }
         val state = _uiState.value
 
@@ -549,35 +553,6 @@ class StorefrontCmsViewModel(
             val derivedRow = state.shippingRateOptions.firstOrNull {
                 it.id.contains("row", ignoreCase = true) || it.label.contains("World", ignoreCase = true)
             }?.amount ?: state.shippingRowRate
-
-            // 1. Cache to local repository
-            repository.setSetting("storefront_name", state.storeName)
-            repository.setSetting("storefront_tagline", state.tagline)
-            repository.setSetting("storefront_public_url", state.publicUrl)
-            repository.setSetting("storefront_theme", state.themePreset)
-            repository.setSetting("storefront_accent", state.accentColorHex)
-            repository.setSetting("storefront_logo_hash", state.logoImageHash)
-            repository.setSetting("storefront_banner_hash", state.heroBannerImageHash)
-            repository.setShippingRateOptions(state.shippingRateOptions)
-            repository.setSetting("shipping_rate_uk", "%.2f".format(derivedUk))
-            repository.setSetting("shipping_rate_europe", "%.2f".format(derivedEurope))
-            repository.setSetting("shipping_rate_row", "%.2f".format(derivedRow))
-            repository.setSetting("shipping_restricted_notice", state.restrictedDestinationNotice)
-            repository.setSetting("payment_enable_stripe", state.enableStripe.toString())
-            repository.setSetting("payment_enable_paypal", state.enablePaypal.toString())
-            repository.setSetting("payment_enable_invoice", state.enableInvoice.toString())
-            repository.setSetting("payment_paypal_env", state.paypalEnvironment)
-            repository.setSetting("payment_paypal_client_id", state.paypalClientId)
-            repository.setSetting("payment_paypal_secret", state.paypalClientSecret)
-            repository.setSetting("payment_stripe_pub", state.stripePublishableKey)
-            repository.setSetting("payment_stripe_sec", state.stripeSecretKey)
-
-            repository.setSetting("smtp_host", state.smtpHost.trim())
-            repository.setSetting("smtp_port", state.smtpPort.replace("'", "").replace("\"", "").trim())
-            repository.setSetting("smtp_secure", state.smtpSecure.toString())
-            repository.setSetting("smtp_user", state.smtpUser.trim())
-            repository.setSetting("smtp_pass", state.smtpPass)
-            repository.setSetting("smtp_from", state.smtpFrom.trim())
 
             val payload = StorefrontConfigPayload(
                 branding = StorefrontBranding(
@@ -634,13 +609,42 @@ class StorefrontCmsViewModel(
                 ),
             )
 
-            // Always persist full CMS payload snapshot locally (Single Source of Truth)
-            repository.saveStorefrontConfigSnapshot(payload)
+            // 1. Atomically persist settings and full CMS payload snapshot locally (Single Source of Truth)
+            repository.transaction {
+                repository.setSetting("storefront_name", state.storeName)
+                repository.setSetting("storefront_tagline", state.tagline)
+                repository.setSetting("storefront_public_url", state.publicUrl)
+                repository.setSetting("storefront_theme", state.themePreset)
+                repository.setSetting("storefront_accent", state.accentColorHex)
+                repository.setSetting("storefront_logo_hash", state.logoImageHash)
+                repository.setSetting("storefront_banner_hash", state.heroBannerImageHash)
+                repository.setShippingRateOptions(state.shippingRateOptions)
+                repository.setSetting("shipping_rate_uk", "%.2f".format(derivedUk))
+                repository.setSetting("shipping_rate_europe", "%.2f".format(derivedEurope))
+                repository.setSetting("shipping_rate_row", "%.2f".format(derivedRow))
+                repository.setSetting("shipping_restricted_notice", state.restrictedDestinationNotice)
+                repository.setSetting("payment_enable_stripe", state.enableStripe.toString())
+                repository.setSetting("payment_enable_paypal", state.enablePaypal.toString())
+                repository.setSetting("payment_enable_invoice", state.enableInvoice.toString())
+                repository.setSetting("payment_paypal_env", state.paypalEnvironment)
+                repository.setSetting("payment_paypal_client_id", state.paypalClientId)
+                repository.setSetting("payment_paypal_secret", state.paypalClientSecret)
+                repository.setSetting("payment_stripe_pub", state.stripePublishableKey)
+                repository.setSetting("payment_stripe_sec", state.stripeSecretKey)
+
+                repository.setSetting("smtp_host", state.smtpHost.trim())
+                repository.setSetting("smtp_port", state.smtpPort.replace("'", "").replace("\"", "").trim())
+                repository.setSetting("smtp_secure", state.smtpSecure.toString())
+                repository.setSetting("smtp_user", state.smtpUser.trim())
+                repository.setSetting("smtp_pass", state.smtpPass)
+                repository.setSetting("smtp_from", state.smtpFrom.trim())
+                repository.saveStorefrontConfigSnapshot(payload)
+            }
 
             // 2. Publish to remote Storefront if reachable
             val baseUrl = repository.getSetting("storefront_url")
             val token = repository.getSetting("storefront_token")
-            return if (!baseUrl.isNullOrBlank() && !token.isNullOrBlank()) {
+            return@withLock if (!baseUrl.isNullOrBlank() && !token.isNullOrBlank()) {
                 val res = apiClient.updateStorefrontConfig(baseUrl, token, payload)
                 if (res.isSuccess) {
                     repository.setStorefrontConfigDirty(false)
@@ -907,6 +911,8 @@ class StorefrontCmsViewModel(
                         }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -984,6 +990,8 @@ class StorefrontCmsViewModel(
                         )
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(

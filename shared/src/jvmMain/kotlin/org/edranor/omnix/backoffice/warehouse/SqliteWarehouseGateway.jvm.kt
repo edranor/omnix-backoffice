@@ -191,6 +191,106 @@ class SqliteWarehouseGateway(
         null
     }
 
+    override suspend fun getItemsByIds(inventoryItemIds: Collection<String>): Map<String, WarehouseItemSummary> = withContext(Dispatchers.IO) {
+        val distinctIds = inventoryItemIds
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("ocf_") && !it.startsWith("ord_item_") }
+            .distinct()
+        if (distinctIds.isEmpty()) return@withContext emptyMap()
+        val files = resolveDatabaseFiles()
+        val results = mutableMapOf<String, WarehouseItemSummary>()
+        for (file in files) {
+            val remaining = distinctIds.filterNot { results.containsKey(it) }
+            if (remaining.isEmpty()) break
+            val conn = locator.getConnection(file) ?: continue
+            conn.use { c ->
+                val countryDefaultCol = if (locator.hasColumn(c, "country", "default_channel")) {
+                    "cnt.default_channel AS country_default_channel"
+                } else {
+                    "NULL AS country_default_channel"
+                }
+                val storageLocationCol = locator.getStorageLocationColumn(c)
+                val hasFinancial = locator.hasTable(c, "inventory_item_financial")
+                val askingPriceCol = if (hasFinancial) {
+                    "COALESCE(s.asking_price, iif.current_value) AS asking_price"
+                } else {
+                    "s.asking_price"
+                }
+                val purchasePriceCol = if (hasFinancial && locator.hasColumn(c, "inventory_item_financial", "purchase_price")) {
+                    "iif.purchase_price AS purchase_price"
+                } else {
+                    "NULL AS purchase_price"
+                }
+                val soldPriceCol = if (hasFinancial && locator.hasColumn(c, "inventory_item_financial", "sold_price")) {
+                    "iif.sold_price AS sold_price"
+                } else {
+                    "NULL AS sold_price"
+                }
+                val financialJoin = if (hasFinancial) {
+                    "LEFT JOIN inventory_item_financial iif ON ii.id = iif.inventory_item_id"
+                } else {
+                    ""
+                }
+                for (chunk in remaining.chunked(200)) {
+                    val placeholders = chunk.joinToString(",") { "?" }
+                    val sql = """
+                        SELECT 
+                            ii.id AS inventory_item_id,
+                            ii.reference_item_id,
+                            ii.status,
+                            ii.acquisition_date,
+                            ii.acquired_from,
+                            ii.sold_date,
+                            ii.sold_to,
+                            ii.custom_attributes,
+                            ri.title,
+                            ri.issue_year,
+                            ri.face_value,
+                            ri.face_value_inscription,
+                            ri.additional_text,
+                            ri.details,
+                            cs.code AS category_code,
+                            cs.name AS category_name,
+                            cnt.code AS country_code,
+                            cnt.name AS country_name,
+                            $countryDefaultCol,
+                            $storageLocationCol,
+                            sec.name AS section_name,
+                            cg.code AS condition_code,
+                            cg.description AS condition_name,
+                            s.sku,
+                            s.storefront_listing_id,
+                            s.listing_status,
+                            $askingPriceCol,
+                            $purchasePriceCol,
+                            $soldPriceCol,
+                            s.target_channel,
+                            s.seller_notes,
+                            s.last_error_message
+                        FROM inventory_item ii
+                        LEFT JOIN reference_item ri ON ii.reference_item_id = ri.id
+                        LEFT JOIN category_schema cs ON ri.category_id = cs.id
+                        LEFT JOIN country cnt ON ri.country_id = cnt.id
+                        LEFT JOIN catalog_section sec ON ri.section_id = sec.id
+                        LEFT JOIN condition_grade cg ON ii.condition_id = cg.id
+                        LEFT JOIN inventory_item_storefront s ON ii.id = s.inventory_item_id
+                        $financialJoin
+                        WHERE ii.id IN ($placeholders)
+                    """.trimIndent()
+                    c.prepareStatement(sql).use { stmt ->
+                        chunk.forEachIndexed { idx, id -> stmt.setString(idx + 1, id) }
+                        val rs = stmt.executeQuery()
+                        while (rs.next()) {
+                            val summary = rowMapper.mapRowToSummary(rs)
+                            results[summary.inventoryItemId] = summary
+                        }
+                    }
+                }
+            }
+        }
+        results
+    }
+
     override suspend fun getItemsForSale(): List<WarehouseItemSummary> = withContext(Dispatchers.IO) {
         if (!locator.isOmnixSellingIntegrationEnabled()) return@withContext emptyList()
         val files = resolveDatabaseFiles()

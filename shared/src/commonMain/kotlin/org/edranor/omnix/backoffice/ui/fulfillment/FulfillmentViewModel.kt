@@ -17,6 +17,7 @@
 
 package org.edranor.omnix.backoffice.ui.fulfillment
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -132,7 +133,10 @@ class FulfillmentViewModel(
                             repository.setSetting("storefront_name", config.branding.storeName)
                             repository.setSetting("storefront_tagline", config.branding.tagline)
                         }
-                    } catch (_: Exception) {}
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                    }
                 }
                 val polled = orchestrator?.pollSyncUpdates(sfUrl, sfToken)?.getOrDefault(0) ?: 0
                 val isLoopback = sfUrl.contains("127.0.0.1") || sfUrl.contains("localhost")
@@ -421,6 +425,7 @@ class FulfillmentViewModel(
             )
 
             // Synchronize RESERVED status across BackOffice DB, Omnix Warehouse DB, and remote Storefront
+            var remoteWarning: String? = null
             lifecycleCoordinator.transitionToReserved(
                 inventoryItemId = inventoryItemId,
                 timestamp = nowStr,
@@ -428,6 +433,7 @@ class FulfillmentViewModel(
                 fallbackTitle = itemTitle,
                 agreedPrice = agreedPrice,
                 currency = listing?.currency ?: "GBP",
+                onRemoteWarning = { remoteWarning = it },
             )
 
             // If converted from inquiry, mark inquiry CONVERTED_TO_HOLD
@@ -456,7 +462,8 @@ class FulfillmentViewModel(
 
             closeReservationDialog()
             loadData()
-            _uiState.update { it.copy(feedbackMessage = "Hold confirmed for $buyerName ($resolvedSku).") }
+            val warnSuffix = remoteWarning?.let { " (Storefront sync warning: $it)" }.orEmpty()
+            _uiState.update { it.copy(feedbackMessage = "Hold confirmed for $buyerName ($resolvedSku).$warnSuffix") }
         }
     }
 
@@ -484,6 +491,7 @@ class FulfillmentViewModel(
             val sfUrl = repository.getSetting("storefront_url")
             val sfToken = repository.getSetting("storefront_token")
 
+            val remoteWarnings = mutableListOf<String>()
             for (item in groupItems) {
                 // 1. Mark sold in repository reservation
                 repository.updateReservationStatus(
@@ -504,6 +512,7 @@ class FulfillmentViewModel(
                     currency = item.currency,
                     baseUrlOverride = sfUrl,
                     tokenOverride = sfToken,
+                    onRemoteWarning = { remoteWarnings += it },
                 )
 
                 repository.logSyncEvent(
@@ -520,7 +529,7 @@ class FulfillmentViewModel(
             val orderRef = resolveOrderReference(reservation).removePrefix("REF-")
             if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && orderRef.startsWith("ORD-", ignoreCase = true)) {
                 try {
-                    apiClient.updateOrder(
+                    val ordRes = apiClient.updateOrder(
                         baseUrl = sfUrl,
                         token = sfToken,
                         request = UpdateStorefrontOrderRequest(
@@ -528,15 +537,24 @@ class FulfillmentViewModel(
                             status = "PAID",
                         ),
                     )
-                } catch (_: Exception) {
+                    if (ordRes.isFailure) {
+                        remoteWarnings += ordRes.exceptionOrNull()?.message ?: "Storefront order sync failed"
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    remoteWarnings += e.message ?: "Storefront order sync failed"
                 }
             }
 
             loadData()
+            val warnSuffix = remoteWarnings.distinct().takeIf { it.isNotEmpty() }
+                ?.let { " (Storefront sync warning: ${it.joinToString("; ")})" }
+                .orEmpty()
             val msg = if (groupItems.size > 1) {
-                "Payment cleared! All ${groupItems.size} items in order marked as SOLD."
+                "Payment cleared! All ${groupItems.size} items in order marked as SOLD.$warnSuffix"
             } else {
-                "Payment cleared! Item marked as SOLD."
+                "Payment cleared! Item marked as SOLD.$warnSuffix"
             }
             _uiState.update { it.copy(feedbackMessage = msg) }
         }
@@ -578,9 +596,10 @@ class FulfillmentViewModel(
                 }
 
                 val orderRef = resolveOrderReference(reservation).removePrefix("REF-")
+                var remoteWarning: String? = null
                 if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && orderRef.startsWith("ORD-", ignoreCase = true)) {
                     try {
-                        apiClient.updateOrder(
+                        val ordRes = apiClient.updateOrder(
                             baseUrl = sfUrl,
                             token = sfToken,
                             request = UpdateStorefrontOrderRequest(
@@ -590,17 +609,26 @@ class FulfillmentViewModel(
                                 trackingCarrier = cleanCarrier,
                             ),
                         )
-                    } catch (_: Exception) {
+                        if (ordRes.isFailure) {
+                            remoteWarning = ordRes.exceptionOrNull()?.message ?: "Storefront dispatch sync failed"
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        remoteWarning = e.message ?: "Storefront dispatch sync failed"
                     }
                 }
 
                 loadData()
+                val warnSuffix = remoteWarning?.let { " (Storefront sync warning: $it)" }.orEmpty()
                 _uiState.update {
                     it.copy(
                         dispatchingReservationId = null,
-                        feedbackMessage = "Order $orderRef marked as Dispatched${if (cleanTracking != null) " ($cleanTracking)" else ""}.",
+                        feedbackMessage = "Order $orderRef marked as Dispatched${if (cleanTracking != null) " ($cleanTracking)" else ""}.$warnSuffix",
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -634,9 +662,10 @@ class FulfillmentViewModel(
                     )
                 }
 
+                var remoteWarning: String? = null
                 if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && orderRef.startsWith("ORD-", ignoreCase = true)) {
                     try {
-                        apiClient.updateOrder(
+                        val ordRes = apiClient.updateOrder(
                             baseUrl = sfUrl,
                             token = sfToken,
                             request = UpdateStorefrontOrderRequest(
@@ -646,17 +675,26 @@ class FulfillmentViewModel(
                                 trackingCarrier = null,
                             ),
                         )
-                    } catch (_: Exception) {
+                        if (ordRes.isFailure) {
+                            remoteWarning = ordRes.exceptionOrNull()?.message ?: "Storefront order sync failed"
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        remoteWarning = e.message ?: "Storefront order sync failed"
                     }
                 }
 
                 loadData()
+                val warnSuffix = remoteWarning?.let { " (Storefront sync warning: $it)" }.orEmpty()
                 _uiState.update {
                     it.copy(
                         dispatchingReservationId = null,
-                        feedbackMessage = "Dispatch status undone for order $orderRef. Status restored to Paid.",
+                        feedbackMessage = "Dispatch status undone for order $orderRef. Status restored to Paid.$warnSuffix",
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -713,13 +751,13 @@ class FulfillmentViewModel(
     fun releaseHold(reservation: Storefront_reservation) {
         scope.launch {
             val groupItems = getRelatedOrderReservations(reservation)
-            releaseReservationsInternal(groupItems)
+            val remoteWarnings = releaseReservationsInternal(groupItems).toMutableList()
             val orderRef = resolveOrderReference(reservation).removePrefix("REF-")
             val sfUrl = repository.getSetting("storefront_url")
             val sfToken = repository.getSetting("storefront_token")
             if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && orderRef.startsWith("ORD-", ignoreCase = true)) {
                 try {
-                    apiClient.updateOrder(
+                    val ordRes = apiClient.updateOrder(
                         baseUrl = sfUrl,
                         token = sfToken,
                         request = UpdateStorefrontOrderRequest(
@@ -727,14 +765,23 @@ class FulfillmentViewModel(
                             status = "CANCELLED",
                         ),
                     )
-                } catch (_: Exception) {
+                    if (ordRes.isFailure) {
+                        remoteWarnings += ordRes.exceptionOrNull()?.message ?: "Storefront order sync failed"
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    remoteWarnings += e.message ?: "Storefront order sync failed"
                 }
             }
             loadData()
+            val warnSuffix = remoteWarnings.distinct().takeIf { it.isNotEmpty() }
+                ?.let { " (Storefront sync warning: ${it.joinToString("; ")})" }
+                .orEmpty()
             val msg = if (groupItems.size > 1) {
-                "Order hold released. All ${groupItems.size} items restored to AVAILABLE status."
+                "Order hold released. All ${groupItems.size} items restored to AVAILABLE status.$warnSuffix"
             } else {
-                "Hold released. Item restored to AVAILABLE status."
+                "Hold released. Item restored to AVAILABLE status.$warnSuffix"
             }
             _uiState.update { it.copy(feedbackMessage = msg) }
         }
@@ -755,18 +802,22 @@ class FulfillmentViewModel(
                     postageAmount = 0.0,
                 )
             }
-            releaseReservationsInternal(listOf(reservation))
+            val remoteWarnings = releaseReservationsInternal(listOf(reservation))
             loadData()
+            val warnSuffix = remoteWarnings.distinct().takeIf { it.isNotEmpty() }
+                ?.let { " (Storefront sync warning: ${it.joinToString("; ")})" }
+                .orEmpty()
             _uiState.update {
-                it.copy(feedbackMessage = "Released ${reservation.sku} from order. Item restored to AVAILABLE status.")
+                it.copy(feedbackMessage = "Released ${reservation.sku} from order. Item restored to AVAILABLE status.$warnSuffix")
             }
         }
     }
 
-    private suspend fun releaseReservationsInternal(itemsToRelease: List<Storefront_reservation>) {
+    private suspend fun releaseReservationsInternal(itemsToRelease: List<Storefront_reservation>): List<String> {
         val nowStr = BackofficeRepository.currentIsoTimestamp()
         val sfUrl = repository.getSetting("storefront_url")
         val sfToken = repository.getSetting("storefront_token")
+        val remoteWarnings = mutableListOf<String>()
 
         for (item in itemsToRelease) {
             // 1. Mark reservation expired/released
@@ -787,6 +838,7 @@ class FulfillmentViewModel(
                 currency = item.currency,
                 baseUrlOverride = sfUrl,
                 tokenOverride = sfToken,
+                onRemoteWarning = { remoteWarnings += it },
             )
 
             repository.logSyncEvent(
@@ -798,6 +850,7 @@ class FulfillmentViewModel(
                 summary = "Released hold (${item.sku}); restored to Active listing.",
             )
         }
+        return remoteWarnings
     }
 
     fun printOrderSlip(reservation: Storefront_reservation) =
