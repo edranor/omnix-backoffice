@@ -342,7 +342,7 @@ class PdfOrderSlipPrinter : DocumentPrinter {
                 }
             }.sortedBy { it.storageLocation ?: "ZZZ" }
 
-            val storeName = orders.firstOrNull()?.storeName ?: "Sample Coin Shop"
+            val storeName = orders.firstOrNull()?.storeName ?: org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME
 
             PDDocument().use { doc ->
                 val page = PDPage(PDRectangle.A4)

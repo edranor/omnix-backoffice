@@ -1179,7 +1179,7 @@ private fun MarkdownImageInsertBar(
         OutlinedTextField(
             value = captionText,
             onValueChange = { captionText = it },
-            placeholder = { Text("Image caption (e.g. Sample Seller)", fontSize = 11.sp) },
+            placeholder = { Text("Image caption (e.g. Shop Display)", fontSize = 11.sp) },
             modifier = Modifier.weight(1f),
             singleLine = true,
         )

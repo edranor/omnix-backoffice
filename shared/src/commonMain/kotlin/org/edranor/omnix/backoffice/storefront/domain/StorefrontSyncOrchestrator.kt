@@ -54,7 +54,11 @@ class StorefrontSyncOrchestrator(
     private val warehouseGateway: WarehouseGateway,
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.Default + kotlinx.coroutines.SupervisorJob()),
     private val backupController: DatabaseBackupController? = null,
-) {
+) : java.io.Closeable {
+    override fun close() {
+        stopSyncLoop()
+        scope.coroutineContext[Job]?.cancel()
+    }
     private val json = Json {
         ignoreUnknownKeys = true
         coerceInputValues = true

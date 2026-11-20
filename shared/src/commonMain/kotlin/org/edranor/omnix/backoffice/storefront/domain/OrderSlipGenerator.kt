@@ -32,8 +32,8 @@ data class OrderSlipLineItem(
 
 @Serializable
 data class OrderSlipData(
-    val storeName: String = "Sample Coin Shop",
-    val storeTagline: String? = "Affordable Coins and More",
+    val storeName: String = org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME,
+    val storeTagline: String? = org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_TAGLINE,
     val sellerPostalAddress: String? = null,
     val sellerPaymentInstructions: String? = null,
     val reservationId: String,

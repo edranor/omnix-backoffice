@@ -62,7 +62,10 @@ class CustomersViewModel(
     private val orchestrator: StorefrontSyncOrchestrator? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val warehouseGateway: WarehouseGateway? = null,
-) {
+) : java.io.Closeable {
+    override fun close() {
+        kotlinx.coroutines.CancellationException("CustomersViewModel closed").let { scope.coroutineContext[kotlinx.coroutines.Job]?.cancel(it) }
+    }
     private val _uiState = MutableStateFlow(CustomersUiState())
     val uiState: StateFlow<CustomersUiState> = _uiState.asStateFlow()
     internal val orderAggregator = UnifiedOrderAggregator(repository)

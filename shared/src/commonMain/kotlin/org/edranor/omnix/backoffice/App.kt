@@ -120,6 +120,7 @@ fun App(
     autostartController: BackgroundServiceController? = null,
     filePicker: PlatformFilePicker? = null,
     backupController: DatabaseBackupController? = null,
+    isWindowVisible: Boolean = true,
 ) {
     OmnixBackofficeTheme {
         var currentDestination by remember { mutableStateOf(AppNavigationDestination.DASHBOARD) }
@@ -175,6 +176,28 @@ fun App(
             } else null
         }
 
+        androidx.compose.runtime.DisposableEffect(dashboardViewModel) {
+            onDispose { dashboardViewModel?.close() }
+        }
+        androidx.compose.runtime.DisposableEffect(listingsViewModel) {
+            onDispose { listingsViewModel?.close() }
+        }
+        androidx.compose.runtime.DisposableEffect(fulfillmentViewModel) {
+            onDispose { fulfillmentViewModel?.close() }
+        }
+        androidx.compose.runtime.DisposableEffect(customersViewModel) {
+            onDispose { customersViewModel?.close() }
+        }
+        androidx.compose.runtime.DisposableEffect(reportsViewModel) {
+            onDispose { reportsViewModel?.close() }
+        }
+        androidx.compose.runtime.DisposableEffect(cmsViewModel) {
+            onDispose { cmsViewModel?.close() }
+        }
+        androidx.compose.runtime.DisposableEffect(settingsViewModel) {
+            onDispose { settingsViewModel?.close() }
+        }
+
         androidx.compose.runtime.LaunchedEffect(orchestrator, dashboardViewModel, fulfillmentViewModel, listingsViewModel, customersViewModel) {
             orchestrator?.syncGeneration?.collect { gen ->
                 if (gen > 0L) {
@@ -185,11 +208,22 @@ fun App(
             }
         }
 
-        androidx.compose.runtime.LaunchedEffect(dashboardViewModel, settingsViewModel) {
+        // Visibility- and destination-aware status refresh:
+        // Zero background polling while minimized to tray; gentle 15s lightweight refresh when visible.
+        androidx.compose.runtime.LaunchedEffect(isWindowVisible, currentDestination, dashboardViewModel, settingsViewModel) {
+            if (!isWindowVisible) return@LaunchedEffect
+            when (currentDestination) {
+                AppNavigationDestination.DASHBOARD -> dashboardViewModel?.refreshLocalStatus(includeBackupHealth = false)
+                AppNavigationDestination.SETTINGS -> settingsViewModel?.refreshLocalStatus(includeHeavyDiskScan = true)
+                else -> {}
+            }
             while (true) {
-                kotlinx.coroutines.delay(2000L)
-                dashboardViewModel?.refreshLocalStatus()
-                settingsViewModel?.refreshLocalStatus()
+                kotlinx.coroutines.delay(15_000L)
+                when (currentDestination) {
+                    AppNavigationDestination.DASHBOARD -> dashboardViewModel?.refreshLocalStatus(includeBackupHealth = false)
+                    AppNavigationDestination.SETTINGS -> settingsViewModel?.refreshLocalStatus(includeHeavyDiskScan = false)
+                    else -> {}
+                }
             }
         }
 

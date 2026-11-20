@@ -117,15 +117,15 @@ data class SettingsUiState(
     val invoiceFooterNote: String = "Payment due within 7 days. Please quote invoice number as payment reference.",
     // Shipping Label Template
     val shippingLabelReturnEnabled: Boolean = true,
-    val shippingLabelReturnName: String = "Sample Coin Shop",
-    val shippingLabelReturnAddress: String = "14 Sample Street, Sample Lane\nExample Town, Suffolk, EX1 1AA\nUnited Kingdom",
-    val shippingLabelFooterNote: String = "FRAGILE — PLEASE DO NOT BEND",
+    val shippingLabelReturnName: String = org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME,
+    val shippingLabelReturnAddress: String = org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.RETURN_ADDRESS,
+    val shippingLabelFooterNote: String = org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.SHIPPING_LABEL_FOOTER_NOTE,
     val shippingLabelPrintOrderRef: Boolean = true,
     // Packing Slip Template
-    val packingSlipHeader: String = "Sample Coin Shop",
-    val packingSlipTagline: String = "Affordable Coins and More",
-    val packingSlipInstructions: String = "Cheques and postal orders should be made payable to S. Seller. Please quote order reference on the reverse.",
-    val packingSlipFooterNote: String = "Thank you for collecting with us! 14-day no-quibble return privilege on original holders.",
+    val packingSlipHeader: String = org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME,
+    val packingSlipTagline: String = org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_TAGLINE,
+    val packingSlipInstructions: String = org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.PACKING_SLIP_INSTRUCTIONS,
+    val packingSlipFooterNote: String = org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.PACKING_SLIP_FOOTER_NOTE,
     val packingSlipRemittanceForHoldsOnly: Boolean = true,
     val packingSlipShowTax: Boolean = false,
     // Email Templates

@@ -41,9 +41,12 @@ import androidx.compose.ui.window.rememberWindowState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.edranor.omnix.backoffice.database.BackofficeDatabaseFactory
 import org.edranor.omnix.backoffice.platform.AutostartManager
 import org.edranor.omnix.backoffice.platform.BackupStorageTopology
@@ -74,6 +77,8 @@ fun main(args: Array<String>) {
         println("Omnix BackOffice daemon is already running. Signal sent to display window.")
         exitProcess(0)
     }
+
+    val appBackgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     // 2. Initialize Database & Repositories
     val dbFile = resolveBackofficeDbFile()
@@ -110,7 +115,7 @@ fun main(args: Array<String>) {
         val includeWarehouse = repository.isBackupIncludeWarehouseEnabled()
         val canRunStartupAutoBackup = autoBackupEnabled && (autoBackupDir.isEmpty() || encConfig != null)
         if (canRunStartupAutoBackup) {
-            CoroutineScope(Dispatchers.IO).launch {
+            appBackgroundScope.launch {
                 val res = backupManager.ensureScheduledAutoBackup(
                     intervalHours = autoBackupHours,
                     maxRetained = autoBackupRetained,
@@ -165,9 +170,11 @@ fun main(args: Array<String>) {
     val servicesStopped = AtomicBoolean(false)
     fun shutdownServices() {
         if (servicesStopped.compareAndSet(false, true)) {
-            orchestrator.stopSyncLoop()
+            appBackgroundScope.cancel()
+            orchestrator.close()
             localServer.stop(gracePeriodMillis = 100L, timeoutMillis = 500L)
             apiClient.close()
+            warehouseGateway.close()
         }
     }
 
@@ -195,11 +202,13 @@ fun main(args: Array<String>) {
         @OptIn(FlowPreview::class)
         LaunchedEffect(windowState) {
             snapshotFlow {
-                Triple(windowState.placement, windowState.size, windowState.position)
+                captureWindowBoundsSnapshot(windowState)
             }
                 .debounce(300L)
-                .collectLatest {
-                    persistWindowBounds(repository, windowState)
+                .collectLatest { bounds ->
+                    withContext(Dispatchers.IO) {
+                        persistWindowBoundsSnapshot(repository, bounds)
+                    }
                 }
         }
 
@@ -240,7 +249,10 @@ fun main(args: Array<String>) {
                 Item("Open Omnix BackOffice", onClick = { isWindowVisible = true })
                 Separator()
                 Item("Exit", onClick = {
-                    persistWindowBounds(repository, windowState)
+                    val snapshot = captureWindowBoundsSnapshot(windowState)
+                    appBackgroundScope.launch {
+                        persistWindowBoundsSnapshot(repository, snapshot)
+                    }
                     shutdownServices()
                     exitApplication()
                 })
@@ -250,7 +262,10 @@ fun main(args: Array<String>) {
         Window(
             visible = isWindowVisible,
             onCloseRequest = {
-                persistWindowBounds(repository, windowState)
+                val snapshot = captureWindowBoundsSnapshot(windowState)
+                appBackgroundScope.launch {
+                    persistWindowBoundsSnapshot(repository, snapshot)
+                }
                 when (DaemonLifecyclePolicy.resolveWindowCloseAction(repository)) {
                     WindowCloseAction.MINIMIZE_TO_TRAY -> {
                         isWindowVisible = false
@@ -276,6 +291,7 @@ fun main(args: Array<String>) {
                 autostartController = autostartManager,
                 filePicker = filePicker,
                 backupController = backupManager,
+                isWindowVisible = isWindowVisible,
             )
         }
     }
@@ -335,20 +351,49 @@ private fun resolveInitialWindowBounds(repository: BackofficeRepository): Initia
     )
 }
 
-private fun persistWindowBounds(repository: BackofficeRepository, windowState: WindowState) {
+private data class WindowBoundsSnapshot(
+    val placement: WindowPlacement,
+    val widthDp: Int?,
+    val heightDp: Int?,
+    val xDp: Int?,
+    val yDp: Int?,
+)
+
+private fun captureWindowBoundsSnapshot(windowState: WindowState): WindowBoundsSnapshot {
+    if (windowState.placement != WindowPlacement.Floating) {
+        return WindowBoundsSnapshot(
+            placement = windowState.placement,
+            widthDp = null,
+            heightDp = null,
+            xDp = null,
+            yDp = null,
+        )
+    }
+    val w = windowState.size.width.value
+    val h = windowState.size.height.value
+    val validSize = w.isFinite() && h.isFinite() && w >= 600f && h >= 400f
+    val pos = windowState.position
+    val absPos = (pos as? WindowPosition.Absolute)?.takeIf { it.x.value.isFinite() && it.y.value.isFinite() }
+    return WindowBoundsSnapshot(
+        placement = windowState.placement,
+        widthDp = if (validSize) w.toInt() else null,
+        heightDp = if (validSize) h.toInt() else null,
+        xDp = absPos?.x?.value?.toInt(),
+        yDp = absPos?.y?.value?.toInt(),
+    )
+}
+
+private fun persistWindowBoundsSnapshot(repository: BackofficeRepository, bounds: WindowBoundsSnapshot) {
     try {
-        repository.setSetting("window_placement", windowState.placement.name)
-        if (windowState.placement == WindowPlacement.Floating) {
-            val w = windowState.size.width.value
-            val h = windowState.size.height.value
-            if (w.isFinite() && h.isFinite() && w >= 600f && h >= 400f) {
-                repository.setSetting("window_width_dp", w.toInt().toString())
-                repository.setSetting("window_height_dp", h.toInt().toString())
+        repository.transaction {
+            repository.setSetting("window_placement", bounds.placement.name)
+            if (bounds.widthDp != null && bounds.heightDp != null) {
+                repository.setSetting("window_width_dp", bounds.widthDp.toString())
+                repository.setSetting("window_height_dp", bounds.heightDp.toString())
             }
-            val pos = windowState.position
-            if (pos is WindowPosition.Absolute && pos.x.value.isFinite() && pos.y.value.isFinite()) {
-                repository.setSetting("window_x_dp", pos.x.value.toInt().toString())
-                repository.setSetting("window_y_dp", pos.y.value.toInt().toString())
+            if (bounds.xDp != null && bounds.yDp != null) {
+                repository.setSetting("window_x_dp", bounds.xDp.toString())
+                repository.setSetting("window_y_dp", bounds.yDp.toString())
             }
         }
     } catch (_: Exception) {

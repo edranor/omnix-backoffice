@@ -29,14 +29,18 @@ import org.edranor.omnix.backoffice.database.Storefront_reservation
 import org.edranor.omnix.backoffice.database.Sync_event_log
 import org.edranor.omnix.backoffice.platform.BackupEncryptionConfig
 import org.edranor.omnix.backoffice.platform.BackofficeSecretVault
+import org.edranor.omnix.backoffice.storefront.domain.EmailTemplatesConfig
 import org.edranor.omnix.backoffice.storefront.domain.PluginStateDto
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateConfig
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateOption
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontBranding
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontConfigPayload
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontContactPage
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontCustomerAddressDto
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontCustomerDto
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontTermsPage
 
 class BackofficeRepository(
     private val db: BackofficeDatabase,
@@ -490,11 +494,11 @@ class BackofficeRepository(
     // Settings
     fun getSetting(key: String): String? {
         val stored = readDecryptedSetting(key) ?: return null
-        if (key == "smtp_pass" || key.endsWith("_json")) {
+        if (key == BackofficeSettingKeys.SMTP_PASS || key.endsWith("_json")) {
             return stored
         }
         val raw = stored.trim()
-        if (key in setOf("storefront_token", "pulse_api_key", "local_ipc_token")) {
+        if (key in setOf(BackofficeSettingKeys.STOREFRONT_TOKEN, BackofficeSettingKeys.PULSE_API_KEY, BackofficeSettingKeys.LOCAL_IPC_TOKEN)) {
             return raw
         }
         return if (raw.length >= 2 && ((raw.startsWith("'") && raw.endsWith("'")) || (raw.startsWith("\"") && raw.endsWith("\"")))) {
@@ -503,6 +507,18 @@ class BackofficeRepository(
             raw
         }
     }
+
+    fun getStringSetting(key: String, default: String = ""): String =
+        getSetting(key)?.takeIf { it.isNotBlank() } ?: default
+
+    fun getIntSetting(key: String, default: Int): Int =
+        getSetting(key)?.trim('\'', '"', ' ')?.toIntOrNull() ?: default
+
+    fun getDoubleSetting(key: String, default: Double): Double =
+        getSetting(key)?.trim('\'', '"', ' ')?.toDoubleOrNull() ?: default
+
+    fun getBooleanSetting(key: String, default: Boolean): Boolean =
+        getSetting(key)?.trim('\'', '"', ' ')?.lowercase()?.toBooleanStrictOrNull() ?: default
 
     fun setSetting(key: String, value: String) {
         synchronized(writeLock) {
@@ -515,9 +531,42 @@ class BackofficeRepository(
         }
     }
 
-    fun isDaemonPaused(): Boolean {
-        return getSetting("sync_daemon_paused")?.lowercase()?.toBooleanStrictOrNull() ?: false
+    fun getMinimumBundleValue(): Double =
+        getDoubleSetting(BackofficeSettingKeys.MINIMUM_BUNDLE_VALUE, 5.00).coerceAtLeast(0.0)
+
+    fun setMinimumBundleValue(value: Double) {
+        setSetting(BackofficeSettingKeys.MINIMUM_BUNDLE_VALUE, value.coerceAtLeast(0.0).toString())
     }
+
+    fun loadEmailTemplatesConfig(): EmailTemplatesConfig {
+        val defaults = MerchantDefaults.EMAIL_TEMPLATES
+        return EmailTemplatesConfig(
+            dispatchedSubject = getSetting(BackofficeSettingKeys.TEMPLATE_EMAIL_DISPATCHED_SUBJECT) ?: defaults.dispatchedSubject,
+            dispatchedBody = getSetting(BackofficeSettingKeys.TEMPLATE_EMAIL_DISPATCHED_BODY) ?: defaults.dispatchedBody,
+            invoiceSubject = getSetting(BackofficeSettingKeys.TEMPLATE_EMAIL_INVOICE_SUBJECT) ?: defaults.invoiceSubject,
+            invoiceBody = getSetting(BackofficeSettingKeys.TEMPLATE_EMAIL_INVOICE_BODY) ?: defaults.invoiceBody,
+            paymentSubject = getSetting(BackofficeSettingKeys.TEMPLATE_EMAIL_PAYMENT_SUBJECT) ?: defaults.paymentSubject,
+            paymentBody = getSetting(BackofficeSettingKeys.TEMPLATE_EMAIL_PAYMENT_BODY) ?: defaults.paymentBody,
+            enquiryReplySubject = getSetting(BackofficeSettingKeys.TEMPLATE_EMAIL_ENQUIRY_SUBJECT) ?: defaults.enquiryReplySubject,
+            enquiryReplyBody = getSetting(BackofficeSettingKeys.TEMPLATE_EMAIL_ENQUIRY_BODY) ?: defaults.enquiryReplyBody,
+        )
+    }
+
+    fun saveEmailTemplatesConfig(templates: EmailTemplatesConfig) {
+        transaction {
+            setSetting(BackofficeSettingKeys.TEMPLATE_EMAIL_DISPATCHED_SUBJECT, templates.dispatchedSubject.trim())
+            setSetting(BackofficeSettingKeys.TEMPLATE_EMAIL_DISPATCHED_BODY, templates.dispatchedBody)
+            setSetting(BackofficeSettingKeys.TEMPLATE_EMAIL_INVOICE_SUBJECT, templates.invoiceSubject.trim())
+            setSetting(BackofficeSettingKeys.TEMPLATE_EMAIL_INVOICE_BODY, templates.invoiceBody)
+            setSetting(BackofficeSettingKeys.TEMPLATE_EMAIL_PAYMENT_SUBJECT, templates.paymentSubject.trim())
+            setSetting(BackofficeSettingKeys.TEMPLATE_EMAIL_PAYMENT_BODY, templates.paymentBody)
+            setSetting(BackofficeSettingKeys.TEMPLATE_EMAIL_ENQUIRY_SUBJECT, templates.enquiryReplySubject.trim())
+            setSetting(BackofficeSettingKeys.TEMPLATE_EMAIL_ENQUIRY_BODY, templates.enquiryReplyBody)
+        }
+    }
+
+    fun isDaemonPaused(): Boolean =
+        getBooleanSetting(BackofficeSettingKeys.SYNC_DAEMON_PAUSED, false)
 
     fun isDaemonServiceActive(): Boolean = !isDaemonPaused()
 
@@ -826,11 +875,19 @@ class BackofficeRepository(
 
     fun saveStorefrontConfigSnapshot(payload: StorefrontConfigPayload) {
         val encoded = encodeJson.encodeToString(StorefrontConfigPayload.serializer(), payload)
-        setSetting("storefront_config_json", encoded)
+        setSetting(BackofficeSettingKeys.STOREFRONT_CONFIG_JSON, encoded)
+    }
+
+    fun hasStorefrontConfigSnapshot(): Boolean {
+        return try {
+            !queries.getSetting(BackofficeSettingKeys.STOREFRONT_CONFIG_JSON).executeAsOneOrNull().isNullOrBlank()
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun getStorefrontConfigSnapshot(): StorefrontConfigPayload? {
-        val raw = getRawSetting("storefront_config_json")
+        val raw = getRawSetting(BackofficeSettingKeys.STOREFRONT_CONFIG_JSON)
         if (raw.isNullOrBlank()) return null
         return try {
             json.decodeFromString(StorefrontConfigPayload.serializer(), raw)
@@ -839,13 +896,49 @@ class BackofficeRepository(
         }
     }
 
+    /**
+     * Atomically updates the local `storefront_config_json` snapshot by applying [transform]
+     * to the existing snapshot (or a baseline built from current local settings if none exists yet).
+     * Prevents split-brain clobbering between Storefront CMS and Settings tabs.
+     */
+    fun updateStorefrontConfigSnapshot(
+        transform: (StorefrontConfigPayload) -> StorefrontConfigPayload,
+    ): StorefrontConfigPayload {
+        return synchronized(writeLock) {
+            val existing = getStorefrontConfigSnapshot() ?: StorefrontConfigPayload(
+                branding = StorefrontBranding(
+                    storeName = getStringSetting(BackofficeSettingKeys.STOREFRONT_NAME, MerchantDefaults.STORE_NAME),
+                    tagline = getSetting(BackofficeSettingKeys.STOREFRONT_TAGLINE) ?: MerchantDefaults.STORE_TAGLINE,
+                    publicUrl = getSetting(BackofficeSettingKeys.STOREFRONT_PUBLIC_URL)?.ifBlank { null },
+                    logoImageHash = getSetting(BackofficeSettingKeys.STOREFRONT_LOGO_HASH)?.ifBlank { null },
+                    heroBannerImageHash = getSetting(BackofficeSettingKeys.STOREFRONT_BANNER_HASH)?.ifBlank { null },
+                    themePreset = getStringSetting(BackofficeSettingKeys.STOREFRONT_THEME, "OMNIX_CLASSIC"),
+                    accentColorHex = getStringSetting(BackofficeSettingKeys.STOREFRONT_ACCENT, "#041E49"),
+                ),
+                contactPage = StorefrontContactPage(),
+                termsPage = StorefrontTermsPage(),
+                shippingRates = ShippingRateConfig(
+                    options = getShippingRateOptions(),
+                    ukRate = getDoubleSetting(BackofficeSettingKeys.SHIPPING_RATE_UK, 1.25),
+                    europeRate = getDoubleSetting(BackofficeSettingKeys.SHIPPING_RATE_EUROPE, 4.00),
+                    restOfWorldRate = getDoubleSetting(BackofficeSettingKeys.SHIPPING_RATE_ROW, 6.00),
+                    minimumBundleValue = getMinimumBundleValue(),
+                ),
+                emailTemplates = loadEmailTemplatesConfig(),
+            )
+            val updated = transform(existing)
+            saveStorefrontConfigSnapshot(updated)
+            updated
+        }
+    }
+
     fun savePluginsSnapshot(plugins: List<PluginStateDto>) {
         val encoded = encodeJson.encodeToString(ListSerializer(PluginStateDto.serializer()), plugins)
-        setSetting("storefront_plugins_json", encoded)
+        setSetting(BackofficeSettingKeys.STOREFRONT_PLUGINS_JSON, encoded)
     }
 
     fun getPluginsSnapshot(): List<PluginStateDto> {
-        val raw = getRawSetting("storefront_plugins_json")
+        val raw = getRawSetting(BackofficeSettingKeys.STOREFRONT_PLUGINS_JSON)
         if (raw.isNullOrBlank()) return emptyList()
         return try {
             json.decodeFromString(ListSerializer(PluginStateDto.serializer()), raw)
@@ -855,11 +948,11 @@ class BackofficeRepository(
     }
 
     fun isStorefrontConfigDirty(): Boolean {
-        return getSetting("storefront_config_dirty")?.equals("true", ignoreCase = true) == true
+        return getBooleanSetting(BackofficeSettingKeys.STOREFRONT_CONFIG_DIRTY, false)
     }
 
     fun setStorefrontConfigDirty(dirty: Boolean) {
-        setSetting("storefront_config_dirty", if (dirty) "true" else "false")
+        setSetting(BackofficeSettingKeys.STOREFRONT_CONFIG_DIRTY, if (dirty) "true" else "false")
     }
 
     fun saveCmsAsset(

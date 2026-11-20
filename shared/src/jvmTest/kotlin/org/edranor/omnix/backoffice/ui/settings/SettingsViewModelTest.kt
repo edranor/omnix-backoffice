@@ -286,6 +286,7 @@ class SettingsViewModelTest {
 
         var callbackFired = false
         viewModel.toggleDaemon(false) { callbackFired = true }
+        advanceUntilIdle()
 
         assertTrue(callbackFired)
         assertFalse(viewModel.uiState.value.isDaemonRunning)
@@ -293,6 +294,7 @@ class SettingsViewModelTest {
         assertEquals(WindowCloseAction.EXIT_APPLICATION, DaemonLifecyclePolicy.resolveWindowCloseAction(repository))
 
         viewModel.toggleDaemon(true)
+        advanceUntilIdle()
         assertTrue(viewModel.uiState.value.isDaemonRunning)
         assertEquals("false", repository.getSetting("sync_daemon_paused"))
         assertEquals(WindowCloseAction.MINIMIZE_TO_TRAY, DaemonLifecyclePolicy.resolveWindowCloseAction(repository))
@@ -413,8 +415,8 @@ class SettingsViewModelTest {
         }
 
         // Check defaults
-        assertEquals("Sample Coin Shop", viewModel.uiState.value.shippingLabelReturnName)
-        assertEquals("Sample Coin Shop", viewModel.uiState.value.packingSlipHeader)
+        assertEquals(org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME, viewModel.uiState.value.shippingLabelReturnName)
+        assertEquals(org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME, viewModel.uiState.value.packingSlipHeader)
         assertEquals("FRAGILE — PLEASE DO NOT BEND", viewModel.uiState.value.shippingLabelFooterNote)
         assertTrue(viewModel.uiState.value.shippingLabelReturnEnabled)
         assertTrue(viewModel.uiState.value.packingSlipRemittanceForHoldsOnly)
@@ -477,10 +479,10 @@ class SettingsViewModelTest {
         }
 
         assertTrue(resetFired)
-        assertEquals("Sample Coin Shop", viewModel.uiState.value.shippingLabelReturnName)
+        assertEquals(org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME, viewModel.uiState.value.shippingLabelReturnName)
         assertTrue(viewModel.uiState.value.shippingLabelReturnEnabled)
-        assertEquals("Sample Coin Shop", viewModel.uiState.value.packingSlipHeader)
-        assertEquals("Sample Coin Shop", repository.getSetting("shipping_label_return_name"))
+        assertEquals(org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME, viewModel.uiState.value.packingSlipHeader)
+        assertEquals(org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME, repository.getSetting("shipping_label_return_name"))
         assertEquals("true", repository.getSetting("shipping_label_return_enabled"))
     }
 

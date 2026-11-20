@@ -54,7 +54,10 @@ class FulfillmentViewModel(
     private val documentPrinter: DocumentPrinter? = null,
     private val orchestrator: StorefrontSyncOrchestrator? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
-) {
+) : java.io.Closeable {
+    override fun close() {
+        scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
     private val json = Json {
         ignoreUnknownKeys = true
         coerceInputValues = true
@@ -220,7 +223,7 @@ class FulfillmentViewModel(
     )
 
     fun selectInquiry(inquiry: Storefront_inquiry) {
-        val initialReserved = checkIsItemReserved(inquiry, null)
+        val initialReserved = checkIsItemReservedInMemory(inquiry, null, _uiState.value.reservations)
         _uiState.update {
             it.copy(
                 selectedInquiry = inquiry,
@@ -228,6 +231,37 @@ class FulfillmentViewModel(
             )
         }
         loadItemDetailsForInquiry(inquiry)
+    }
+
+    private fun checkIsItemReservedInMemory(
+        inquiry: Storefront_inquiry?,
+        itemSummary: WarehouseItemSummary?,
+        reservations: List<Storefront_reservation>,
+    ): Boolean {
+        if (inquiry == null && itemSummary == null) return false
+        if (inquiry != null && inquiry.status.uppercase() in listOf("CONVERTED_TO_HOLD", "RESERVED", "CONVERTED")) {
+            return true
+        }
+        val itemId = inquiry?.inventory_item_id?.takeIf { it.isNotBlank() }
+            ?: itemSummary?.inventoryItemId?.takeIf { it.isNotBlank() }
+        val sku = inquiry?.sku?.takeIf { it.isNotBlank() }
+            ?: itemSummary?.sku?.takeIf { it.isNotBlank() }
+        val hasActiveReservation = reservations.any { res ->
+            res.status.uppercase() in listOf("PENDING_PAYMENT", "PAID_SOLD") && (
+                (inquiry != null && res.source_inquiry_id == inquiry.inquiry_id) ||
+                    (itemId != null && res.inventory_item_id == itemId) ||
+                    (sku != null && res.sku.equals(sku, ignoreCase = true))
+                )
+        }
+        if (hasActiveReservation) return true
+        if (itemSummary != null) {
+            if (itemSummary.status.uppercase() in listOf("RESERVED", "SOLD") ||
+                itemSummary.storefrontStatus?.uppercase() in listOf("RESERVED", "SOLD")
+            ) {
+                return true
+            }
+        }
+        return false
     }
 
     private fun loadItemDetailsForInquiry(inquiry: Storefront_inquiry) {

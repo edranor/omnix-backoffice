@@ -76,7 +76,10 @@ class ReportsViewModel(
     private val documentPrinter: DocumentPrinter? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val referenceDateProvider: () -> LocalDate = { LocalDate.now() },
-) {
+) : java.io.Closeable {
+    override fun close() {
+        scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
     private val json = Json { ignoreUnknownKeys = true }
     internal val orderAggregator = UnifiedOrderAggregator(repository)
 

@@ -21,6 +21,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,6 +32,8 @@ import org.edranor.omnix.backoffice.platform.DatabaseBackupController
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
 import org.edranor.omnix.backoffice.platform.generateBackupRecoveryPassphrase
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
+import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
+import org.edranor.omnix.backoffice.storefront.data.MerchantDefaults
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.ApiKeysStatusResponse
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateConfig
@@ -48,9 +51,15 @@ class SettingsViewModel(
     private val documentPrinter: DocumentPrinter? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val backupController: DatabaseBackupController? = null,
-) {
+) : java.io.Closeable {
     private val _uiState = MutableStateFlow(SettingsUiState())
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
+    @Volatile
+    private var lastBackupDiskScanMs: Long = 0L
+
+    override fun close() {
+        scope.cancel()
+    }
 
     internal val templatesAndPrintCoordinator = SettingsTemplatesAndPrintCoordinator(
         repository = repository,
@@ -85,7 +94,7 @@ class SettingsViewModel(
         loadSettings()
     }
 
-    fun refreshLocalStatus() {
+    fun refreshLocalStatus(includeHeavyDiskScan: Boolean = false) {
         scope.launch {
             val daemonPaused = repository.isDaemonPaused()
             val isWhAvailable = try { warehouseGateway.isAvailable() } catch (_: Exception) { false }
@@ -94,22 +103,31 @@ class SettingsViewModel(
             } else emptyList()
             val encCfg = try { repository.loadBackupEncryptionConfig() } catch (_: Exception) { null }
             backupController?.setEncryptionConfig(encCfg)
-            val backups = try { backupController?.listLocalBackups().orEmpty() } catch (_: Exception) { emptyList() }
-            val backupHealth = backupVaultCoordinator.computeCurrentBackupHealth()
+
+            val nowMs = System.currentTimeMillis()
+            val shouldScanDisk = includeHeavyDiskScan || (nowMs - lastBackupDiskScanMs >= BACKUP_DISK_SCAN_TTL_MS)
+            val backups = if (shouldScanDisk) {
+                try { backupController?.listLocalBackups().orEmpty() } catch (_: Exception) { emptyList() }
+            } else null
+            val backupHealth = if (shouldScanDisk) {
+                lastBackupDiskScanMs = nowMs
+                backupVaultCoordinator.computeCurrentBackupHealth()
+            } else null
+
             val custCount = try { repository.countStorefrontCustomers() } catch (_: Exception) { 0L }
             val ordCount = try { repository.countStorefrontOrders() } catch (_: Exception) { 0L }
             val assetCount = try { repository.countCmsAssets() } catch (_: Exception) { 0L }
-            val hasCfg = try { repository.getStorefrontConfigSnapshot() != null } catch (_: Exception) { false }
+            val hasCfg = try { repository.hasStorefrontConfigSnapshot() } catch (_: Exception) { false }
             _uiState.update {
                 it.copy(
                     isDaemonRunning = !daemonPaused,
                     isWarehouseConnected = isWhAvailable,
                     connectedDatabases = dbNames,
-                    localBackups = backups,
+                    localBackups = backups ?: it.localBackups,
                     isBackupEncryptionConfigured = encCfg != null,
                     backupKeyFingerprint = encCfg?.keyFingerprint,
                     encryptLocalSnapshots = encCfg?.encryptLocalSnapshots ?: false,
-                    backupHealth = backupHealth,
+                    backupHealth = backupHealth ?: it.backupHealth,
                     mirroredCustomerCount = custCount,
                     mirroredOrderCount = ordCount,
                     mirroredCmsAssetCount = assetCount,
@@ -126,11 +144,11 @@ class SettingsViewModel(
     }
 
     private suspend fun executeLoadSettings(preserveFeedback: Boolean = false) {
-        val url = repository.getSetting("storefront_url") ?: "https://storefront.example.com"
-        val token = repository.getSetting("storefront_token") ?: ""
-        val cachedPulseKey = repository.getSetting("pulse_api_key") ?: ""
-        val interval = repository.getSetting("storefront_sync_interval")?.trim('\'', '"', ' ')?.toIntOrNull() ?: 30
-        val savedPath = repository.getSetting("warehouse_db_path")
+        val url = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: "https://storefront.example.com"
+        val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) ?: ""
+        val cachedPulseKey = repository.getSetting(BackofficeSettingKeys.PULSE_API_KEY) ?: ""
+        val interval = repository.getIntSetting(BackofficeSettingKeys.STOREFRONT_SYNC_INTERVAL, 30)
+        val savedPath = repository.getSetting(BackofficeSettingKeys.WAREHOUSE_DB_PATH)
         val resolved = warehouseGateway.getResolvedDatabasePath()
         val dbPath = savedPath?.takeIf { it.isNotBlank() } ?: resolved ?: "~/.local/share/omnix/omnix.db"
 
@@ -141,66 +159,64 @@ class SettingsViewModel(
         val autostartSupported = autostartController?.isAutostartSupported ?: false
         val autostartEnabled = autostartController?.isAutostartEnabled() ?: false
         val command = autostartController?.getAutostartCommand()
-        val allowZeroPrice = repository.getSetting("allow_zero_price_items")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false
-        val minBundleVal = repository.getSetting("minimum_bundle_value")?.trim('\'', '"', ' ')?.toDoubleOrNull() ?: 5.00
+        val allowZeroPrice = repository.getBooleanSetting(BackofficeSettingKeys.ALLOW_ZERO_PRICE_ITEMS, false)
+        val minBundleVal = repository.getMinimumBundleValue()
         val daemonPaused = repository.isDaemonPaused()
 
         val detectedPrinters = documentPrinter?.getAvailablePrinters() ?: emptyList()
-        val savedDocPrinter = repository.getSetting("printer_document") ?: "SYSTEM_DEFAULT"
-        val savedLabelPrinter = repository.getSetting("printer_label") ?: "SYSTEM_DEFAULT"
-        val savedOutputMode = repository.getSetting("print_output_mode") ?: "VIEWER"
+        val savedDocPrinter = repository.getSetting(BackofficeSettingKeys.PRINTER_DOCUMENT) ?: "SYSTEM_DEFAULT"
+        val savedLabelPrinter = repository.getSetting(BackofficeSettingKeys.PRINTER_LABEL) ?: "SYSTEM_DEFAULT"
+        val savedOutputMode = repository.getSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE) ?: "VIEWER"
 
-        val returnEnabled = repository.getSetting("shipping_label_return_enabled")?.toBooleanStrictOrNull() ?: true
-        val returnName = repository.getSetting("shipping_label_return_name")?.takeIf { it.isNotBlank() }
-            ?: repository.getSetting("storefront_name") ?: "Sample Coin Shop"
-        val returnAddr = repository.getSetting("shipping_label_return_address")?.takeIf { it.isNotBlank() }
-            ?: repository.getSetting("seller_postal_address") ?: "14 Sample Street, Sample Lane\nExample Town, Suffolk, EX1 1AA\nUnited Kingdom"
-        val labelFooter = repository.getSetting("shipping_label_footer_note") ?: "FRAGILE — PLEASE DO NOT BEND"
-        val printRef = repository.getSetting("shipping_label_print_order_ref")?.toBooleanStrictOrNull() ?: true
+        val returnEnabled = repository.getBooleanSetting(BackofficeSettingKeys.SHIPPING_LABEL_RETURN_ENABLED, true)
+        val returnName = repository.getSetting(BackofficeSettingKeys.SHIPPING_LABEL_RETURN_NAME)?.takeIf { it.isNotBlank() }
+            ?: repository.getSetting(BackofficeSettingKeys.STOREFRONT_NAME) ?: MerchantDefaults.STORE_NAME
+        val returnAddr = repository.getSetting(BackofficeSettingKeys.SHIPPING_LABEL_RETURN_ADDRESS)?.takeIf { it.isNotBlank() }
+            ?: repository.getSetting(BackofficeSettingKeys.SELLER_POSTAL_ADDRESS) ?: MerchantDefaults.RETURN_ADDRESS
+        val labelFooter = repository.getSetting(BackofficeSettingKeys.SHIPPING_LABEL_FOOTER_NOTE)
+            ?: MerchantDefaults.SHIPPING_LABEL_FOOTER_NOTE
+        val printRef = repository.getBooleanSetting(BackofficeSettingKeys.SHIPPING_LABEL_PRINT_ORDER_REF, true)
 
-        val slipHdr = repository.getSetting("packing_slip_header")?.takeIf { it.isNotBlank() }
-            ?: repository.getSetting("storefront_name") ?: "Sample Coin Shop"
-        val slipTag = repository.getSetting("packing_slip_tagline")?.takeIf { it.isNotBlank() }
-            ?: repository.getSetting("storefront_tagline") ?: "Affordable Coins and More"
-        val slipInstr = repository.getSetting("packing_slip_instructions")?.takeIf { it.isNotBlank() }
-            ?: repository.getSetting("seller_payment_instructions")
-            ?: "Cheques and postal orders should be made payable to S. Seller. Please quote order reference on the reverse."
-        val slipFoot = repository.getSetting("packing_slip_footer_note")
-            ?: "Thank you for collecting with us! 14-day no-quibble return privilege on original holders."
-        val remitHoldsOnly = repository.getSetting("packing_slip_remittance_holds_only")?.toBooleanStrictOrNull() ?: true
-        val showTaxOnSlip = repository.getSetting("packing_slip_show_tax")?.toBooleanStrictOrNull() ?: false
+        val slipHdr = repository.getSetting(BackofficeSettingKeys.PACKING_SLIP_HEADER)?.takeIf { it.isNotBlank() }
+            ?: repository.getSetting(BackofficeSettingKeys.STOREFRONT_NAME) ?: MerchantDefaults.STORE_NAME
+        val slipTag = repository.getSetting(BackofficeSettingKeys.PACKING_SLIP_TAGLINE)?.takeIf { it.isNotBlank() }
+            ?: repository.getSetting(BackofficeSettingKeys.STOREFRONT_TAGLINE) ?: MerchantDefaults.STORE_TAGLINE
+        val slipInstr = repository.getSetting(BackofficeSettingKeys.PACKING_SLIP_INSTRUCTIONS)?.takeIf { it.isNotBlank() }
+            ?: repository.getSetting(BackofficeSettingKeys.SELLER_PAYMENT_INSTRUCTIONS)
+            ?: MerchantDefaults.PACKING_SLIP_INSTRUCTIONS
+        val slipFoot = repository.getSetting(BackofficeSettingKeys.PACKING_SLIP_FOOTER_NOTE)
+            ?: MerchantDefaults.PACKING_SLIP_FOOTER_NOTE
+        val remitHoldsOnly = repository.getBooleanSetting(BackofficeSettingKeys.PACKING_SLIP_REMITTANCE_HOLDS_ONLY, true)
+        val showTaxOnSlip = repository.getBooleanSetting(BackofficeSettingKeys.PACKING_SLIP_SHOW_TAX, false)
 
-        val emDispSub = repository.getSetting("template_email_dispatched_subject") ?: "{storeName} — Order {orderNumber} Dispatched"
-        val emDispBody = repository.getSetting("template_email_dispatched_body")
-            ?: "Hello {customerName},\n\nGreat news! Your order {orderNumber} has been dispatched via {shippingMethod}.{trackingInfo}\n\nThank you for collecting with {storeName}!"
-        val emInvSub = repository.getSetting("template_email_invoice_subject") ?: "{storeName} — Invoice Order Received ({orderNumber})"
-        val emInvBody = repository.getSetting("template_email_invoice_body")
-            ?: "Hello {customerName},\n\nThank you for your order {orderNumber} ({itemCount} item(s), Total: £{totalAmount}).\n\nYour items are reserved while we prepare and send your invoice.\n\nBest regards,\n{storeName}"
-        val emPaySub = repository.getSetting("template_email_payment_subject") ?: "{storeName} — Payment Confirmed for Order {orderNumber}"
-        val emPayBody = repository.getSetting("template_email_payment_body")
-            ?: "Hello {customerName},\n\nWe have received your {paymentMethod} payment of £{totalAmount} for Order {orderNumber}.\n\nYour items are now being prepared for dispatch to:\n{shippingAddress}\n\nBest regards,\n{storeName}"
-        val emEnqSub = repository.getSetting("template_email_enquiry_subject") ?: "Re: [{sku}] {itemTitle}"
-        val emEnqBody = repository.getSetting("template_email_enquiry_body")
-            ?: "Hello {customerName},\n\nThank you for contacting {storeName} regarding {itemTitle} ({sku}).\n\n\n\nBest regards,\n{storeName}"
+        val emailTemplates = repository.loadEmailTemplatesConfig()
+        val emDispSub = emailTemplates.dispatchedSubject
+        val emDispBody = emailTemplates.dispatchedBody
+        val emInvSub = emailTemplates.invoiceSubject
+        val emInvBody = emailTemplates.invoiceBody
+        val emPaySub = emailTemplates.paymentSubject
+        val emPayBody = emailTemplates.paymentBody
+        val emEnqSub = emailTemplates.enquiryReplySubject
+        val emEnqBody = emailTemplates.enquiryReplyBody
 
-        val savedInvoicePrinter = repository.getSetting("printer_invoice") ?: "SYSTEM_DEFAULT"
-        val invPrefix = repository.getSetting("invoice_prefix") ?: "INV-"
-        val invDueDays = repository.getSetting("invoice_due_days")?.toIntOrNull() ?: 7
-        val invVat = repository.getSetting("invoice_vat_number") ?: ""
-        val invBankName = repository.getSetting("invoice_bank_name") ?: ""
-        val invBankAccName = repository.getSetting("invoice_bank_account_name") ?: ""
-        val invBankSort = repository.getSetting("invoice_bank_sort_code") ?: ""
-        val invBankAccNo = repository.getSetting("invoice_bank_account_number") ?: ""
-        val invBankIban = repository.getSetting("invoice_bank_iban") ?: ""
-        val invFoot = repository.getSetting("invoice_footer_note")
-            ?: "Payment due within 7 days. Please quote invoice number as payment reference."
+        val savedInvoicePrinter = repository.getSetting(BackofficeSettingKeys.PRINTER_INVOICE) ?: "SYSTEM_DEFAULT"
+        val invPrefix = repository.getSetting(BackofficeSettingKeys.INVOICE_PREFIX) ?: "INV-"
+        val invDueDays = repository.getIntSetting(BackofficeSettingKeys.INVOICE_DUE_DAYS, 7)
+        val invVat = repository.getSetting(BackofficeSettingKeys.INVOICE_VAT_NUMBER) ?: ""
+        val invBankName = repository.getSetting(BackofficeSettingKeys.INVOICE_BANK_NAME) ?: ""
+        val invBankAccName = repository.getSetting(BackofficeSettingKeys.INVOICE_BANK_ACCOUNT_NAME) ?: ""
+        val invBankSort = repository.getSetting(BackofficeSettingKeys.INVOICE_BANK_SORT_CODE) ?: ""
+        val invBankAccNo = repository.getSetting(BackofficeSettingKeys.INVOICE_BANK_ACCOUNT_NUMBER) ?: ""
+        val invBankIban = repository.getSetting(BackofficeSettingKeys.INVOICE_BANK_IBAN) ?: ""
+        val invFoot = repository.getSetting(BackofficeSettingKeys.INVOICE_FOOTER_NOTE)
+            ?: MerchantDefaults.INVOICE_FOOTER_NOTE
 
-        val showSold = repository.getSetting("listings_show_sold_tab")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false
-        val archiveWindow = repository.getSetting("listings_archive_window")?.trim('\'', '"', ' ') ?: "90"
-        val autoBackupEnabled = repository.getSetting("auto_backup_enabled")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: true
-        val customAutoBackupDir = repository.getSetting("auto_backup_dir")?.trim() ?: ""
-        val autoBackupIntervalHours = (repository.getSetting("auto_backup_interval_hours")?.trim('\'', '"', ' ')?.toIntOrNull() ?: 24).coerceIn(1, 720)
-        val autoBackupMaxRetained = (repository.getSetting("auto_backup_max_retained")?.trim('\'', '"', ' ')?.toIntOrNull() ?: 14).coerceIn(1, 365)
+        val showSold = repository.getBooleanSetting(BackofficeSettingKeys.LISTINGS_SHOW_SOLD_TAB, false)
+        val archiveWindow = repository.getStringSetting(BackofficeSettingKeys.LISTINGS_ARCHIVE_WINDOW, "90")
+        val autoBackupEnabled = repository.getBooleanSetting(BackofficeSettingKeys.AUTO_BACKUP_ENABLED, true)
+        val customAutoBackupDir = repository.getSetting(BackofficeSettingKeys.AUTO_BACKUP_DIR)?.trim() ?: ""
+        val autoBackupIntervalHours = repository.getIntSetting(BackofficeSettingKeys.AUTO_BACKUP_INTERVAL_HOURS, 24).coerceIn(1, 720)
+        val autoBackupMaxRetained = repository.getIntSetting(BackofficeSettingKeys.AUTO_BACKUP_MAX_RETAINED, 14).coerceIn(1, 365)
         val encCfg = try { repository.loadBackupEncryptionConfig() } catch (_: Exception) { null }
         backupController?.setEncryptionConfig(encCfg)
         val includeWarehouseInAuto = try { repository.isBackupIncludeWarehouseEnabled() } catch (_: Exception) { false }
@@ -212,11 +228,12 @@ class SettingsViewModel(
         }
         val backups = try { backupController?.listLocalBackups().orEmpty() } catch (_: Exception) { emptyList() }
         val backupHealth = backupVaultCoordinator.computeCurrentBackupHealth()
+        lastBackupDiskScanMs = System.currentTimeMillis()
         val cachedPlugins = try { repository.getPluginsSnapshot() } catch (_: Exception) { emptyList() }
         val custCount = try { repository.countStorefrontCustomers() } catch (_: Exception) { 0L }
         val ordCount = try { repository.countStorefrontOrders() } catch (_: Exception) { 0L }
         val assetCount = try { repository.countCmsAssets() } catch (_: Exception) { 0L }
-        val hasCfg = try { repository.getStorefrontConfigSnapshot() != null } catch (_: Exception) { false }
+        val hasCfg = try { repository.hasStorefrontConfigSnapshot() } catch (_: Exception) { false }
         val savedOcfImportPath = repository.getSetting("ocf_import_path")?.takeIf { it.isNotBlank() }
             ?: repository.getSetting("drupal_archive_orders_path")?.takeIf { it.isNotBlank() }
             ?: ""
@@ -590,19 +607,21 @@ class SettingsViewModel(
     }
 
     fun toggleDaemon(running: Boolean, onChanged: (() -> Unit)? = null) {
-        repository.setSetting("sync_daemon_paused", (!running).toString())
-        if (running) {
-            orchestrator?.startSyncLoop(
-                baseUrlProvider = { repository.getSetting("storefront_url") },
-                tokenProvider = { repository.getSetting("storefront_token") },
-                intervalMs = (_uiState.value.syncIntervalSeconds * 1000L),
-            )
-            _uiState.update { it.copy(isDaemonRunning = true, feedbackMessage = "Daemon sync engine started.") }
-        } else {
-            orchestrator?.stopSyncLoop()
-            _uiState.update { it.copy(isDaemonRunning = false, feedbackMessage = "Daemon sync engine stopped.") }
+        scope.launch {
+            repository.setSetting(BackofficeSettingKeys.SYNC_DAEMON_PAUSED, (!running).toString())
+            if (running) {
+                orchestrator?.startSyncLoop(
+                    baseUrlProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
+                    tokenProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
+                    intervalMs = (_uiState.value.syncIntervalSeconds * 1000L),
+                )
+                _uiState.update { it.copy(isDaemonRunning = true, feedbackMessage = "Daemon sync engine started.") }
+            } else {
+                orchestrator?.stopSyncLoop()
+                _uiState.update { it.copy(isDaemonRunning = false, feedbackMessage = "Daemon sync engine stopped.") }
+            }
+            onChanged?.invoke()
         }
-        onChanged?.invoke()
     }
 
     fun toggleAllowZeroPriceItems(allow: Boolean) {
@@ -663,13 +682,46 @@ class SettingsViewModel(
         }
     }
 
+    private suspend fun syncMinimumBundleValueToStorefront(
+        url: String,
+        token: String,
+        cleanBundle: Double,
+    ) {
+        val localUpdated = repository.updateStorefrontConfigSnapshot { cfg ->
+            val currentShipping = cfg.shippingRates ?: ShippingRateConfig()
+            cfg.copy(shippingRates = currentShipping.copy(minimumBundleValue = cleanBundle))
+        }
+        if (url.isBlank() || token.isBlank()) {
+            repository.setStorefrontConfigDirty(true)
+            return
+        }
+        val payloadToPush = if (repository.isStorefrontConfigDirty()) {
+            localUpdated
+        } else {
+            val remote = apiClient.getStorefrontConfig(url, token).getOrNull()
+            if (remote != null) {
+                val currentShipping = remote.shippingRates ?: ShippingRateConfig()
+                remote.copy(shippingRates = currentShipping.copy(minimumBundleValue = cleanBundle))
+            } else {
+                localUpdated
+            }
+        }
+        val updRes = apiClient.updateStorefrontConfig(url, token, payloadToPush)
+        if (updRes.isSuccess) {
+            repository.saveStorefrontConfigSnapshot(updRes.getOrNull() ?: payloadToPush)
+            repository.setStorefrontConfigDirty(false)
+        } else {
+            repository.setStorefrontConfigDirty(true)
+        }
+    }
+
     fun savePublishingPolicies(
         minimumBundleValue: Double,
         onSaved: (() -> Unit)? = null,
     ) {
         scope.launch {
             val cleanBundle = minimumBundleValue.coerceAtLeast(0.0)
-            repository.setSetting("minimum_bundle_value", cleanBundle.toString())
+            repository.setMinimumBundleValue(cleanBundle)
             _uiState.update {
                 it.copy(
                     minimumBundleValue = cleanBundle,
@@ -679,17 +731,7 @@ class SettingsViewModel(
             }
             val url = _uiState.value.storefrontUrl.trim()
             val token = _uiState.value.storefrontToken.trim()
-            if (url.isNotBlank() && token.isNotBlank()) {
-                val sfConfigRes = apiClient.getStorefrontConfig(url, token)
-                if (sfConfigRes.isSuccess) {
-                    val existingConfig = sfConfigRes.getOrThrow()
-                    val currentShipping = existingConfig.shippingRates ?: ShippingRateConfig()
-                    val updatedConfig = existingConfig.copy(
-                        shippingRates = currentShipping.copy(minimumBundleValue = cleanBundle),
-                    )
-                    apiClient.updateStorefrontConfig(url, token, updatedConfig)
-                }
-            }
+            syncMinimumBundleValueToStorefront(url, token, cleanBundle)
             onSaved?.invoke()
         }
     }
@@ -749,18 +791,18 @@ class SettingsViewModel(
                 }
                 return@launch
             }
-            val previousUrl = repository.getSetting("storefront_url")?.trim()
+            val previousUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)?.trim()
             val cleanBundle = minimumBundleValue.coerceAtLeast(0.0)
-            repository.setSetting("storefront_url", cleanUrl)
-            repository.setSetting("storefront_token", cleanToken)
-            repository.setSetting("storefront_sync_interval", intervalSeconds.toString())
-            repository.setSetting("warehouse_db_path", dbPath.trim())
-            repository.setSetting("minimum_bundle_value", cleanBundle.toString())
+            repository.setSetting(BackofficeSettingKeys.STOREFRONT_URL, cleanUrl)
+            repository.setSetting(BackofficeSettingKeys.STOREFRONT_TOKEN, cleanToken)
+            repository.setSetting(BackofficeSettingKeys.STOREFRONT_SYNC_INTERVAL, intervalSeconds.toString())
+            repository.setSetting(BackofficeSettingKeys.WAREHOUSE_DB_PATH, dbPath.trim())
+            repository.setMinimumBundleValue(cleanBundle)
 
             if (!previousUrl.isNullOrBlank() && !previousUrl.equals(cleanUrl, ignoreCase = true)) {
-                repository.setSetting("storefront_sync_cursor", "")
-                repository.setSetting("last_synced_storefront_url", "")
-                repository.setSetting("pulse_api_key", "")
+                repository.setSetting(BackofficeSettingKeys.STOREFRONT_SYNC_CURSOR, "")
+                repository.setSetting(BackofficeSettingKeys.LAST_SYNCED_STOREFRONT_URL, "")
+                repository.setSetting(BackofficeSettingKeys.PULSE_API_KEY, "")
                 _uiState.update { it.copy(pulseApiKey = "", pulseKeySource = "none") }
             }
 
@@ -768,17 +810,9 @@ class SettingsViewModel(
             val isWhAvailable = warehouseGateway.isAvailable()
             val dbNames = if (isWhAvailable) warehouseGateway.getResolvedDatabaseNames() else emptyList()
 
-            // Push minimumBundleValue to Storefront shippingRates and sync Pulse API key if connected
+            // Merge minimumBundleValue into local snapshot & push to Storefront; sync Pulse API key if connected
+            syncMinimumBundleValueToStorefront(cleanUrl, cleanToken, cleanBundle)
             if (cleanUrl.isNotBlank() && cleanToken.isNotBlank()) {
-                val sfConfigRes = apiClient.getStorefrontConfig(cleanUrl, cleanToken)
-                if (sfConfigRes.isSuccess) {
-                    val existingConfig = sfConfigRes.getOrThrow()
-                    val currentShipping = existingConfig.shippingRates ?: ShippingRateConfig()
-                    val updatedConfig = existingConfig.copy(
-                        shippingRates = currentShipping.copy(minimumBundleValue = cleanBundle),
-                    )
-                    apiClient.updateStorefrontConfig(cleanUrl, cleanToken, updatedConfig)
-                }
                 fetchAndCacheApiKeys(cleanUrl, cleanToken)
             }
 
@@ -1217,4 +1251,8 @@ class SettingsViewModel(
     fun rebuildStorefrontFromLocalMaster(
         onRebuilt: (() -> Unit)? = null,
     ) = backupVaultCoordinator.rebuildStorefrontFromLocalMaster(onRebuilt)
+
+    private companion object {
+        const val BACKUP_DISK_SCAN_TTL_MS = 60_000L
+    }
 }

@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
+import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
+import org.edranor.omnix.backoffice.storefront.data.MerchantDefaults
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.EmailTemplatesConfig
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipData
@@ -90,17 +92,17 @@ internal class SettingsTemplatesAndPrintCoordinator(
                 OrderSlipLineItem(sku = "SAMPLE-INV-2", title = "1902 Edward VII Crown VF", price = 65.00),
             )
             val bankDetails = buildString {
-                val bName = uiState.value.invoiceBankName.takeIf { it.isNotBlank() } ?: "Barclays Bank UK"
-                val accName = uiState.value.invoiceBankAccountName.takeIf { it.isNotBlank() } ?: "Sample Coin Shop"
-                val sort = uiState.value.invoiceBankSortCode.takeIf { it.isNotBlank() } ?: "20-00-00"
-                val acc = uiState.value.invoiceBankAccountNumber.takeIf { it.isNotBlank() } ?: "12345678"
+                val bName = uiState.value.invoiceBankName.takeIf { it.isNotBlank() } ?: "Sample Bank UK"
+                val accName = uiState.value.invoiceBankAccountName.takeIf { it.isNotBlank() } ?: MerchantDefaults.STORE_NAME
+                val sort = uiState.value.invoiceBankSortCode.takeIf { it.isNotBlank() } ?: "00-00-00"
+                val acc = uiState.value.invoiceBankAccountNumber.takeIf { it.isNotBlank() } ?: "00000000"
                 append("Bank: $bName  |  Account Name: $accName\n")
                 append("Sort Code: $sort  |  Account Number: $acc")
                 val iban = uiState.value.invoiceBankIban
                 if (iban.isNotBlank()) append("  |  IBAN: $iban")
             }
             val sampleData = OrderSlipData(
-                storeName = uiState.value.packingSlipHeader.ifBlank { "Sample Coin Shop" },
+                storeName = uiState.value.packingSlipHeader.ifBlank { MerchantDefaults.STORE_NAME },
                 storeTagline = uiState.value.packingSlipTagline,
                 sellerPostalAddress = uiState.value.shippingLabelReturnAddress,
                 reservationId = "sample_inv_001",
@@ -182,65 +184,75 @@ internal class SettingsTemplatesAndPrintCoordinator(
         scope.launch {
             repository.setSetting("shipping_label_return_enabled", shippingLabelReturnEnabled.toString())
             repository.setSetting("shipping_label_return_name", shippingLabelReturnName.trim())
-            repository.setSetting("shipping_label_return_address", shippingLabelReturnAddress.trim())
-            repository.setSetting("shipping_label_footer_note", shippingLabelFooterNote.trim())
-            repository.setSetting("shipping_label_print_order_ref", shippingLabelPrintOrderRef.toString())
+            repository.setSetting(BackofficeSettingKeys.SHIPPING_LABEL_RETURN_ADDRESS, shippingLabelReturnAddress.trim())
+            repository.setSetting(BackofficeSettingKeys.SHIPPING_LABEL_FOOTER_NOTE, shippingLabelFooterNote.trim())
+            repository.setSetting(BackofficeSettingKeys.SHIPPING_LABEL_PRINT_ORDER_REF, shippingLabelPrintOrderRef.toString())
 
-            repository.setSetting("packing_slip_header", packingSlipHeader.trim())
-            repository.setSetting("packing_slip_tagline", packingSlipTagline.trim())
-            repository.setSetting("packing_slip_instructions", packingSlipInstructions.trim())
-            repository.setSetting("packing_slip_footer_note", packingSlipFooterNote.trim())
-            repository.setSetting("packing_slip_remittance_holds_only", packingSlipRemittanceForHoldsOnly.toString())
-            repository.setSetting("packing_slip_show_tax", packingSlipShowTax.toString())
+            repository.setSetting(BackofficeSettingKeys.PACKING_SLIP_HEADER, packingSlipHeader.trim())
+            repository.setSetting(BackofficeSettingKeys.PACKING_SLIP_TAGLINE, packingSlipTagline.trim())
+            repository.setSetting(BackofficeSettingKeys.PACKING_SLIP_INSTRUCTIONS, packingSlipInstructions.trim())
+            repository.setSetting(BackofficeSettingKeys.PACKING_SLIP_FOOTER_NOTE, packingSlipFooterNote.trim())
+            repository.setSetting(BackofficeSettingKeys.PACKING_SLIP_REMITTANCE_HOLDS_ONLY, packingSlipRemittanceForHoldsOnly.toString())
+            repository.setSetting(BackofficeSettingKeys.PACKING_SLIP_SHOW_TAX, packingSlipShowTax.toString())
 
             if (shippingLabelReturnAddress.isNotBlank()) {
-                repository.setSetting("seller_postal_address", shippingLabelReturnAddress.trim())
+                repository.setSetting(BackofficeSettingKeys.SELLER_POSTAL_ADDRESS, shippingLabelReturnAddress.trim())
             }
             if (packingSlipInstructions.isNotBlank()) {
-                repository.setSetting("seller_payment_instructions", packingSlipInstructions.trim())
+                repository.setSetting(BackofficeSettingKeys.SELLER_PAYMENT_INSTRUCTIONS, packingSlipInstructions.trim())
             }
 
-            repository.setSetting("template_email_dispatched_subject", emailDispatchedSubject.trim())
-            repository.setSetting("template_email_dispatched_body", emailDispatchedBody)
-            repository.setSetting("template_email_invoice_subject", emailInvoiceSubject.trim())
-            repository.setSetting("template_email_invoice_body", emailInvoiceBody)
-            repository.setSetting("template_email_payment_subject", emailPaymentSubject.trim())
-            repository.setSetting("template_email_payment_body", emailPaymentBody)
-            repository.setSetting("template_email_enquiry_subject", emailEnquirySubject.trim())
-            repository.setSetting("template_email_enquiry_body", emailEnquiryBody)
+            val templates = EmailTemplatesConfig(
+                dispatchedSubject = emailDispatchedSubject.trim(),
+                dispatchedBody = emailDispatchedBody,
+                invoiceSubject = emailInvoiceSubject.trim(),
+                invoiceBody = emailInvoiceBody,
+                paymentSubject = emailPaymentSubject.trim(),
+                paymentBody = emailPaymentBody,
+                enquiryReplySubject = emailEnquirySubject.trim(),
+                enquiryReplyBody = emailEnquiryBody,
+            )
+            repository.saveEmailTemplatesConfig(templates)
+            val localUpdated = repository.updateStorefrontConfigSnapshot { current ->
+                current.copy(emailTemplates = templates)
+            }
 
             val sfUrl = uiState.value.storefrontUrl
             val sfToken = uiState.value.storefrontToken
             var remoteWarning: String? = null
             if (sfUrl.isNotBlank() && sfToken.isNotBlank()) {
                 try {
-                    val cfgRes = apiClient.getStorefrontConfig(sfUrl, sfToken)
-                    if (cfgRes.isSuccess) {
-                        val current = cfgRes.getOrThrow()
-                        val updated = current.copy(
-                            emailTemplates = EmailTemplatesConfig(
-                                dispatchedSubject = emailDispatchedSubject.trim(),
-                                dispatchedBody = emailDispatchedBody,
-                                invoiceSubject = emailInvoiceSubject.trim(),
-                                invoiceBody = emailInvoiceBody,
-                                paymentSubject = emailPaymentSubject.trim(),
-                                paymentBody = emailPaymentBody,
-                                enquiryReplySubject = emailEnquirySubject.trim(),
-                                enquiryReplyBody = emailEnquiryBody,
-                            ),
-                        )
-                        val updRes = apiClient.updateStorefrontConfig(sfUrl, sfToken, updated)
-                        if (updRes.isFailure) {
+                    val payloadToPush = if (repository.isStorefrontConfigDirty()) {
+                        localUpdated
+                    } else {
+                        val cfgRes = apiClient.getStorefrontConfig(sfUrl, sfToken)
+                        if (cfgRes.isSuccess) {
+                            cfgRes.getOrThrow().copy(emailTemplates = templates)
+                        } else {
+                            remoteWarning = cfgRes.exceptionOrNull()?.message
+                            null
+                        }
+                    }
+                    if (payloadToPush != null) {
+                        val updRes = apiClient.updateStorefrontConfig(sfUrl, sfToken, payloadToPush)
+                        if (updRes.isSuccess) {
+                            repository.saveStorefrontConfigSnapshot(updRes.getOrNull() ?: payloadToPush)
+                            repository.setStorefrontConfigDirty(false)
+                        } else {
+                            repository.setStorefrontConfigDirty(true)
                             remoteWarning = updRes.exceptionOrNull()?.message
                         }
                     } else {
-                        remoteWarning = cfgRes.exceptionOrNull()?.message
+                        repository.setStorefrontConfigDirty(true)
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    repository.setStorefrontConfigDirty(true)
                     remoteWarning = e.message
                 }
+            } else {
+                repository.setStorefrontConfigDirty(true)
             }
 
             val warnSuffix = remoteWarning?.takeIf { it.isNotBlank() }?.let { " (Storefront sync warning: $it)" }.orEmpty()
@@ -274,26 +286,27 @@ internal class SettingsTemplatesAndPrintCoordinator(
     }
 
     fun resetTemplatesToDefaults(onReset: (() -> Unit)? = null) {
+        val defaultEmails = MerchantDefaults.EMAIL_TEMPLATES
         saveTemplateSettings(
             shippingLabelReturnEnabled = true,
-            shippingLabelReturnName = "Sample Coin Shop",
-            shippingLabelReturnAddress = "14 Sample Street, Sample Lane\nExample Town, Suffolk, EX1 1AA\nUnited Kingdom",
-            shippingLabelFooterNote = "FRAGILE — PLEASE DO NOT BEND",
+            shippingLabelReturnName = MerchantDefaults.STORE_NAME,
+            shippingLabelReturnAddress = MerchantDefaults.RETURN_ADDRESS,
+            shippingLabelFooterNote = MerchantDefaults.SHIPPING_LABEL_FOOTER_NOTE,
             shippingLabelPrintOrderRef = true,
-            packingSlipHeader = "Sample Coin Shop",
-            packingSlipTagline = "Affordable Coins and More",
-            packingSlipInstructions = "Cheques and postal orders should be made payable to S. Seller. Please quote order reference on the reverse.",
-            packingSlipFooterNote = "Thank you for collecting with us! 14-day no-quibble return privilege on original holders.",
+            packingSlipHeader = MerchantDefaults.STORE_NAME,
+            packingSlipTagline = MerchantDefaults.STORE_TAGLINE,
+            packingSlipInstructions = MerchantDefaults.PACKING_SLIP_INSTRUCTIONS,
+            packingSlipFooterNote = MerchantDefaults.PACKING_SLIP_FOOTER_NOTE,
             packingSlipRemittanceForHoldsOnly = true,
             packingSlipShowTax = false,
-            emailDispatchedSubject = "{storeName} — Order {orderNumber} Dispatched",
-            emailDispatchedBody = "Hello {customerName},\n\nGreat news! Your order {orderNumber} has been dispatched via {shippingMethod}.{trackingInfo}\n\nThank you for collecting with {storeName}!",
-            emailInvoiceSubject = "{storeName} — Invoice Order Received ({orderNumber})",
-            emailInvoiceBody = "Hello {customerName},\n\nThank you for your order {orderNumber} ({itemCount} item(s), Total: £{totalAmount}).\n\nYour items are reserved while we prepare and send your invoice.\n\nBest regards,\n{storeName}",
-            emailPaymentSubject = "{storeName} — Payment Confirmed for Order {orderNumber}",
-            emailPaymentBody = "Hello {customerName},\n\nWe have received your {paymentMethod} payment of £{totalAmount} for Order {orderNumber}.\n\nYour items are now being prepared for dispatch to:\n{shippingAddress}\n\nBest regards,\n{storeName}",
-            emailEnquirySubject = "Re: [{sku}] {itemTitle}",
-            emailEnquiryBody = "Hello {customerName},\n\nThank you for contacting {storeName} regarding {itemTitle} ({sku}).\n\n\n\nBest regards,\n{storeName}",
+            emailDispatchedSubject = defaultEmails.dispatchedSubject,
+            emailDispatchedBody = defaultEmails.dispatchedBody,
+            emailInvoiceSubject = defaultEmails.invoiceSubject,
+            emailInvoiceBody = defaultEmails.invoiceBody,
+            emailPaymentSubject = defaultEmails.paymentSubject,
+            emailPaymentBody = defaultEmails.paymentBody,
+            emailEnquirySubject = defaultEmails.enquiryReplySubject,
+            emailEnquiryBody = defaultEmails.enquiryReplyBody,
             onSaved = onReset,
         )
     }

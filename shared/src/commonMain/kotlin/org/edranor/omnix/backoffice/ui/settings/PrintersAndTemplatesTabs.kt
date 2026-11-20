@@ -425,34 +425,35 @@ internal fun TemplatesLayoutTab(
                     OutlinedButton(
                         onClick = {
                             viewModel.resetTemplatesToDefaults {
+                                val defaultEmails = org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.EMAIL_TEMPLATES
                                 returnEnabled = true
-                                returnName = "Sample Coin Shop"
-                                returnAddress = "14 Sample Street, Sample Lane\nExample Town, Suffolk, EX1 1AA\nUnited Kingdom"
-                                labelFooterNote = "FRAGILE — PLEASE DO NOT BEND"
+                                returnName = org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME
+                                returnAddress = org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.RETURN_ADDRESS
+                                labelFooterNote = org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.SHIPPING_LABEL_FOOTER_NOTE
                                 printOrderRef = true
-                                slipHeader = "Sample Coin Shop"
-                                slipTagline = "Affordable Coins and More"
-                                slipInstructions = "Cheques and postal orders should be made payable to S. Seller. Please quote order reference on the reverse."
-                                slipFooterNote = "Thank you for collecting with us! 14-day no-quibble return privilege on original holders."
+                                slipHeader = org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME
+                                slipTagline = org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_TAGLINE
+                                slipInstructions = org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.PACKING_SLIP_INSTRUCTIONS
+                                slipFooterNote = org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.PACKING_SLIP_FOOTER_NOTE
                                 remitHoldsOnly = true
                                 showTaxOnSlip = false
                                 invPrefix = "INV-"
                                 invDueDays = "7"
                                 invVatNumber = ""
-                                invBankName = "Barclays Bank UK"
-                                invAccName = "Sample Coin Shop"
+                                invBankName = ""
+                                invAccName = ""
                                 invSortCode = ""
                                 invAccNum = ""
                                 invIban = ""
-                                invFooterNote = "Payment is due within 7 days of invoice date. Please quote invoice number as payment reference."
-                                emDispSub = "{storeName} — Order {orderNumber} Dispatched"
-                                emDispBody = "Hello {customerName},\n\nGreat news! Your order {orderNumber} has been dispatched via {shippingMethod}.{trackingInfo}\n\nThank you for collecting with {storeName}!"
-                                emInvSub = "{storeName} — Invoice Order Received ({orderNumber})"
-                                emInvBody = "Hello {customerName},\n\nThank you for your order {orderNumber} ({itemCount} item(s), Total: £{totalAmount}).\n\nYour items are reserved while we prepare and send your invoice.\n\nBest regards,\n{storeName}"
-                                emPaySub = "{storeName} — Payment Confirmed for Order {orderNumber}"
-                                emPayBody = "Hello {customerName},\n\nWe have received your {paymentMethod} payment of £{totalAmount} for Order {orderNumber}.\n\nYour items are now being prepared for dispatch to:\n{shippingAddress}\n\nBest regards,\n{storeName}"
-                                emEnqSub = "Re: [{sku}] {itemTitle}"
-                                emEnqBody = "Hello {customerName},\n\nThank you for contacting {storeName} regarding {itemTitle} ({sku}).\n\n\n\nBest regards,\n{storeName}"
+                                invFooterNote = org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.INVOICE_FOOTER_NOTE
+                                emDispSub = defaultEmails.dispatchedSubject
+                                emDispBody = defaultEmails.dispatchedBody
+                                emInvSub = defaultEmails.invoiceSubject
+                                emInvBody = defaultEmails.invoiceBody
+                                emPaySub = defaultEmails.paymentSubject
+                                emPayBody = defaultEmails.paymentBody
+                                emEnqSub = defaultEmails.enquiryReplySubject
+                                emEnqBody = defaultEmails.enquiryReplyBody
                             }
                         },
                     ) {
@@ -667,7 +668,7 @@ internal fun TemplatesLayoutTab(
                             ) {
                                 Column(modifier = Modifier.padding(16.dp)) {
                                     if (returnEnabled) {
-                                        Text("If undelivered, return to: ${returnName.ifBlank { "Sample Coin Shop" }}", fontSize = 9.sp, color = Color.DarkGray, fontWeight = FontWeight.Medium)
+                                        Text("If undelivered, return to: ${returnName.ifBlank { org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME }}", fontSize = 9.sp, color = Color.DarkGray, fontWeight = FontWeight.Medium)
                                         val retLines = returnAddress.lines().filter { it.isNotBlank() }
                                         Text(retLines.joinToString(", ").take(45), fontSize = 8.sp, color = Color.Gray)
                                         Spacer(modifier = Modifier.height(6.dp))
@@ -688,11 +689,11 @@ internal fun TemplatesLayoutTab(
                                     Spacer(modifier = Modifier.height(14.dp))
                                     Text("DELIVER TO:", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.Gray)
                                     Spacer(modifier = Modifier.height(4.dp))
-                                    Text("Robert Scott", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.Black)
-                                    Text("14 Sample Street, Sample Lane", fontSize = 12.sp, color = Color.Black)
-                                    Text("Example Town, Suffolk", fontSize = 12.sp, color = Color.Black)
-                                    Text("EX1 1AA", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.Black)
-                                    Text("United Kingdom", fontSize = 12.sp, color = Color.Black)
+                                    Text(org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.SAMPLE_BUYER_NAME, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.Black)
+                                    Text(org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.SAMPLE_BUYER_ADDRESS_LINE_1, fontSize = 12.sp, color = Color.Black)
+                                    Text(org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.SAMPLE_BUYER_ADDRESS_LINE_2, fontSize = 12.sp, color = Color.Black)
+                                    Text(org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.SAMPLE_BUYER_POSTCODE, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color.Black)
+                                    Text(org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.SAMPLE_BUYER_COUNTRY, fontSize = 12.sp, color = Color.Black)
 
                                     Spacer(modifier = Modifier.height(18.dp))
 
@@ -832,7 +833,7 @@ internal fun TemplatesLayoutTab(
                                 elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
                             ) {
                                 Column(modifier = Modifier.padding(16.dp)) {
-                                    Text(slipHeader.ifBlank { "Sample Coin Shop" }, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = OmnixNavy)
+                                    Text(slipHeader.ifBlank { org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME }, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = OmnixNavy)
                                     if (slipTagline.isNotBlank()) {
                                         Text(slipTagline, fontSize = 10.sp, color = Color.Gray)
                                     }
@@ -871,7 +872,7 @@ internal fun TemplatesLayoutTab(
                                     }
 
                                     Spacer(modifier = Modifier.height(10.dp))
-                                    Text("Thank you for your order with ${slipHeader.ifBlank { "Sample Coin Shop" }}!", fontWeight = FontWeight.Bold, fontSize = 10.sp, color = OmnixNavy)
+                                    Text("Thank you for your order with ${slipHeader.ifBlank { org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME }}!", fontWeight = FontWeight.Bold, fontSize = 10.sp, color = OmnixNavy)
                                 }
                             }
                         }
@@ -953,7 +954,7 @@ internal fun TemplatesLayoutTab(
                                             value = invAccName,
                                             onValueChange = { invAccName = it },
                                             label = { Text("Account Beneficiary Name") },
-                                            placeholder = { Text("e.g. Sample Coin Shop Ltd") },
+                                            placeholder = { Text("e.g. Your Store Name Ltd") },
                                             modifier = Modifier.weight(1f),
                                             singleLine = true,
                                         )
@@ -1060,7 +1061,7 @@ internal fun TemplatesLayoutTab(
                                 Column(modifier = Modifier.padding(16.dp)) {
                                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                         Column {
-                                            Text(slipHeader.ifBlank { "Sample Coin Shop" }, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = OmnixNavy)
+                                            Text(slipHeader.ifBlank { org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME }, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = OmnixNavy)
                                             if (slipTagline.isNotBlank()) {
                                                 Text(slipTagline, fontSize = 10.sp, color = Color.Gray)
                                             }
@@ -1291,23 +1292,23 @@ internal fun TemplatesLayoutTab(
                                 Text("Rendered Email Preview", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
                                 Spacer(modifier = Modifier.height(8.dp))
 
-                                val sampleStore = slipHeader.ifBlank { "Sample Coin Shop" }
+                                val sampleStore = slipHeader.ifBlank { org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME }
                                 val previewSubject = curSubject
                                     .replace("{storeName}", sampleStore)
                                     .replace("{orderNumber}", "ORD-2026-0272")
-                                    .replace("{customerName}", "Robert Scott")
+                                    .replace("{customerName}", org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.SAMPLE_BUYER_NAME)
                                     .replace("{sku}", "COIN-17060")
                                     .replace("{itemTitle}", "Czech 1991 Slovak Fed Rep 1 Koruna")
 
                                 val previewBody = curBody
                                     .replace("{storeName}", sampleStore)
                                     .replace("{orderNumber}", "ORD-2026-0272")
-                                    .replace("{customerName}", "Robert Scott")
+                                    .replace("{customerName}", org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.SAMPLE_BUYER_NAME)
                                     .replace("{shippingMethod}", "Royal Mail 1st Class (UK only)")
                                     .replace("{trackingInfo}", "\nTracking Reference: RM123456789GB\n")
                                     .replace("{totalAmount}", "3.95")
                                     .replace("{paymentMethod}", "PayPal")
-                                    .replace("{shippingAddress}", "Robert Scott\n14 Sample Street, Sample Lane\nExample Town, EX1 1AA")
+                                    .replace("{shippingAddress}", "${org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.SAMPLE_BUYER_NAME}\n${org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.SAMPLE_BUYER_ADDRESS}")
                                     .replace("{itemCount}", "10")
                                     .replace("{sku}", "COIN-17060")
                                     .replace("{itemTitle}", "Czech 1991 Slovak Fed Rep 1 Koruna")

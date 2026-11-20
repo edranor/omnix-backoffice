@@ -95,6 +95,10 @@ class ListingsViewModel(
     private val publishMutex = Mutex()
     private val attemptedWarehouseEnrichmentIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
+    fun close() {
+        viewModelScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
+
     companion object {
         const val HISTORICAL_PAGE_SIZE = 50
     }

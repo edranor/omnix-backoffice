@@ -104,11 +104,12 @@ class DashboardViewModelTest {
             )
         )
 
-        viewModel = DashboardViewModel(repository, fakeWarehouse, apiClient, orchestrator)
+        viewModel = DashboardViewModel(repository, fakeWarehouse, apiClient, orchestrator, ioDispatcher = testDispatcher)
     }
 
     @After
     fun tearDown() {
+        viewModel.close()
         Dispatchers.resetMain()
         driver.close()
     }

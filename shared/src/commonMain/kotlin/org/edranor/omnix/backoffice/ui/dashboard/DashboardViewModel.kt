@@ -20,6 +20,9 @@ package org.edranor.omnix.backoffice.ui.dashboard
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -74,6 +77,7 @@ class DashboardViewModel(
     private val apiClient: StorefrontApiClient,
     private val orchestrator: StorefrontSyncOrchestrator,
     private val backupController: DatabaseBackupController? = null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -82,9 +86,15 @@ class DashboardViewModel(
     val syncProgress: StateFlow<SyncProgressState> = orchestrator.syncProgress
     @Volatile
     private var lastHealthCheckMs: Long = 0L
+    @Volatile
+    private var lastBackupHealthCheckMs: Long = 0L
 
     init {
         refresh()
+    }
+
+    fun close() {
+        viewModelScope.cancel()
     }
 
     private suspend fun computeBackupHealthSafe(): BackupHealthSummary? {
@@ -92,10 +102,12 @@ class DashboardViewModel(
         return try {
             controller.setEncryptionConfig(repository.loadBackupEncryptionConfig())
             controller.setAutoBackupDirectory(repository.getSetting("auto_backup_dir")?.ifBlank { null })
-            controller.computeBackupHealth(
+            val result = controller.computeBackupHealth(
                 lastExternalEncryptedEpochMs = repository.getLastExternalEncryptedBackupEpochMs(),
                 vaultLastUploadedEpochMs = repository.getVaultLastUploadedEpochMs(),
             )
+            lastBackupHealthCheckMs = System.currentTimeMillis()
+            result
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -103,9 +115,9 @@ class DashboardViewModel(
         }
     }
 
-    fun refreshLocalStatus() {
-        val daemonPaused = repository.isDaemonPaused()
-        viewModelScope.launch {
+    fun refreshLocalStatus(includeBackupHealth: Boolean = false) {
+        viewModelScope.launch(ioDispatcher) {
+            val daemonPaused = try { repository.isDaemonPaused() } catch (_: Exception) { false }
             try {
                 val configuredPath = repository.getSetting("warehouse_db_path")
                 if (!configuredPath.isNullOrBlank()) {
@@ -126,11 +138,12 @@ class DashboardViewModel(
                     else -> "${dbNames.size} databases (${dbNames.take(2).joinToString(", ")}, +${dbNames.size - 2} more)"
                 }
 
-                val bHealth = computeBackupHealthSafe()
                 val nowMs = System.currentTimeMillis()
+                val shouldScanBackup = includeBackupHealth || (nowMs - lastBackupHealthCheckMs >= BACKUP_HEALTH_TTL_MS)
+                val bHealth = if (shouldScanBackup) computeBackupHealthSafe() else null
                 val sfUrl = repository.getSetting("storefront_url")
                 val sfToken = repository.getSetting("storefront_token")
-                if (!sfUrl.isNullOrBlank() && nowMs - lastHealthCheckMs >= 3_500L) {
+                if (!sfUrl.isNullOrBlank() && nowMs - lastHealthCheckMs >= HEALTH_CHECK_TTL_MS) {
                     lastHealthCheckMs = nowMs
                     val healthRes = apiClient.getHealth(sfUrl, sfToken?.ifBlank { null })
                     _uiState.update { current ->
@@ -167,14 +180,10 @@ class DashboardViewModel(
     }
 
     fun refresh() {
-        val initialDaemonPaused = repository.isDaemonPaused()
         _uiState.update { current ->
-            current.copy(
-                isLoading = true,
-                isDaemonRunning = !initialDaemonPaused,
-            )
+            current.copy(isLoading = true)
         }
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             try {
                 val daemonPaused = repository.isDaemonPaused()
                 val configuredPath = repository.getSetting("warehouse_db_path")
@@ -401,5 +410,10 @@ class DashboardViewModel(
                 }
             }
         }
+    }
+
+    private companion object {
+        const val HEALTH_CHECK_TTL_MS = 15_000L
+        const val BACKUP_HEALTH_TTL_MS = 60_000L
     }
 }

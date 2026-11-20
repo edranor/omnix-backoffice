@@ -399,25 +399,30 @@ internal class FulfillmentDocumentCoordinator(
         isPaid: Boolean,
         deliveryMethod: String?,
     ): OrderSlipData {
-        val returnEnabled = repository.getSetting("shipping_label_return_enabled")?.toBooleanStrictOrNull() ?: true
-        val returnName = repository.getSetting("shipping_label_return_name")?.takeIf { it.isNotBlank() }
-            ?: repository.getSetting("storefront_name") ?: "Sample Coin Shop"
-        val returnAddress = repository.getSetting("shipping_label_return_address")?.takeIf { it.isNotBlank() }
-            ?: repository.getSetting("seller_postal_address") ?: "Sample Coin Shop\nUnited Kingdom"
-        val labelFooterNote = repository.getSetting("shipping_label_footer_note") ?: "FRAGILE — PLEASE DO NOT BEND"
-        val printOrderRef = repository.getSetting("shipping_label_print_order_ref")?.toBooleanStrictOrNull() ?: true
+        val returnEnabled = repository.getBooleanSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.SHIPPING_LABEL_RETURN_ENABLED, true)
+        val returnName = repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.SHIPPING_LABEL_RETURN_NAME)?.takeIf { it.isNotBlank() }
+            ?: repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.STOREFRONT_NAME)
+            ?: org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME
+        val returnAddress = repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.SHIPPING_LABEL_RETURN_ADDRESS)?.takeIf { it.isNotBlank() }
+            ?: repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.SELLER_POSTAL_ADDRESS)
+            ?: org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.RETURN_ADDRESS
+        val labelFooterNote = repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.SHIPPING_LABEL_FOOTER_NOTE)
+            ?: org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.SHIPPING_LABEL_FOOTER_NOTE
+        val printOrderRef = repository.getBooleanSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.SHIPPING_LABEL_PRINT_ORDER_REF, true)
 
-        val slipHeader = repository.getSetting("packing_slip_header")?.takeIf { it.isNotBlank() }
-            ?: repository.getSetting("storefront_name") ?: "Sample Coin Shop"
-        val slipTagline = repository.getSetting("packing_slip_tagline")?.takeIf { it.isNotBlank() }
-            ?: repository.getSetting("storefront_tagline") ?: "Affordable Coins and More"
-        val slipInstructions = repository.getSetting("packing_slip_instructions")?.takeIf { it.isNotBlank() }
-            ?: repository.getSetting("seller_payment_instructions")
-            ?: "Cheques and postal orders payable to S. Seller. Please quote order reference."
-        val slipFooterNote = repository.getSetting("packing_slip_footer_note")
-            ?: "Thank you for collecting with us! 14-day no-quibble return privilege on original holders."
-        val remittanceHoldsOnly = repository.getSetting("packing_slip_remittance_holds_only")?.toBooleanStrictOrNull() ?: true
-        val showTaxOnSlip = repository.getSetting("packing_slip_show_tax")?.toBooleanStrictOrNull() ?: false
+        val slipHeader = repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.PACKING_SLIP_HEADER)?.takeIf { it.isNotBlank() }
+            ?: repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.STOREFRONT_NAME)
+            ?: org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME
+        val slipTagline = repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.PACKING_SLIP_TAGLINE)?.takeIf { it.isNotBlank() }
+            ?: repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.STOREFRONT_TAGLINE)
+            ?: org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_TAGLINE
+        val slipInstructions = repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.PACKING_SLIP_INSTRUCTIONS)?.takeIf { it.isNotBlank() }
+            ?: repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.SELLER_PAYMENT_INSTRUCTIONS)
+            ?: org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.PACKING_SLIP_INSTRUCTIONS
+        val slipFooterNote = repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.PACKING_SLIP_FOOTER_NOTE)
+            ?: org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.PACKING_SLIP_FOOTER_NOTE
+        val remittanceHoldsOnly = repository.getBooleanSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.PACKING_SLIP_REMITTANCE_HOLDS_ONLY, true)
+        val showTaxOnSlip = repository.getBooleanSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.PACKING_SLIP_SHOW_TAX, false)
 
         return OrderSlipData(
             storeName = slipHeader,
@@ -456,10 +461,11 @@ internal class FulfillmentDocumentCoordinator(
         sku: String?,
         itemTitle: String?,
     ): String {
-        val storeName = repository.getSetting("storefront_name") ?: "Sample Coin Shop"
-        val rawSubjectTpl = repository.getSetting("template_email_enquiry_subject") ?: "Re: [{sku}] {itemTitle}"
-        val rawBodyTpl = repository.getSetting("template_email_enquiry_body")
-            ?: "Hello {customerName},\n\nThank you for contacting {storeName} regarding {itemTitle} ({sku}).\n\n\n\nBest regards,\n{storeName}"
+        val storeName = repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.STOREFRONT_NAME)
+            ?: org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME
+        val emailTemplates = repository.loadEmailTemplatesConfig()
+        val rawSubjectTpl = emailTemplates.enquiryReplySubject
+        val rawBodyTpl = emailTemplates.enquiryReplyBody
 
         val resolvedSku = sku ?: "General"
         val resolvedTitle = itemTitle ?: "Storefront Enquiry"
