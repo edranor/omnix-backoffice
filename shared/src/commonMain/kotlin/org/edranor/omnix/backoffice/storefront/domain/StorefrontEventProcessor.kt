@@ -15,13 +15,13 @@ internal class StorefrontEventProcessor(
     private val json: Json,
     private val syncGeneration: MutableStateFlow<Long>,
     private val onNotification: () -> ((StorefrontNotification) -> Unit)?,
-) {
-    internal val lifecycleCoordinator = ListingLifecycleCoordinator(
+    internal val lifecycleCoordinator: ListingLifecycleCoordinator = ListingLifecycleCoordinator(
         repository = repository,
         warehouseGateway = warehouseGateway,
         apiClient = apiClient,
         json = json,
-    )
+    ),
+) {
     suspend fun drainHoldingQueue(
         baseUrl: String,
         token: String,
@@ -32,22 +32,15 @@ internal class StorefrontEventProcessor(
         var activatedCount = 0
         for (remote in queuedListings) {
             val inventoryItemId = remote.inventoryItemId ?: continue
-            val prefix = SkuGenerator.resolveCategoryPrefix(
+            val existingListing = repository.getListing(inventoryItemId)
+            val assignedSku = lifecycleCoordinator.resolveOrAssignSku(
+                inventoryItemId = inventoryItemId,
                 categoryCode = remote.item?.categoryCode,
                 categoryName = null,
+                existingListing = existingListing,
+                candidateSku = remote.sku,
             )
 
-            // 1. Resolve or generate immutable item SKU
-            val existingListing = repository.getListing(inventoryItemId)
-            val highestSeq = repository.getMaxSkuNumber(prefix)
-            val assignedSku = SkuGenerator.resolveOrGenerateSku(
-                inventoryItemId = inventoryItemId,
-                categoryPrefix = prefix,
-                existingSkuForThisItem = existingListing?.sku ?: remote.sku,
-                highestSequenceNumberForPrefix = highestSeq,
-            )
-
-            // 2. Prepare updated payload with ACTIVE status and assigned SKU
             val itemDetails = (remote.item ?: ListingItemDetails(title = "Item")).copy(sku = assignedSku)
             val payload = ListingPayload(
                 inventoryItemId = inventoryItemId,
@@ -59,67 +52,28 @@ internal class StorefrontEventProcessor(
                 status = "ACTIVE",
             )
 
-            // 3. Check and upload any missing images from warehouse if available
-            val imageHashes = itemDetails.imageHashes.map { it.hash }
-            if (imageHashes.isNotEmpty()) {
-                val missing = apiClient.checkImages(baseUrl, token, imageHashes).getOrDefault(emptyList())
-                for (missingHash in missing) {
-                    val bytes = warehouseGateway.getImageBytes(missingHash)
-                    if (bytes != null) {
-                        apiClient.uploadImage(baseUrl, token, missingHash, bytes)
-                    }
-                }
-            }
-
-            // 4. Update listing on Storefront to ACTIVE with assigned SKU
-            val updateRes = apiClient.updateListing(baseUrl, token, remote.storefrontListingId, payload)
-            if (updateRes.isSuccess) {
-                val updated = updateRes.getOrThrow()
-                // Persist in backoffice.db
-                val payloadJson = json.encodeToString(ListingPayload.serializer(), payload)
-                repository.saveListing(
-                    inventoryItemId = inventoryItemId,
-                    storefrontListingId = remote.storefrontListingId,
-                    sku = assignedSku,
-                    targetChannel = remote.targetChannel,
-                    showcaseUrl = updated.showcaseUrl ?: remote.showcaseUrl,
-                    listingStatus = "ACTIVE",
-                    askingPrice = payload.pricing.askingPrice,
-                    currency = payload.pricing.currency,
-                    allowBestOffer = payload.pricing.bestOffer?.enabled == true,
-                    autoAcceptPrice = payload.pricing.bestOffer?.autoAcceptPrice,
-                    minimumOfferPrice = payload.pricing.bestOffer?.minimumOfferPrice,
-                    listingTitleOverride = null,
-                    sellerNotes = payload.item.sellerNotes,
-                    payloadJson = payloadJson,
-                    lastSyncedAt = BackofficeRepository.currentIsoTimestamp(),
-                )
-
-                // Update omnix.db warehouse tracking
-                warehouseGateway.updateStorefrontTracking(
-                    inventoryItemId = inventoryItemId,
-                    storefrontListingId = remote.storefrontListingId,
-                    sku = assignedSku,
-                    status = "ACTIVE",
-                    askingPrice = payload.pricing.askingPrice,
-                    showcaseUrl = updated.showcaseUrl ?: remote.showcaseUrl,
-                )
-
-                val drainedLabel = resolveHumanItemLabel(
-                    inventoryItemId = inventoryItemId,
-                    payloadJson = payloadJson,
-                    sku = assignedSku,
-                )
-                repository.logSyncEvent(
-                    eventId = "evt_drain_${remote.storefrontListingId}",
-                    timestamp = BackofficeRepository.currentIsoTimestamp(),
-                    eventType = "QUEUE_DRAINED",
-                    inventoryItemId = inventoryItemId,
-                    channel = remote.targetChannel,
-                    summary = "Drained queued listing $drainedLabel, assigned SKU $assignedSku and activated.",
-                    rawPayloadJson = payloadJson,
-                )
-
+            val outcome = lifecycleCoordinator.updateListingPayload(
+                payload = payload,
+                storefrontListingIdHint = remote.storefrontListingId,
+                validateInput = false,
+                syncImages = true,
+                failOnRemoteError = true,
+                listingTitleOverride = null,
+                fallbackShowcaseUrl = remote.showcaseUrl,
+                baseUrlOverride = baseUrl,
+                tokenOverride = token,
+                eventType = "QUEUE_DRAINED",
+                eventId = "evt_drain_${remote.storefrontListingId}",
+                eventSummaryBuilder = { _, sku, payloadJson ->
+                    val drainedLabel = resolveHumanItemLabel(
+                        inventoryItemId = inventoryItemId,
+                        payloadJson = payloadJson,
+                        sku = sku,
+                    )
+                    "Drained queued listing $drainedLabel, assigned SKU $sku and activated."
+                },
+            )
+            if (outcome is ListingUpdateOutcome.Updated) {
                 activatedCount++
             }
         }

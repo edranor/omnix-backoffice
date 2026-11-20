@@ -36,6 +36,17 @@ import org.edranor.omnix.backoffice.warehouse.validationIssues
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
+import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.call
+import io.ktor.server.cio.CIO
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.request.receiveChannel
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.post
+import io.ktor.server.routing.routing
+import io.ktor.utils.io.toByteArray
+import java.net.ServerSocket
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -714,18 +725,82 @@ class ListingsViewModelTest {
         assertEquals("Marked COIN-20002 as SOLD (£45.00).", viewModel.uiState.value.statusMessage)
     }
 
+    @Test
+    fun testPublishItemUploadsMissingImagesBeforeStorefrontPublish() = runTest(testDispatcher) {
+        val sfPort = ServerSocket(0).use { it.localPort }
+        val callSequence = java.util.Collections.synchronizedList(mutableListOf<String>())
+
+        val fakeStorefront = embeddedServer(CIO, port = sfPort, host = "127.0.0.1") {
+            routing {
+                post("/api/v1/images/check") {
+                    callSequence += "check_images"
+                    call.respondText(
+                        """{"missing":["hash_val_1"]}""",
+                        ContentType.Application.Json,
+                        HttpStatusCode.OK,
+                    )
+                }
+                post("/api/v1/images") {
+                    val hash = call.request.headers["X-Image-Hash"].orEmpty()
+                    call.receiveChannel().toByteArray()
+                    callSequence += "upload_image:$hash"
+                    call.respondText("""{"status":"ok"}""", ContentType.Application.Json, HttpStatusCode.Created)
+                }
+                post("/api/v1/listings") {
+                    callSequence += "publish_listing"
+                    call.respondText(
+                        """{"storefrontListingId":"lst_ui_pub_1","inventoryItemId":"item_val_1","sku":"COIN-10001","status":"ACTIVE","showcaseUrl":"https://shop.example/p/COIN-10001"}""",
+                        ContentType.Application.Json,
+                        HttpStatusCode.Created,
+                    )
+                }
+            }
+        }.start(wait = false)
+
+        try {
+            repository.setSetting("storefront_url", "http://127.0.0.1:$sfPort")
+            repository.setSetting("storefront_token", "ui-test-token")
+            fakeWarehouse.imageBytes["hash_val_1"] = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte())
+
+            advanceUntilIdle()
+            val item = viewModel.uiState.value.exceptionItems.first { it.inventoryItemId == "item_val_1" }
+            viewModel.publishItem(item)
+
+            val deadline = System.currentTimeMillis() + 3_000L
+            while ((repository.getListing("item_val_1") == null || viewModel.uiState.value.isLoading) &&
+                System.currentTimeMillis() < deadline
+            ) {
+                advanceUntilIdle()
+                Thread.sleep(15L)
+            }
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf("check_images", "upload_image:hash_val_1", "publish_listing"),
+                callSequence.toList(),
+            )
+            val saved = repository.getListing("item_val_1")
+            assertNotNull(saved)
+            assertEquals("lst_ui_pub_1", saved.storefront_listing_id)
+            assertEquals("ACTIVE", saved.listing_status)
+        } finally {
+            fakeStorefront.stop(100, 200)
+        }
+    }
+
     private class FakeWarehouseGateway : WarehouseGateway {
         val itemsForSale = mutableListOf<WarehouseItemSummary>()
         val trackedSkus = mutableMapOf<String, String>()
         val itemStatuses = mutableMapOf<String, String>()
         val provenanceNotes = mutableListOf<Pair<String, String>>()
+        val imageBytes = mutableMapOf<String, ByteArray>()
 
         override suspend fun isAvailable(): Boolean = true
         override suspend fun getItemById(inventoryItemId: String): WarehouseItemSummary? =
             itemsForSale.find { it.inventoryItemId == inventoryItemId }
         override suspend fun getItemsForSale(): List<WarehouseItemSummary> = itemsForSale
         override suspend fun getImagesForItem(inventoryItemId: String): List<WarehouseImageInfo> = emptyList()
-        override suspend fun getImageBytes(hash: String): ByteArray? = null
+        override suspend fun getImageBytes(hash: String): ByteArray? = imageBytes[hash]
         override suspend fun applyValidationFixes(fix: WarehouseValidationFix): Boolean {
             val idx = itemsForSale.indexOfFirst { it.inventoryItemId == fix.inventoryItemId }
             if (idx < 0) return false

@@ -78,6 +78,13 @@ class StorefrontSyncOrchestrator(
     private val _orders = kotlinx.coroutines.flow.MutableStateFlow<List<StorefrontOrderDto>>(emptyList())
     val orders: kotlinx.coroutines.flow.StateFlow<List<StorefrontOrderDto>> = _orders
 
+    internal val lifecycleCoordinator = ListingLifecycleCoordinator(
+        repository = repository,
+        warehouseGateway = warehouseGateway,
+        apiClient = apiClient,
+        json = json,
+    )
+
     internal val masterMirrorService = StorefrontMasterMirrorService(
         apiClient = apiClient,
         repository = repository,
@@ -98,6 +105,7 @@ class StorefrontSyncOrchestrator(
         json = json,
         syncGeneration = _syncGeneration,
         onNotification = { onNotification },
+        lifecycleCoordinator = lifecycleCoordinator,
     )
 
     internal val catalogSyncService = StorefrontCatalogSyncService(
@@ -109,6 +117,7 @@ class StorefrontSyncOrchestrator(
         isStopped = { isStopped },
         updateProgress = ::updateProgress,
         resolveHumanItemLabel = eventProcessor::resolveHumanItemLabel,
+        lifecycleCoordinator = lifecycleCoordinator,
     )
 
     init {

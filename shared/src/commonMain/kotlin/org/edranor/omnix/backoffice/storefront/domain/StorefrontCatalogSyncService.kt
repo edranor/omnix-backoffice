@@ -2,9 +2,6 @@ package org.edranor.omnix.backoffice.storefront.domain
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -14,7 +11,6 @@ import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 import org.edranor.omnix.backoffice.warehouse.WarehouseTrackingUpdate
-import org.edranor.omnix.backoffice.warehouse.validationIssues
 
 internal class StorefrontCatalogSyncService(
     private val apiClient: StorefrontApiClient,
@@ -25,6 +21,12 @@ internal class StorefrontCatalogSyncService(
     private val isStopped: () -> Boolean,
     private val updateProgress: (String, String, Int, Int) -> Unit,
     private val resolveHumanItemLabel: suspend (String?, String?, String?) -> String,
+    internal val lifecycleCoordinator: ListingLifecycleCoordinator = ListingLifecycleCoordinator(
+        repository = repository,
+        warehouseGateway = warehouseGateway,
+        apiClient = apiClient,
+        json = json,
+    ),
 ) {
     suspend fun reconcileCatalog(
         baseUrl: String,
@@ -203,37 +205,20 @@ internal class StorefrontCatalogSyncService(
                 val activeHashes = remoteListings
                     .filter { it.status.equals("ACTIVE", ignoreCase = true) }
                     .flatMap { it.item?.imageHashes ?: emptyList() }
-                    .map { it.hash.trim() }
-                    .filter { it.isNotBlank() }
-                    .distinct()
-
-                if (activeHashes.isNotEmpty()) {
-                    val missingOnStorefront = apiClient.checkImages(baseUrl, token, activeHashes).getOrDefault(emptyList())
-                    if (missingOnStorefront.isNotEmpty()) {
+                    .map { it.hash }
+                lifecycleCoordinator.syncMissingImages(
+                    baseUrl = baseUrl,
+                    token = token,
+                    imageHashes = activeHashes,
+                    onMissingFound = { missingCount ->
                         updateProgress(
                             "Backfilling missing Storefront images...",
-                            "${missingOnStorefront.size} image(s)",
+                            "$missingCount image(s)",
                             0,
-                            missingOnStorefront.size,
+                            missingCount,
                         )
-                        val bytesByHash = try {
-                            warehouseGateway.getImageBytesBatch(missingOnStorefront)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            emptyMap()
-                        }
-                        for (missingHash in missingOnStorefront) {
-                            val bytes = bytesByHash[missingHash] ?: continue
-                            try {
-                                apiClient.uploadImage(baseUrl, token, missingHash, bytes)
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Exception) {
-                            }
-                        }
-                    }
-                }
+                    },
+                )
             }
 
             // 3. Also ensure warehouse inventory items with pre-existing storefront tracking are ingested
@@ -357,37 +342,19 @@ internal class StorefrontCatalogSyncService(
                 val chunkEndItemNum = preparedChunk.last().itemNum
                 val chunkHashes = preparedChunk
                     .flatMap { it.payload.item.imageHashes.map { img -> img.hash } }
-                    .filter { it.isNotBlank() }
-                    .distinct()
-
-                if (chunkHashes.isNotEmpty() && whAvailable) {
-                    val missing = apiClient.checkImages(baseUrl, token, chunkHashes).getOrDefault(emptyList())
-                    if (missing.isNotEmpty()) {
+                lifecycleCoordinator.syncMissingImages(
+                    baseUrl = baseUrl,
+                    token = token,
+                    imageHashes = chunkHashes,
+                    onMissingFound = { missingCount ->
                         updateProgress(
                             "Uploading images to Storefront ($chunkEndItemNum/$totalToPush)",
-                            "${missing.size} image(s)",
+                            "$missingCount image(s)",
                             chunkEndItemNum,
                             totalToPush,
                         )
-                        val bytesByHash = try {
-                            warehouseGateway.getImageBytesBatch(missing)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            emptyMap()
-                        }
-                        coroutineScope {
-                            for (uploadGroup in missing.chunked(6)) {
-                                uploadGroup.mapNotNull { missingHash ->
-                                    val bytes = bytesByHash[missingHash] ?: return@mapNotNull null
-                                    async {
-                                        apiClient.uploadImage(baseUrl, token, missingHash, bytes)
-                                    }
-                                }.awaitAll()
-                            }
-                        }
-                    }
-                }
+                    },
+                )
 
                 // Use batch publishing for multi-item chunks (>= 5 items), with fallback to single-item publish
                 val useBatch = preparedChunk.size >= 5
@@ -625,7 +592,7 @@ internal class StorefrontCatalogSyncService(
         }
         val whById = warehouseItems.associateBy { it.inventoryItemId }
 
-        val allowZeroPrice = repository.getSetting("allow_zero_price_items")?.toBooleanStrictOrNull() ?: false
+        val allowZeroPrice = lifecycleCoordinator.isZeroPriceAllowed()
         var revisionsCount = 0
 
         for (listing in activeListings) {
@@ -636,21 +603,18 @@ internal class StorefrontCatalogSyncService(
             // 1. If merchant marked the item as OWNED, DISPOSAL, or anything other than FOR_SALE / RESERVED
             if (whItem.status !in listOf("FOR_SALE", "RESERVED")) {
                 val displayStatus = if (whItem.status.equals("RESERVED", ignoreCase = true)) "HELD" else whItem.status
-                if (listing.storefront_listing_id != null) {
-                    apiClient.endListing(baseUrl, token, listing.storefront_listing_id)
-                }
-                repository.updateListingStatus(listing.inventory_item_id, "ENDED")
-                warehouseGateway.updateStorefrontTracking(
+                val nowStr = BackofficeRepository.currentIsoTimestamp()
+                lifecycleCoordinator.transitionToEnded(
                     inventoryItemId = listing.inventory_item_id,
-                    storefrontListingId = listing.storefront_listing_id,
-                    sku = listing.sku,
-                    status = "ENDED",
-                    askingPrice = listing.asking_price,
-                    showcaseUrl = listing.showcase_url,
+                    storefrontListingIdOverride = listing.storefront_listing_id,
+                    warehouseStatusOnEnd = null,
+                    timestamp = nowStr,
+                    baseUrlOverride = baseUrl,
+                    tokenOverride = token,
                 )
                 repository.logSyncEvent(
                     eventId = "evt_wh_delist_${listing.inventory_item_id}",
-                    timestamp = BackofficeRepository.currentIsoTimestamp(),
+                    timestamp = nowStr,
                     eventType = "LISTING_ENDED",
                     inventoryItemId = listing.inventory_item_id,
                     channel = listing.target_channel,
@@ -664,18 +628,15 @@ internal class StorefrontCatalogSyncService(
             // 2. If price was reduced to <= 0.0 and zero-price listings are not permitted
             val currentPrice = whItem.askingPrice ?: whItem.purchasePrice ?: 0.0
             if (currentPrice <= 0.0 && !allowZeroPrice) {
-                if (listing.storefront_listing_id != null) {
-                    apiClient.endListing(baseUrl, token, listing.storefront_listing_id)
-                }
-                repository.updateListingStatus(listing.inventory_item_id, "ENDED")
-                warehouseGateway.markItemStatus(listing.inventory_item_id, "FOR_SALE_INVALID")
-                warehouseGateway.updateStorefrontTracking(
+                val nowStr = BackofficeRepository.currentIsoTimestamp()
+                lifecycleCoordinator.transitionToEnded(
                     inventoryItemId = listing.inventory_item_id,
-                    storefrontListingId = listing.storefront_listing_id,
-                    sku = listing.sku,
-                    status = "ENDED",
-                    askingPrice = 0.0,
-                    showcaseUrl = listing.showcase_url,
+                    storefrontListingIdOverride = listing.storefront_listing_id,
+                    warehouseStatusOnEnd = "FOR_SALE_INVALID",
+                    askingPriceOverride = 0.0,
+                    timestamp = nowStr,
+                    baseUrlOverride = baseUrl,
+                    tokenOverride = token,
                 )
                 warehouseGateway.addProvenanceNote(
                     inventoryItemId = listing.inventory_item_id,
@@ -684,7 +645,7 @@ internal class StorefrontCatalogSyncService(
                 )
                 repository.logSyncEvent(
                     eventId = "evt_wh_val_${listing.inventory_item_id}",
-                    timestamp = BackofficeRepository.currentIsoTimestamp(),
+                    timestamp = nowStr,
                     eventType = "LISTING_ERROR",
                     inventoryItemId = listing.inventory_item_id,
                     channel = listing.target_channel,
@@ -697,18 +658,14 @@ internal class StorefrontCatalogSyncService(
 
             // 3. If item has no images attached (at least one image required)
             if (whItem.images.isEmpty()) {
-                if (listing.storefront_listing_id != null) {
-                    apiClient.endListing(baseUrl, token, listing.storefront_listing_id)
-                }
-                repository.updateListingStatus(listing.inventory_item_id, "ENDED")
-                warehouseGateway.markItemStatus(listing.inventory_item_id, "FOR_SALE_INVALID")
-                warehouseGateway.updateStorefrontTracking(
+                val nowStr = BackofficeRepository.currentIsoTimestamp()
+                lifecycleCoordinator.transitionToEnded(
                     inventoryItemId = listing.inventory_item_id,
-                    storefrontListingId = listing.storefront_listing_id,
-                    sku = listing.sku,
-                    status = "ENDED",
-                    askingPrice = listing.asking_price,
-                    showcaseUrl = listing.showcase_url,
+                    storefrontListingIdOverride = listing.storefront_listing_id,
+                    warehouseStatusOnEnd = "FOR_SALE_INVALID",
+                    timestamp = nowStr,
+                    baseUrlOverride = baseUrl,
+                    tokenOverride = token,
                 )
                 warehouseGateway.addProvenanceNote(
                     inventoryItemId = listing.inventory_item_id,
@@ -717,7 +674,7 @@ internal class StorefrontCatalogSyncService(
                 )
                 repository.logSyncEvent(
                     eventId = "evt_wh_noimg_${listing.inventory_item_id}",
-                    timestamp = BackofficeRepository.currentIsoTimestamp(),
+                    timestamp = nowStr,
                     eventType = "LISTING_ERROR",
                     inventoryItemId = listing.inventory_item_id,
                     channel = listing.target_channel,
@@ -757,67 +714,41 @@ internal class StorefrontCatalogSyncService(
                     sku = listing.sku,
                     targetChannel = listing.target_channel,
                     askingPrice = effectiveAskingPrice,
-                )
-                if (imagesDiffer) {
-                    val missingHashes = apiClient.checkImages(baseUrl, token, currentImageHashes).getOrDefault(emptyList())
-                    for (missingHash in missingHashes) {
-                        val bytes = warehouseGateway.getImageBytes(missingHash)
-                        if (bytes != null) {
-                            apiClient.uploadImage(baseUrl, token, missingHash, bytes)
-                        }
-                    }
-                }
-                if (listing.storefront_listing_id != null) {
-                    val updRes = apiClient.updateListing(baseUrl, token, listing.storefront_listing_id, updatedPayload)
-                    if (!updRes.isSuccess) {
-                        continue
-                    }
-                }
-                val payloadJson = json.encodeToString(ListingPayload.serializer(), updatedPayload)
-                repository.saveListing(
-                    inventoryItemId = listing.inventory_item_id,
+                ).copy(
                     storefrontListingId = listing.storefront_listing_id,
-                    sku = listing.sku,
-                    targetChannel = listing.target_channel,
-                    showcaseUrl = listing.showcase_url,
-                    listingStatus = listing.listing_status,
-                    askingPrice = effectiveAskingPrice,
-                    currency = updatedPayload.pricing.currency,
-                    listingTitleOverride = listing.listing_title_override,
-                    sellerNotes = listing.seller_notes,
-                    payloadJson = payloadJson,
-                )
-                warehouseGateway.updateStorefrontTracking(
-                    inventoryItemId = listing.inventory_item_id,
-                    storefrontListingId = listing.storefront_listing_id,
-                    sku = listing.sku,
                     status = listing.listing_status,
-                    askingPrice = effectiveAskingPrice,
-                    showcaseUrl = listing.showcase_url,
                 )
-                val revisionSummary = when {
-                    priceDiffers && imagesDiffer -> {
-                        val itemRef = listing.sku.takeIf { it.isNotBlank() }
-                            ?: resolveHumanItemLabel(listing.inventory_item_id, payloadJson, listing.sku)
-                        "Revised asking price (£${listing.asking_price} -> £${whItem.askingPrice}) and synced ${currentImageHashes.size} image(s) for $itemRef."
-                    }
-                    imagesDiffer -> {
-                        val itemRef = listing.sku.takeIf { it.isNotBlank() }
-                            ?: resolveHumanItemLabel(listing.inventory_item_id, payloadJson, listing.sku)
-                        "Synced ${currentImageHashes.size} image(s) for $itemRef."
-                    }
-                    else -> "Revised asking price for ${listing.sku} from £${listing.asking_price} to £${whItem.askingPrice}."
-                }
-                repository.logSyncEvent(
-                    eventId = "evt_wh_rev_${listing.inventory_item_id}",
-                    timestamp = BackofficeRepository.currentIsoTimestamp(),
+
+                val outcome = lifecycleCoordinator.updateListingPayload(
+                    payload = updatedPayload,
+                    storefrontListingIdHint = listing.storefront_listing_id,
+                    validateInput = false,
+                    syncImages = imagesDiffer,
+                    failOnRemoteError = true,
+                    listingTitleOverride = listing.listing_title_override,
+                    baseUrlOverride = baseUrl,
+                    tokenOverride = token,
                     eventType = "LISTING_REVISED",
-                    inventoryItemId = listing.inventory_item_id,
-                    channel = listing.target_channel,
-                    summary = revisionSummary,
-                    rawPayloadJson = payloadJson,
+                    eventId = "evt_wh_rev_${listing.inventory_item_id}",
+                    eventSummaryBuilder = { _, _, payloadJson ->
+                        when {
+                            priceDiffers && imagesDiffer -> {
+                                val itemRef = listing.sku.takeIf { it.isNotBlank() }
+                                    ?: resolveHumanItemLabel(listing.inventory_item_id, payloadJson, listing.sku)
+                                "Revised asking price (£${listing.asking_price} -> £${whItem.askingPrice}) and synced ${currentImageHashes.size} image(s) for $itemRef."
+                            }
+                            imagesDiffer -> {
+                                val itemRef = listing.sku.takeIf { it.isNotBlank() }
+                                    ?: resolveHumanItemLabel(listing.inventory_item_id, payloadJson, listing.sku)
+                                "Synced ${currentImageHashes.size} image(s) for $itemRef."
+                            }
+                            else -> "Revised asking price for ${listing.sku} from £${listing.asking_price} to £${whItem.askingPrice}."
+                        }
+                    },
                 )
-                revisionsCount++
+                if (outcome is ListingUpdateOutcome.Updated) {
+                    revisionsCount++
+                }
             }
         }
 
@@ -836,7 +767,6 @@ internal class StorefrontCatalogSyncService(
             .map { it.inventory_item_id }
             .toSet()
 
-        val allowZeroPrice = repository.getSetting("allow_zero_price_items")?.toBooleanStrictOrNull() ?: false
         val warehouseItems = preloadedWarehouseItems ?: try {
             warehouseGateway.getItemsForSale()
         } catch (e: CancellationException) {
@@ -859,185 +789,56 @@ internal class StorefrontCatalogSyncService(
                 return Result.success(publishedCount)
             }
             val itemNum = index + 1
-            val effectivePrice = item.askingPrice ?: item.purchasePrice ?: 0.0
-
-            // 1. Validate zero asking price policy
-            if (effectivePrice <= 0.0 && !allowZeroPrice) {
-                if (item.status != "FOR_SALE_INVALID") {
-                    warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_INVALID")
-                    warehouseGateway.addProvenanceNote(
-                        inventoryItemId = item.inventoryItemId,
-                        note = "Auto-publish validation failed: Item asking price is £0.00 and zero-price listings are not permitted by policy.",
-                        title = "Validation Failed: £0.00 Price",
-                    )
-                }
-                continue
-            }
-
-            // 2. Validate mandatory images policy
-            if (item.images.isEmpty()) {
-                if (item.status != "FOR_SALE_INVALID") {
-                    warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_INVALID")
-                    warehouseGateway.addProvenanceNote(
-                        inventoryItemId = item.inventoryItemId,
-                        note = "Auto-publish validation failed: Item has no images attached. At least one image is required.",
-                        title = "Validation Failed: Missing Images",
-                    )
-                }
-                continue
-            }
-
-            // 3. Validate mandatory catalog metadata (Year, Country, Denomination/Title)
-            val metadataIssues = item.validationIssues(allowZeroPrice = allowZeroPrice)
-                .filterNot { it == "Missing Image(s)" || it == "£0.00 Asking Price" || it == item.lastErrorMessage?.trim() }
-            if (metadataIssues.isNotEmpty()) {
-                if (item.status != "FOR_SALE_INVALID") {
-                    val reasonStr = metadataIssues.joinToString(", ")
-                    warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_INVALID")
-                    warehouseGateway.addProvenanceNote(
-                        inventoryItemId = item.inventoryItemId,
-                        note = "Auto-publish validation failed: Item is missing required catalog data ($reasonStr).",
-                        title = "Validation Failed: $reasonStr",
-                    )
-                }
-                continue
-            }
-
-            if (item.status == "FOR_SALE_INVALID") {
-                continue
-            }
-
-            val prefix = SkuGenerator.resolveCategoryPrefix(
-                categoryCode = item.categoryCode,
-                categoryName = item.categoryName,
-            )
-            val existing = repository.getListing(item.inventoryItemId)
-            val highestSeq = repository.getMaxSkuNumber(prefix)
-            val assignedSku = SkuGenerator.resolveOrGenerateSku(
-                inventoryItemId = item.inventoryItemId,
-                categoryPrefix = prefix,
-                existingSkuForThisItem = existing?.sku ?: item.sku,
-                highestSequenceNumberForPrefix = highestSeq,
-            )
-
-            val channelRes = ChannelPolicy.resolveForItem(
+            val outcome = lifecycleCoordinator.publishWarehouseItem(
                 item = item,
-                askingPriceOverride = effectivePrice,
-            )
-            val resolvedChannel = channelRes.effectiveChannel
-            val payload = StorefrontPayloadBuilder.buildListingPayload(
-                item = item,
-                sku = assignedSku,
-                targetChannel = resolvedChannel,
-                askingPrice = effectivePrice,
-            )
-
-            val imageHashes = payload.item.imageHashes.map { it.hash }
-            if (imageHashes.isNotEmpty()) {
-                val missing = apiClient.checkImages(baseUrl, token, imageHashes).getOrDefault(emptyList())
-                if (missing.isNotEmpty()) {
+                requireCatalogMetadata = true,
+                skipDuplicateInvalidMarking = true,
+                markInvalidOnConnectivityFailure = false,
+                validationNotePrefix = "Auto-publish validation failed",
+                rejectionNotePrefix = "Auto-publish rejected by storefront",
+                baseUrlOverride = baseUrl,
+                tokenOverride = token,
+                eventId = "evt_autopub_${item.inventoryItemId}",
+                eventSummaryBuilder = { _, assignedSku, payloadJson ->
+                    val itemLabel = resolveHumanItemLabel(
+                        item.inventoryItemId,
+                        payloadJson,
+                        assignedSku,
+                    )
+                    "Auto-published item $itemLabel with SKU $assignedSku."
+                },
+                onBeforeUploadImages = { assignedSku, missingCount ->
                     updateProgress(
                         "Uploading images to Storefront ($itemNum/$totalCandidates)",
-                        "$assignedSku — ${missing.size} image(s)",
+                        "$assignedSku — $missingCount image(s)",
                         itemNum,
                         totalCandidates,
                     )
-                }
-                for (missingHash in missing) {
-                    val bytes = warehouseGateway.getImageBytes(missingHash)
-                    if (bytes != null) {
-                        apiClient.uploadImage(baseUrl, token, missingHash, bytes)
+                },
+                onBeforePublish = { assignedSku ->
+                    updateProgress(
+                        "Publishing items to Storefront ($itemNum/$totalCandidates)",
+                        "$assignedSku — ${item.title}",
+                        itemNum,
+                        totalCandidates,
+                    )
+                },
+            )
+            when (outcome) {
+                is ListingPublishOutcome.Published -> publishedCount++
+                is ListingPublishOutcome.ValidationFailed -> continue
+                is ListingPublishOutcome.RemoteRejected -> {
+                    if (outcome.isConnectivityFailure) {
+                        // Storefront is unreachable/offline: do not mark item as validation exception or spam Publishing Error notes
+                        break
                     }
                 }
-            }
-
-            updateProgress(
-                "Publishing items to Storefront ($itemNum/$totalCandidates)",
-                "$assignedSku — ${item.title}",
-                itemNum,
-                totalCandidates,
-            )
-            val pubRes = apiClient.publishListing(baseUrl, token, payload)
-            if (pubRes.isSuccess) {
-                val resp = pubRes.getOrThrow()
-                val remoteId = resp.storefrontListingId.ifBlank {
-                    "lst_${java.util.UUID.randomUUID().toString().take(10)}"
-                }
-                val payloadJson = json.encodeToString(ListingPayload.serializer(), payload)
-
-                repository.saveListing(
-                    inventoryItemId = item.inventoryItemId,
-                    storefrontListingId = remoteId,
-                    sku = assignedSku,
-                    targetChannel = payload.targetChannel,
-                    showcaseUrl = resp.showcaseUrl,
-                    listingStatus = "ACTIVE",
-                    askingPrice = payload.pricing.askingPrice,
-                    currency = payload.pricing.currency,
-                    listingTitleOverride = item.title,
-                    sellerNotes = item.sellerNotes,
-                    payloadJson = payloadJson,
-                )
-
-                warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE")
-                warehouseGateway.updateStorefrontTracking(
-                    inventoryItemId = item.inventoryItemId,
-                    storefrontListingId = remoteId,
-                    sku = assignedSku,
-                    status = "ACTIVE",
-                    askingPrice = payload.pricing.askingPrice,
-                    showcaseUrl = resp.showcaseUrl,
-                    targetChannel = payload.targetChannel,
-                )
-
-                val itemLabel = resolveHumanItemLabel(
-                    item.inventoryItemId,
-                    payloadJson,
-                    assignedSku,
-                )
-                repository.logSyncEvent(
-                    eventId = "evt_autopub_${item.inventoryItemId}",
-                    timestamp = BackofficeRepository.currentIsoTimestamp(),
-                    eventType = "ITEM_PUBLISHED",
-                    inventoryItemId = item.inventoryItemId,
-                    channel = payload.targetChannel,
-                    summary = "Auto-published item $itemLabel with SKU $assignedSku.",
-                    rawPayloadJson = payloadJson,
-                )
-                publishedCount++
-            } else {
-                val errorDetail = pubRes.exceptionOrNull()?.message ?: "Marketplace rejected listing"
-                if (isConnectivityFailure(errorDetail)) {
-                    // Storefront is unreachable/offline: do not mark item as validation exception or spam Publishing Error notes
-                    break
-                }
-                warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_INVALID")
-                warehouseGateway.addProvenanceNote(
-                    inventoryItemId = item.inventoryItemId,
-                    note = "Auto-publish rejected by storefront: $errorDetail",
-                    title = "Publishing Error",
-                )
             }
         }
 
         return Result.success(publishedCount)
     }
 
-    internal fun isConnectivityFailure(errorMessage: String): Boolean {
-        val lower = errorMessage.lowercase()
-        return lower.contains("failed to connect") ||
-            lower.contains("connection refused") ||
-            lower.contains("connectexception") ||
-            lower.contains("sockettimeoutexception") ||
-            lower.contains("socket timeout") ||
-            lower.contains("connect timeout") ||
-            lower.contains("timed out") ||
-            lower.contains("timeout") ||
-            lower.contains("unresolvedaddressexception") ||
-            lower.contains("connection reset") ||
-            lower.contains("eofexception") ||
-            lower.contains("network is unreachable") ||
-            lower.contains("no route to host") ||
-            lower.contains("storefront offline")
-    }
+    internal fun isConnectivityFailure(errorMessage: String): Boolean =
+        ListingLifecycleCoordinator.isConnectivityFailure(errorMessage)
 }

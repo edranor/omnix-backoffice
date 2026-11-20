@@ -23,12 +23,23 @@ import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
+import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import io.ktor.server.application.call
+import io.ktor.server.cio.CIO
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.request.receiveChannel
+import io.ktor.server.response.respond
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.post as serverPost
+import io.ktor.server.routing.put as serverPut
+import io.ktor.server.routing.routing
+import io.ktor.utils.io.toByteArray
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.database.BackofficeDatabaseManager
@@ -319,11 +330,149 @@ class BackofficeLocalApiServerTest {
         assertEquals("http://localhost:3000", apiClient.resolveBaseUrl("http://localhost:3000"))
     }
 
+    @Test
+    fun testPostListingLogsItemPublishedSyncEvent() = runTest {
+        val payload = ListingPayload(
+            inventoryItemId = "inv_audit_pub_1",
+            targetChannel = "DIRECT",
+            pricing = ListingPricing(askingPrice = 55.0, currency = "GBP"),
+            item = ListingItemDetails(
+                title = "1893 Crown",
+                categoryCode = "COIN",
+                imageHashes = listOf(ListingImageHash(hash = "hash_audit_1")),
+            ),
+        )
+        val resp = client.post("http://127.0.0.1:$testPort/api/v1/listings") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(ListingPayload.serializer(), payload))
+        }
+        assertEquals(HttpStatusCode.Created, resp.status)
+
+        val pubEvent = repository.getRecentSyncEvents(10).find {
+            it.inventory_item_id == "inv_audit_pub_1" && it.event_type == "ITEM_PUBLISHED"
+        }
+        assertNotNull(pubEvent)
+        assertTrue(pubEvent.summary.contains("COIN-10001"))
+    }
+
+    @Test
+    fun testPutListingReturnsBadGatewayAndPreservesLocalStateWhenStorefrontRejectsUpdate() = runTest {
+        val sfPort = ServerSocket(0).use { it.localPort }
+        var shouldFailPut = true
+        val uploadedHashes = mutableListOf<String>()
+
+        val fakeStorefront = embeddedServer(CIO, port = sfPort, host = "127.0.0.1") {
+            routing {
+                serverPost("/api/v1/images/check") {
+                    call.respondText(
+                        """{"missing":["hash_new_rev"]}""",
+                        ContentType.Application.Json,
+                        HttpStatusCode.OK,
+                    )
+                }
+                serverPost("/api/v1/images") {
+                    val h = call.request.headers["X-Image-Hash"].orEmpty()
+                    call.receiveChannel().toByteArray()
+                    uploadedHashes += h
+                    call.respondText("""{"status":"ok"}""", ContentType.Application.Json, HttpStatusCode.Created)
+                }
+                serverPut("/api/v1/listings/{id}") {
+                    if (shouldFailPut) {
+                        call.respond(HttpStatusCode.UnprocessableEntity, "Invalid remote listing state")
+                    } else {
+                        val id = call.parameters["id"].orEmpty()
+                        call.respondText(
+                            """{"storefrontListingId":"$id","inventoryItemId":"inv_put_1","sku":"COIN-70001","status":"ACTIVE","showcaseUrl":"https://shop.example/p/COIN-70001"}""",
+                            ContentType.Application.Json,
+                            HttpStatusCode.OK,
+                        )
+                    }
+                }
+            }
+        }.start(wait = false)
+
+        val remoteAwarePort = ServerSocket(0).use { it.localPort }
+        val remoteAwareServer = BackofficeLocalApiServer(
+            port = remoteAwarePort,
+            host = "127.0.0.1",
+            repository = repository,
+            warehouseGateway = warehouseGateway,
+            storefrontBaseUrlProvider = { "http://127.0.0.1:$sfPort" },
+            storefrontTokenProvider = { "sf-token" },
+        )
+        remoteAwareServer.start(wait = false)
+
+        try {
+            warehouseGateway.imageBytes["hash_new_rev"] = byteArrayOf(1, 2, 3, 4)
+            repository.saveListing(
+                inventoryItemId = "inv_put_1",
+                storefrontListingId = "lst_rem_70001",
+                sku = "COIN-70001",
+                targetChannel = "DIRECT",
+                listingStatus = "RESERVED",
+                askingPrice = 100.0,
+                payloadJson = "{}",
+            )
+
+            val updatePayload = ListingPayload(
+                inventoryItemId = "inv_put_1",
+                storefrontListingId = "lst_rem_70001",
+                targetChannel = "DIRECT",
+                pricing = ListingPricing(askingPrice = 150.0, currency = "GBP"),
+                item = ListingItemDetails(
+                    title = "1889 Crown Revised",
+                    categoryCode = "COIN",
+                    imageHashes = listOf(
+                        ListingImageHash(hash = "hash_obv"),
+                        ListingImageHash(hash = "hash_new_rev"),
+                    ),
+                ),
+                status = "ACTIVE",
+            )
+
+            // 1. Remote rejects PUT -> must return 502 BadGateway and NOT overwrite local RESERVED / £100 state
+            val failResp = client.put("http://127.0.0.1:$remoteAwarePort/api/v1/listings/lst_rem_70001") {
+                contentType(ContentType.Application.Json)
+                setBody(json.encodeToString(ListingPayload.serializer(), updatePayload))
+            }
+            assertEquals(HttpStatusCode.BadGateway, failResp.status)
+            val preserved = repository.getListing("inv_put_1")
+            assertNotNull(preserved)
+            assertEquals("RESERVED", preserved.listing_status)
+            assertEquals(100.0, preserved.asking_price)
+
+            // 2. Remote accepts PUT -> uploads missing image, updates 3-way state, preserves SKU, logs LISTING_REVISED
+            shouldFailPut = false
+            val okResp = client.put("http://127.0.0.1:$remoteAwarePort/api/v1/listings/lst_rem_70001") {
+                contentType(ContentType.Application.Json)
+                setBody(json.encodeToString(ListingPayload.serializer(), updatePayload))
+            }
+            assertEquals(HttpStatusCode.OK, okResp.status)
+            assertTrue(uploadedHashes.contains("hash_new_rev"))
+
+            val updated = repository.getListing("inv_put_1")
+            assertNotNull(updated)
+            assertEquals("ACTIVE", updated.listing_status)
+            assertEquals(150.0, updated.asking_price)
+            assertEquals("COIN-70001", updated.sku)
+            assertEquals("ACTIVE", warehouseGateway.trackedStatuses["inv_put_1"])
+
+            val revEvent = repository.getRecentSyncEvents(10).find {
+                it.inventory_item_id == "inv_put_1" && it.event_type == "LISTING_REVISED"
+            }
+            assertNotNull(revEvent)
+        } finally {
+            remoteAwareServer.stop()
+            fakeStorefront.stop(100, 200)
+        }
+    }
+
     private class TestWarehouseGateway : WarehouseGateway {
         val trackedSkus = mutableMapOf<String, String>()
         val trackedStatuses = mutableMapOf<String, String>()
         val itemStatuses = mutableMapOf<String, String>()
         val storefrontIdToItemId = mutableMapOf<String, String>()
+        val imageBytes = mutableMapOf<String, ByteArray>()
 
         override suspend fun findItemIdByStorefrontOrSku(identifier: String): String? = storefrontIdToItemId[identifier]
 
@@ -331,7 +480,7 @@ class BackofficeLocalApiServerTest {
         override suspend fun getItemById(inventoryItemId: String): WarehouseItemSummary? = null
         override suspend fun getItemsForSale(): List<WarehouseItemSummary> = emptyList()
         override suspend fun getImagesForItem(inventoryItemId: String): List<WarehouseImageInfo> = emptyList()
-        override suspend fun getImageBytes(hash: String): ByteArray? = null
+        override suspend fun getImageBytes(hash: String): ByteArray? = imageBytes[hash]
         override suspend fun markItemSold(inventoryItemId: String, soldPrice: Double?, soldDate: String, soldTo: String?): Boolean = true
         override suspend fun markItemReserved(inventoryItemId: String): Boolean = true
         override suspend fun markItemActive(inventoryItemId: String): Boolean = true
