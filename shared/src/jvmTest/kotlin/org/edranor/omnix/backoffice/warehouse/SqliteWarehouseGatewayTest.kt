@@ -1214,4 +1214,48 @@ class SqliteWarehouseGatewayTest {
             }
         }
     }
+
+    @Test
+    fun testAllWriteAndLookupMethodsReuseSinglePooledConnectionAndSchemaCache() = runTest {
+        assertEquals(0, gateway.locator.connectionsOpenedCount.get())
+        assertEquals(0, gateway.locator.schemaProbesCount.get())
+
+        assertTrue(gateway.updateStorefrontTracking("inv_sov_1", "lst_pool_1", "COIN-POOL-1", "ACTIVE", 450.0, "https://shop.example.com/1"))
+        assertEquals("inv_sov_1", gateway.findItemIdByStorefrontOrSku("COIN-POOL-1"))
+        assertTrue(gateway.getAvailableCountries().contains("United Kingdom"))
+        assertTrue(gateway.markItemReserved("inv_sov_1"))
+        assertTrue(gateway.markItemActive("inv_sov_1"))
+        assertTrue(gateway.markItemStatus("inv_sov_1", "FOR_SALE"))
+        assertTrue(gateway.addProvenanceNote("inv_sov_1", "Pool test note", "Buyer Inquiry Provenance"))
+        assertTrue(gateway.clearSystemNotes("inv_sov_1") >= 1)
+        assertEquals(
+            1,
+            gateway.updateStorefrontTrackingBatch(
+                listOf(
+                    WarehouseTrackingUpdate(
+                        inventoryItemId = "inv_sov_1",
+                        storefrontListingId = "lst_pool_1",
+                        sku = "COIN-POOL-1",
+                        status = "ACTIVE",
+                        askingPrice = 460.0,
+                        showcaseUrl = "https://shop.example.com/1",
+                    ),
+                ),
+            ),
+        )
+        assertTrue(gateway.applyValidationFixes(WarehouseValidationFix(inventoryItemId = "inv_sov_1", askingPrice = 475.0)))
+        assertTrue(gateway.markItemSold("inv_sov_1", 475.0, "2026-11-20", "Collector"))
+        assertTrue(gateway.clearAllStorefrontTracking() >= 1)
+
+        assertEquals(
+            1,
+            gateway.locator.connectionsOpenedCount.get(),
+            "All 12 warehouse write/lookup methods must reuse 1 pooled connection",
+        )
+        assertEquals(
+            1,
+            gateway.locator.schemaProbesCount.get(),
+            "All 12 warehouse write/lookup methods must reuse cached schema capabilities",
+        )
+    }
 }

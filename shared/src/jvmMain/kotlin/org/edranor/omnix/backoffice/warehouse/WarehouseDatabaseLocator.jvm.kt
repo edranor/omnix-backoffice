@@ -22,6 +22,16 @@ internal data class WarehouseSchemaCapabilities(
     val hasFinancialTable: Boolean,
     val hasFinancialPurchasePrice: Boolean,
     val hasFinancialSoldPrice: Boolean,
+    val hasFinancialCurrency: Boolean,
+    val hasInventoryItemTable: Boolean,
+    val hasStorefrontTable: Boolean,
+    val hasStorefrontTargetChannel: Boolean,
+    val hasStorefrontUpdatedAt: Boolean,
+    val hasNoteTable: Boolean,
+    val hasCountryTable: Boolean,
+    val hasCountryDisplayName: Boolean,
+    val hasReferenceUpdatedAt: Boolean,
+    val hasReferenceFaceValueInscription: Boolean,
 ) {
     val baseSelectFromClause: String = buildString {
         val countryDefaultCol = if (hasCountryDefaultChannel) {
@@ -432,13 +442,25 @@ internal class WarehouseDatabaseLocator(
         }
         schemaProbesCount.incrementAndGet()
         val hasFinancial = hasTable(conn, "inventory_item_financial")
+        val hasStorefront = hasTable(conn, "inventory_item_storefront")
+        val hasCountry = hasTable(conn, "country")
         val capabilities = WarehouseSchemaCapabilities(
             schemaVersion = currentVersion,
-            hasCountryDefaultChannel = hasColumn(conn, "country", "default_channel"),
+            hasCountryDefaultChannel = hasCountry && hasColumn(conn, "country", "default_channel"),
             hasLocationTables = hasTable(conn, "inventory_item_location_quantity") && hasTable(conn, "location"),
             hasFinancialTable = hasFinancial,
             hasFinancialPurchasePrice = hasFinancial && hasColumn(conn, "inventory_item_financial", "purchase_price"),
             hasFinancialSoldPrice = hasFinancial && hasColumn(conn, "inventory_item_financial", "sold_price"),
+            hasFinancialCurrency = hasFinancial && hasColumn(conn, "inventory_item_financial", "currency"),
+            hasInventoryItemTable = hasTable(conn, "inventory_item"),
+            hasStorefrontTable = hasStorefront,
+            hasStorefrontTargetChannel = hasStorefront && hasColumn(conn, "inventory_item_storefront", "target_channel"),
+            hasStorefrontUpdatedAt = hasStorefront && hasColumn(conn, "inventory_item_storefront", "updated_at"),
+            hasNoteTable = hasTable(conn, "inventory_item_note"),
+            hasCountryTable = hasCountry,
+            hasCountryDisplayName = hasCountry && hasColumn(conn, "country", "display_name"),
+            hasReferenceUpdatedAt = hasColumn(conn, "reference_item", "updated_at"),
+            hasReferenceFaceValueInscription = hasColumn(conn, "reference_item", "face_value_inscription"),
         )
         schemaCache[key] = capabilities
         return capabilities
@@ -454,16 +476,6 @@ internal class WarehouseDatabaseLocator(
         } catch (_: Exception) {
             -1
         }
-    }
-
-    fun getConnection(file: File): Connection? {
-        if (!file.exists() || !file.isFile || !file.canRead()) return null
-        return openConfiguredConnection(file)
-    }
-
-    fun getConnection(): Connection? {
-        val file = resolveDatabaseFile() ?: return null
-        return getConnection(file)
     }
 
     fun itemExists(conn: Connection, inventoryItemId: String): Boolean {

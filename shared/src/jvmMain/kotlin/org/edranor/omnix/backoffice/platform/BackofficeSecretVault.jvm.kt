@@ -216,7 +216,11 @@ actual object BackofficeSecretVault {
      * Ensures all non-empty secret settings in [targetDbFile] are wrapped with [targetDbFile]'s local `.kek`.
      */
     fun rewrapDatabaseSettings(targetDbFile: File) {
-        DriverManager.getConnection("jdbc:sqlite:${targetDbFile.absolutePath}").use { conn ->
+        val props = java.util.Properties().apply {
+            setProperty("busy_timeout", "30000")
+            setProperty("foreign_keys", "true")
+        }
+        DriverManager.getConnection("jdbc:sqlite:${targetDbFile.absolutePath}", props).use { conn ->
             val hasSettingsTable = conn.createStatement().use { stmt ->
                 stmt.executeQuery("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'backoffice_settings';").use { rs ->
                     rs.next()

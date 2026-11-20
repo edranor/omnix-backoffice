@@ -316,9 +316,9 @@ class SqliteWarehouseGateway(
     ): Boolean = withContext(Dispatchers.IO) {
         val files = resolveDatabaseFiles()
         for (file in files) {
-            val conn = locator.getConnection(file) ?: continue
-            val handled = conn.use { c ->
-                if (!locator.itemExists(c, inventoryItemId)) return@use false
+            val handled = locator.withConnection(file) { c ->
+                if (!locator.itemExists(c, inventoryItemId)) return@withConnection false
+                val schema = locator.getSchemaCapabilities(file, c)
                 c.autoCommit = false
                 try {
                     val dateNum = locator.parseDateNum(soldDate)
@@ -351,10 +351,7 @@ class SqliteWarehouseGateway(
                         stmt.executeUpdate()
                     }
 
-                    if (soldPrice != null &&
-                        locator.hasTable(c, "inventory_item_financial") &&
-                        locator.hasColumn(c, "inventory_item_financial", "sold_price")
-                    ) {
+                    if (soldPrice != null && schema.hasFinancialTable && schema.hasFinancialSoldPrice) {
                         val updatedRows = c.prepareStatement(
                             "UPDATE inventory_item_financial SET sold_price = ? WHERE inventory_item_id = ?"
                         ).use { stmt ->
@@ -363,8 +360,7 @@ class SqliteWarehouseGateway(
                             stmt.executeUpdate()
                         }
                         if (updatedRows == 0) {
-                            val hasCurr = locator.hasColumn(c, "inventory_item_financial", "currency")
-                            val insertSql = if (hasCurr) {
+                            val insertSql = if (schema.hasFinancialCurrency) {
                                 "INSERT INTO inventory_item_financial (inventory_item_id, sold_price, currency) VALUES (?, ?, 'GBP')"
                             } else {
                                 "INSERT INTO inventory_item_financial (inventory_item_id, sold_price) VALUES (?, ?)"
@@ -383,7 +379,7 @@ class SqliteWarehouseGateway(
                     c.rollback()
                     false
                 }
-            }
+            } ?: false
             if (handled) return@withContext true
         }
         false
@@ -392,9 +388,8 @@ class SqliteWarehouseGateway(
     override suspend fun markItemReserved(inventoryItemId: String): Boolean = withContext(Dispatchers.IO) {
         val files = resolveDatabaseFiles()
         for (file in files) {
-            val conn = locator.getConnection(file) ?: continue
-            val handled = conn.use { c ->
-                if (!locator.itemExists(c, inventoryItemId)) return@use false
+            val handled = locator.withConnection(file) { c ->
+                if (!locator.itemExists(c, inventoryItemId)) return@withConnection false
                 c.autoCommit = false
                 try {
                     try {
@@ -423,7 +418,7 @@ class SqliteWarehouseGateway(
                     c.rollback()
                     false
                 }
-            }
+            } ?: false
             if (handled) return@withContext true
         }
         false
@@ -432,9 +427,8 @@ class SqliteWarehouseGateway(
     override suspend fun markItemActive(inventoryItemId: String): Boolean = withContext(Dispatchers.IO) {
         val files = resolveDatabaseFiles()
         for (file in files) {
-            val conn = locator.getConnection(file) ?: continue
-            val handled = conn.use { c ->
-                if (!locator.itemExists(c, inventoryItemId)) return@use false
+            val handled = locator.withConnection(file) { c ->
+                if (!locator.itemExists(c, inventoryItemId)) return@withConnection false
                 c.autoCommit = false
                 try {
                     try {
@@ -475,7 +469,7 @@ class SqliteWarehouseGateway(
                     c.rollback()
                     false
                 }
-            }
+            } ?: false
             if (handled) return@withContext true
         }
         false
@@ -487,16 +481,15 @@ class SqliteWarehouseGateway(
     ): Boolean = withContext(Dispatchers.IO) {
         val files = resolveDatabaseFiles()
         for (file in files) {
-            val conn = locator.getConnection(file) ?: continue
-            val handled = conn.use { c ->
-                if (!locator.itemExists(c, inventoryItemId)) return@use false
+            val handled = locator.withConnection(file) { c ->
+                if (!locator.itemExists(c, inventoryItemId)) return@withConnection false
                 val sql = "UPDATE inventory_item SET status = ? WHERE id = ?"
                 c.prepareStatement(sql).use { stmt ->
                     stmt.setString(1, status)
                     stmt.setString(2, inventoryItemId)
                     stmt.executeUpdate() > 0
                 }
-            }
+            } ?: false
             if (handled) return@withContext true
         }
         false
@@ -510,9 +503,8 @@ class SqliteWarehouseGateway(
         val resolvedTitle = title ?: "Buyer Inquiry Provenance"
         val files = resolveDatabaseFiles()
         for (file in files) {
-            val conn = locator.getConnection(file) ?: continue
-            val handled = conn.use { c ->
-                if (!locator.itemExists(c, inventoryItemId)) return@use false
+            val handled = locator.withConnection(file) { c ->
+                if (!locator.itemExists(c, inventoryItemId)) return@withConnection false
                 val nowStr = LocalDate.now().toString()
                 val dateNum = locator.parseDateNum(nowStr) ?: 0
 
@@ -560,7 +552,7 @@ class SqliteWarehouseGateway(
                         stmt.executeUpdate() > 0
                     }
                 }
-            }
+            } ?: false
             if (handled) return@withContext true
         }
         false
@@ -593,9 +585,9 @@ class SqliteWarehouseGateway(
         """.trimIndent()
 
         for (file in files) {
-            val conn = locator.getConnection(file) ?: continue
-            conn.use { c ->
-                if (!locator.hasTable(c, "inventory_item_note")) return@use
+            locator.withConnection(file) { c ->
+                val schema = locator.getSchemaCapabilities(file, c)
+                if (!schema.hasNoteTable) return@withConnection
                 val sql = if (!inventoryItemId.isNullOrBlank()) {
                     "DELETE FROM inventory_item_note WHERE inventory_item_id = ? AND $systemFilterCondition"
                 } else {
@@ -643,11 +635,10 @@ class SqliteWarehouseGateway(
     ): Boolean = withContext(Dispatchers.IO) {
         val files = resolveDatabaseFiles()
         for (file in files) {
-            val conn = locator.getConnection(file) ?: continue
-            val handled = conn.use { c ->
-                if (!locator.itemExists(c, inventoryItemId)) return@use false
-                val hasTargetChannelCol = locator.hasColumn(c, "inventory_item_storefront", "target_channel")
-                if (hasTargetChannelCol) {
+            val handled = locator.withConnection(file) { c ->
+                if (!locator.itemExists(c, inventoryItemId)) return@withConnection false
+                val schema = locator.getSchemaCapabilities(file, c)
+                if (schema.hasStorefrontTargetChannel) {
                     val sql = """
                         INSERT INTO inventory_item_storefront (
                             inventory_item_id,
@@ -720,7 +711,7 @@ class SqliteWarehouseGateway(
                         stmt.executeUpdate() > 0
                     }
                 }
-            }
+            } ?: false
             if (handled) return@withContext true
         }
         false
@@ -755,9 +746,9 @@ class SqliteWarehouseGateway(
 
         val ids = items.map { it.inventoryItemId }.distinct()
         for (file in files) {
-            val conn = locator.getConnection(file) ?: continue
-            conn.use { c ->
-                if (!locator.hasTable(c, "inventory_item") || !locator.hasTable(c, "inventory_item_storefront")) return@use
+            locator.withConnection(file) { c ->
+                val schema = locator.getSchemaCapabilities(file, c)
+                if (!schema.hasInventoryItemTable || !schema.hasStorefrontTable) return@withConnection
                 val existingIds = mutableSetOf<String>()
                 for (chunk in ids.chunked(200)) {
                     val placeholders = chunk.joinToString(",") { "?" }
@@ -770,7 +761,7 @@ class SqliteWarehouseGateway(
                     }
                 }
                 val matchingItems = items.filter { it.inventoryItemId in existingIds }
-                if (matchingItems.isEmpty()) return@use
+                if (matchingItems.isEmpty()) return@withConnection
                 val prevAuto = c.autoCommit
                 try {
                     c.autoCommit = false
@@ -803,9 +794,9 @@ class SqliteWarehouseGateway(
         val files = resolveDatabaseFiles()
         var cleared = 0
         for (file in files) {
-            val conn = locator.getConnection(file) ?: continue
-            conn.use { c ->
-                if (!locator.hasTable(c, "inventory_item_storefront")) return@use
+            locator.withConnection(file) { c ->
+                val schema = locator.getSchemaCapabilities(file, c)
+                if (!schema.hasStorefrontTable) return@withConnection
                 try {
                     c.createStatement().use { stmt ->
                         cleared += stmt.executeUpdate("DELETE FROM inventory_item_storefront")
@@ -821,8 +812,7 @@ class SqliteWarehouseGateway(
     override suspend fun findItemIdByStorefrontOrSku(identifier: String): String? = withContext(Dispatchers.IO) {
         val files = resolveDatabaseFiles()
         for (file in files) {
-            val conn = locator.getConnection(file) ?: continue
-            val found = conn.use { c ->
+            val found = locator.withConnection(file) { c ->
                 try {
                     val sql = "SELECT inventory_item_id FROM inventory_item_storefront WHERE storefront_listing_id = ? OR sku = ? LIMIT 1"
                     c.prepareStatement(sql).use { stmt ->
@@ -844,10 +834,10 @@ class SqliteWarehouseGateway(
         val countries = mutableSetOf("Various")
         val files = resolveDatabaseFiles()
         for (file in files) {
-            val conn = locator.getConnection(file) ?: continue
-            conn.use { c ->
-                if (!locator.hasTable(c, "country")) return@use
-                val hasDisplayName = locator.hasColumn(c, "country", "display_name")
+            locator.withConnection(file) { c ->
+                val schema = locator.getSchemaCapabilities(file, c)
+                if (!schema.hasCountryTable) return@withConnection
+                val hasDisplayName = schema.hasCountryDisplayName
                 val sql = if (hasDisplayName) {
                     "SELECT name, display_name FROM country"
                 } else {
@@ -879,9 +869,9 @@ class SqliteWarehouseGateway(
         val files = resolveDatabaseFiles()
         var updatedAny = false
         for (file in files) {
-            val conn = locator.getConnection(file) ?: continue
-            val handled = conn.use { c ->
-                if (!locator.itemExists(c, fix.inventoryItemId)) return@use false
+            val handled = locator.withConnection(file) { c ->
+                if (!locator.itemExists(c, fix.inventoryItemId)) return@withConnection false
+                val schema = locator.getSchemaCapabilities(file, c)
                 val prevAuto = c.autoCommit
                 c.autoCommit = false
                 try {
@@ -891,8 +881,7 @@ class SqliteWarehouseGateway(
                         if (rs.next()) rs.getString(1)?.takeIf { it.isNotBlank() } else null
                     }
 
-                    val hasRefUpdatedAt = locator.hasColumn(c, "reference_item", "updated_at")
-                    val updatedAtClause = if (hasRefUpdatedAt) ", updated_at = CURRENT_TIMESTAMP" else ""
+                    val updatedAtClause = if (schema.hasReferenceUpdatedAt) ", updated_at = CURRENT_TIMESTAMP" else ""
 
                     if (refId != null) {
                         val requestedCountry = fix.countryName?.trim()?.takeIf {
@@ -953,7 +942,7 @@ class SqliteWarehouseGateway(
 
                         val requestedFaceValue = fix.faceValue?.trim()?.takeIf { it.isNotBlank() }
                         if (requestedFaceValue != null) {
-                            if (locator.hasColumn(c, "reference_item", "face_value_inscription")) {
+                            if (schema.hasReferenceFaceValueInscription) {
                                 c.prepareStatement(
                                     "UPDATE reference_item SET face_value = ?, face_value_inscription = ?$updatedAtClause WHERE id = ?"
                                 ).use { stmt ->
@@ -1003,7 +992,7 @@ class SqliteWarehouseGateway(
 
                     if (fix.askingPrice != null && fix.askingPrice > 0.0) {
                         var savedInFinancial = false
-                        if (locator.hasTable(c, "inventory_item_financial")) {
+                        if (schema.hasFinancialTable) {
                             val updatedRows = c.prepareStatement(
                                 "UPDATE inventory_item_financial SET current_value = ? WHERE inventory_item_id = ?"
                             ).use { stmt ->
@@ -1022,9 +1011,8 @@ class SqliteWarehouseGateway(
                             }
                             savedInFinancial = true
                         }
-                        if (locator.hasTable(c, "inventory_item_storefront")) {
-                            val hasUpdatedAt = locator.hasColumn(c, "inventory_item_storefront", "updated_at")
-                            val sfUpdSql = if (hasUpdatedAt) {
+                        if (schema.hasStorefrontTable) {
+                            val sfUpdSql = if (schema.hasStorefrontUpdatedAt) {
                                 "UPDATE inventory_item_storefront SET asking_price = ?, updated_at = CURRENT_TIMESTAMP WHERE inventory_item_id = ?"
                             } else {
                                 "UPDATE inventory_item_storefront SET asking_price = ? WHERE inventory_item_id = ?"
@@ -1055,7 +1043,7 @@ class SqliteWarehouseGateway(
                 } finally {
                     try { c.autoCommit = prevAuto } catch (_: Exception) {}
                 }
-            }
+            } ?: false
             if (handled) {
                 updatedAny = true
                 break
