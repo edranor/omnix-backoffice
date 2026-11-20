@@ -165,7 +165,13 @@ fun main(args: Array<String>) {
         storefrontBaseUrlProvider = { repository.getSetting("storefront_url") },
         storefrontTokenProvider = { repository.getSetting("storefront_token") },
     )
-    localServer.start(wait = false)
+    val localServerStartResult = localServer.startIfAvailable(wait = false)
+    if (localServerStartResult.isFailure) {
+        System.err.println(
+            "Warning: Could not bind local BackOffice API server on 127.0.0.1:8090 " +
+                "(${localServerStartResult.exceptionOrNull()?.message}). Continuing without local IPC endpoint.",
+        )
+    }
 
     val servicesStopped = AtomicBoolean(false)
     fun shutdownServices() {

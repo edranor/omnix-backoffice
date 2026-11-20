@@ -38,8 +38,11 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.put
 import io.ktor.server.routing.routing
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import org.edranor.omnix.backoffice.database.Storefront_listing
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
+import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.HealthResponse
 import org.edranor.omnix.backoffice.storefront.domain.ListingLifecycleCoordinator
@@ -50,7 +53,31 @@ import org.edranor.omnix.backoffice.storefront.domain.SyncAckRequest
 import org.edranor.omnix.backoffice.storefront.domain.SyncEvent
 import org.edranor.omnix.backoffice.storefront.domain.SyncUpdatesResponse
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
+import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
+
+@Serializable
+data class LocalListingDto(
+    val inventoryItemId: String,
+    val storefrontListingId: String? = null,
+    val sku: String,
+    val targetChannel: String,
+    val listingStatus: String,
+    val askingPrice: Double? = null,
+    val currency: String,
+    val showcaseUrl: String? = null,
+    val lastErrorMessage: String? = null,
+    val lastSyncedAt: String? = null,
+    val updatedAt: String? = null,
+)
+
+@Serializable
+data class LocalListingsResponse(
+    val listings: List<LocalListingDto>,
+)
 
 class BackofficeLocalApiServer(
     val port: Int = 8090,
@@ -76,8 +103,22 @@ class BackofficeLocalApiServer(
 
     private var server: EmbeddedServer<*, *>? = null
 
+    val isRunning: Boolean
+        get() = server != null
+
+    fun ensureLocalIpcToken(): String {
+        val existing = repository.getSetting(BackofficeSettingKeys.LOCAL_IPC_TOKEN)?.trim().orEmpty()
+        if (existing.isNotEmpty()) return existing
+        val randomBytes = ByteArray(32)
+        SecureRandom().nextBytes(randomBytes)
+        val generated = Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes)
+        repository.setSetting(BackofficeSettingKeys.LOCAL_IPC_TOKEN, generated)
+        return generated
+    }
+
     fun start(wait: Boolean = false) {
         if (server != null) return
+        ensureLocalIpcToken()
 
         server = embeddedServer(CIO, port = port, host = host) {
             install(ContentNegotiation) {
@@ -90,6 +131,26 @@ class BackofficeLocalApiServer(
                 registerSyncRoutes()
             }
         }.start(wait = wait)
+    }
+
+    fun startIfAvailable(wait: Boolean = false): Result<Int> {
+        return try {
+            // Probe port availability synchronously before launching Ktor CIO coroutines
+            // so a port collision fails cleanly without spawning an uncaught background BindException.
+            ServerSocket().use { probe ->
+                probe.reuseAddress = true
+                probe.bind(InetSocketAddress(host, port))
+            }
+            start(wait = wait)
+            Result.success(port)
+        } catch (e: Exception) {
+            try {
+                server?.stop(50L, 100L)
+            } catch (_: Exception) {
+            }
+            server = null
+            Result.failure(e)
+        }
     }
 
     private fun Application.installLoopbackAndAuthGuard() {
@@ -111,22 +172,23 @@ class BackofficeLocalApiServer(
                 return@intercept
             }
 
-            val configuredToken = repository.getSetting("local_ipc_token")?.trim().orEmpty()
             val requestPath = call.request.path()
-            if (configuredToken.isNotEmpty() &&
-                requestPath != "/api/v1/health" &&
+            if (requestPath != "/api/v1/health" &&
                 requestPath != "/api/v1/local/show-window"
             ) {
+                val configuredToken = repository.getSetting(BackofficeSettingKeys.LOCAL_IPC_TOKEN)?.trim().orEmpty()
                 val authHeader = call.request.headers[HttpHeaders.Authorization]?.trim().orEmpty()
                 val providedToken = if (authHeader.startsWith("Bearer ", ignoreCase = true)) {
                     authHeader.substring(7).trim()
                 } else {
                     ""
                 }
-                val authorized = providedToken.isNotEmpty() && MessageDigest.isEqual(
-                    providedToken.toByteArray(Charsets.UTF_8),
-                    configuredToken.toByteArray(Charsets.UTF_8),
-                )
+                val authorized = configuredToken.isNotEmpty() &&
+                    providedToken.isNotEmpty() &&
+                    MessageDigest.isEqual(
+                        providedToken.toByteArray(Charsets.UTF_8),
+                        configuredToken.toByteArray(Charsets.UTF_8),
+                    )
                 if (!authorized) {
                     call.respond(HttpStatusCode.Unauthorized, mapOf("error" to "Unauthorized"))
                     finish()
@@ -275,9 +337,23 @@ class BackofficeLocalApiServer(
             } else {
                 repository.getListingsByStatus(status)
             }
-            call.respond(HttpStatusCode.OK, mapOf("listings" to listings))
+            call.respond(HttpStatusCode.OK, LocalListingsResponse(listings.map { it.toLocalListingDto() }))
         }
     }
+
+    private fun Storefront_listing.toLocalListingDto(): LocalListingDto = LocalListingDto(
+        inventoryItemId = inventory_item_id,
+        storefrontListingId = storefront_listing_id,
+        sku = sku,
+        targetChannel = target_channel,
+        listingStatus = listing_status,
+        askingPrice = asking_price,
+        currency = currency,
+        showcaseUrl = showcase_url,
+        lastErrorMessage = last_error_message,
+        lastSyncedAt = last_synced_at,
+        updatedAt = updated_at,
+    )
 
     private fun Route.registerSyncRoutes() {
         get("/api/v1/sync/updates") {

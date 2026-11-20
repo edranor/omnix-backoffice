@@ -69,6 +69,7 @@ class BackofficeLocalApiServerTest {
     private lateinit var warehouseGateway: TestWarehouseGateway
     private lateinit var server: BackofficeLocalApiServer
     private lateinit var client: HttpClient
+    private lateinit var ipcToken: String
     private var testPort: Int = 0
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -91,6 +92,7 @@ class BackofficeLocalApiServerTest {
             warehouseGateway = warehouseGateway,
         )
         server.start(wait = false)
+        ipcToken = server.ensureLocalIpcToken()
         client = HttpClient()
     }
 
@@ -131,6 +133,7 @@ class BackofficeLocalApiServerTest {
 
         val bodyPayload = json.encodeToString(ListingPayload.serializer(), payload)
         val resp = client.post("http://127.0.0.1:$testPort/api/v1/listings") {
+            header(HttpHeaders.Authorization, "Bearer $ipcToken")
             contentType(ContentType.Application.Json)
             setBody(bodyPayload)
         }
@@ -163,7 +166,9 @@ class BackofficeLocalApiServerTest {
             payloadJson = "{}",
         )
 
-        val resp = client.delete("http://127.0.0.1:$testPort/api/v1/listings/inv_coin_end")
+        val resp = client.delete("http://127.0.0.1:$testPort/api/v1/listings/inv_coin_end") {
+            header(HttpHeaders.Authorization, "Bearer $ipcToken")
+        }
         assertEquals(HttpStatusCode.OK, resp.status)
 
         val updated = repository.getListing("inv_coin_end")
@@ -176,7 +181,9 @@ class BackofficeLocalApiServerTest {
     fun testEndListingWithdrawsByStorefrontIdWhenOnlyInWarehouse() = runTest {
         warehouseGateway.storefrontIdToItemId["lst_orphan_123"] = "inv_orphan_item"
 
-        val resp = client.delete("http://127.0.0.1:$testPort/api/v1/listings/lst_orphan_123")
+        val resp = client.delete("http://127.0.0.1:$testPort/api/v1/listings/lst_orphan_123") {
+            header(HttpHeaders.Authorization, "Bearer $ipcToken")
+        }
         assertEquals(HttpStatusCode.OK, resp.status)
 
         assertEquals("OWNED", warehouseGateway.itemStatuses["inv_orphan_item"])
@@ -185,7 +192,9 @@ class BackofficeLocalApiServerTest {
 
     @Test
     fun testEndListingWithdrawsByInventoryItemIdWhenOnlyInWarehouse() = runTest {
-        val resp = client.delete("http://127.0.0.1:$testPort/api/v1/listings/inv_warehouse_only")
+        val resp = client.delete("http://127.0.0.1:$testPort/api/v1/listings/inv_warehouse_only") {
+            header(HttpHeaders.Authorization, "Bearer $ipcToken")
+        }
         assertEquals(HttpStatusCode.OK, resp.status)
 
         assertEquals("OWNED", warehouseGateway.itemStatuses["inv_warehouse_only"])
@@ -207,6 +216,7 @@ class BackofficeLocalApiServerTest {
 
         val bodyPayload = json.encodeToString(ListingPayload.serializer(), payload)
         val resp = client.post("http://127.0.0.1:$testPort/api/v1/listings") {
+            header(HttpHeaders.Authorization, "Bearer $ipcToken")
             contentType(ContentType.Application.Json)
             setBody(bodyPayload)
         }
@@ -231,6 +241,7 @@ class BackofficeLocalApiServerTest {
 
         val bodyPayload = json.encodeToString(ListingPayload.serializer(), payload)
         val resp = client.post("http://127.0.0.1:$testPort/api/v1/listings") {
+            header(HttpHeaders.Authorization, "Bearer $ipcToken")
             contentType(ContentType.Application.Json)
             setBody(bodyPayload)
         }
@@ -309,6 +320,7 @@ class BackofficeLocalApiServerTest {
             ),
         )
         val resp = client.post("http://127.0.0.1:$testPort/api/v1/listings") {
+            header(HttpHeaders.Authorization, "Bearer $ipcToken")
             contentType(ContentType.Application.Json)
             setBody(json.encodeToString(ListingPayload.serializer(), payload))
         }
@@ -343,6 +355,7 @@ class BackofficeLocalApiServerTest {
             ),
         )
         val resp = client.post("http://127.0.0.1:$testPort/api/v1/listings") {
+            header(HttpHeaders.Authorization, "Bearer $ipcToken")
             contentType(ContentType.Application.Json)
             setBody(json.encodeToString(ListingPayload.serializer(), payload))
         }
@@ -368,6 +381,7 @@ class BackofficeLocalApiServerTest {
             ),
         )
         val postResp = client.post("http://127.0.0.1:$testPort/api/v1/listings") {
+            header(HttpHeaders.Authorization, "Bearer $ipcToken")
             contentType(ContentType.Application.Json)
             setBody(json.encodeToString(ListingPayload.serializer(), postPayload))
         }
@@ -382,6 +396,7 @@ class BackofficeLocalApiServerTest {
             pricing = ListingPricing(askingPrice = 48.0, currency = "GBP"),
         )
         val putResp = client.put("http://127.0.0.1:$testPort/api/v1/listings/${created.storefrontListingId}") {
+            header(HttpHeaders.Authorization, "Bearer $ipcToken")
             contentType(ContentType.Application.Json)
             setBody(json.encodeToString(ListingPayload.serializer(), putPayload))
         }
@@ -468,6 +483,7 @@ class BackofficeLocalApiServerTest {
 
             // 1. Remote rejects PUT -> must return 502 BadGateway and NOT overwrite local RESERVED / £100 state
             val failResp = client.put("http://127.0.0.1:$remoteAwarePort/api/v1/listings/lst_rem_70001") {
+                header(HttpHeaders.Authorization, "Bearer $ipcToken")
                 contentType(ContentType.Application.Json)
                 setBody(json.encodeToString(ListingPayload.serializer(), updatePayload))
             }
@@ -480,6 +496,7 @@ class BackofficeLocalApiServerTest {
             // 2. Remote accepts PUT -> uploads missing image, updates 3-way state, preserves SKU, logs LISTING_REVISED
             shouldFailPut = false
             val okResp = client.put("http://127.0.0.1:$remoteAwarePort/api/v1/listings/lst_rem_70001") {
+                header(HttpHeaders.Authorization, "Bearer $ipcToken")
                 contentType(ContentType.Application.Json)
                 setBody(json.encodeToString(ListingPayload.serializer(), updatePayload))
             }
@@ -500,6 +517,87 @@ class BackofficeLocalApiServerTest {
         } finally {
             remoteAwareServer.stop()
             fakeStorefront.stop(100, 200)
+        }
+    }
+
+    @Test
+    fun testAutoProvisionsLocalIpcTokenAndFailsClosedWhenUnauthenticated() = runTest {
+        // Token must have been auto-provisioned on server.start() without manual setup
+        assertTrue(ipcToken.length >= 32, "Expected cryptographically strong auto-provisioned IPC token")
+        assertEquals(ipcToken, repository.getSetting("local_ipc_token"))
+
+        // Mutating & protected routes reject missing Bearer token by default
+        assertEquals(HttpStatusCode.Unauthorized, client.get("http://127.0.0.1:$testPort/api/v1/listings").status)
+        assertEquals(
+            HttpStatusCode.Unauthorized,
+            client.post("http://127.0.0.1:$testPort/api/v1/sync/ack") {
+                contentType(ContentType.Application.Json)
+                setBody("""{"cursor":"c1"}""")
+            }.status,
+        )
+        assertEquals(HttpStatusCode.Unauthorized, client.delete("http://127.0.0.1:$testPort/api/v1/listings/inv_1").status)
+
+        // Fail-closed: even if token setting is cleared, protected routes still return 401
+        repository.setSetting("local_ipc_token", "")
+        assertEquals(HttpStatusCode.Unauthorized, client.get("http://127.0.0.1:$testPort/api/v1/listings").status)
+        assertEquals(HttpStatusCode.OK, client.get("http://127.0.0.1:$testPort/api/v1/health").status)
+    }
+
+    @Test
+    fun testGetListingsSerializesPopulatedDatabaseWithoutHttp500() = runTest {
+        repository.saveListing(
+            inventoryItemId = "inv_ser_1",
+            storefrontListingId = "lst_ser_1",
+            sku = "COIN-90001",
+            targetChannel = "DIRECT",
+            listingStatus = "ACTIVE",
+            askingPrice = 125.0,
+            currency = "GBP",
+            payloadJson = "{}",
+        )
+        repository.saveListing(
+            inventoryItemId = "inv_ser_2",
+            storefrontListingId = "lst_ser_2",
+            sku = "COIN-90002",
+            targetChannel = "DIRECT",
+            listingStatus = "SOLD",
+            askingPrice = 80.0,
+            currency = "GBP",
+            payloadJson = "{}",
+        )
+
+        val allResp = client.get("http://127.0.0.1:$testPort/api/v1/listings") {
+            header(HttpHeaders.Authorization, "Bearer $ipcToken")
+        }
+        assertEquals(HttpStatusCode.OK, allResp.status)
+        val decodedAll = json.decodeFromString(LocalListingsResponse.serializer(), allResp.bodyAsText())
+        assertEquals(2, decodedAll.listings.size)
+        assertEquals(setOf("COIN-90001", "COIN-90002"), decodedAll.listings.map { it.sku }.toSet())
+
+        val activeResp = client.get("http://127.0.0.1:$testPort/api/v1/listings?status=ACTIVE") {
+            header(HttpHeaders.Authorization, "Bearer $ipcToken")
+        }
+        assertEquals(HttpStatusCode.OK, activeResp.status)
+        val decodedActive = json.decodeFromString(LocalListingsResponse.serializer(), activeResp.bodyAsText())
+        assertEquals(1, decodedActive.listings.size)
+        assertEquals("inv_ser_1", decodedActive.listings.single().inventoryItemId)
+        assertEquals(125.0, decodedActive.listings.single().askingPrice)
+    }
+
+    @Test
+    fun testStartIfAvailableHandlesPortCollisionWithoutThrowing() {
+        ServerSocket(0).use { occupied ->
+            val occupiedPort = occupied.localPort
+            val collidingServer = BackofficeLocalApiServer(
+                port = occupiedPort,
+                host = "127.0.0.1",
+                repository = repository,
+                warehouseGateway = warehouseGateway,
+            )
+            val result = collidingServer.startIfAvailable(wait = false)
+            assertTrue(result.isFailure, "Expected port collision to return Result.failure instead of crashing")
+            assertTrue(!collidingServer.isRunning)
+            collidingServer.stop()
         }
     }
 
