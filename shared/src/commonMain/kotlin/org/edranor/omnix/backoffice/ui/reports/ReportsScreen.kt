@@ -260,7 +260,7 @@ fun ReportsScreen(
                             .padding(3.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        listOf("ALL", "DIRECT", "EBAY", "COLNECT", "OFFLINE").forEach { ch ->
+                        listOf("ALL", "DIRECT", "OFFLINE").forEach { ch ->
                             val isSel = state.channelFilter.equals(ch, ignoreCase = true)
                             Box(
                                 modifier = Modifier

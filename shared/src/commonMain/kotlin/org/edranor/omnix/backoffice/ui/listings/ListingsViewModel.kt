@@ -33,14 +33,9 @@ import org.edranor.omnix.backoffice.database.Storefront_listing
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import kotlinx.serialization.json.contentOrNull
-import org.edranor.omnix.backoffice.storefront.domain.ChannelPolicy
 import org.edranor.omnix.backoffice.storefront.domain.ListingLifecycleCoordinator
 import org.edranor.omnix.backoffice.storefront.domain.ListingPublishOutcome
-import org.edranor.omnix.backoffice.storefront.domain.ListingUpdateOutcome
 import org.edranor.omnix.backoffice.storefront.domain.ListingValidationFailureKind
-import org.edranor.omnix.backoffice.storefront.domain.StorefrontPayloadBuilder
-import org.edranor.omnix.backoffice.storefront.domain.ThresholdDriftEvaluation
-import org.edranor.omnix.backoffice.storefront.domain.ThresholdDriftType
 import org.edranor.omnix.backoffice.storefront.domain.UnifiedOrderAggregator
 import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
@@ -61,10 +56,8 @@ data class ListingsUiState(
     val currentTab: ListingsTab = ListingsTab.ACTIVE,
     val searchQuery: String = "",
     val statusFilter: String = "ALL",
-    val channelFilter: String = "ALL",
     val showSoldTab: Boolean = true,
     val archiveWindow: String = "90", // "30", "60", "90", "365", "ALL"
-    val minEbayItemValue: Double = ChannelPolicy.DEFAULT_MIN_EBAY_VALUE,
     val exceptionItems: List<WarehouseItemSummary> = emptyList(),
     val historicalListings: List<Storefront_listing> = emptyList(),
     val activeListings: List<Storefront_listing> = emptyList(),
@@ -72,7 +65,6 @@ data class ListingsUiState(
     val itemDescriptions: Map<String, String> = emptyMap(),
     val itemPrices: Map<String, Double> = emptyMap(),
     val orderRefByItemId: Map<String, String> = emptyMap(),
-    val thresholdDriftByItemId: Map<String, ThresholdDriftEvaluation> = emptyMap(),
     val availableCountries: List<String> = listOf("Various"),
     val selectedItemIds: Set<String> = emptySet(),
     val isBulkDialogOpen: Boolean = false,
@@ -140,10 +132,6 @@ class ListingsViewModel(
         _uiState.update { it.copy(statusFilter = status) }
     }
 
-    fun setChannelFilter(channel: String) {
-        _uiState.update { it.copy(channelFilter = channel) }
-    }
-
     fun toggleItemSelection(id: String) {
         _uiState.update { current ->
             val next = current.selectedItemIds.toMutableSet()
@@ -178,11 +166,6 @@ class ListingsViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
             attemptedWarehouseEnrichmentIds.clear()
-
-            val minEbayVal = repository.getSetting("min_ebay_item_value")
-                ?.trim('\'', '"', ' ')
-                ?.toDoubleOrNull()
-                ?: ChannelPolicy.DEFAULT_MIN_EBAY_VALUE
 
             val boListings = orderAggregator.mergeListingsWithCompletedOrderItems(
                 existingListings = repository.getAllListings(),
@@ -275,7 +258,6 @@ class ListingsViewModel(
             }
 
             val orderRefLookup = orderAggregator.buildOrderReferenceLookup()
-            val driftMap = mutableMapOf<String, ThresholdDriftEvaluation>()
             val prices = mutableMapOf<String, Double>()
             val orderRefs = mutableMapOf<String, String>()
 
@@ -296,20 +278,6 @@ class ListingsViewModel(
                         ?: listing.toDerivedDescription(json)
                     if (desc != null) {
                         descriptions[listing.inventory_item_id] = desc
-                    }
-                }
-                if (listing.listing_status in listOf("ACTIVE", "RESERVED")) {
-                    val drift = ChannelPolicy.evaluateListingThresholdDrift(
-                        currentListingChannel = listing.target_channel,
-                        askingPrice = p,
-                        countryDefaultChannel = whItem?.countryDefaultChannel ?: whItem?.targetChannel ?: "EBAY",
-                        channelOverride = whItem?.channelOverride,
-                        countryCode = whItem?.countryCode,
-                        countryName = whItem?.countryName,
-                        minEbayItemValue = minEbayVal,
-                    )
-                    if (drift.driftType != ThresholdDriftType.NONE) {
-                        driftMap[listing.inventory_item_id] = drift
                     }
                 }
             }
@@ -354,7 +322,6 @@ class ListingsViewModel(
                     currentTab = current.currentTab,
                     showSoldTab = true,
                     archiveWindow = archiveWin,
-                    minEbayItemValue = minEbayVal,
                     exceptionItems = exceptions,
                     historicalListings = boListings,
                     activeListings = active,
@@ -362,7 +329,6 @@ class ListingsViewModel(
                     itemDescriptions = descriptions,
                     itemPrices = prices,
                     orderRefByItemId = orderRefs,
-                    thresholdDriftByItemId = driftMap,
                     availableCountries = availableCountries,
                 )
             }
@@ -439,41 +405,17 @@ class ListingsViewModel(
         }
     }
 
-    fun setItemChannelOverride(
-        inventoryItemId: String,
-        channelOverride: String?,
-    ) {
-        viewModelScope.launch {
-            val norm = ChannelPolicy.normalizeChannel(channelOverride)
-            warehouseGateway.setItemChannelOverride(inventoryItemId, norm)
-            val label = when (norm) {
-                "EBAY" -> "eBay (Explicit Override)"
-                "DIRECT" -> "Direct (Explicit Override)"
-                null -> "Default (Country & Price Threshold)"
-                else -> norm
-            }
-            _uiState.update {
-                it.copy(
-                    statusMessage = "Updated channel preference to $label.",
-                )
-            }
-            loadData()
-        }
-    }
-
     fun publishItem(
         item: WarehouseItemSummary,
-        channel: String? = null,
         askingPrice: Double? = item.askingPrice ?: item.purchasePrice,
     ) {
         viewModelScope.launch {
-            publishSingleItemInternal(item, channel, askingPrice, reloadAfter = true)
+            publishSingleItemInternal(item, askingPrice, reloadAfter = true)
         }
     }
 
     private suspend fun publishSingleItemInternal(
         item: WarehouseItemSummary,
-        channel: String? = null,
         askingPrice: Double? = item.askingPrice ?: item.purchasePrice,
         reloadAfter: Boolean = true,
     ): Boolean = publishMutex.withLock {
@@ -484,7 +426,6 @@ class ListingsViewModel(
         try {
             val outcome = lifecycleCoordinator.publishWarehouseItem(
                 item = item,
-                channelOverrideParam = channel,
                 askingPriceOverride = askingPrice,
                 markInvalidOnConnectivityFailure = false,
                 eventId = "evt_pub_${item.inventoryItemId}_${System.currentTimeMillis()}",
@@ -561,17 +502,15 @@ class ListingsViewModel(
     fun retryPublish(
         item: WarehouseItemSummary,
         newPrice: Double? = null,
-        channel: String? = null,
     ) {
         val targetPrice = newPrice ?: item.askingPrice ?: item.purchasePrice ?: 0.0
-        publishItem(item = item.copy(askingPrice = targetPrice), channel = channel, askingPrice = targetPrice)
+        publishItem(item = item.copy(askingPrice = targetPrice), askingPrice = targetPrice)
     }
 
     fun applyValidationFixes(
         item: WarehouseItemSummary,
         fix: WarehouseValidationFix,
         publishAfterFix: Boolean = false,
-        channel: String? = null,
     ) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
@@ -588,7 +527,6 @@ class ListingsViewModel(
                 val targetPrice = fix.askingPrice ?: refreshed.askingPrice ?: refreshed.purchasePrice ?: 0.0
                 publishItem(
                     item = refreshed.copy(askingPrice = targetPrice),
-                    channel = channel ?: refreshed.channelOverride,
                     askingPrice = targetPrice,
                 )
             } else {
@@ -648,9 +586,7 @@ class ListingsViewModel(
     }
 
     fun bulkPublish(
-        targetChannel: String = "COUNTRY_DEFAULT",
         skipZeroPrice: Boolean = true,
-        routeBelowThresholdToDirect: Boolean = true,
     ) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
@@ -661,10 +597,6 @@ class ListingsViewModel(
             }
 
             val allowZeroPrice = lifecycleCoordinator.isZeroPriceAllowed()
-            val itemChannel = when {
-                targetChannel == "COUNTRY_DEFAULT" || targetChannel == "DEFAULT" -> null
-                else -> targetChannel
-            }
             var count = 0
             var skipped = 0
             for (item in selectedItems) {
@@ -675,7 +607,6 @@ class ListingsViewModel(
                 }
                 val published = publishSingleItemInternal(
                     item = item,
-                    channel = itemChannel,
                     askingPrice = item.askingPrice ?: item.purchasePrice,
                     reloadAfter = false,
                 )
@@ -694,86 +625,6 @@ class ListingsViewModel(
                     isBulkDialogOpen = false,
                     selectedItemIds = emptySet(),
                     statusMessage = msg,
-                )
-            }
-            loadData()
-        }
-    }
-
-    fun keepListingCurrentChannel(inventoryItemId: String) {
-        viewModelScope.launch {
-            val listing = repository.getListing(inventoryItemId) ?: return@launch
-            val norm = ChannelPolicy.normalizeChannel(listing.target_channel) ?: "DIRECT"
-            warehouseGateway.setItemChannelOverride(inventoryItemId, norm)
-            _uiState.update {
-                it.copy(
-                    statusMessage = "Pinned ${listing.sku} to $norm (threshold drift dismissed).",
-                )
-            }
-            loadData()
-        }
-    }
-
-    fun migrateListingChannel(
-        inventoryItemId: String,
-        newChannel: String,
-    ) {
-        viewModelScope.launch {
-            val listing = repository.getListing(inventoryItemId) ?: return@launch
-            val normChannel = ChannelPolicy.normalizeChannel(newChannel) ?: return@launch
-            _uiState.update { it.copy(isLoading = true) }
-            val nowStr = BackofficeRepository.currentIsoTimestamp()
-
-            val whItem = if (warehouseGateway.isAvailable()) {
-                try {
-                    warehouseGateway.getItemById(inventoryItemId)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    null
-                }
-            } else null
-
-            val updatedPayload = if (whItem != null) {
-                StorefrontPayloadBuilder.buildListingPayload(
-                    item = whItem,
-                    sku = listing.sku,
-                    targetChannel = normChannel,
-                    askingPrice = listing.asking_price ?: whItem.askingPrice,
-                ).copy(
-                    storefrontListingId = listing.storefront_listing_id,
-                    status = listing.listing_status,
-                )
-            } else {
-                lifecycleCoordinator.buildStatusPayload(
-                    inventoryItemId = inventoryItemId,
-                    targetStatus = listing.listing_status,
-                    existingListing = listing,
-                    fallbackChannel = normChannel,
-                ).copy(targetChannel = normChannel)
-            }
-
-            val outcome = lifecycleCoordinator.updateListingPayload(
-                payload = updatedPayload,
-                storefrontListingIdHint = listing.storefront_listing_id,
-                validateInput = false,
-                syncImages = true,
-                failOnRemoteError = false,
-                listingTitleOverride = listing.listing_title_override,
-                timestamp = nowStr,
-                eventType = "LISTING_REVISED",
-                eventId = "evt_ch_mig_${inventoryItemId}_${System.currentTimeMillis()}",
-                eventSummaryBuilder = { _, _, _ ->
-                    "Migrated listing ${listing.sku} channel from ${listing.target_channel} to $normChannel."
-                },
-            )
-            val remoteWarning = (outcome as? ListingUpdateOutcome.Updated)?.remoteWarning
-
-            val warnSuffix = remoteWarning?.let { " (Storefront sync warning: $it)" }.orEmpty()
-            _uiState.update {
-                it.copy(
-                    isLoading = false,
-                    statusMessage = "Migrated ${listing.sku} to $normChannel.$warnSuffix",
                 )
             }
             loadData()

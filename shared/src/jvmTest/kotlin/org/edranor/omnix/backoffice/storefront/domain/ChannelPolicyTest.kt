@@ -17,106 +17,66 @@
 
 package org.edranor.omnix.backoffice.storefront.domain
 
+import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ChannelPolicyTest {
 
     @Test
-    fun testCountryDirectDefaultRegardlessOfPrice() {
-        val belowThreshold = ChannelPolicy.resolve(
-            countryDefaultChannel = "DIRECT",
-            channelOverride = null,
+    fun testNormalizeChannelAlwaysResolvesLegacyChannelsToDirect() {
+        listOf(
+            null,
+            "",
+            "   ",
+            "DIRECT",
+            "direct",
+            "SHOWCASE",
+            "EBAY",
+            "ebay",
+            "COLNECT",
+            "colnect",
+            "DEFAULT",
+            "COUNTRY_DEFAULT",
+        ).forEach { raw ->
+            assertEquals("DIRECT", ChannelPolicy.normalizeChannel(raw), "Expected '$raw' to normalize to DIRECT")
+        }
+    }
+
+    @Test
+    fun testResolveRoutesAllItemsToDirectWhileReportingRestrictedJurisdictions() {
+        val unrestricted = ChannelPolicy.resolve(
+            countryCode = "GB",
+            countryName = "United Kingdom",
+        )
+        assertEquals("DIRECT", unrestricted.effectiveChannel)
+        assertFalse(unrestricted.isRestrictedJurisdiction)
+        assertEquals("Direct", unrestricted.displayBadgeLabel)
+
+        val sanctioned = ChannelPolicy.resolve(
+            countryCode = "CU",
+            countryName = "Cuba",
+        )
+        assertEquals("DIRECT", sanctioned.effectiveChannel)
+        assertTrue(sanctioned.isRestrictedJurisdiction)
+        assertEquals("Direct", sanctioned.displayBadgeLabel)
+    }
+
+    @Test
+    fun testResolveForItemIgnoresLegacyItemTargetChannelAndRoutesToDirect() {
+        val item = WarehouseItemSummary(
+            inventoryItemId = "inv_legacy_ch",
+            title = "1887 Shilling",
             countryCode = "FR",
             countryName = "France",
-            askingPrice = 1.50,
-            minEbayItemValue = 5.00,
+            targetChannel = "COLNECT",
+            askingPrice = 12.50,
         )
-        assertEquals("DIRECT", belowThreshold.defaultChannel)
-        assertEquals("DIRECT", belowThreshold.effectiveChannel)
-        assertFalse(belowThreshold.isAutoRoutedBelowThreshold)
-        assertFalse(belowThreshold.isBelowEbayThresholdWarning)
-        assertEquals("Direct", belowThreshold.displayBadgeLabel)
-
-        val aboveThreshold = ChannelPolicy.resolve(
-            countryDefaultChannel = "DIRECT",
-            channelOverride = null,
-            countryCode = "FR",
-            countryName = "France",
-            askingPrice = 50.00,
-            minEbayItemValue = 5.00,
-        )
-        assertEquals("DIRECT", aboveThreshold.defaultChannel)
-        assertEquals("DIRECT", aboveThreshold.effectiveChannel)
-        assertFalse(aboveThreshold.isAutoRoutedBelowThreshold)
-        assertEquals("Direct", aboveThreshold.displayBadgeLabel)
-    }
-
-    @Test
-    fun testCountryAlwaysResolvesToDirect() {
-        val below = ChannelPolicy.resolve(
-            countryDefaultChannel = "DIRECT",
-            channelOverride = null,
-            countryCode = "GB",
-            countryName = "United Kingdom",
-            askingPrice = 3.50,
-            minEbayItemValue = 5.00,
-        )
-        assertEquals("DIRECT", below.defaultChannel)
-        assertEquals("DIRECT", below.effectiveChannel)
-        assertFalse(below.isAutoRoutedBelowThreshold)
-        assertFalse(below.isBelowEbayThresholdWarning)
-        assertEquals("Direct", below.displayBadgeLabel)
-
-        val above = ChannelPolicy.resolve(
-            countryDefaultChannel = "DIRECT",
-            channelOverride = null,
-            countryCode = "GB",
-            countryName = "United Kingdom",
-            askingPrice = 5.00,
-            minEbayItemValue = 5.00,
-        )
-        assertEquals("DIRECT", above.defaultChannel)
-        assertEquals("DIRECT", above.effectiveChannel)
-        assertFalse(above.isAutoRoutedBelowThreshold)
-        assertEquals("Direct", above.displayBadgeLabel)
-    }
-
-    @Test
-    fun testExplicitOverridesNormalizeToDirect() {
-        val directOverride = ChannelPolicy.resolve(
-            countryDefaultChannel = "DIRECT",
-            channelOverride = "DIRECT",
-            countryCode = "GB",
-            countryName = "United Kingdom",
-            askingPrice = 25.00,
-            minEbayItemValue = 5.00,
-        )
-        assertEquals("DIRECT", directOverride.defaultChannel)
-        assertEquals("DIRECT", directOverride.effectiveChannel)
-        assertFalse(directOverride.isBelowEbayThresholdWarning)
-        assertNull(directOverride.warningMessage)
-        assertEquals("Direct", directOverride.displayBadgeLabel)
-    }
-
-    @Test
-    fun testThresholdDriftEvaluationReturnsNone() {
-        val drift = ChannelPolicy.evaluateListingThresholdDrift(
-            currentListingChannel = "DIRECT",
-            askingPrice = 3.50,
-            countryDefaultChannel = "DIRECT",
-            channelOverride = null,
-            countryCode = "GB",
-            countryName = "United Kingdom",
-            minEbayItemValue = 5.00,
-        )
-        assertEquals(ThresholdDriftType.NONE, drift.driftType)
-        assertEquals("DIRECT", drift.recommendedChannel)
-        assertEquals("DIRECT", drift.currentChannel)
-        assertFalse(drift.isPinnedOverride)
+        val res = ChannelPolicy.resolveForItem(item)
+        assertEquals("DIRECT", res.effectiveChannel)
+        assertFalse(res.isRestrictedJurisdiction)
+        assertEquals("Direct", res.displayBadgeLabel)
     }
 }

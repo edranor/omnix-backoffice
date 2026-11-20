@@ -22,7 +22,6 @@ import org.edranor.omnix.backoffice.platform.BackupHealthSummary
 import org.edranor.omnix.backoffice.platform.BackupStorageTopology
 import org.edranor.omnix.backoffice.platform.BackupValidationResult
 import org.edranor.omnix.backoffice.storefront.domain.PluginStateDto
-import org.edranor.omnix.backoffice.storefront.domain.StoreCapabilities
 import org.edranor.omnix.backoffice.storefront.domain.VaultSnapshotStatusDto
 
 enum class AuditIssueType {
@@ -98,7 +97,6 @@ data class SettingsUiState(
     val allowZeroPriceItems: Boolean = false,
     val minimumBundleValue: Double = 5.00,
     val isResettingStorefront: Boolean = false,
-    val adapterCapabilities: List<StoreCapabilities> = emptyList(),
     val feedbackMessage: String? = null,
     val isError: Boolean = false,
     val availablePrinters: List<String> = emptyList(),

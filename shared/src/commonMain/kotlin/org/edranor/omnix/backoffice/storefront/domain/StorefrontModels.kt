@@ -47,26 +47,6 @@ data class AttributeRequirement(
 )
 
 @Serializable
-data class StoreCapabilities(
-    val adapterId: String,
-    val displayName: String,
-    val isConfigured: Boolean,
-    val listingFormats: Set<ListingFormat> = setOf(ListingFormat.FIXED_PRICE),
-    val imagePolicy: ImagePolicy = ImagePolicy(),
-    val descriptionFormat: String = "MARKDOWN",
-    val supportedCurrencies: Set<String> = setOf("GBP", "USD", "EUR"),
-    val features: Set<StoreFeature> = emptySet(),
-    val requiredDataSource: String? = null,
-    val requiredItemSpecifics: List<AttributeRequirement> = emptyList(),
-)
-
-@Serializable
-data class CapabilitiesListResponse(
-    val adapters: List<StoreCapabilities> = emptyList(),
-    val capabilities: List<StoreCapabilities> = emptyList(),
-)
-
-@Serializable
 data class PriceBandConfig(
     val label: String,
     val min: Double? = null,

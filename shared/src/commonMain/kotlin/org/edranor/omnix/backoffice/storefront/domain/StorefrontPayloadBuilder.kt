@@ -53,7 +53,7 @@ object StorefrontPayloadBuilder {
     fun buildListingPayload(
         item: WarehouseItemSummary,
         sku: String? = item.sku,
-        targetChannel: String = item.targetChannel ?: "DIRECT",
+        targetChannel: String = ChannelPolicy.DIRECT_CHANNEL,
         askingPrice: Double? = item.askingPrice ?: item.purchasePrice,
         currency: String = "GBP",
         allowBestOffer: Boolean = false,
@@ -62,11 +62,7 @@ object StorefrontPayloadBuilder {
         titleOverride: String? = null,
         sellerNotes: String? = item.sellerNotes,
     ): ListingPayload {
-        val channelEvaluation = JurisdictionPolicy.evaluateChannel(
-            requestedChannel = targetChannel,
-            countryCode = item.countryCode,
-            countryName = item.countryName,
-        )
+        val effectiveChannel = ChannelPolicy.normalizeChannel(targetChannel).lowercase()
 
         val imageHashes = item.images.mapIndexed { index, img ->
             val role = when {
@@ -131,7 +127,7 @@ object StorefrontPayloadBuilder {
 
         return ListingPayload(
             inventoryItemId = item.inventoryItemId,
-            targetChannel = channelEvaluation.effectiveChannel.lowercase(),
+            targetChannel = effectiveChannel,
             pricing = pricing,
             item = itemDetails,
             sku = sku,

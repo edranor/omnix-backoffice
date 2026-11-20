@@ -233,8 +233,8 @@ class StorefrontSyncOrchestratorTest {
                             "timestamp": "2026-11-04T12:15:00Z",
                             "type": "LISTING_ERROR",
                             "inventoryItemId": "inv_item_err_1",
-                            "channel": "ebay",
-                            "error": "eBay authentication token expired"
+                            "channel": "direct",
+                            "error": "Storefront image verification failed"
                         }
                     ]
                 }
@@ -383,7 +383,7 @@ class StorefrontSyncOrchestratorTest {
         // 4. LISTING_ERROR reconciliation
         val errListing = repository.getListing("inv_item_err_1")
         assertEquals("ERROR", errListing?.listing_status)
-        assertEquals("eBay authentication token expired", errListing?.last_error_message)
+        assertEquals("Storefront image verification failed", errListing?.last_error_message)
 
         // 5. Cursor acknowledged and stored in backoffice_settings
         assertNotNull(lastAckedCursor)
@@ -711,17 +711,16 @@ class StorefrontSyncOrchestratorTest {
     }
 
     @Test
-    fun testPublishStagedWarehouseItemsRoutesLowValueEbayItemToDirect() = runTest {
+    fun testPublishStagedAndReconcileCatalogNormalizeNonDirectChannelsToDirect() = runTest {
         val baseUrl = "http://127.0.0.1:$port"
         val token = "test_token"
-        repository.setSetting("min_ebay_item_value", "2.50")
 
-        fakeWarehouse.items["inv_low_val_ebay"] = WarehouseItemSummary(
-            inventoryItemId = "inv_low_val_ebay",
+        fakeWarehouse.items["inv_legacy_colnect"] = WarehouseItemSummary(
+            inventoryItemId = "inv_legacy_colnect",
             title = "1965 Churchill Crown",
             categoryCode = "COIN",
             status = "FOR_SALE",
-            targetChannel = "EBAY",
+            targetChannel = "COLNECT",
             askingPrice = 1.50,
             images = listOf(WarehouseImageInfo(hash = "hash_churchill", isPrimary = true)),
         )
@@ -729,9 +728,30 @@ class StorefrontSyncOrchestratorTest {
         val published = orchestrator.publishStagedWarehouseItems(baseUrl, token).getOrThrow()
         assertEquals(1, published)
 
-        val saved = repository.getListing("inv_low_val_ebay")
+        val saved = repository.getListing("inv_legacy_colnect")
         assertNotNull(saved)
         assertEquals("DIRECT", saved.target_channel)
+
+        listingsGetResponseOverride = """
+            {
+                "listings": [
+                    {
+                        "storefrontListingId": "lst_remote_colnect",
+                        "inventoryItemId": "inv_remote_colnect",
+                        "sku": "COIN-77001",
+                        "status": "ACTIVE",
+                        "targetChannel": "colnect",
+                        "pricing": { "askingPrice": 18.0, "currency": "GBP" },
+                        "item": { "title": "1951 Festival Crown", "sku": "COIN-77001" }
+                    }
+                ]
+            }
+        """.trimIndent()
+
+        orchestrator.reconcileCatalog(baseUrl, token).getOrThrow()
+        val reconciled = repository.getListing("inv_remote_colnect")
+        assertNotNull(reconciled)
+        assertEquals("DIRECT", reconciled.target_channel)
     }
 
     @Test

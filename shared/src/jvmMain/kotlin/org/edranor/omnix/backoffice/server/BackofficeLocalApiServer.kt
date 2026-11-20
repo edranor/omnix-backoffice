@@ -46,7 +46,6 @@ import org.edranor.omnix.backoffice.storefront.domain.ListingLifecycleCoordinato
 import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
 import org.edranor.omnix.backoffice.storefront.domain.ListingPublishOutcome
 import org.edranor.omnix.backoffice.storefront.domain.ListingUpdateOutcome
-import org.edranor.omnix.backoffice.storefront.domain.StoreCapabilities
 import org.edranor.omnix.backoffice.storefront.domain.SyncAckRequest
 import org.edranor.omnix.backoffice.storefront.domain.SyncEvent
 import org.edranor.omnix.backoffice.storefront.domain.SyncUpdatesResponse
@@ -152,33 +151,6 @@ class BackofficeLocalApiServer(
             )
         }
 
-        get("/api/v1/adapters/capabilities") {
-            val sfUrl = storefrontBaseUrlProvider()
-            val sfToken = storefrontTokenProvider()
-            if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank()) {
-                val capsResult = apiClient.getCapabilities(sfUrl, sfToken)
-                if (capsResult.isSuccess) {
-                    call.respond(HttpStatusCode.OK, capsResult.getOrThrow())
-                    return@get
-                }
-            }
-            call.respond(
-                HttpStatusCode.OK,
-                listOf(
-                    StoreCapabilities(
-                        adapterId = "direct",
-                        displayName = "Direct Showcase",
-                        isConfigured = true,
-                    ),
-                    StoreCapabilities(
-                        adapterId = "ebay",
-                        displayName = "eBay Gateway",
-                        isConfigured = false,
-                    ),
-                ),
-            )
-        }
-
         post("/api/v1/local/show-window") {
             onShowWindowRequest?.invoke()
             call.respond(HttpStatusCode.OK, mapOf("status" to "ok", "action" to "window_focused"))
@@ -237,7 +209,6 @@ class BackofficeLocalApiServer(
                 validateInput = true,
                 syncImages = true,
                 failOnRemoteError = true,
-                routeChannelThroughPolicy = true,
                 baseUrlOverride = storefrontBaseUrlProvider(),
                 tokenOverride = storefrontTokenProvider(),
             )

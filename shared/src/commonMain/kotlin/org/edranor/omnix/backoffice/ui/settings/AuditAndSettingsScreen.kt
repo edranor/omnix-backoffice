@@ -92,7 +92,7 @@ fun AuditAndSettingsScreen(
                     color = OmnixNavy,
                 )
                 Text(
-                    text = "Configure local Omnix database connections, storefront sync, sales channel adapters, templates, and check catalog sync.",
+                    text = "Configure local Omnix database connections, storefront sync, shipping & tax plugins, templates, and check catalog sync.",
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -173,7 +173,7 @@ fun AuditAndSettingsScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.Storefront, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Channels & Plugins", fontWeight = FontWeight.SemiBold)
+                        Text("Plugins", fontWeight = FontWeight.SemiBold)
                     }
                 },
             )

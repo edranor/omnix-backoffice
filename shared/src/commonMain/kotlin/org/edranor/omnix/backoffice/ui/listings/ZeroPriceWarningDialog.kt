@@ -142,7 +142,7 @@ fun ZeroPriceWarningDialog(
                 Spacer(modifier = Modifier.height(Dimens.spacingMedium))
 
                 Text(
-                    text = "You are about to publish \"${item.title}\" to sales channels. Publishing an item without an asking price can allow buyers to checkout for £0.00 or trigger marketplace listing validation rejections.",
+                    text = "You are about to publish \"${item.title}\" to the Direct Storefront. Publishing an item without an asking price can allow buyers to checkout for £0.00.",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     lineHeight = 18.sp,

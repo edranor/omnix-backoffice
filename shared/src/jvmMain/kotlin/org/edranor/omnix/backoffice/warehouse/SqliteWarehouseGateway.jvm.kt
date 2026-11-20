@@ -650,62 +650,6 @@ class SqliteWarehouseGateway(
         false
     }
 
-    override suspend fun setItemChannelOverride(
-        inventoryItemId: String,
-        channelOverride: String?,
-    ): Boolean = withContext(Dispatchers.IO) {
-        val normOverride = ChannelPolicy.normalizeChannel(channelOverride)
-        val files = resolveDatabaseFiles()
-        for (file in files) {
-            val conn = locator.getConnection(file) ?: continue
-            val handled = conn.use { c ->
-                if (!locator.itemExists(c, inventoryItemId)) return@use false
-                var updated = false
-                if (locator.hasColumn(c, "inventory_item", "custom_attributes")) {
-                    val existingMap = mutableMapOf<String, JsonElement>()
-                    c.prepareStatement("SELECT custom_attributes FROM inventory_item WHERE id = ?").use { stmt ->
-                        stmt.setString(1, inventoryItemId)
-                        val rs = stmt.executeQuery()
-                        if (rs.next()) {
-                            val raw = rs.getString(1)
-                            if (!raw.isNullOrBlank()) {
-                                try {
-                                    val elem = json.parseToJsonElement(raw)
-                                    if (elem is JsonObject) {
-                                        existingMap.putAll(elem)
-                                    }
-                                } catch (_: Exception) {}
-                            }
-                        }
-                    }
-                    if (normOverride != null) {
-                        existingMap["channel_override"] = JsonPrimitive(normOverride)
-                    } else {
-                        existingMap.remove("channel_override")
-                    }
-                    val serialized = json.encodeToString(JsonObject.serializer(), JsonObject(existingMap))
-                    c.prepareStatement("UPDATE inventory_item SET custom_attributes = ? WHERE id = ?").use { stmt ->
-                        stmt.setString(1, serialized)
-                        stmt.setString(2, inventoryItemId)
-                        updated = stmt.executeUpdate() > 0
-                    }
-                }
-                if (normOverride != null && locator.hasTable(c, "inventory_item_storefront") && locator.hasColumn(c, "inventory_item_storefront", "target_channel")) {
-                    try {
-                        c.prepareStatement("UPDATE inventory_item_storefront SET target_channel = ?, updated_at = CURRENT_TIMESTAMP WHERE inventory_item_id = ?").use { stmt ->
-                            stmt.setString(1, normOverride)
-                            stmt.setString(2, inventoryItemId)
-                            stmt.executeUpdate()
-                        }
-                    } catch (_: Exception) {}
-                }
-                updated
-            }
-            if (handled) return@withContext true
-        }
-        false
-    }
-
     override suspend fun addProvenanceNote(
         inventoryItemId: String,
         note: String,

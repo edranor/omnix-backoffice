@@ -123,13 +123,7 @@ class BackofficeRepository(
         return queries.getMaxSkuNumber(prefix).executeAsOneOrNull()?.MAX
     }
 
-    private fun normalizeChannel(channel: String?): String {
-        return when (channel?.trim()?.uppercase()) {
-            "EBAY" -> "EBAY"
-            "COLNECT" -> "COLNECT"
-            else -> "DIRECT"
-        }
-    }
+    private fun normalizeChannel(@Suppress("UNUSED_PARAMETER") channel: String?): String = "DIRECT"
 
     fun saveListing(
         inventoryItemId: String,

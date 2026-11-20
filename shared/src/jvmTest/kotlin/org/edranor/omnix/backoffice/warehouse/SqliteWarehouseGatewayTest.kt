@@ -445,7 +445,7 @@ class SqliteWarehouseGatewayTest {
             assertEquals(2, items.size)
 
             val gbItem = items.first { it.inventoryItemId == "item_gb" }
-            assertEquals("EBAY", gbItem.targetChannel)
+            assertEquals("DIRECT", gbItem.targetChannel)
 
             val cuItem = items.first { it.inventoryItemId == "item_cu" }
             assertEquals("DIRECT", cuItem.targetChannel)
@@ -697,23 +697,10 @@ class SqliteWarehouseGatewayTest {
     }
 
     @Test
-    fun testSetAndClearItemChannelOverride() = runTest {
-        val before = gateway.getItemById("inv_sov_1")
-        assertNotNull(before)
-        assertEquals(null, before.channelOverride)
-        assertEquals("DIRECT", before.countryDefaultChannel)
-
-        assertTrue(gateway.setItemChannelOverride("inv_sov_1", "DIRECT"))
-        val afterDirect = gateway.getItemById("inv_sov_1")
-        assertNotNull(afterDirect)
-        assertEquals("DIRECT", afterDirect.channelOverride)
-        assertEquals("DIRECT", afterDirect.targetChannel)
-
-        assertTrue(gateway.setItemChannelOverride("inv_sov_1", null))
-        val afterReset = gateway.getItemById("inv_sov_1")
-        assertNotNull(afterReset)
-        assertEquals(null, afterReset.channelOverride)
-        assertEquals("DIRECT", afterReset.targetChannel)
+    fun testWarehouseItemAlwaysMapsTargetChannelToDirect() = runTest {
+        val item = gateway.getItemById("inv_sov_1")
+        assertNotNull(item)
+        assertEquals("DIRECT", item.targetChannel)
     }
 
     @Test

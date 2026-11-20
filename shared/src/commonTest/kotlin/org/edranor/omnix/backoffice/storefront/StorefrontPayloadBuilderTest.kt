@@ -139,7 +139,6 @@ class StorefrontPayloadBuilderTest {
             askingPrice = 65.0,
         )
 
-        // Requesting EBAY for a Cuban item must automatically route to DIRECT due to OFAC embargo
         val payload = StorefrontPayloadBuilder.buildListingPayload(
             item = cubanItem,
             targetChannel = "EBAY",
@@ -149,20 +148,26 @@ class StorefrontPayloadBuilderTest {
     }
 
     @Test
-    fun testJurisdictionRoutingForUnrestrictedCountries() {
+    fun testLegacyChannelValuesAlwaysNormalizeToDirectInPayload() {
         val britishItem = WarehouseItemSummary(
             inventoryItemId = "uk_shilling",
             title = "1887 UK Victoria Shilling",
             countryCode = "GB",
             countryName = "United Kingdom",
+            targetChannel = "COLNECT",
             askingPrice = 25.0,
         )
 
-        val payload = StorefrontPayloadBuilder.buildListingPayload(
+        val ebayPayload = StorefrontPayloadBuilder.buildListingPayload(
             item = britishItem,
             targetChannel = "EBAY",
         )
+        assertEquals("direct", ebayPayload.targetChannel)
 
-        assertEquals("ebay", payload.targetChannel)
+        val colnectPayload = StorefrontPayloadBuilder.buildListingPayload(
+            item = britishItem,
+            targetChannel = "COLNECT",
+        )
+        assertEquals("direct", colnectPayload.targetChannel)
     }
 }

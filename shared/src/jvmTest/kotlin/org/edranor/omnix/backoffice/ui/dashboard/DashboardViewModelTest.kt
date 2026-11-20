@@ -228,8 +228,8 @@ class DashboardViewModelTest {
             timestamp = "2026-11-05T12:00:00",
             eventType = "PUBLISHED",
             inventoryItemId = "item_event_1",
-            channel = "EBAY",
-            summary = "Published item to eBay",
+            channel = "DIRECT",
+            summary = "Published item to Storefront",
             rawPayloadJson = "{}",
         )
         viewModel.refresh()

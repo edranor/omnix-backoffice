@@ -368,7 +368,7 @@ class UnifiedOrderAggregator(
             }
         }
 
-        // 4. Optional SOLD listings from storefront_listing (e.g., eBay / Colnect direct channel sales not covered by orders)
+        // 4. Optional SOLD listings from storefront_listing (manual sales not covered by orders)
         if (includeSoldListings) {
             try {
                 val coveredItemIds = byNormalizedRef.values
@@ -569,11 +569,7 @@ class UnifiedOrderAggregator(
                 ?: ord.paidAt?.takeIf { it.isNotBlank() }
                 ?: ord.updatedAt.takeIf { it.isNotBlank() }
                 ?: ord.createdAt
-            val targetChannel = when (ord.paymentMethod.trim().uppercase()) {
-                "EBAY" -> "EBAY"
-                "COLNECT" -> "COLNECT"
-                else -> "DIRECT"
-            }
+            val targetChannel = ChannelPolicy.DIRECT_CHANNEL
             for ((idx, item) in ord.items.withIndex()) {
                 val itemId = item.inventoryItemId.trim().ifEmpty { "ord_item_${ord.id}_$idx" }
                 val rawSku = item.sku?.trim()?.takeIf { it.isNotEmpty() }

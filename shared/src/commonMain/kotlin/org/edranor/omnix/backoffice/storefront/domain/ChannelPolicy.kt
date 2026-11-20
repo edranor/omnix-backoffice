@@ -22,107 +22,37 @@ import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 
 @Serializable
 data class ChannelResolution(
-    val countryDefaultChannel: String,
-    val channelOverride: String?,
-    val defaultChannel: String,
-    val effectiveChannel: String,
-    val isMarketplaceRestricted: Boolean,
-    val isAutoRoutedBelowThreshold: Boolean,
-    val isBelowEbayThresholdWarning: Boolean,
-    val warningMessage: String?,
-    val displayBadgeLabel: String,
-)
-
-@Serializable
-enum class ThresholdDriftType {
-    NONE,
-    EBAY_BELOW_THRESHOLD,
-    DIRECT_ELIGIBLE_FOR_EBAY,
-}
-
-@Serializable
-data class ThresholdDriftEvaluation(
-    val driftType: ThresholdDriftType,
-    val currentChannel: String,
-    val recommendedChannel: String,
-    val isPinnedOverride: Boolean,
-    val badgeLabel: String? = null,
-    val description: String? = null,
+    val effectiveChannel: String = ChannelPolicy.DIRECT_CHANNEL,
+    val isRestrictedJurisdiction: Boolean = false,
+    val displayBadgeLabel: String = "Direct",
 )
 
 object ChannelPolicy {
 
-    const val DEFAULT_MIN_EBAY_VALUE = 0.0
+    const val DIRECT_CHANNEL = "DIRECT"
 
-    fun normalizeChannel(raw: String?): String? {
-        val upper = raw?.trim()?.uppercase()?.takeIf { it.isNotBlank() } ?: return null
-        return when (upper) {
-            "SHOWCASE", "EBAY", "DIRECT" -> "DIRECT"
-            "DEFAULT", "COUNTRY_DEFAULT" -> null
-            else -> upper
-        }
-    }
+    fun normalizeChannel(raw: String?): String = DIRECT_CHANNEL
 
     /**
-     * Resolves the default and effective sales channel for an item.
-     * All items route exclusively to DIRECT Storefront showcase.
+     * Resolves the sales channel for an item.
+     * Omnix operates exclusively on the Direct Storefront channel.
      */
     fun resolve(
-        countryDefaultChannel: String?,
-        channelOverride: String?,
         countryCode: String? = null,
         countryName: String? = null,
-        askingPrice: Double? = null,
-        minEbayItemValue: Double = DEFAULT_MIN_EBAY_VALUE,
     ): ChannelResolution {
         val isRestricted = JurisdictionPolicy.isRestrictedJurisdiction(countryCode, countryName)
-
         return ChannelResolution(
-            countryDefaultChannel = "DIRECT",
-            channelOverride = null,
-            defaultChannel = "DIRECT",
-            effectiveChannel = "DIRECT",
-            isMarketplaceRestricted = isRestricted,
-            isAutoRoutedBelowThreshold = false,
-            isBelowEbayThresholdWarning = false,
-            warningMessage = null,
+            effectiveChannel = DIRECT_CHANNEL,
+            isRestrictedJurisdiction = isRestricted,
             displayBadgeLabel = "Direct",
         )
     }
 
     fun resolveForItem(
         item: WarehouseItemSummary,
-        minEbayItemValue: Double = DEFAULT_MIN_EBAY_VALUE,
-        explicitOverrideParam: String? = null,
-        askingPriceOverride: Double? = null,
-    ): ChannelResolution {
-        return resolve(
-            countryDefaultChannel = "DIRECT",
-            channelOverride = null,
-            countryCode = item.countryCode,
-            countryName = item.countryName,
-            askingPrice = askingPriceOverride ?: item.askingPrice ?: item.purchasePrice,
-            minEbayItemValue = minEbayItemValue,
-        )
-    }
-
-    /**
-     * With eBay removed, no channel threshold drift occurs.
-     */
-    fun evaluateListingThresholdDrift(
-        currentListingChannel: String,
-        askingPrice: Double?,
-        countryDefaultChannel: String?,
-        channelOverride: String?,
-        countryCode: String? = null,
-        countryName: String? = null,
-        minEbayItemValue: Double = DEFAULT_MIN_EBAY_VALUE,
-    ): ThresholdDriftEvaluation {
-        return ThresholdDriftEvaluation(
-            driftType = ThresholdDriftType.NONE,
-            currentChannel = "DIRECT",
-            recommendedChannel = "DIRECT",
-            isPinnedOverride = false,
-        )
-    }
+    ): ChannelResolution = resolve(
+        countryCode = item.countryCode,
+        countryName = item.countryName,
+    )
 }

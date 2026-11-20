@@ -82,12 +82,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import org.edranor.omnix.backoffice.storefront.domain.ChannelPolicy
-import org.edranor.omnix.backoffice.storefront.domain.ThresholdDriftEvaluation
 import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixNavy
-import org.edranor.omnix.backoffice.ui.components.ChannelBadge
 import org.edranor.omnix.backoffice.ui.components.CompactSearchField
 import org.edranor.omnix.backoffice.ui.components.StatusBadge
 import org.edranor.omnix.backoffice.warehouse.hasFixableValidationIssues
@@ -243,13 +240,6 @@ fun ListingsManagerScreen(
                                 onClick = { viewModel.setStatusFilter(status) },
                             )
                         }
-                        if (state.thresholdDriftByItemId.isNotEmpty() || state.statusFilter == "THRESHOLD_DRIFT") {
-                            FilterChip(
-                                label = "CHANNEL MISMATCH (${state.thresholdDriftByItemId.size})",
-                                isSelected = state.statusFilter == "THRESHOLD_DRIFT",
-                                onClick = { viewModel.setStatusFilter("THRESHOLD_DRIFT") },
-                            )
-                        }
                     }
                 }
                 ListingsTab.SOLD_ARCHIVE -> {
@@ -390,7 +380,6 @@ fun ListingsManagerScreen(
                     }
                     ExceptionsTable(
                         items = filteredExceptions,
-                        minEbayItemValue = state.minEbayItemValue,
                         selectedIds = state.selectedItemIds,
                         onToggleSelect = { viewModel.toggleItemSelection(it) },
                         onRetryPublish = { item ->
@@ -433,7 +422,6 @@ fun ListingsManagerScreen(
                         itemDescriptions = state.itemDescriptions,
                         itemPrices = state.itemPrices,
                         orderRefByItemId = state.orderRefByItemId,
-                        thresholdDriftByItemId = state.thresholdDriftByItemId,
                         onVisibleListingsChanged = { visible -> viewModel.ensureListingsEnriched(visible) },
                         onMarkSold = { listing ->
                             val p = listing.asking_price?.takeIf { it > 0.0 }
@@ -448,8 +436,6 @@ fun ListingsManagerScreen(
                         onRelease = { id -> viewModel.unreserveItem(id) },
                         onRelist = { listing -> itemToRelist = listing },
                         onEndListing = { listing -> itemToDelist = listing },
-                        onMigrateChannel = { id, ch -> viewModel.migrateListingChannel(id, ch) },
-                        onKeepChannel = { id -> viewModel.keepListingCurrentChannel(id) },
                         onNavigateToOrder = onNavigateToOrder,
                     )
                 }
@@ -460,7 +446,6 @@ fun ListingsManagerScreen(
                         state.statusFilter,
                         state.itemDescriptions,
                         state.orderRefByItemId,
-                        state.thresholdDriftByItemId,
                     ) {
                         state.activeListings.filter {
                             val matchesSearch = if (state.searchQuery.isBlank()) true else {
@@ -472,7 +457,6 @@ fun ListingsManagerScreen(
                             }
                             val matchesStatus = when (state.statusFilter) {
                                 "ALL" -> true
-                                "THRESHOLD_DRIFT" -> state.thresholdDriftByItemId.containsKey(it.inventory_item_id)
                                 else -> it.listing_status.equals(state.statusFilter, ignoreCase = true)
                             }
                             matchesSearch && matchesStatus
@@ -484,7 +468,6 @@ fun ListingsManagerScreen(
                         itemDescriptions = state.itemDescriptions,
                         itemPrices = state.itemPrices,
                         orderRefByItemId = state.orderRefByItemId,
-                        thresholdDriftByItemId = state.thresholdDriftByItemId,
                         onVisibleListingsChanged = { visible -> viewModel.ensureListingsEnriched(visible) },
                         onMarkSold = { listing ->
                             val p = listing.asking_price?.takeIf { it > 0.0 }
@@ -499,8 +482,6 @@ fun ListingsManagerScreen(
                         onRelease = { id -> viewModel.unreserveItem(id) },
                         onRelist = { listing -> itemToRelist = listing },
                         onEndListing = { listing -> itemToDelist = listing },
-                        onMigrateChannel = { id, ch -> viewModel.migrateListingChannel(id, ch) },
-                        onKeepChannel = { id -> viewModel.keepListingCurrentChannel(id) },
                         onNavigateToOrder = onNavigateToOrder,
                     )
                 }
@@ -512,10 +493,9 @@ fun ListingsManagerScreen(
         val selectedItems = state.exceptionItems.filter { state.selectedItemIds.contains(it.inventoryItemId) }
         BulkPublishDialog(
             itemsToPublish = selectedItems,
-            minEbayItemValue = state.minEbayItemValue,
             isPublishing = state.isLoading,
-            onConfirmPublish = { channel, skipZeroPrice, routeBelowThresholdToDirect ->
-                viewModel.bulkPublish(channel, skipZeroPrice, routeBelowThresholdToDirect)
+            onConfirmPublish = { skipZeroPrice ->
+                viewModel.bulkPublish(skipZeroPrice)
             },
             onDismiss = { viewModel.setBulkDialogOpen(false) },
         )
@@ -524,12 +504,7 @@ fun ListingsManagerScreen(
     inspectingItem?.let { item ->
         InventoryDetailsDialog(
             item = item,
-            minEbayItemValue = state.minEbayItemValue,
             onLoadImageBytes = { hash -> viewModel.getImageBytes(hash) },
-            onChannelOverrideChange = { newOverride ->
-                viewModel.setItemChannelOverride(item.inventoryItemId, newOverride)
-                inspectingItem = item.copy(channelOverride = newOverride)
-            },
             onClearSystemNotes = {
                 viewModel.clearSystemNotes(item.inventoryItemId)
                 inspectingItem = item.copy(sellerNotes = null)
@@ -539,7 +514,7 @@ fun ListingsManagerScreen(
                     fixingItem = toPub
                 } else {
                     val price = toPub.askingPrice ?: toPub.purchasePrice ?: 0.0
-                    viewModel.retryPublish(toPub, newPrice = price, channel = toPub.channelOverride)
+                    viewModel.retryPublish(toPub, newPrice = price)
                 }
             },
             onDismiss = { inspectingItem = null },
@@ -556,7 +531,6 @@ fun ListingsManagerScreen(
                     item = item,
                     fix = fix,
                     publishAfterFix = publishAfterFix,
-                    channel = item.channelOverride,
                 )
                 fixingItem = null
             },
@@ -613,7 +587,6 @@ fun ListingsManagerScreen(
 @Composable
 private fun ExceptionsTable(
     items: List<org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary>,
-    minEbayItemValue: Double = ChannelPolicy.DEFAULT_MIN_EBAY_VALUE,
     selectedIds: Set<String>,
     onToggleSelect: (String) -> Unit,
     onRetryPublish: (org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary) -> Unit,
@@ -719,8 +692,7 @@ private fun ExceptionsTable(
                     )
                 }
 
-                val channelRes = ChannelPolicy.resolveForItem(item, minEbayItemValue = minEbayItemValue)
-                val issues = item.validationIssues() + listOfNotNull(channelRes.warningMessage)
+                val issues = item.validationIssues()
                 val issueText = when {
                     issues.isNotEmpty() -> issues.joinToString(" • ")
                     !item.sellerNotes.isNullOrBlank() -> item.sellerNotes
@@ -810,15 +782,12 @@ private fun HistoricalTable(
     itemDescriptions: Map<String, String> = emptyMap(),
     itemPrices: Map<String, Double> = emptyMap(),
     orderRefByItemId: Map<String, String> = emptyMap(),
-    thresholdDriftByItemId: Map<String, ThresholdDriftEvaluation> = emptyMap(),
     onVisibleListingsChanged: (List<org.edranor.omnix.backoffice.database.Storefront_listing>) -> Unit = {},
     onMarkSold: (org.edranor.omnix.backoffice.database.Storefront_listing) -> Unit,
     onMarkReserved: (String) -> Unit,
     onRelease: (String) -> Unit,
     onRelist: (org.edranor.omnix.backoffice.database.Storefront_listing) -> Unit = {},
     onEndListing: (org.edranor.omnix.backoffice.database.Storefront_listing) -> Unit = {},
-    onMigrateChannel: (String, String) -> Unit = { _, _ -> },
-    onKeepChannel: (String) -> Unit = {},
     onNavigateToOrder: (String) -> Unit = {},
 ) {
     if (listings.isEmpty()) {
@@ -881,7 +850,6 @@ private fun HistoricalTable(
             items = visibleListings,
             key = { "${it.inventory_item_id}_${it.storefront_listing_id}" },
         ) { listing ->
-            val drift = thresholdDriftByItemId[listing.inventory_item_id]
             val orderRef = orderRefByItemId[listing.inventory_item_id]
             Row(
                 modifier = Modifier
@@ -921,14 +889,6 @@ private fun HistoricalTable(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    if (drift?.description != null) {
-                        Text(
-                            text = drift.description,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFFE65100),
-                        )
-                    }
                 }
 
                 val p = listing.asking_price?.takeIf { it > 0.0 } ?: itemPrices[listing.inventory_item_id] ?: 0.0
@@ -948,24 +908,6 @@ private fun HistoricalTable(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (drift != null) {
-                        val recLabel = if (drift.recommendedChannel == "EBAY") "To eBay" else "To Direct"
-                        Button(
-                            onClick = { onMigrateChannel(listing.inventory_item_id, drift.recommendedChannel) },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE65100)),
-                            shape = RoundedCornerShape(6.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
-                            Text(recLabel, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        }
-                        OutlinedButton(
-                            onClick = { onKeepChannel(listing.inventory_item_id) },
-                            shape = RoundedCornerShape(6.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
-                            Text("Keep", fontSize = 10.sp)
-                        }
-                    }
                     if (listing.listing_status == "ACTIVE") {
                         OutlinedButton(
                             onClick = { onMarkReserved(listing.inventory_item_id) },

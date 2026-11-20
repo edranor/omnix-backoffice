@@ -80,7 +80,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import org.edranor.omnix.backoffice.storefront.domain.ChannelPolicy
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixNavy
 import org.edranor.omnix.backoffice.warehouse.WarehouseImageInfo
@@ -92,23 +91,12 @@ import org.jetbrains.compose.resources.decodeToImageBitmap
 @Composable
 fun InventoryDetailsDialog(
     item: WarehouseItemSummary,
-    minEbayItemValue: Double = ChannelPolicy.DEFAULT_MIN_EBAY_VALUE,
-    onChannelOverrideChange: ((String?) -> Unit)? = null,
     onClearSystemNotes: (() -> Unit)? = null,
     onPublish: ((WarehouseItemSummary) -> Unit)? = null,
     onLoadImageBytes: (suspend (String) -> ByteArray?)? = null,
     onDismiss: () -> Unit,
 ) {
     val scrollState = rememberScrollState()
-    var selectedOverride by remember(item.inventoryItemId, item.channelOverride) {
-        mutableStateOf(item.channelOverride)
-    }
-    val effectiveItem = remember(item, selectedOverride) {
-        item.copy(channelOverride = selectedOverride)
-    }
-    val channelRes = remember(effectiveItem, minEbayItemValue) {
-        ChannelPolicy.resolveForItem(effectiveItem, minEbayItemValue = minEbayItemValue)
-    }
     val orderedImages = remember(item.images) {
         item.images.sortedByDescending { it.isPrimary }
     }
@@ -262,19 +250,10 @@ fun InventoryDetailsDialog(
                             if (item.countryName != null) {
                                 StatusBadge(label = item.countryName, containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            val ch = channelRes.effectiveChannel
                             StatusBadge(
-                                label = "Channel: ${channelRes.displayBadgeLabel}",
-                                containerColor = when {
-                                    channelRes.isBelowEbayThresholdWarning -> Color(0xFFFFF3E0)
-                                    ch == "EBAY" -> OmnixNavy.copy(alpha = 0.15f)
-                                    else -> Color(0xFFE8F5E9)
-                                },
-                                contentColor = when {
-                                    channelRes.isBelowEbayThresholdWarning -> Color(0xFFE65100)
-                                    ch == "EBAY" -> OmnixNavy
-                                    else -> Color(0xFF2E7D32)
-                                },
+                                label = "Channel: Direct",
+                                containerColor = Color(0xFFE8F5E9),
+                                contentColor = Color(0xFF2E7D32),
                             )
                         }
                     }
@@ -310,80 +289,6 @@ fun InventoryDetailsDialog(
                                     modifier = Modifier.padding(vertical = 2.dp),
                                 )
                             }
-                        }
-                    }
-
-                    // Sales Channel & Price Threshold Policy Section
-                    DetailSection(title = "Sales Channel & Routing") {
-                        val defaultDesc = if (channelRes.defaultChannel == "EBAY") "eBay" else "Direct"
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(Dimens.spacingSmall),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            listOf(
-                                null to "Default ($defaultDesc)",
-                                "EBAY" to "eBay (Override)",
-                                "DIRECT" to "Direct (Override)",
-                            ).forEach { (overrideCode, label) ->
-                                val isSelected = selectedOverride == overrideCode
-                                val enabled = !(overrideCode == "EBAY" && channelRes.isMarketplaceRestricted)
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(if (isSelected) OmnixNavy else MaterialTheme.colorScheme.surfaceVariant)
-                                        .clickable(enabled = enabled) {
-                                            selectedOverride = overrideCode
-                                            onChannelOverrideChange?.invoke(overrideCode)
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                ) {
-                                    Text(
-                                        text = label,
-                                        fontSize = 11.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = when {
-                                            isSelected -> Color.White
-                                            !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                        if (channelRes.isBelowEbayThresholdWarning && channelRes.warningMessage != null) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(Color(0xFFFFF3E0))
-                                    .padding(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    Icons.Outlined.Warning,
-                                    contentDescription = null,
-                                    tint = Color(0xFFE65100),
-                                    modifier = Modifier.size(15.dp),
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "${channelRes.warningMessage}. Explicit eBay override is active and will be honored.",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFFE65100),
-                                )
-                            }
-                        } else if (channelRes.isAutoRoutedBelowThreshold) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "Country default is eBay, but price (£%.2f) is below the £%.2f eBay threshold, so the default channel is Direct.".format(
-                                    item.askingPrice ?: item.purchasePrice ?: 0.0,
-                                    minEbayItemValue,
-                                ),
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                         }
                     }
 
@@ -517,17 +422,17 @@ fun InventoryDetailsDialog(
                         Button(
                             onClick = {
                                 onDismiss()
-                                onPublish(effectiveItem)
+                                onPublish(item)
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
                             shape = RoundedCornerShape(8.dp),
                         ) {
                             Icon(Icons.Outlined.Publish, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(Dimens.spacingSmall))
-                            val label = if (effectiveItem.hasFixableValidationIssues()) {
+                            val label = if (item.hasFixableValidationIssues()) {
                                 "Fix Validation Issues"
                             } else {
-                                "Publish to ${if (channelRes.effectiveChannel == "EBAY") "eBay" else "Direct"}"
+                                "Publish to Storefront"
                             }
                             Text(label)
                         }

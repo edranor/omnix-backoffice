@@ -29,7 +29,7 @@ data class ChannelEvaluationResult(
 
 object JurisdictionPolicy {
 
-    // Sanctioned / OFAC-embargoed countries & regions where US-regulated marketplaces (eBay) restrict listings
+    // Sanctioned / OFAC-embargoed countries & regions flagged for trade compliance
     private val OFAC_SANCTIONED_COUNTRY_CODES = setOf(
         "CU", // Cuba
         "IR", // Iran
@@ -77,31 +77,23 @@ object JurisdictionPolicy {
     }
 
     /**
-     * Evaluates the requested channel given the jurisdiction.
-     * If the country is sanctioned and EBAY is requested, routes to DIRECT to prevent marketplace account suspension.
+     * Evaluates jurisdiction compliance and normalizes the target channel exclusively to DIRECT.
      */
     fun evaluateChannel(
         requestedChannel: String,
         countryCode: String?,
         countryName: String?,
     ): ChannelEvaluationResult {
-        val normReq = requestedChannel.trim().uppercase()
         val isRestricted = isRestrictedJurisdiction(countryCode, countryName)
-
-        return if (isRestricted && normReq == "EBAY") {
-            ChannelEvaluationResult(
-                requestedChannel = requestedChannel,
-                effectiveChannel = "DIRECT",
-                isMarketplaceRestricted = true,
-                reason = "Items from ${countryName ?: countryCode ?: "restricted jurisdiction"} are subject to marketplace sanctions (OFAC/US restrictions) and must be listed on DIRECT showcase.",
-            )
-        } else {
-            ChannelEvaluationResult(
-                requestedChannel = requestedChannel,
-                effectiveChannel = if (normReq == "SHOWCASE") "DIRECT" else normReq,
-                isMarketplaceRestricted = isRestricted,
-                reason = null,
-            )
-        }
+        return ChannelEvaluationResult(
+            requestedChannel = requestedChannel,
+            effectiveChannel = ChannelPolicy.DIRECT_CHANNEL,
+            isMarketplaceRestricted = isRestricted,
+            reason = if (isRestricted) {
+                "Items from ${countryName ?: countryCode ?: "restricted jurisdiction"} are subject to export/sanctions restrictions."
+            } else {
+                null
+            },
+        )
     }
 }

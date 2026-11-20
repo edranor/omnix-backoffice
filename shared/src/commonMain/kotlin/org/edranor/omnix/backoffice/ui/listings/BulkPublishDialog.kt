@@ -57,8 +57,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import org.edranor.omnix.backoffice.storefront.domain.ChannelPolicy
-import org.edranor.omnix.backoffice.storefront.domain.JurisdictionPolicy
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixNavy
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
@@ -66,24 +64,15 @@ import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 @Composable
 fun BulkPublishDialog(
     itemsToPublish: List<WarehouseItemSummary>,
-    minEbayItemValue: Double = ChannelPolicy.DEFAULT_MIN_EBAY_VALUE,
     isPublishing: Boolean,
-    onConfirmPublish: (channel: String, skipZeroPrice: Boolean, routeBelowThresholdToDirect: Boolean) -> Unit,
+    onConfirmPublish: (skipZeroPrice: Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var selectedChannel by remember { mutableStateOf("COUNTRY_DEFAULT") }
     val unpricedItems = remember(itemsToPublish) {
         itemsToPublish.filter { (it.askingPrice ?: it.purchasePrice ?: 0.0) <= 0.0 }
     }
-    val belowThresholdItems = remember(itemsToPublish, minEbayItemValue) {
-        itemsToPublish.filter {
-            val price = it.askingPrice ?: it.purchasePrice ?: 0.0
-            minEbayItemValue > 0.0 && price > 0.0 && price + 0.0001 < minEbayItemValue
-        }
-    }
     var skipUnpriced by remember { mutableStateOf(true) }
     var allowUnpricedPublish by remember { mutableStateOf(false) }
-    var routeBelowThresholdToDirect by remember { mutableStateOf(true) }
 
     val eligibleItems = remember(itemsToPublish, skipUnpriced) {
         if (skipUnpriced) itemsToPublish.filter { (it.askingPrice ?: it.purchasePrice ?: 0.0) > 0.0 }
@@ -108,42 +97,10 @@ fun BulkPublishDialog(
                     color = OmnixNavy,
                 )
                 Text(
-                    text = "Assign sequential SKUs and publish listings to the selected sales channel.",
+                    text = "Assign sequential SKUs and publish selected items to the Direct Storefront.",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-
-                Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-
-                // Target Channel Selector
-                Text(
-                    text = "Sales Channel",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(modifier = Modifier.height(Dimens.spacingSmall))
-                Row(horizontalArrangement = Arrangement.spacedBy(Dimens.spacingSmall)) {
-                    listOf(
-                        "COUNTRY_DEFAULT" to "Country Default (Showcase)",
-                        "DIRECT" to "Direct Storefront",
-                    ).forEach { (code, label) ->
-                        val isSelected = selectedChannel == code
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (isSelected) OmnixNavy else MaterialTheme.colorScheme.surfaceVariant)
-                                .clickable(enabled = !isPublishing) { selectedChannel = code }
-                                .padding(horizontal = 10.dp, vertical = 7.dp),
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 12.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                            )
-                        }
-                    }
-                }
 
                 Spacer(modifier = Modifier.height(Dimens.spacingMedium))
 
@@ -166,12 +123,6 @@ fun BulkPublishDialog(
                     LazyColumn {
                         items(itemsToPublish) { item ->
                             val itemPrice = item.askingPrice ?: item.purchasePrice ?: 0.0
-                            val explicitParam = if (selectedChannel == "COUNTRY_DEFAULT") null else selectedChannel
-                            val channelRes = ChannelPolicy.resolveForItem(
-                                item = item,
-                                minEbayItemValue = minEbayItemValue,
-                                explicitOverrideParam = explicitParam,
-                            )
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -193,51 +144,18 @@ fun BulkPublishDialog(
                                     )
                                 }
 
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
                                 ) {
-                                    if (channelRes.isMarketplaceRestricted && selectedChannel == "EBAY") {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(
-                                                Icons.Outlined.Warning,
-                                                contentDescription = null,
-                                                tint = Color(0xFFE65100),
-                                                modifier = Modifier.size(14.dp),
-                                            )
-                                            Spacer(modifier = Modifier.width(2.dp))
-                                            Text(
-                                                text = "OFAC -> DIRECT",
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color(0xFFE65100),
-                                            )
-                                        }
-                                    } else {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(4.dp))
-                                                .background(
-                                                    when {
-                                                        channelRes.isBelowEbayThresholdWarning -> Color(0xFFFFF3E0)
-                                                        channelRes.effectiveChannel == "EBAY" -> OmnixNavy.copy(alpha = 0.12f)
-                                                        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                                                    }
-                                                )
-                                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                                        ) {
-                                            Text(
-                                                text = channelRes.displayBadgeLabel,
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = when {
-                                                    channelRes.isBelowEbayThresholdWarning -> Color(0xFFE65100)
-                                                    channelRes.effectiveChannel == "EBAY" -> OmnixNavy
-                                                    else -> MaterialTheme.colorScheme.onSurface
-                                                },
-                                            )
-                                        }
-                                    }
+                                    Text(
+                                        text = "Direct",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
                                 }
                             }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
@@ -316,7 +234,7 @@ fun BulkPublishDialog(
                     }
 
                     Button(
-                        onClick = { onConfirmPublish(selectedChannel, skipUnpriced, routeBelowThresholdToDirect) },
+                        onClick = { onConfirmPublish(skipUnpriced) },
                         enabled = !isPublishing && canProceed,
                         colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
                         shape = RoundedCornerShape(8.dp),

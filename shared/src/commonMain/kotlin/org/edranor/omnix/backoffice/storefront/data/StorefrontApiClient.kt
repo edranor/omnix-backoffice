@@ -45,7 +45,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.edranor.omnix.backoffice.storefront.domain.ApiKeysStatusResponse
 import org.edranor.omnix.backoffice.storefront.domain.BatchListingRequest
 import org.edranor.omnix.backoffice.storefront.domain.BatchListingResponse
-import org.edranor.omnix.backoffice.storefront.domain.CapabilitiesListResponse
 import org.edranor.omnix.backoffice.storefront.domain.HealthResponse
 import org.edranor.omnix.backoffice.storefront.domain.OcfArchiveParser
 import org.edranor.omnix.backoffice.storefront.domain.OcfDocument
@@ -63,7 +62,6 @@ import org.edranor.omnix.backoffice.storefront.domain.RestoreOrdersRequest
 import org.edranor.omnix.backoffice.storefront.domain.RestoreOrdersResponse
 import org.edranor.omnix.backoffice.storefront.domain.RotateApiKeyRequest
 import org.edranor.omnix.backoffice.storefront.domain.RotateApiKeyResponse
-import org.edranor.omnix.backoffice.storefront.domain.StoreCapabilities
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontConfigPayload
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontCustomerDto
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontCustomersResponse
@@ -189,30 +187,6 @@ class StorefrontApiClient(
                 Result.success(json.decodeFromString(HealthResponse.serializer(), bodyText))
             } else {
                 Result.failure(IllegalStateException("Health check returned HTTP ${response.status.value}: ${response.status.description}"))
-            }
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    suspend fun getCapabilities(baseUrl: String, token: String): Result<List<StoreCapabilities>> {
-        return try {
-            val response: HttpResponse = executeWithRedirectRetry(baseUrl) { resolvedBase ->
-                client.get("$resolvedBase/api/v1/adapters/capabilities") {
-                    header(HttpHeaders.Authorization, "Bearer $token")
-                }
-            }
-            if (response.status == HttpStatusCode.OK) {
-                val bodyText = response.bodyAsText().trim()
-                val list = if (bodyText.startsWith("[")) {
-                    json.decodeFromString(ListSerializer(StoreCapabilities.serializer()), bodyText)
-                } else {
-                    val wrapped = json.decodeFromString(CapabilitiesListResponse.serializer(), bodyText)
-                    wrapped.adapters.ifEmpty { wrapped.capabilities }
-                }
-                Result.success(list)
-            } else {
-                Result.failure(IllegalStateException("Get capabilities failed with HTTP ${response.status.value}"))
             }
         } catch (e: Exception) {
             Result.failure(e)

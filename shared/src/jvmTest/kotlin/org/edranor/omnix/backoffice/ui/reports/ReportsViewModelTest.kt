@@ -98,7 +98,7 @@ class ReportsViewModelTest {
             countryName = "United Kingdom",
             status = "SOLD",
             storefrontStatus = "SOLD",
-            targetChannel = "EBAY",
+            targetChannel = "DIRECT",
             purchasePrice = 200.00,
             askingPrice = 310.00,
             soldPrice = 300.00,
@@ -146,14 +146,14 @@ class ReportsViewModelTest {
             inventoryItemId = "inv_2",
             storefrontListingId = "sf_2",
             sku = "NOTE-002",
-            targetChannel = "EBAY",
+            targetChannel = "COLNECT",
             listingStatus = "SOLD",
             askingPrice = 310.00,
             currency = "GBP",
             payloadJson = "{}",
         )
         repository.saveReservation(
-            reservationId = "EBAY-2002",
+            reservationId = "ORD-2002",
             inventoryItemId = "inv_2",
             storefrontListingId = "sf_2",
             sku = "NOTE-002",
@@ -161,11 +161,11 @@ class ReportsViewModelTest {
             buyerName = "Eleanor Vance",
             buyerEmail = "eleanor@example.co.uk",
             buyerPostalAddress = "22 Abbey Rd, Bath",
-            paymentMethod = "OTHER",
+            paymentMethod = "PAYPAL_INVOICE",
             agreedPrice = 300.00,
             postageAmount = 8.50,
             currency = "GBP",
-            paymentReference = "EBAY-2002",
+            paymentReference = "ORD-2002",
             status = "PAID_SOLD",
             reservedAt = "2026-11-08T14:30:00Z",
             holdExpiresAt = "2026-11-22",
@@ -262,7 +262,7 @@ class ReportsViewModelTest {
                     customerEmail = "offline@example.com",
                     customerName = "Offline Collector",
                     status = "DISPATCHED",
-                    paymentMethod = "STRIPE",
+                    paymentMethod = "PAYPAL_INVOICE",
                     subtotalAmount = 120.00,
                     shippingOptionId = "uk_signed",
                     shippingLabel = "Royal Mail Signed For",
@@ -315,7 +315,7 @@ class ReportsViewModelTest {
             customerName = "=SUM(A1:A2)",
             customerEmail = "null@example.com",
             channel = "DIRECT",
-            paymentMethod = "STRIPE",
+            paymentMethod = "PAYPAL_INVOICE",
             status = "PAID",
             inventoryItemId = "inv_null_1",
             sku = "SKU-NULL-1",
@@ -338,7 +338,7 @@ class ReportsViewModelTest {
                     customerEmail = "gbp@example.com",
                     customerName = "=SUM(A1:A2)",
                     status = "PAID",
-                    paymentMethod = "STRIPE",
+                    paymentMethod = "PAYPAL_INVOICE",
                     subtotalAmount = 100.00,
                     shippingOptionId = "uk_1st",
                     shippingLabel = "Royal Mail 1st Class",
@@ -366,7 +366,7 @@ class ReportsViewModelTest {
                     customerEmail = "eur@example.com",
                     customerName = "Pierre",
                     status = "PAID",
-                    paymentMethod = "STRIPE",
+                    paymentMethod = "PAYPAL_INVOICE",
                     subtotalAmount = 250.00,
                     shippingOptionId = "europe",
                     shippingLabel = "Royal Mail Europe",
@@ -418,5 +418,28 @@ class ReportsViewModelTest {
         assertEquals("EUR", eurState.summary.currency)
         assertEquals(250.00, eurState.summary.totalNetSales, 0.001)
         assertEquals(1, eurState.filteredLineItems.size)
+    }
+
+    @Test
+    fun testChannelClassificationUsesOnlyDirectAndOffline() = runTest {
+        val vm = ReportsViewModel(
+            repository = repository,
+            warehouseGateway = fakeWarehouse,
+            apiClient = apiClient,
+            documentPrinter = null,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+        )
+
+        val state = vm.uiState.value
+        val channels = state.allLineItems.map { it.channel }.toSet()
+        assertEquals(setOf("DIRECT", "OFFLINE"), channels)
+
+        vm.selectChannelFilter("DIRECT")
+        assertEquals(1, vm.uiState.value.filteredLineItems.size)
+        assertEquals("ORD-2002", vm.uiState.value.filteredLineItems.single().orderNumber)
+
+        vm.selectChannelFilter("OFFLINE")
+        assertEquals(1, vm.uiState.value.filteredLineItems.size)
+        assertEquals("ORD-1001", vm.uiState.value.filteredLineItems.single().orderNumber)
     }
 }

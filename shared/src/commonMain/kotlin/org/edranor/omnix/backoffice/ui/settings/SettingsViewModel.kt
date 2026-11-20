@@ -303,7 +303,6 @@ class SettingsViewModel(
         }
 
         if (url.isNotBlank() && token.isNotBlank()) {
-            val capsRes = apiClient.getCapabilities(url, token)
             val pluginsRes = apiClient.getPlugins(url, token)
             val vaultStatusRes = apiClient.getVaultStatus(url, token)
             val remotePlugins = pluginsRes.getOrNull()
@@ -312,7 +311,6 @@ class SettingsViewModel(
             }
             _uiState.update { current ->
                 current.copy(
-                    adapterCapabilities = capsRes.getOrNull() ?: current.adapterCapabilities,
                     plugins = remotePlugins ?: current.plugins,
                     storefrontVaultRemoteStatus = vaultStatusRes.getOrNull() ?: current.storefrontVaultRemoteStatus,
                 )
@@ -546,40 +544,6 @@ class SettingsViewModel(
     fun printSamplePackingSlip() = templatesAndPrintCoordinator.printSamplePackingSlip()
 
     fun printSampleShippingLabel() = templatesAndPrintCoordinator.printSampleShippingLabel()
-
-    fun refreshAdapterCapabilities() {
-        scope.launch {
-            val url = _uiState.value.storefrontUrl
-            val token = _uiState.value.storefrontToken
-            if (url.isBlank() || token.isBlank()) {
-                _uiState.update {
-                    it.copy(
-                        feedbackMessage = "Configure Storefront Base URL and Storefront API Key first to query adapter capabilities.",
-                        isError = true,
-                    )
-                }
-                return@launch
-            }
-            val capsRes = apiClient.getCapabilities(url, token)
-            if (capsRes.isSuccess) {
-                val caps = capsRes.getOrThrow()
-                _uiState.update {
-                    it.copy(
-                        adapterCapabilities = caps,
-                        feedbackMessage = "Refreshed capabilities from Storefront (${caps.size} adapters reported).",
-                        isError = false,
-                    )
-                }
-            } else {
-                _uiState.update {
-                    it.copy(
-                        feedbackMessage = "Could not query Storefront capabilities: ${capsRes.exceptionOrNull()?.message}",
-                        isError = true,
-                    )
-                }
-            }
-        }
-    }
 
     fun validateAndSetDbPath(newPath: String, onChanged: (() -> Unit)? = null) {
         scope.launch {
@@ -1007,7 +971,7 @@ class SettingsViewModel(
                 rotateRes.getOrThrow().storefrontApiKey?.trim()?.takeIf { it.isNotBlank() } ?: candidateKey
             } else {
                 // Verify whether the server rotated the key before dropping the response
-                val probeRes = apiClient.getCapabilities(cleanUrl, candidateKey)
+                val probeRes = apiClient.getApiKeysStatus(cleanUrl, candidateKey, ensurePulseKey = false)
                 if (probeRes.isSuccess) {
                     candidateKey
                 } else {

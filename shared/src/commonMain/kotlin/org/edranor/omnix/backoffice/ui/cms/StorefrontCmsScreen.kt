@@ -298,7 +298,7 @@ private fun BrandingTab(
                 onValueChange = { viewModel.updateBranding(publicUrl = it) },
                 label = { Text("Public Storefront Base URL") },
                 placeholder = { Text("https://coins.example.co.uk") },
-                supportingText = { Text("Public URL used for buyer links in emails and eBay/marketplace showcase references.") },
+                supportingText = { Text("Public URL used for buyer links in emails and Storefront showcase references.") },
                 modifier = Modifier.fillMaxWidth(0.8f),
                 singleLine = true,
             )

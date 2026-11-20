@@ -92,10 +92,6 @@ class ListingLifecycleCoordinator(
     fun isZeroPriceAllowed(): Boolean =
         repository.getSetting("allow_zero_price_items")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false
 
-    fun resolveMinEbayItemValue(): Double =
-        repository.getSetting("min_ebay_item_value")?.trim('\'', '"', ' ')?.toDoubleOrNull()
-            ?: ChannelPolicy.DEFAULT_MIN_EBAY_VALUE
-
     fun resolveOrAssignSku(
         inventoryItemId: String,
         categoryCode: String?,
@@ -163,7 +159,6 @@ class ListingLifecycleCoordinator(
      */
     suspend fun publishWarehouseItem(
         item: WarehouseItemSummary,
-        channelOverrideParam: String? = null,
         askingPriceOverride: Double? = null,
         requireCatalogMetadata: Boolean = false,
         skipDuplicateInvalidMarking: Boolean = false,
@@ -178,11 +173,6 @@ class ListingLifecycleCoordinator(
         onBeforeUploadImages: ((assignedSku: String, missingCount: Int) -> Unit)? = null,
         onBeforePublish: ((assignedSku: String) -> Unit)? = null,
     ): ListingPublishOutcome {
-        val explicitOverride = ChannelPolicy.normalizeChannel(channelOverrideParam)
-        if (explicitOverride != null) {
-            warehouseGateway.setItemChannelOverride(item.inventoryItemId, explicitOverride)
-        }
-
         val effectiveAskingPrice = askingPriceOverride ?: item.askingPrice ?: item.purchasePrice
         val validationFailure = validateListingInput(
             inventoryItemId = item.inventoryItemId,
@@ -212,14 +202,7 @@ class ListingLifecycleCoordinator(
             candidateSku = item.sku,
         )
 
-        val minEbayVal = resolveMinEbayItemValue()
-        val resolvedChannel = ChannelPolicy.resolveForItem(
-            item = item,
-            minEbayItemValue = minEbayVal,
-            explicitOverrideParam = explicitOverride,
-            askingPriceOverride = effectiveAskingPrice,
-        ).effectiveChannel
-
+        val resolvedChannel = ChannelPolicy.resolveForItem(item).effectiveChannel
         val payload = StorefrontPayloadBuilder.buildListingPayload(
             item = item,
             sku = assignedSku,
@@ -282,17 +265,9 @@ class ListingLifecycleCoordinator(
             candidateSku = payload.sku ?: whItem?.sku,
         )
 
-        val routedChannel = resolveEffectiveChannel(
-            requestedChannel = payload.targetChannel,
-            channelOverride = whItem?.channelOverride,
-            countryCode = payload.item.countryCode ?: whItem?.countryCode,
-            countryName = payload.item.countryName ?: whItem?.countryName,
-            askingPrice = payload.pricing.askingPrice,
-        )
-
         val effectivePayload = payload.copy(
             sku = assignedSku,
-            targetChannel = routedChannel,
+            targetChannel = ChannelPolicy.DIRECT_CHANNEL,
             item = payload.item.copy(sku = assignedSku),
         )
 
@@ -325,7 +300,6 @@ class ListingLifecycleCoordinator(
         validateInput: Boolean = true,
         syncImages: Boolean = true,
         failOnRemoteError: Boolean = true,
-        routeChannelThroughPolicy: Boolean = false,
         listingTitleOverride: String? = payload.item.title,
         fallbackShowcaseUrl: String? = null,
         baseUrlOverride: String? = null,
@@ -357,18 +331,7 @@ class ListingLifecycleCoordinator(
         val immutableSku = existing?.sku?.takeIf { it.isNotBlank() }
             ?: payload.sku?.takeIf { it.isNotBlank() }
             ?: ""
-        val whItem = if (routeChannelThroughPolicy) loadWarehouseItemOrNull(payload.inventoryItemId) else null
-        val routedChannel = if (routeChannelThroughPolicy) {
-            resolveEffectiveChannel(
-                requestedChannel = payload.targetChannel,
-                channelOverride = whItem?.channelOverride,
-                countryCode = payload.item.countryCode ?: whItem?.countryCode,
-                countryName = payload.item.countryName ?: whItem?.countryName,
-                askingPrice = payload.pricing.askingPrice,
-            )
-        } else {
-            payload.targetChannel
-        }
+        val routedChannel = ChannelPolicy.DIRECT_CHANNEL
 
         val targetStatus = payload.status?.takeIf { it.isNotBlank() }
             ?: existing?.listing_status?.takeIf { it.isNotBlank() }
@@ -1037,28 +1000,6 @@ class ListingLifecycleCoordinator(
             payload = persistedPayload,
             payloadJson = payloadJson,
         )
-    }
-
-    private fun resolveEffectiveChannel(
-        requestedChannel: String,
-        channelOverride: String?,
-        countryCode: String?,
-        countryName: String?,
-        askingPrice: Double?,
-    ): String {
-        val policyRes = ChannelPolicy.resolve(
-            countryDefaultChannel = requestedChannel,
-            channelOverride = channelOverride,
-            countryCode = countryCode,
-            countryName = countryName,
-            askingPrice = askingPrice,
-            minEbayItemValue = resolveMinEbayItemValue(),
-        )
-        return JurisdictionPolicy.evaluateChannel(
-            requestedChannel = policyRes.effectiveChannel,
-            countryCode = countryCode,
-            countryName = countryName,
-        ).effectiveChannel
     }
 
     private suspend fun loadWarehouseItemOrNull(inventoryItemId: String): WarehouseItemSummary? {

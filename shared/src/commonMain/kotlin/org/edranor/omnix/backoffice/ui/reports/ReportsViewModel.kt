@@ -42,7 +42,7 @@ data class ReportsUiState(
     val selectedTemplate: ReportTemplateId = ReportTemplateId.COLLECTOR_SALES_PROFIT,
     val visibleColumns: List<ReportColumn> = ReportTemplateId.COLLECTOR_SALES_PROFIT.defaultColumns,
     val datePreset: ReportDatePreset = ReportDatePreset.ALL_TIME,
-    val channelFilter: String = "ALL", // ALL, DIRECT, EBAY, COLNECT, OFFLINE
+    val channelFilter: String = "ALL", // ALL, DIRECT, OFFLINE
     val searchQuery: String = "",
     val allLineItems: List<SalesReportLineItem> = emptyList(),
     val filteredLineItems: List<SalesReportLineItem> = emptyList(),
@@ -203,8 +203,6 @@ class ReportsViewModel(
                 }
 
                 val resolvedChannel = when {
-                    localListing != null -> localListing.target_channel.uppercase()
-                    ord.paymentMethod.uppercase() in listOf("EBAY", "COLNECT") -> ord.paymentMethod.uppercase()
                     ord.paymentMethod.uppercase() in listOf("CHEQUE", "POSTAL_ORDER", "BACS", "CASH") -> "OFFLINE"
                     else -> "DIRECT"
                 }

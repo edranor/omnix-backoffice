@@ -356,6 +356,42 @@ class BackofficeLocalApiServerTest {
     }
 
     @Test
+    fun testPostAndPutListingNormalizeLegacyChannelsToDirect() = runTest {
+        val postPayload = ListingPayload(
+            inventoryItemId = "inv_legacy_ch_api",
+            targetChannel = "COLNECT",
+            pricing = ListingPricing(askingPrice = 45.0, currency = "GBP"),
+            item = ListingItemDetails(
+                title = "1935 Rocking Horse Crown",
+                categoryCode = "COIN",
+                imageHashes = listOf(ListingImageHash(hash = "hash_rh_1")),
+            ),
+        )
+        val postResp = client.post("http://127.0.0.1:$testPort/api/v1/listings") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(ListingPayload.serializer(), postPayload))
+        }
+        assertEquals(HttpStatusCode.Created, postResp.status)
+        val created = json.decodeFromString(ListingResponse.serializer(), postResp.bodyAsText())
+        assertEquals("DIRECT", created.channelResult?.channel)
+        assertEquals("DIRECT", repository.getListing("inv_legacy_ch_api")?.target_channel)
+
+        val putPayload = postPayload.copy(
+            storefrontListingId = created.storefrontListingId,
+            targetChannel = "EBAY",
+            pricing = ListingPricing(askingPrice = 48.0, currency = "GBP"),
+        )
+        val putResp = client.put("http://127.0.0.1:$testPort/api/v1/listings/${created.storefrontListingId}") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(ListingPayload.serializer(), putPayload))
+        }
+        assertEquals(HttpStatusCode.OK, putResp.status)
+        val updated = json.decodeFromString(ListingResponse.serializer(), putResp.bodyAsText())
+        assertEquals("DIRECT", updated.channelResult?.channel)
+        assertEquals("DIRECT", repository.getListing("inv_legacy_ch_api")?.target_channel)
+    }
+
+    @Test
     fun testPutListingReturnsBadGatewayAndPreservesLocalStateWhenStorefrontRejectsUpdate() = runTest {
         val sfPort = ServerSocket(0).use { it.localPort }
         var shouldFailPut = true

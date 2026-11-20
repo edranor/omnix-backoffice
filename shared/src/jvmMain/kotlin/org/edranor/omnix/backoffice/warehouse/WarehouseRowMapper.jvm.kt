@@ -4,7 +4,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.edranor.omnix.backoffice.storefront.domain.ChannelPolicy
-import org.edranor.omnix.backoffice.storefront.domain.JurisdictionPolicy
 import java.sql.Connection
 import java.sql.ResultSet
 import java.util.UUID
@@ -90,40 +89,6 @@ internal class WarehouseRowMapper(
 
         val countryCode = rs.getString("country_code")
         val countryName = rs.getString("country_name")
-        val countryDefChannel = try { rs.getString("country_default_channel") } catch (_: Exception) { null }
-        val dbTargetChannel = rs.getString("target_channel")
-
-        var customChannelOverride: String? = detailsMap["channel_override"]
-        val customAttrsJson = try { rs.getString("custom_attributes") } catch (_: Exception) { null }
-        if (!customAttrsJson.isNullOrBlank()) {
-            try {
-                val elem = json.parseToJsonElement(customAttrsJson)
-                if (elem is JsonObject) {
-                    elem["channel_override"]?.jsonPrimitive?.content?.let {
-                        customChannelOverride = it
-                    }
-                }
-            } catch (_: Exception) {}
-        }
-
-        val evaluatedCountryDefault = JurisdictionPolicy.evaluateChannel(
-            requestedChannel = countryDefChannel?.takeIf { it.isNotBlank() } ?: "DIRECT",
-            countryCode = countryCode,
-            countryName = countryName,
-        ).effectiveChannel
-
-        val cleanOverride = ChannelPolicy.normalizeChannel(customChannelOverride)
-
-        val rawChannel = cleanOverride
-            ?: dbTargetChannel?.takeIf { it.isNotBlank() }
-            ?: countryDefChannel?.takeIf { it.isNotBlank() }
-            ?: "DIRECT"
-
-        val evaluatedChannel = JurisdictionPolicy.evaluateChannel(
-            requestedChannel = rawChannel,
-            countryCode = countryCode,
-            countryName = countryName,
-        ).effectiveChannel
 
         val rawStatus = rs.getString("status") ?: "OWNED"
         val sfStatus = rs.getString("listing_status")
@@ -177,9 +142,7 @@ internal class WarehouseRowMapper(
             sku = rs.getString("sku"),
             storefrontListingId = rs.getString("storefront_listing_id"),
             storefrontStatus = sfStatus,
-            countryDefaultChannel = evaluatedCountryDefault,
-            channelOverride = cleanOverride,
-            targetChannel = evaluatedChannel,
+            targetChannel = ChannelPolicy.DIRECT_CHANNEL,
             sellerNotes = rs.getString("seller_notes"),
             lastErrorMessage = try { rs.getString("last_error_message") } catch (_: Exception) { null },
             details = detailsMap,
@@ -210,7 +173,7 @@ internal class WarehouseRowMapper(
         val slug = trimmed.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
         val newId = if (trimmed.equals("Various", ignoreCase = true)) "co_various" else "co_${slug.ifBlank { UUID.randomUUID().toString().take(8) }}"
         val code = if (trimmed.equals("Various", ignoreCase = true)) "VAR" else null
-        val defChannel = JurisdictionPolicy.evaluateChannel("DIRECT", code, trimmed).effectiveChannel
+        val defChannel = ChannelPolicy.DIRECT_CHANNEL
 
         val insertSql = when {
             hasDisplayName && hasDefaultChannel ->

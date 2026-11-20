@@ -101,39 +101,6 @@ class SettingsViewModelTest {
             exchange.close()
         }
 
-        server.createContext("/api/v1/adapters/capabilities") { exchange ->
-            val resp = """[
-                {"adapterId":"direct","displayName":"Direct Storefront","isConfigured":true},
-                {"adapterId":"ebay","displayName":"eBay Sandbox","isConfigured":true}
-            ]""".trimIndent()
-            exchange.responseHeaders.add("Content-Type", "application/json")
-            exchange.sendResponseHeaders(200, resp.toByteArray().size.toLong())
-            exchange.responseBody.write(resp.toByteArray())
-            exchange.close()
-        }
-
-        server.createContext("/api/v1/adapters/ebay/config") { exchange ->
-            val reqBytes = exchange.requestBody.readBytes()
-            exchange.responseHeaders.add("Content-Type", "application/json")
-            val resp = if (exchange.requestMethod == "PUT" && reqBytes.isNotEmpty()) {
-                String(reqBytes)
-            } else {
-                """{"enabled":true,"environment":"SANDBOX","marketplaceId":"EBAY_GB","clientId":"sbx-app-id","merchantLocationKey":"DEFAULT_UK"}"""
-            }
-            exchange.sendResponseHeaders(200, resp.toByteArray().size.toLong())
-            exchange.responseBody.write(resp.toByteArray())
-            exchange.close()
-        }
-
-        server.createContext("/api/v1/adapters/ebay/verify") { exchange ->
-            exchange.requestBody.readBytes()
-            val resp = """{"ok":true,"environment":"SANDBOX","marketplaceId":"EBAY_GB","sellerUsername":"testuser_uk","message":"Sandbox token verified"}"""
-            exchange.responseHeaders.add("Content-Type", "application/json")
-            exchange.sendResponseHeaders(200, resp.toByteArray().size.toLong())
-            exchange.responseBody.write(resp.toByteArray())
-            exchange.close()
-        }
-
         server.createContext("/api/v1/storefront") { exchange ->
             val reqBytes = exchange.requestBody.readBytes()
             exchange.responseHeaders.add("Content-Type", "application/json")

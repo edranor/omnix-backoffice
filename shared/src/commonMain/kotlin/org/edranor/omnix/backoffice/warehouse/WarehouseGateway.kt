@@ -77,11 +77,6 @@ interface WarehouseGateway {
         status: String,
     ): Boolean = false
 
-    suspend fun setItemChannelOverride(
-        inventoryItemId: String,
-        channelOverride: String?,
-    ): Boolean = false
-
     suspend fun addProvenanceNote(
         inventoryItemId: String,
         note: String,

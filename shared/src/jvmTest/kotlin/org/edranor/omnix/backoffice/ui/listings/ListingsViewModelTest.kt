@@ -96,7 +96,7 @@ class ListingsViewModelTest {
         advanceUntilIdle()
 
         val item = viewModel.uiState.value.exceptionItems.first()
-        viewModel.retryPublish(item, channel = "DIRECT")
+        viewModel.retryPublish(item)
         advanceUntilIdle()
 
         val saved = repository.getListing("item_val_1")
@@ -284,7 +284,7 @@ class ListingsViewModelTest {
         viewModel.loadData()
         advanceUntilIdle()
 
-        viewModel.retryPublish(zeroItem, newPrice = 15.0, channel = "EBAY")
+        viewModel.retryPublish(zeroItem, newPrice = 15.0)
         advanceUntilIdle()
 
         val saved = repository.getListing("item_zero_val")
@@ -330,7 +330,7 @@ class ListingsViewModelTest {
         advanceUntilIdle()
 
         viewModel.toggleItemSelection("item_uk")
-        viewModel.bulkPublish("COUNTRY_DEFAULT")
+        viewModel.bulkPublish()
         advanceUntilIdle()
 
         val saved = repository.getListing("item_uk")
@@ -353,7 +353,7 @@ class ListingsViewModelTest {
         advanceUntilIdle()
 
         viewModel.toggleItemSelection("item_zero")
-        viewModel.bulkPublish(targetChannel = "DIRECT", skipZeroPrice = true)
+        viewModel.bulkPublish(skipZeroPrice = true)
         advanceUntilIdle()
 
         // Should NOT have published because price is 0.0 and skipZeroPrice = true
@@ -377,7 +377,7 @@ class ListingsViewModelTest {
         advanceUntilIdle()
 
         viewModel.toggleItemSelection("item_zero_override")
-        viewModel.bulkPublish(targetChannel = "DIRECT", skipZeroPrice = false)
+        viewModel.bulkPublish(skipZeroPrice = false)
         advanceUntilIdle()
 
         // Should be published when skipZeroPrice is explicitly false and setting is enabled
@@ -585,52 +585,26 @@ class ListingsViewModelTest {
     }
 
     @Test
-    fun testPublishLowValueEbayItemRoutesToDirect() = runTest(testDispatcher) {
-        repository.setSetting("min_ebay_item_value", "2.50")
-        val lowValueEbayItem = WarehouseItemSummary(
-            inventoryItemId = "item_low_ebay",
+    fun testPublishNormalizesLegacyNonDirectItemChannelsToDirect() = runTest(testDispatcher) {
+        val legacyColnectItem = WarehouseItemSummary(
+            inventoryItemId = "item_legacy_colnect",
             categoryCode = "COIN",
             title = "1940 Farthing",
             status = "FOR_SALE",
-            targetChannel = "EBAY",
+            targetChannel = "COLNECT",
             askingPrice = 0.85,
             images = listOf(WarehouseImageInfo(hash = "hash_farthing", isPrimary = true)),
         )
-        fakeWarehouse.itemsForSale.add(lowValueEbayItem)
+        fakeWarehouse.itemsForSale.add(legacyColnectItem)
         viewModel.loadData()
         advanceUntilIdle()
 
-        viewModel.publishItem(lowValueEbayItem)
+        viewModel.publishItem(legacyColnectItem)
         advanceUntilIdle()
 
-        val saved = repository.getListing("item_low_ebay")
+        val saved = repository.getListing("item_legacy_colnect")
         assertNotNull(saved)
         assertEquals("DIRECT", saved.target_channel)
-    }
-
-    @Test
-    fun testPublishExplicitOverrideNormalizesToDirect() = runTest(testDispatcher) {
-        val item = WarehouseItemSummary(
-            inventoryItemId = "item_explicit_test",
-            categoryCode = "COIN",
-            title = "1940 Farthing",
-            status = "FOR_SALE",
-            countryDefaultChannel = "DIRECT",
-            channelOverride = "DIRECT",
-            targetChannel = "DIRECT",
-            askingPrice = 1.50,
-            images = listOf(WarehouseImageInfo(hash = "hash_farthing_exp", isPrimary = true)),
-        )
-        fakeWarehouse.itemsForSale.add(item)
-        viewModel.loadData()
-        advanceUntilIdle()
-
-        viewModel.publishItem(item)
-        advanceUntilIdle()
-
-        val saved = repository.getListing("item_explicit_test")
-        assertNotNull(saved)
-        assertEquals("DIRECT", saved.target_channel.uppercase())
     }
 
     @Test
@@ -661,7 +635,6 @@ class ListingsViewModelTest {
             item = invalidItem,
             fix = fix,
             publishAfterFix = true,
-            channel = "DIRECT",
         )
         advanceUntilIdle()
 
@@ -825,13 +798,6 @@ class ListingsViewModelTest {
         }
         override suspend fun markItemStatus(inventoryItemId: String, status: String): Boolean {
             itemStatuses[inventoryItemId] = status
-            return true
-        }
-        override suspend fun setItemChannelOverride(inventoryItemId: String, channelOverride: String?): Boolean {
-            val idx = itemsForSale.indexOfFirst { it.inventoryItemId == inventoryItemId }
-            if (idx >= 0) {
-                itemsForSale[idx] = itemsForSale[idx].copy(channelOverride = channelOverride)
-            }
             return true
         }
         override suspend fun addProvenanceNote(inventoryItemId: String, note: String, title: String?): Boolean {

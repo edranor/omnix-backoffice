@@ -390,7 +390,7 @@ internal fun BackupAndVaultSection(
                     onClick = {
                         val initial = autoBackupDirText.trim()
                             .ifBlank { state.autoBackupDirPath.ifBlank { null } }
-                        val picked = filePicker.pickDatabaseFolder(
+                        val picked = filePicker.pickDirectory(
                             title = "Select Auto-Backup Folder",
                             initialPath = initial,
                         )

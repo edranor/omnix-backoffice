@@ -77,8 +77,7 @@ internal class StorefrontCatalogSyncService(
                     val sku = remote.sku ?: remote.item?.sku ?: existing?.sku
                     if (sku.isNullOrBlank()) continue
 
-                    val rawChannel = remote.targetChannel.ifBlank { existing?.target_channel ?: "DIRECT" }
-                    val channel = if (rawChannel.equals("COLNECT", ignoreCase = true)) "COLNECT" else "DIRECT"
+                    val channel = ChannelPolicy.DIRECT_CHANNEL
                     val rawStatus = remote.status.uppercase()
                     val whItem = whById[itemId]
                     val hasNoImages = whItem != null && whItem.images.isEmpty()
@@ -239,8 +238,7 @@ internal class StorefrontCatalogSyncService(
                                     else -> "ACTIVE"
                                 }
                             }
-                            val rawChannel = wh.targetChannel?.uppercase() ?: "DIRECT"
-                            val channel = if (rawChannel == "COLNECT") "COLNECT" else "DIRECT"
+                            val channel = ChannelPolicy.DIRECT_CHANNEL
                             val sellerNotes = if (hasNoImages && wh.sellerNotes.isNullOrBlank()) "Missing Image(s)" else wh.sellerNotes
                             repository.saveListing(
                                 inventoryItemId = itemId,
