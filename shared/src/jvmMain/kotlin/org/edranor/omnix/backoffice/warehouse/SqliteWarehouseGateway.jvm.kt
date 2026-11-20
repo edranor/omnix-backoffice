@@ -24,7 +24,9 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.edranor.omnix.backoffice.storefront.domain.ChannelPolicy
+import java.io.Closeable
 import java.io.File
+import java.sql.Connection
 import java.time.LocalDate
 import java.util.UUID
 
@@ -32,7 +34,7 @@ class SqliteWarehouseGateway(
     explicitDatabasePath: String? = null,
     pathProvider: (() -> String?)? = null,
     sellingEnabledProvider: (() -> Boolean)? = null,
-) : WarehouseGateway {
+) : WarehouseGateway, Closeable {
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -43,6 +45,10 @@ class SqliteWarehouseGateway(
     )
     internal val imageLoader = WarehouseImageLoader(locator)
     internal val rowMapper = WarehouseRowMapper(locator, json)
+
+    override fun close() {
+        locator.closeAllConnections()
+    }
 
     override fun setDatabasePath(path: String?) {
         locator.setDatabasePath(path)
@@ -72,118 +78,57 @@ class SqliteWarehouseGateway(
         files.isNotEmpty() && files.any { it.canRead() }
     }
 
+    /**
+     * Pure (side-effect-free) derivation of display validation status and storefront status
+     * shared consistently by [getItemById], [getItemsByIds], and [getItemsForSale].
+     */
+    private fun deriveValidationView(
+        summary: WarehouseItemSummary,
+        images: List<WarehouseImageInfo>,
+        allowZeroPrice: Boolean = false,
+    ): WarehouseItemSummary {
+        val summaryWithImages = summary.copy(images = images)
+        val hasValidationIssues = summaryWithImages.validationIssues(allowZeroPrice = allowZeroPrice).isNotEmpty()
+        val isFatalIssue = images.isEmpty() ||
+            (!allowZeroPrice && (summary.askingPrice ?: summary.purchasePrice ?: 0.0) <= 0.0)
+        val finalStatus = if ((summary.status == "FOR_SALE" || summary.status == "FOR_SALE_INVALID" || summary.status == "FOR_SALE_VALIDATION") &&
+            hasValidationIssues &&
+            (isFatalIssue || summary.storefrontStatus != "ACTIVE")
+        ) {
+            "FOR_SALE_INVALID"
+        } else if ((summary.status == "FOR_SALE_INVALID" || summary.status == "FOR_SALE_VALIDATION") &&
+            !hasValidationIssues &&
+            summary.storefrontStatus != "ERROR"
+        ) {
+            "FOR_SALE"
+        } else {
+            summary.status
+        }
+        val finalStorefrontStatus = if (images.isEmpty() && summary.storefrontStatus == "ACTIVE") {
+            "ERROR"
+        } else {
+            summary.storefrontStatus
+        }
+        return summaryWithImages.copy(status = finalStatus, storefrontStatus = finalStorefrontStatus)
+    }
+
     override suspend fun getItemById(inventoryItemId: String): WarehouseItemSummary? = withContext(Dispatchers.IO) {
         val files = resolveDatabaseFiles()
         for (file in files) {
-            val conn = locator.getConnection(file) ?: continue
-            val item = conn.use { c ->
-                val countryDefaultCol = if (locator.hasColumn(c, "country", "default_channel")) {
-                    "cnt.default_channel AS country_default_channel"
-                } else {
-                    "NULL AS country_default_channel"
-                }
-                val storageLocationCol = locator.getStorageLocationColumn(c)
-                val hasFinancial = locator.hasTable(c, "inventory_item_financial")
-                val askingPriceCol = if (hasFinancial) {
-                    "COALESCE(s.asking_price, iif.current_value) AS asking_price"
-                } else {
-                    "s.asking_price"
-                }
-                val purchasePriceCol = if (hasFinancial && locator.hasColumn(c, "inventory_item_financial", "purchase_price")) {
-                    "iif.purchase_price AS purchase_price"
-                } else {
-                    "NULL AS purchase_price"
-                }
-                val soldPriceCol = if (hasFinancial && locator.hasColumn(c, "inventory_item_financial", "sold_price")) {
-                    "iif.sold_price AS sold_price"
-                } else {
-                    "NULL AS sold_price"
-                }
-                val financialJoin = if (hasFinancial) {
-                    "LEFT JOIN inventory_item_financial iif ON ii.id = iif.inventory_item_id"
-                } else {
-                    ""
-                }
-                val sql = """
-                    SELECT 
-                        ii.id AS inventory_item_id,
-                        ii.reference_item_id,
-                        ii.status,
-                        ii.acquisition_date,
-                        ii.acquired_from,
-                        ii.sold_date,
-                        ii.sold_to,
-                        ii.custom_attributes,
-                        ri.title,
-                        ri.issue_year,
-                        ri.face_value,
-                        ri.face_value_inscription,
-                        ri.additional_text,
-                        ri.details,
-                        cs.code AS category_code,
-                        cs.name AS category_name,
-                        cnt.code AS country_code,
-                        cnt.name AS country_name,
-                        $countryDefaultCol,
-                        $storageLocationCol,
-                        sec.name AS section_name,
-                        cg.code AS condition_code,
-                        cg.description AS condition_name,
-                        s.sku,
-                        s.storefront_listing_id,
-                        s.listing_status,
-                        $askingPriceCol,
-                        $purchasePriceCol,
-                        $soldPriceCol,
-                        s.target_channel,
-                        s.seller_notes,
-                        s.last_error_message
-                    FROM inventory_item ii
-                    LEFT JOIN reference_item ri ON ii.reference_item_id = ri.id
-                    LEFT JOIN category_schema cs ON ri.category_id = cs.id
-                    LEFT JOIN country cnt ON ri.country_id = cnt.id
-                    LEFT JOIN catalog_section sec ON ri.section_id = sec.id
-                    LEFT JOIN condition_grade cg ON ii.condition_id = cg.id
-                    LEFT JOIN inventory_item_storefront s ON ii.id = s.inventory_item_id
-                    $financialJoin
-                    WHERE ii.id = ?
-                """.trimIndent()
-
+            val item = locator.withConnection(file) { c ->
+                val schema = locator.getSchemaCapabilities(file, c)
+                val sql = "${schema.baseSelectFromClause}\nWHERE ii.id = ?"
                 c.prepareStatement(sql).use { stmt ->
                     stmt.setString(1, inventoryItemId)
-                    val rs = stmt.executeQuery()
-                    if (rs.next()) {
-                        val summary = rowMapper.mapRowToSummary(rs)
-                        val images = imageLoader.loadImagesForConn(c, inventoryItemId)
-                        val summaryWithImages = summary.copy(images = images)
-                        val hasValidationIssues = summaryWithImages.validationIssues(allowZeroPrice = false).isNotEmpty()
-                        val isFatalIssue = images.isEmpty() || (summary.askingPrice ?: summary.purchasePrice ?: 0.0) <= 0.0
-                        val finalStatus = if ((summary.status == "FOR_SALE" || summary.status == "FOR_SALE_INVALID" || summary.status == "FOR_SALE_VALIDATION") &&
-                            hasValidationIssues &&
-                            (isFatalIssue || summary.storefrontStatus != "ACTIVE")
-                        ) {
-                            "FOR_SALE_INVALID"
-                        } else if ((summary.status == "FOR_SALE_INVALID" || summary.status == "FOR_SALE_VALIDATION") &&
-                            !hasValidationIssues &&
-                            summary.storefrontStatus != "ERROR"
-                        ) {
-                            try {
-                                c.prepareStatement("UPDATE inventory_item SET status = 'FOR_SALE' WHERE id = ?").use { uStmt ->
-                                    uStmt.setString(1, summary.inventoryItemId)
-                                    uStmt.executeUpdate()
-                                }
-                            } catch (_: Exception) {}
-                            "FOR_SALE"
+                    stmt.executeQuery().use { rs ->
+                        if (rs.next()) {
+                            val summary = rowMapper.mapRowToSummary(rs)
+                            val images = imageLoader.loadImagesForConn(c, inventoryItemId)
+                            deriveValidationView(summary, images)
                         } else {
-                            summary.status
+                            null
                         }
-                        val finalStorefrontStatus = if (images.isEmpty() && summary.storefrontStatus == "ACTIVE") {
-                            "ERROR"
-                        } else {
-                            summary.storefrontStatus
-                        }
-                        summaryWithImages.copy(status = finalStatus, storefrontStatus = finalStorefrontStatus)
-                    } else null
+                    }
                 }
             }
             if (item != null) return@withContext item
@@ -202,87 +147,20 @@ class SqliteWarehouseGateway(
         for (file in files) {
             val remaining = distinctIds.filterNot { results.containsKey(it) }
             if (remaining.isEmpty()) break
-            val conn = locator.getConnection(file) ?: continue
-            conn.use { c ->
-                val countryDefaultCol = if (locator.hasColumn(c, "country", "default_channel")) {
-                    "cnt.default_channel AS country_default_channel"
-                } else {
-                    "NULL AS country_default_channel"
-                }
-                val storageLocationCol = locator.getStorageLocationColumn(c)
-                val hasFinancial = locator.hasTable(c, "inventory_item_financial")
-                val askingPriceCol = if (hasFinancial) {
-                    "COALESCE(s.asking_price, iif.current_value) AS asking_price"
-                } else {
-                    "s.asking_price"
-                }
-                val purchasePriceCol = if (hasFinancial && locator.hasColumn(c, "inventory_item_financial", "purchase_price")) {
-                    "iif.purchase_price AS purchase_price"
-                } else {
-                    "NULL AS purchase_price"
-                }
-                val soldPriceCol = if (hasFinancial && locator.hasColumn(c, "inventory_item_financial", "sold_price")) {
-                    "iif.sold_price AS sold_price"
-                } else {
-                    "NULL AS sold_price"
-                }
-                val financialJoin = if (hasFinancial) {
-                    "LEFT JOIN inventory_item_financial iif ON ii.id = iif.inventory_item_id"
-                } else {
-                    ""
-                }
+            locator.withConnection(file) { c ->
+                val schema = locator.getSchemaCapabilities(file, c)
+                val imagesByItem = imageLoader.loadImagesMapForItemIds(c, remaining)
                 for (chunk in remaining.chunked(200)) {
                     val placeholders = chunk.joinToString(",") { "?" }
-                    val sql = """
-                        SELECT 
-                            ii.id AS inventory_item_id,
-                            ii.reference_item_id,
-                            ii.status,
-                            ii.acquisition_date,
-                            ii.acquired_from,
-                            ii.sold_date,
-                            ii.sold_to,
-                            ii.custom_attributes,
-                            ri.title,
-                            ri.issue_year,
-                            ri.face_value,
-                            ri.face_value_inscription,
-                            ri.additional_text,
-                            ri.details,
-                            cs.code AS category_code,
-                            cs.name AS category_name,
-                            cnt.code AS country_code,
-                            cnt.name AS country_name,
-                            $countryDefaultCol,
-                            $storageLocationCol,
-                            sec.name AS section_name,
-                            cg.code AS condition_code,
-                            cg.description AS condition_name,
-                            s.sku,
-                            s.storefront_listing_id,
-                            s.listing_status,
-                            $askingPriceCol,
-                            $purchasePriceCol,
-                            $soldPriceCol,
-                            s.target_channel,
-                            s.seller_notes,
-                            s.last_error_message
-                        FROM inventory_item ii
-                        LEFT JOIN reference_item ri ON ii.reference_item_id = ri.id
-                        LEFT JOIN category_schema cs ON ri.category_id = cs.id
-                        LEFT JOIN country cnt ON ri.country_id = cnt.id
-                        LEFT JOIN catalog_section sec ON ri.section_id = sec.id
-                        LEFT JOIN condition_grade cg ON ii.condition_id = cg.id
-                        LEFT JOIN inventory_item_storefront s ON ii.id = s.inventory_item_id
-                        $financialJoin
-                        WHERE ii.id IN ($placeholders)
-                    """.trimIndent()
+                    val sql = "${schema.baseSelectFromClause}\nWHERE ii.id IN ($placeholders)"
                     c.prepareStatement(sql).use { stmt ->
                         chunk.forEachIndexed { idx, id -> stmt.setString(idx + 1, id) }
-                        val rs = stmt.executeQuery()
-                        while (rs.next()) {
-                            val summary = rowMapper.mapRowToSummary(rs)
-                            results[summary.inventoryItemId] = summary
+                        stmt.executeQuery().use { rs ->
+                            while (rs.next()) {
+                                val summary = rowMapper.mapRowToSummary(rs)
+                                val images = imagesByItem[summary.inventoryItemId] ?: emptyList()
+                                results[summary.inventoryItemId] = deriveValidationView(summary, images)
+                            }
                         }
                     }
                 }
@@ -296,119 +174,65 @@ class SqliteWarehouseGateway(
         val files = resolveDatabaseFiles()
         val allItems = mutableListOf<WarehouseItemSummary>()
         for (file in files) {
-            val conn = locator.getConnection(file) ?: continue
-            conn.use { c ->
-                val countryDefaultCol = if (locator.hasColumn(c, "country", "default_channel")) {
-                    "cnt.default_channel AS country_default_channel"
-                } else {
-                    "NULL AS country_default_channel"
-                }
-                val storageLocationCol = locator.getStorageLocationColumn(c)
-                val hasFinancial = locator.hasTable(c, "inventory_item_financial")
-                val askingPriceCol = if (hasFinancial) {
-                    "COALESCE(s.asking_price, iif.current_value) AS asking_price"
-                } else {
-                    "s.asking_price"
-                }
-                val purchasePriceCol = if (hasFinancial && locator.hasColumn(c, "inventory_item_financial", "purchase_price")) {
-                    "iif.purchase_price AS purchase_price"
-                } else {
-                    "NULL AS purchase_price"
-                }
-                val soldPriceCol = if (hasFinancial && locator.hasColumn(c, "inventory_item_financial", "sold_price")) {
-                    "iif.sold_price AS sold_price"
-                } else {
-                    "NULL AS sold_price"
-                }
-                val financialJoin = if (hasFinancial) {
-                    "LEFT JOIN inventory_item_financial iif ON ii.id = iif.inventory_item_id"
-                } else {
-                    ""
-                }
+            locator.withConnection(file) { c ->
+                val schema = locator.getSchemaCapabilities(file, c)
                 val sql = """
-                    SELECT 
-                        ii.id AS inventory_item_id,
-                        ii.reference_item_id,
-                        ii.status,
-                        ii.acquisition_date,
-                        ii.acquired_from,
-                        ii.sold_date,
-                        ii.sold_to,
-                        ii.custom_attributes,
-                        ri.title,
-                        ri.issue_year,
-                        ri.face_value,
-                        ri.face_value_inscription,
-                        ri.additional_text,
-                        ri.details,
-                        cs.code AS category_code,
-                        cs.name AS category_name,
-                        cnt.code AS country_code,
-                        cnt.name AS country_name,
-                        $countryDefaultCol,
-                        $storageLocationCol,
-                        sec.name AS section_name,
-                        cg.code AS condition_code,
-                        cg.description AS condition_name,
-                        s.sku,
-                        s.storefront_listing_id,
-                        s.listing_status,
-                        $askingPriceCol,
-                        $purchasePriceCol,
-                        $soldPriceCol,
-                        s.target_channel,
-                        s.seller_notes,
-                        s.last_error_message
-                    FROM inventory_item ii
-                    LEFT JOIN reference_item ri ON ii.reference_item_id = ri.id
-                    LEFT JOIN category_schema cs ON ri.category_id = cs.id
-                    LEFT JOIN country cnt ON ri.country_id = cnt.id
-                    LEFT JOIN catalog_section sec ON ri.section_id = sec.id
-                    LEFT JOIN condition_grade cg ON ii.condition_id = cg.id
-                    LEFT JOIN inventory_item_storefront s ON ii.id = s.inventory_item_id
-                    $financialJoin
+                    ${schema.baseSelectFromClause}
                     WHERE ii.status IN ('FOR_SALE', 'FOR_SALE_INVALID', 'FOR_SALE_VALIDATION') OR s.listing_status IN ('ACTIVE', 'RESERVED')
                     ORDER BY ii.id DESC
                 """.trimIndent()
 
                 val imagesByItem = imageLoader.loadImagesMapForForSaleItems(c)
+                c.prepareStatement(sql).use { stmt ->
+                    stmt.executeQuery().use { rs ->
+                        while (rs.next()) {
+                            val summary = rowMapper.mapRowToSummary(rs)
+                            val images = imagesByItem[summary.inventoryItemId] ?: emptyList()
+                            allItems.add(deriveValidationView(summary, images))
+                        }
+                    }
+                }
+            }
+        }
+        allItems
+    }
+
+    override suspend fun reconcileValidationStatuses(allowZeroPrice: Boolean): Int = withContext(Dispatchers.IO) {
+        if (!locator.isOmnixSellingIntegrationEnabled()) return@withContext 0
+        val files = resolveDatabaseFiles()
+        var updatedCount = 0
+        for (file in files) {
+            locator.withConnection(file) { c ->
+                val schema = locator.getSchemaCapabilities(file, c)
+                val sql = """
+                    ${schema.baseSelectFromClause}
+                    WHERE ii.status IN ('FOR_SALE', 'FOR_SALE_INVALID', 'FOR_SALE_VALIDATION') OR s.listing_status IN ('ACTIVE', 'RESERVED')
+                """.trimIndent()
+                val imagesByItem = imageLoader.loadImagesMapForForSaleItems(c)
                 val healedIds = mutableListOf<String>()
                 val invalidatedIds = mutableListOf<String>()
                 val missingImageStorefrontIds = mutableListOf<String>()
+
                 c.prepareStatement(sql).use { stmt ->
-                    val rs = stmt.executeQuery()
-                    while (rs.next()) {
-                        val summary = rowMapper.mapRowToSummary(rs)
-                        val images = imagesByItem[summary.inventoryItemId] ?: emptyList()
-                        val summaryWithImages = summary.copy(images = images)
-                        val hasValidationIssues = summaryWithImages.validationIssues(allowZeroPrice = false).isNotEmpty()
-                        val isFatalIssue = images.isEmpty() || (summary.askingPrice ?: summary.purchasePrice ?: 0.0) <= 0.0
-                        val finalStatus = if ((summary.status == "FOR_SALE" || summary.status == "FOR_SALE_INVALID" || summary.status == "FOR_SALE_VALIDATION") &&
-                            hasValidationIssues &&
-                            (isFatalIssue || summary.storefrontStatus != "ACTIVE")
-                        ) {
-                            if (summary.status != "FOR_SALE_INVALID") {
+                    stmt.executeQuery().use { rs ->
+                        while (rs.next()) {
+                            val dbStatus = rs.getString("status") ?: "OWNED"
+                            val dbStorefrontStatus = rs.getString("listing_status")
+                            val summary = rowMapper.mapRowToSummary(rs)
+                            val images = imagesByItem[summary.inventoryItemId] ?: emptyList()
+                            val derived = deriveValidationView(summary, images, allowZeroPrice = allowZeroPrice)
+                            if (derived.status == "FOR_SALE_INVALID" && dbStatus != "FOR_SALE_INVALID") {
                                 invalidatedIds.add(summary.inventoryItemId)
+                            } else if (derived.status == "FOR_SALE" && dbStatus != "FOR_SALE") {
+                                healedIds.add(summary.inventoryItemId)
                             }
-                            "FOR_SALE_INVALID"
-                        } else if ((summary.status == "FOR_SALE_INVALID" || summary.status == "FOR_SALE_VALIDATION") &&
-                            !hasValidationIssues &&
-                            summary.storefrontStatus != "ERROR"
-                        ) {
-                            healedIds.add(summary.inventoryItemId)
-                            "FOR_SALE"
-                        } else {
-                            summary.status
+                            if (derived.storefrontStatus == "ERROR" && dbStorefrontStatus == "ACTIVE") {
+                                missingImageStorefrontIds.add(summary.inventoryItemId)
+                            }
                         }
-                        val finalStorefrontStatus = if (images.isEmpty() && summary.storefrontStatus == "ACTIVE") {
-                            missingImageStorefrontIds.add(summary.inventoryItemId)
-                            "ERROR"
-                        } else {
-                            summary.storefrontStatus
-                        }
-                        allItems.add(summaryWithImages.copy(status = finalStatus, storefrontStatus = finalStorefrontStatus))
                     }
                 }
+
                 if (invalidatedIds.isNotEmpty()) {
                     try {
                         c.prepareStatement("UPDATE inventory_item SET status = 'FOR_SALE_INVALID' WHERE id = ?").use { uStmt ->
@@ -417,6 +241,7 @@ class SqliteWarehouseGateway(
                                 uStmt.addBatch()
                             }
                             uStmt.executeBatch()
+                            updatedCount += invalidatedIds.size
                         }
                     } catch (_: Exception) {}
                 }
@@ -428,6 +253,7 @@ class SqliteWarehouseGateway(
                                 sStmt.addBatch()
                             }
                             sStmt.executeBatch()
+                            updatedCount += missingImageStorefrontIds.size
                         }
                     } catch (_: Exception) {}
                 }
@@ -439,12 +265,38 @@ class SqliteWarehouseGateway(
                                 uStmt.addBatch()
                             }
                             uStmt.executeBatch()
+                            updatedCount += healedIds.size
                         }
                     } catch (_: Exception) {}
                 }
             }
         }
-        allItems
+        updatedCount
+    }
+
+    private fun healItemValidationStatusIfResolved(
+        file: File,
+        conn: Connection,
+        inventoryItemId: String,
+    ) {
+        val schema = locator.getSchemaCapabilities(file, conn)
+        val sql = "${schema.baseSelectFromClause}\nWHERE ii.id = ?"
+        val (dbStatus, rawSummary) = conn.prepareStatement(sql).use { stmt ->
+            stmt.setString(1, inventoryItemId)
+            stmt.executeQuery().use { rs ->
+                if (rs.next()) (rs.getString("status") ?: "OWNED") to rowMapper.mapRowToSummary(rs) else null
+            }
+        } ?: return
+        val images = imageLoader.loadImagesForConn(conn, inventoryItemId)
+        val derived = deriveValidationView(rawSummary, images, allowZeroPrice = false)
+        if (derived.status == "FOR_SALE" && dbStatus != "FOR_SALE") {
+            try {
+                conn.prepareStatement("UPDATE inventory_item SET status = 'FOR_SALE' WHERE id = ?").use { uStmt ->
+                    uStmt.setString(1, inventoryItemId)
+                    uStmt.executeUpdate()
+                }
+            } catch (_: Exception) {}
+        }
     }
 
     override suspend fun getImagesForItem(inventoryItemId: String): List<WarehouseImageInfo> =
@@ -1194,6 +1046,7 @@ class SqliteWarehouseGateway(
                         }
                     }
 
+                    healItemValidationStatusIfResolved(file, c, fix.inventoryItemId)
                     c.commit()
                     true
                 } catch (_: Exception) {
@@ -1205,8 +1058,6 @@ class SqliteWarehouseGateway(
             }
             if (handled) {
                 updatedAny = true
-                // Re-fetch via getItemById to trigger automatic FOR_SALE healing if all validation issues are now resolved
-                getItemById(fix.inventoryItemId)
                 break
             }
         }

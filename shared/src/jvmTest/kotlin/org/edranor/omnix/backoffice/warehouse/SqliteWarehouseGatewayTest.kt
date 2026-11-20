@@ -200,6 +200,7 @@ class SqliteWarehouseGatewayTest {
 
     @After
     fun tearDown() {
+        gateway.close()
         tempDbFile.delete()
     }
 
@@ -681,12 +682,23 @@ class SqliteWarehouseGatewayTest {
             }
         }
 
-        // Now getItemsForSale() must auto-heal it back to FOR_SALE
+        // Now getItemsForSale() derives FOR_SALE without mutating the underlying SQLite table (CQS)
         val afterImages = gateway.getItemsForSale().find { it.inventoryItemId == "inv_sov_1" }
         assertNotNull(afterImages)
         assertEquals("FOR_SALE", afterImages.status)
 
-        // And the underlying SQLite table status must be healed to FOR_SALE
+        DriverManager.getConnection("jdbc:sqlite:${tempDbFile.absolutePath}").use { c ->
+            c.prepareStatement("SELECT status FROM inventory_item WHERE id = 'inv_sov_1'").use { stmt ->
+                val rs = stmt.executeQuery()
+                assertTrue(rs.next())
+                assertEquals("FOR_SALE_INVALID", rs.getString(1), "Read must not mutate inventory_item.status")
+            }
+        }
+
+        // Explicit write-side reconciliation persists the healed status to SQLite
+        val updatedCount = gateway.reconcileValidationStatuses(allowZeroPrice = false)
+        assertTrue(updatedCount >= 1)
+
         DriverManager.getConnection("jdbc:sqlite:${tempDbFile.absolutePath}").use { c ->
             c.prepareStatement("SELECT status FROM inventory_item WHERE id = 'inv_sov_1'").use { stmt ->
                 val rs = stmt.executeQuery()
@@ -872,7 +884,24 @@ class SqliteWarehouseGatewayTest {
         assertEquals("ERROR", item.storefrontStatus)
         assertTrue(item.validationIssues().contains("Missing Image(s)"))
 
-        // Verify underlying database records were updated to invalid/error
+        // Read must NOT mutate underlying SQLite records (CQS)
+        DriverManager.getConnection("jdbc:sqlite:${tempDbFile.absolutePath}").use { c ->
+            c.prepareStatement("SELECT status FROM inventory_item WHERE id = 'inv_sov_1'").use { stmt ->
+                val rs = stmt.executeQuery()
+                assertTrue(rs.next())
+                assertEquals("FOR_SALE", rs.getString(1), "Read must not mutate inventory_item.status")
+            }
+            c.prepareStatement("SELECT listing_status, last_error_message FROM inventory_item_storefront WHERE inventory_item_id = 'inv_sov_1'").use { stmt ->
+                val rs = stmt.executeQuery()
+                assertTrue(rs.next())
+                assertEquals("ACTIVE", rs.getString(1), "Read must not mutate listing_status")
+            }
+        }
+
+        // Explicit write-side reconciliation persists invalid/error status to SQLite
+        val updatedCount = gateway.reconcileValidationStatuses(allowZeroPrice = false)
+        assertTrue(updatedCount >= 1)
+
         DriverManager.getConnection("jdbc:sqlite:${tempDbFile.absolutePath}").use { c ->
             c.prepareStatement("SELECT status FROM inventory_item WHERE id = 'inv_sov_1'").use { stmt ->
                 val rs = stmt.executeQuery()
@@ -1054,19 +1083,23 @@ class SqliteWarehouseGatewayTest {
             }
 
             val multiGateway = SqliteWarehouseGateway(explicitDatabasePath = multiDir.absolutePath)
-            val batchCount = multiGateway.updateStorefrontTrackingBatch(
-                listOf(
-                    WarehouseTrackingUpdate(
-                        inventoryItemId = "inv_sov_1",
-                        storefrontListingId = "lst_multi_1",
-                        sku = "COIN-999",
-                        status = "ACTIVE",
-                        askingPrice = 499.0,
-                        showcaseUrl = "https://shop.example.com/item/lst_multi_1",
+            try {
+                val batchCount = multiGateway.updateStorefrontTrackingBatch(
+                    listOf(
+                        WarehouseTrackingUpdate(
+                            inventoryItemId = "inv_sov_1",
+                            storefrontListingId = "lst_multi_1",
+                            sku = "COIN-999",
+                            status = "ACTIVE",
+                            askingPrice = 499.0,
+                            showcaseUrl = "https://shop.example.com/item/lst_multi_1",
+                        ),
                     ),
-                ),
-            )
-            assertEquals(1, batchCount)
+                )
+                assertEquals(1, batchCount)
+            } finally {
+                multiGateway.close()
+            }
 
             DriverManager.getConnection("jdbc:sqlite:${dbB.absolutePath}").use { c ->
                 c.createStatement().use { stmt ->
@@ -1078,6 +1111,107 @@ class SqliteWarehouseGatewayTest {
             }
         } finally {
             multiDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun testPooledConnectionAndSchemaCacheReuseWithLiveMigrationInvalidation() = runTest {
+        assertEquals(0, gateway.locator.connectionsOpenedCount.get())
+        assertEquals(0, gateway.locator.schemaProbesCount.get())
+
+        // Repeated calls across all read APIs must reuse 1 pooled connection and 1 schema probe
+        assertNotNull(gateway.getItemById("inv_sov_1"))
+        assertEquals(1, gateway.getItemsByIds(listOf("inv_sov_1")).size)
+        assertTrue(gateway.getItemsForSale().isNotEmpty())
+        assertNotNull(gateway.getImageBytes("hash_test_img"))
+        assertEquals(1, gateway.getImagesForItem("inv_sov_1").size)
+
+        assertEquals(1, gateway.locator.connectionsOpenedCount.get(), "Expected pooled connection reuse")
+        assertEquals(1, gateway.locator.schemaProbesCount.get(), "Expected cached schema capabilities reuse")
+
+        // Simulate a live schema migration (adding inventory_item_financial)
+        DriverManager.getConnection("jdbc:sqlite:${tempDbFile.absolutePath}").use { c ->
+            c.createStatement().use { stmt ->
+                stmt.execute(
+                    """
+                    CREATE TABLE inventory_item_financial (
+                        inventory_item_id TEXT PRIMARY KEY,
+                        purchase_price REAL,
+                        current_value REAL,
+                        sold_price REAL
+                    );
+                    """.trimIndent(),
+                )
+                stmt.execute("INSERT INTO inventory_item_financial VALUES ('inv_sov_1', 250.0, 425.0, NULL)")
+            }
+        }
+
+        // PRAGMA schema_version change must invalidate schema cache without reopening the pooled connection
+        val migrated = gateway.getItemById("inv_sov_1")
+        assertNotNull(migrated)
+        assertEquals(250.0, migrated.purchasePrice)
+        assertEquals(425.0, migrated.askingPrice)
+        assertEquals(1, gateway.locator.connectionsOpenedCount.get())
+        assertEquals(2, gateway.locator.schemaProbesCount.get(), "Expected schema re-probe after DDL change")
+    }
+
+    @Test
+    fun testReadContractConsistencyAcrossSingleBatchAndForSaleQueries() = runTest {
+        DriverManager.getConnection("jdbc:sqlite:${tempDbFile.absolutePath}").use { c ->
+            c.createStatement().use { stmt ->
+                stmt.execute("UPDATE inventory_item SET status = 'FOR_SALE' WHERE id = 'inv_sov_1'")
+                stmt.execute("DELETE FROM inventory_item_image WHERE inventory_item_id = 'inv_sov_1'")
+                stmt.execute(
+                    "INSERT OR REPLACE INTO inventory_item_storefront (inventory_item_id, listing_status, asking_price) " +
+                        "VALUES ('inv_sov_1', 'ACTIVE', 500.0)",
+                )
+            }
+        }
+
+        val single = gateway.getItemById("inv_sov_1")
+        val batch = gateway.getItemsByIds(listOf("inv_sov_1"))["inv_sov_1"]
+        val forSale = gateway.getItemsForSale().find { it.inventoryItemId == "inv_sov_1" }
+
+        assertNotNull(single)
+        assertNotNull(batch)
+        assertNotNull(forSale)
+        assertEquals(single.status, batch.status)
+        assertEquals(single.status, forSale.status)
+        assertEquals(single.storefrontStatus, batch.storefrontStatus)
+        assertEquals(single.storefrontStatus, forSale.storefrontStatus)
+        assertEquals(single.images, batch.images)
+        assertEquals(single.images, forSale.images)
+    }
+
+    @Test
+    fun testReconcileValidationStatusesRespectsAllowZeroPriceFlag() = runTest {
+        // inv_sov_1 has image, valid country, valid year, but no askingPrice (0/null)
+        DriverManager.getConnection("jdbc:sqlite:${tempDbFile.absolutePath}").use { c ->
+            c.createStatement().use { stmt ->
+                stmt.execute("UPDATE inventory_item SET status = 'FOR_SALE' WHERE id = 'inv_sov_1'")
+            }
+        }
+
+        // With allowZeroPrice = true, item remains FOR_SALE
+        val updatedAllowZero = gateway.reconcileValidationStatuses(allowZeroPrice = true)
+        assertEquals(0, updatedAllowZero)
+        DriverManager.getConnection("jdbc:sqlite:${tempDbFile.absolutePath}").use { c ->
+            c.prepareStatement("SELECT status FROM inventory_item WHERE id = 'inv_sov_1'").use { stmt ->
+                val rs = stmt.executeQuery()
+                assertTrue(rs.next())
+                assertEquals("FOR_SALE", rs.getString(1))
+            }
+        }
+
+        // With allowZeroPrice = false, item is persisted as FOR_SALE_INVALID
+        val updatedStrict = gateway.reconcileValidationStatuses(allowZeroPrice = false)
+        assertEquals(1, updatedStrict)
+        DriverManager.getConnection("jdbc:sqlite:${tempDbFile.absolutePath}").use { c ->
+            c.prepareStatement("SELECT status FROM inventory_item WHERE id = 'inv_sov_1'").use { stmt ->
+                val rs = stmt.executeQuery()
+                assertTrue(rs.next())
+                assertEquals("FOR_SALE_INVALID", rs.getString(1))
+            }
         }
     }
 }

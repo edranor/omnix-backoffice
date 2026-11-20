@@ -182,25 +182,36 @@ class ReportsViewModel(
     )
 
     private suspend fun buildEnrichedLineItems(orders: List<StorefrontOrderDto>): List<SalesReportLineItem> {
+        val allItemIds = orders
+            .flatMap { ord -> ord.items.map { it.inventoryItemId } }
+            .filter { it.isNotBlank() }
+            .distinct()
+
+        val whById = if (allItemIds.isNotEmpty() && warehouseGateway.isAvailable()) {
+            try {
+                warehouseGateway.getItemsByIds(allItemIds)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyMap()
+            }
+        } else {
+            emptyMap()
+        }
+        val listingsById = try {
+            repository.getAllListings().associateBy { it.inventory_item_id }
+        } catch (_: Exception) {
+            emptyMap()
+        }
+
         val result = mutableListOf<SalesReportLineItem>()
         for (ord in orders) {
             val items = ord.items
             if (items.isEmpty()) continue
-            val itemCount = items.size
 
             for ((idx, item) in items.withIndex()) {
-                val whItem = try {
-                    warehouseGateway.getItemById(item.inventoryItemId)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    null
-                }
-                val localListing = try {
-                    repository.getListing(item.inventoryItemId)
-                } catch (_: Exception) {
-                    null
-                }
+                val whItem = whById[item.inventoryItemId]
+                val localListing = listingsById[item.inventoryItemId]
 
                 val resolvedChannel = when {
                     ord.paymentMethod.uppercase() in listOf("CHEQUE", "POSTAL_ORDER", "BACS", "CASH") -> "OFFLINE"

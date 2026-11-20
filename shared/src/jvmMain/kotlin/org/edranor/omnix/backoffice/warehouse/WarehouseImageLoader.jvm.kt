@@ -223,11 +223,147 @@ internal class WarehouseImageLoader(
         }
     }
 
+    fun loadImagesMapForItemIds(
+        conn: Connection,
+        inventoryItemIds: Collection<String>,
+    ): Map<String, List<WarehouseImageInfo>> {
+        val distinctIds = inventoryItemIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (distinctIds.isEmpty()) return emptyMap()
+        val map = mutableMapOf<String, MutableList<WarehouseImageInfo>>()
+
+        for (chunk in distinctIds.chunked(200)) {
+            val placeholders = chunk.joinToString(",") { "?" }
+            val sqlWithFilename = """
+                SELECT
+                    iii.inventory_item_id,
+                    iii.image_hash,
+                    iii.caption,
+                    iii.is_primary,
+                    iii.sort_order,
+                    iii.original_filename
+                FROM inventory_item_image iii
+                WHERE iii.inventory_item_id IN ($placeholders)
+                ORDER BY iii.is_primary DESC, iii.sort_order ASC
+            """.trimIndent()
+            val sqlWithoutFilename = """
+                SELECT
+                    iii.inventory_item_id,
+                    iii.image_hash,
+                    iii.caption,
+                    iii.is_primary,
+                    iii.sort_order
+                FROM inventory_item_image iii
+                WHERE iii.inventory_item_id IN ($placeholders)
+                ORDER BY iii.is_primary DESC, iii.sort_order ASC
+            """.trimIndent()
+
+            try {
+                conn.prepareStatement(sqlWithFilename).use { stmt ->
+                    chunk.forEachIndexed { idx, id -> stmt.setString(idx + 1, id) }
+                    stmt.executeQuery().use { rs ->
+                        while (rs.next()) {
+                            val itemId = rs.getString("inventory_item_id")
+                            val isPrim = rs.getInt("is_primary") == 1
+                            map.getOrPut(itemId) { mutableListOf() }.add(
+                                WarehouseImageInfo(
+                                    hash = rs.getString("image_hash"),
+                                    caption = rs.getString("caption"),
+                                    filePath = rs.getString("original_filename"),
+                                    isPrimary = isPrim,
+                                    role = if (isPrim) "PRIMARY" else "ADDITIONAL",
+                                ),
+                            )
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                try {
+                    conn.prepareStatement(sqlWithoutFilename).use { stmt ->
+                        chunk.forEachIndexed { idx, id -> stmt.setString(idx + 1, id) }
+                        stmt.executeQuery().use { rs ->
+                            while (rs.next()) {
+                                val itemId = rs.getString("inventory_item_id")
+                                val isPrim = rs.getInt("is_primary") == 1
+                                map.getOrPut(itemId) { mutableListOf() }.add(
+                                    WarehouseImageInfo(
+                                        hash = rs.getString("image_hash"),
+                                        caption = rs.getString("caption"),
+                                        filePath = null,
+                                        isPrimary = isPrim,
+                                        role = if (isPrim) "PRIMARY" else "ADDITIONAL",
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+
+            val missingInChunk = chunk.filterNot { map.containsKey(it) }
+            if (missingInChunk.isNotEmpty()) {
+                val refPlaceholders = missingInChunk.joinToString(",") { "?" }
+                val refSqlWithFilename = """
+                    SELECT
+                        ii.id AS inventory_item_id,
+                        rii.image_hash,
+                        rii.caption,
+                        rii.is_primary,
+                        rii.sort_order,
+                        rii.original_filename
+                    FROM reference_item_image rii
+                    INNER JOIN inventory_item ii ON rii.reference_item_id = ii.reference_item_id
+                    WHERE ii.id IN ($refPlaceholders)
+                    ORDER BY rii.is_primary DESC, rii.sort_order ASC
+                """.trimIndent()
+                val refSqlWithoutFilename = """
+                    SELECT
+                        ii.id AS inventory_item_id,
+                        rii.image_hash,
+                        rii.caption,
+                        rii.is_primary,
+                        rii.sort_order
+                    FROM reference_item_image rii
+                    INNER JOIN inventory_item ii ON rii.reference_item_id = ii.reference_item_id
+                    WHERE ii.id IN ($refPlaceholders)
+                    ORDER BY rii.is_primary DESC, rii.sort_order ASC
+                """.trimIndent()
+                val itemsWithInventoryImages = map.keys.toSet()
+                try {
+                    conn.prepareStatement(refSqlWithFilename).use { stmt ->
+                        missingInChunk.forEachIndexed { idx, id -> stmt.setString(idx + 1, id) }
+                        stmt.executeQuery().use { rs ->
+                            collectReferenceFallbackImages(
+                                rs = rs,
+                                itemsWithInventoryImages = itemsWithInventoryImages,
+                                map = map,
+                                includeFilename = true,
+                            )
+                        }
+                    }
+                } catch (_: Exception) {
+                    try {
+                        conn.prepareStatement(refSqlWithoutFilename).use { stmt ->
+                            missingInChunk.forEachIndexed { idx, id -> stmt.setString(idx + 1, id) }
+                            stmt.executeQuery().use { rs ->
+                                collectReferenceFallbackImages(
+                                    rs = rs,
+                                    itemsWithInventoryImages = itemsWithInventoryImages,
+                                    map = map,
+                                    includeFilename = false,
+                                )
+                            }
+                        }
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+        return map
+    }
+
     suspend fun getImagesForItem(inventoryItemId: String): List<WarehouseImageInfo> = withContext(Dispatchers.IO) {
         val files = locator.resolveDatabaseFiles()
         for (file in files) {
-            val conn = locator.getConnection(file) ?: continue
-            val list = conn.use { c -> loadImagesForConn(c, inventoryItemId) }
+            val list = locator.withConnection(file) { c -> loadImagesForConn(c, inventoryItemId) } ?: continue
             if (list.isNotEmpty()) return@withContext list
         }
         emptyList()
@@ -365,8 +501,7 @@ internal class WarehouseImageLoader(
     suspend fun getImageBytes(hash: String): ByteArray? = withContext(Dispatchers.IO) {
         val files = locator.resolveDatabaseFiles()
         for (file in files) {
-            val conn = locator.getConnection(file) ?: continue
-            val bytes = conn.use { c ->
+            val bytes = locator.withConnection(file) { c ->
                 var found: ByteArray? = null
                 try {
                     c.prepareStatement("SELECT image_data FROM images WHERE hash = ?").use { stmt ->
@@ -412,8 +547,7 @@ internal class WarehouseImageLoader(
         for (file in files) {
             val remaining = uniqueHashes.filterNot { result.containsKey(it) }
             if (remaining.isEmpty()) break
-            val conn = locator.getConnection(file) ?: continue
-            conn.use { c ->
+            locator.withConnection(file) { c ->
                 for (chunk in remaining.chunked(50)) {
                     val placeholders = chunk.joinToString(",") { "?" }
                     try {

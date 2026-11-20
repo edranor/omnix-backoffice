@@ -125,6 +125,12 @@ interface WarehouseGateway {
     suspend fun getAvailableCountries(): List<String> = listOf("Various")
 
     suspend fun applyValidationFixes(fix: WarehouseValidationFix): Boolean = false
+
+    /**
+     * Explicit write command that reconciles `inventory_item.status` and `inventory_item_storefront.listing_status`
+     * against current validation rules (replacing hidden read-side mutations).
+     */
+    suspend fun reconcileValidationStatuses(allowZeroPrice: Boolean = false): Int = 0
 }
 
 data class WarehouseTrackingUpdate(

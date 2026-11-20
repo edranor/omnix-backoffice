@@ -274,6 +274,19 @@ internal class StorefrontCatalogSyncService(
                 val payload: ListingPayload,
             )
 
+            val missingPushIds = if (whAvailable) {
+                localActiveOrReserved.map { it.inventory_item_id }.filter { it !in whById }.distinct()
+            } else emptyList()
+            val extraWhById = if (missingPushIds.isNotEmpty()) {
+                try {
+                    warehouseGateway.getItemsByIds(missingPushIds)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyMap()
+                }
+            } else emptyMap()
+
             for (chunk in localActiveOrReserved.withIndex().chunked(25)) {
                 if (isStopped() || currentCoroutineContext()[Job]?.isActive == false) {
                     break
@@ -282,15 +295,7 @@ internal class StorefrontCatalogSyncService(
                 val preparedChunk = chunk.map { (index, local) ->
                     val itemNum = index + 1
                     val itemId = local.inventory_item_id
-                    val whItem = whById[itemId] ?: if (whAvailable) {
-                        try {
-                            warehouseGateway.getItemById(itemId)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            null
-                        }
-                    } else null
+                    val whItem = whById[itemId] ?: extraWhById[itemId]
 
                     val effectivePrice = local.asking_price ?: whItem?.askingPrice ?: whItem?.purchasePrice ?: 0.0
                     val payload = if (whItem != null) {
@@ -588,15 +593,25 @@ internal class StorefrontCatalogSyncService(
         } catch (_: Exception) {
             emptyList()
         }
-        val whById = warehouseItems.associateBy { it.inventoryItemId }
+        val whById = warehouseItems.associateBy { it.inventoryItemId }.toMutableMap()
+        val missingActiveIds = activeListings
+            .map { it.inventory_item_id }
+            .filter { it !in whById }
+            .distinct()
+        if (missingActiveIds.isNotEmpty()) {
+            try {
+                whById.putAll(warehouseGateway.getItemsByIds(missingActiveIds))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            }
+        }
 
         val allowZeroPrice = lifecycleCoordinator.isZeroPriceAllowed()
         var revisionsCount = 0
 
         for (listing in activeListings) {
-            val whItem = whById[listing.inventory_item_id]
-                ?: warehouseGateway.getItemById(listing.inventory_item_id)
-                ?: continue
+            val whItem = whById[listing.inventory_item_id] ?: continue
 
             // 1. If merchant marked the item as OWNED, DISPOSAL, or anything other than FOR_SALE / RESERVED
             if (whItem.status !in listOf("FOR_SALE", "RESERVED")) {

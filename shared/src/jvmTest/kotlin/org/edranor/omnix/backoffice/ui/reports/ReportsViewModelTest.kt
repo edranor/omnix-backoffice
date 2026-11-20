@@ -42,9 +42,19 @@ class ReportsViewModelTest {
     private class FakeReportWarehouseGateway(
         private val items: Map<String, WarehouseItemSummary>,
     ) : WarehouseGateway {
+        var getItemByIdCalls: Int = 0
+        var getItemsByIdsCalls: Int = 0
+
         override suspend fun isAvailable(): Boolean = true
         override suspend fun getItemsForSale(): List<WarehouseItemSummary> = items.values.toList()
-        override suspend fun getItemById(inventoryItemId: String): WarehouseItemSummary? = items[inventoryItemId]
+        override suspend fun getItemById(inventoryItemId: String): WarehouseItemSummary? {
+            getItemByIdCalls++
+            return items[inventoryItemId]
+        }
+        override suspend fun getItemsByIds(inventoryItemIds: Collection<String>): Map<String, WarehouseItemSummary> {
+            getItemsByIdsCalls++
+            return inventoryItemIds.mapNotNull { id -> items[id]?.let { id to it } }.toMap()
+        }
         override suspend fun getImagesForItem(inventoryItemId: String): List<org.edranor.omnix.backoffice.warehouse.WarehouseImageInfo> = emptyList()
         override suspend fun getImageBytes(hash: String): ByteArray? = null
         override suspend fun markItemSold(
@@ -441,5 +451,20 @@ class ReportsViewModelTest {
         vm.selectChannelFilter("OFFLINE")
         assertEquals(1, vm.uiState.value.filteredLineItems.size)
         assertEquals("ORD-1001", vm.uiState.value.filteredLineItems.single().orderNumber)
+    }
+
+    @Test
+    fun testReportEnrichmentUsesBatchWarehouseLookupInsteadOfNPlusOne() = runTest {
+        val vm = ReportsViewModel(
+            repository = repository,
+            warehouseGateway = fakeWarehouse,
+            apiClient = apiClient,
+            documentPrinter = null,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+        )
+
+        assertEquals(2, vm.uiState.value.allLineItems.size)
+        assertEquals(0, fakeWarehouse.getItemByIdCalls, "ReportsViewModel must not issue N+1 getItemById calls")
+        assertEquals(1, fakeWarehouse.getItemsByIdsCalls, "ReportsViewModel should batch-fetch warehouse items once")
     }
 }

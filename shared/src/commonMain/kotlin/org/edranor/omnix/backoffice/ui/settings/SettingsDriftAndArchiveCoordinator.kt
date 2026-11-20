@@ -1,5 +1,6 @@
 package org.edranor.omnix.backoffice.ui.settings
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -51,6 +52,18 @@ internal class SettingsDriftAndArchiveCoordinator(
 
             val remoteListings = res.getOrThrow()
             val issues = mutableListOf<AuditIssue>()
+            val remoteItemIds = remoteListings.mapNotNull { it.inventoryItemId?.takeIf(String::isNotBlank) }.distinct()
+            val warehouseById = if (remoteItemIds.isNotEmpty() && warehouseGateway.isAvailable()) {
+                try {
+                    warehouseGateway.getItemsByIds(remoteItemIds)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyMap()
+                }
+            } else {
+                emptyMap()
+            }
 
             for (remote in remoteListings) {
                 val itemId = remote.inventoryItemId
@@ -71,8 +84,8 @@ internal class SettingsDriftAndArchiveCoordinator(
                     continue
                 }
 
-                // Check local warehouse
-                val warehouseItem = warehouseGateway.getItemById(itemId)
+                // Check local warehouse (batch-loaded)
+                val warehouseItem = warehouseById[itemId]
                 if (warehouseItem == null) {
                     issues.add(
                         AuditIssue(

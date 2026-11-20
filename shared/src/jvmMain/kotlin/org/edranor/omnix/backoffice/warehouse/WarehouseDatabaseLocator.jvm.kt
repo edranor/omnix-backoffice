@@ -10,16 +10,140 @@ import java.sql.Connection
 import java.sql.DriverManager
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+
+internal data class WarehouseSchemaCapabilities(
+    val schemaVersion: Int,
+    val hasCountryDefaultChannel: Boolean,
+    val hasLocationTables: Boolean,
+    val hasFinancialTable: Boolean,
+    val hasFinancialPurchasePrice: Boolean,
+    val hasFinancialSoldPrice: Boolean,
+) {
+    val baseSelectFromClause: String = buildString {
+        val countryDefaultCol = if (hasCountryDefaultChannel) {
+            "cnt.default_channel AS country_default_channel"
+        } else {
+            "NULL AS country_default_channel"
+        }
+        val storageLocationCol = if (hasLocationTables) {
+            "(SELECT GROUP_CONCAT(loc.name, ', ') FROM inventory_item_location_quantity iilq JOIN location loc ON iilq.location_id = loc.id WHERE iilq.inventory_item_id = ii.id) AS storage_location"
+        } else {
+            "NULL AS storage_location"
+        }
+        val askingPriceCol = if (hasFinancialTable) {
+            "COALESCE(s.asking_price, iif.current_value) AS asking_price"
+        } else {
+            "s.asking_price"
+        }
+        val purchasePriceCol = if (hasFinancialTable && hasFinancialPurchasePrice) {
+            "iif.purchase_price AS purchase_price"
+        } else {
+            "NULL AS purchase_price"
+        }
+        val soldPriceCol = if (hasFinancialTable && hasFinancialSoldPrice) {
+            "iif.sold_price AS sold_price"
+        } else {
+            "NULL AS sold_price"
+        }
+        val financialJoin = if (hasFinancialTable) {
+            "LEFT JOIN inventory_item_financial iif ON ii.id = iif.inventory_item_id"
+        } else {
+            ""
+        }
+        append(
+            """
+            SELECT
+                ii.id AS inventory_item_id,
+                ii.reference_item_id,
+                ii.status,
+                ii.acquisition_date,
+                ii.acquired_from,
+                ii.sold_date,
+                ii.sold_to,
+                ii.custom_attributes,
+                ri.title,
+                ri.issue_year,
+                ri.face_value,
+                ri.face_value_inscription,
+                ri.additional_text,
+                ri.details,
+                cs.code AS category_code,
+                cs.name AS category_name,
+                cnt.code AS country_code,
+                cnt.name AS country_name,
+                $countryDefaultCol,
+                $storageLocationCol,
+                sec.name AS section_name,
+                cg.code AS condition_code,
+                cg.description AS condition_name,
+                s.sku,
+                s.storefront_listing_id,
+                s.listing_status,
+                $askingPriceCol,
+                $purchasePriceCol,
+                $soldPriceCol,
+                s.target_channel,
+                s.seller_notes,
+                s.last_error_message
+            FROM inventory_item ii
+            LEFT JOIN reference_item ri ON ii.reference_item_id = ri.id
+            LEFT JOIN category_schema cs ON ri.category_id = cs.id
+            LEFT JOIN country cnt ON ri.country_id = cnt.id
+            LEFT JOIN catalog_section sec ON ri.section_id = sec.id
+            LEFT JOIN condition_grade cg ON ii.condition_id = cg.id
+            LEFT JOIN inventory_item_storefront s ON ii.id = s.inventory_item_id
+            $financialJoin
+            """.trimIndent(),
+        )
+    }
+}
 
 internal class WarehouseDatabaseLocator(
     var explicitDatabasePath: String? = null,
     private val pathProvider: (() -> String?)? = null,
     private val sellingEnabledProvider: (() -> Boolean)? = null,
 ) {
-    private val walInitializedFiles = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private class ManagedConnection {
+        val lock = ReentrantLock()
+        var connection: Connection? = null
+    }
+
+    private val walInitializedFiles = ConcurrentHashMap.newKeySet<String>()
+    private val managedConnections = ConcurrentHashMap<String, ManagedConnection>()
+    private val schemaCache = ConcurrentHashMap<String, WarehouseSchemaCapabilities>()
+
+    internal val connectionsOpenedCount = AtomicInteger(0)
+    internal val schemaProbesCount = AtomicInteger(0)
 
     fun setDatabasePath(path: String?) {
+        if (this.explicitDatabasePath != path) {
+            closeAllConnections()
+        }
         this.explicitDatabasePath = path
+    }
+
+    fun closeAllConnections() {
+        val entries = managedConnections.values.toList()
+        managedConnections.clear()
+        schemaCache.clear()
+        walInitializedFiles.clear()
+        for (entry in entries) {
+            entry.lock.withLock {
+                try {
+                    entry.connection?.close()
+                } catch (_: Exception) {
+                }
+                entry.connection = null
+            }
+        }
+    }
+
+    fun invalidateSchemaCache() {
+        schemaCache.clear()
     }
 
     fun getResolvedDatabasePath(): String? {
@@ -240,9 +364,51 @@ internal class WarehouseDatabaseLocator(
         return if (found != null) listOf(found) else emptyList()
     }
 
-    fun getConnection(file: File): Connection? {
+    fun <T> withConnection(file: File, block: (Connection) -> T): T? {
         if (!file.exists() || !file.isFile || !file.canRead()) return null
+        val key = try {
+            file.canonicalPath
+        } catch (_: Exception) {
+            file.absolutePath
+        }
+        val managed = managedConnections.computeIfAbsent(key) { ManagedConnection() }
+        return managed.lock.withLock {
+            var conn = managed.connection
+            if (conn == null || isConnectionClosed(conn)) {
+                conn = openConfiguredConnection(file)
+                managed.connection = conn
+            }
+            try {
+                block(conn)
+            } finally {
+                try {
+                    if (!conn.isClosed && !conn.autoCommit) {
+                        try {
+                            conn.rollback()
+                        } catch (_: Exception) {
+                        }
+                        conn.autoCommit = true
+                    }
+                } catch (_: Exception) {
+                    try {
+                        conn.close()
+                    } catch (_: Exception) {
+                    }
+                    managed.connection = null
+                }
+            }
+        }
+    }
+
+    private fun isConnectionClosed(conn: Connection): Boolean = try {
+        conn.isClosed
+    } catch (_: Exception) {
+        true
+    }
+
+    private fun openConfiguredConnection(file: File): Connection {
         val conn = DriverManager.getConnection("jdbc:sqlite:${file.absolutePath}")
+        connectionsOpenedCount.incrementAndGet()
         conn.createStatement().use { stmt ->
             if (walInitializedFiles.add(file.absolutePath)) {
                 stmt.execute("PRAGMA journal_mode = WAL;")
@@ -251,6 +417,48 @@ internal class WarehouseDatabaseLocator(
             stmt.execute("PRAGMA foreign_keys = ON;")
         }
         return conn
+    }
+
+    fun getSchemaCapabilities(file: File, conn: Connection): WarehouseSchemaCapabilities {
+        val key = try {
+            file.canonicalPath
+        } catch (_: Exception) {
+            file.absolutePath
+        }
+        val currentVersion = readSchemaVersion(conn)
+        val cached = schemaCache[key]
+        if (cached != null && cached.schemaVersion == currentVersion) {
+            return cached
+        }
+        schemaProbesCount.incrementAndGet()
+        val hasFinancial = hasTable(conn, "inventory_item_financial")
+        val capabilities = WarehouseSchemaCapabilities(
+            schemaVersion = currentVersion,
+            hasCountryDefaultChannel = hasColumn(conn, "country", "default_channel"),
+            hasLocationTables = hasTable(conn, "inventory_item_location_quantity") && hasTable(conn, "location"),
+            hasFinancialTable = hasFinancial,
+            hasFinancialPurchasePrice = hasFinancial && hasColumn(conn, "inventory_item_financial", "purchase_price"),
+            hasFinancialSoldPrice = hasFinancial && hasColumn(conn, "inventory_item_financial", "sold_price"),
+        )
+        schemaCache[key] = capabilities
+        return capabilities
+    }
+
+    private fun readSchemaVersion(conn: Connection): Int {
+        return try {
+            conn.createStatement().use { stmt ->
+                stmt.executeQuery("PRAGMA schema_version").use { rs ->
+                    if (rs.next()) rs.getInt(1) else -1
+                }
+            }
+        } catch (_: Exception) {
+            -1
+        }
+    }
+
+    fun getConnection(file: File): Connection? {
+        if (!file.exists() || !file.isFile || !file.canRead()) return null
+        return openConfiguredConnection(file)
     }
 
     fun getConnection(): Connection? {

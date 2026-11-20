@@ -28,19 +28,26 @@ internal class FulfillmentDocumentCoordinator(
     private val getRelatedOrderReservations: (Storefront_reservation) -> List<Storefront_reservation>,
     private val loadData: () -> Unit,
 ) {
+    private suspend fun batchLoadWarehouseItems(
+        reservations: List<Storefront_reservation>,
+    ): Map<String, org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary> {
+        val itemIds = reservations.map { it.inventory_item_id }.filter { it.isNotBlank() }.distinct()
+        if (itemIds.isEmpty() || !warehouseGateway.isAvailable()) return emptyMap()
+        return try {
+            warehouseGateway.getItemsByIds(itemIds)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
     fun printOrderSlip(reservation: Storefront_reservation) {
         scope.launch {
             val relatedReservations = getRelatedOrderReservations(reservation)
+            val whById = batchLoadWarehouseItems(relatedReservations)
             val lineItems = relatedReservations.map { r ->
-                val whItem = if (warehouseGateway.isAvailable() && r.inventory_item_id.isNotBlank()) {
-                    try {
-                        warehouseGateway.getItemById(r.inventory_item_id)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        null
-                    }
-                } else null
+                val whItem = whById[r.inventory_item_id]
                 OrderSlipLineItem(
                     sku = r.sku,
                     title = r.item_title,
@@ -92,16 +99,9 @@ internal class FulfillmentDocumentCoordinator(
     ) {
         scope.launch {
             val relatedReservations = getRelatedOrderReservations(reservation)
+            val whById = batchLoadWarehouseItems(relatedReservations)
             val lineItems = relatedReservations.map { r ->
-                val whItem = if (warehouseGateway.isAvailable() && r.inventory_item_id.isNotBlank()) {
-                    try {
-                        warehouseGateway.getItemById(r.inventory_item_id)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        null
-                    }
-                } else null
+                val whItem = whById[r.inventory_item_id]
                 OrderSlipLineItem(
                     sku = r.sku,
                     title = r.item_title,
@@ -233,16 +233,9 @@ internal class FulfillmentDocumentCoordinator(
     fun printPickingList(reservation: Storefront_reservation) {
         scope.launch {
             val relatedReservations = getRelatedOrderReservations(reservation)
+            val whById = batchLoadWarehouseItems(relatedReservations)
             val lineItems = relatedReservations.map { r ->
-                val whItem = if (warehouseGateway.isAvailable() && r.inventory_item_id.isNotBlank()) {
-                    try {
-                        warehouseGateway.getItemById(r.inventory_item_id)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        null
-                    }
-                } else null
+                val whItem = whById[r.inventory_item_id]
                 OrderSlipLineItem(
                     sku = r.sku,
                     title = r.item_title,
@@ -296,12 +289,11 @@ internal class FulfillmentDocumentCoordinator(
                 return@launch
             }
 
+            val whById = batchLoadWarehouseItems(groups.flatMap { it.items })
             val ordersData = groups.map { grp ->
                 val res = grp.primaryReservation
                 val lineItems = grp.items.map { r ->
-                    val whItem = if (warehouseGateway.isAvailable() && r.inventory_item_id.isNotBlank()) {
-                        try { warehouseGateway.getItemById(r.inventory_item_id) } catch (_: Exception) { null }
-                    } else null
+                    val whItem = whById[r.inventory_item_id]
                     OrderSlipLineItem(
                         sku = r.sku,
                         title = r.item_title,

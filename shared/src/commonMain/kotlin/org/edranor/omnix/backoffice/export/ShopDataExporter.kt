@@ -117,25 +117,47 @@ class ShopDataExporter(
         val customers = repository.getAllStorefrontCustomers()
         val orders = loadUnifiedOrders()
 
-        // 1. Optional image extraction (item images + CMS images)
+        // 1. Batch-fetch warehouse items and optional image binaries (avoiding N+1 per listing/hash)
         val exportedImageRelByHash = mutableMapOf<String, String>()
         val hashToItemDetails = mutableMapOf<String, Pair<ListingItemDetails?, Double?>>()
 
+        val whById = if (whAvailable && listings.isNotEmpty()) {
+            try {
+                warehouseGateway.getItemsByIds(listings.map { it.inventory_item_id })
+            } catch (_: Exception) {
+                emptyMap()
+            }
+        } else {
+            emptyMap()
+        }
+
+        val itemImageHashes = linkedSetOf<String>()
         for (listing in listings) {
-            val detailsAndPrice = resolveItemDetails(listing, whAvailable)
+            val detailsAndPrice = resolveItemDetails(listing, whById[listing.inventory_item_id])
             hashToItemDetails[listing.inventory_item_id] = detailsAndPrice
             if (options.includeImages) {
-                val hashes = detailsAndPrice.first?.imageHashes?.map { it.hash }.orEmpty()
-                for (hash in hashes) {
-                    if (hash.isNotBlank() && hash !in exportedImageRelByHash) {
-                        val bytes = try {
-                            if (whAvailable) warehouseGateway.getImageBytes(hash) else null
-                        } catch (_: Exception) {
-                            null
-                        } ?: repository.getCmsAssetBytes(hash)
-                        if (bytes != null && bytes.isNotEmpty()) {
-                            exportedImageRelByHash[hash] = writeImageFile(bundleDir, hash, bytes)
-                        }
+                detailsAndPrice.first?.imageHashes
+                    ?.map { it.hash }
+                    ?.filter { it.isNotBlank() }
+                    ?.let { itemImageHashes.addAll(it) }
+            }
+        }
+
+        if (options.includeImages && itemImageHashes.isNotEmpty()) {
+            val whImageBytesByHash = if (whAvailable) {
+                try {
+                    warehouseGateway.getImageBytesBatch(itemImageHashes.toList())
+                } catch (_: Exception) {
+                    emptyMap()
+                }
+            } else {
+                emptyMap()
+            }
+            for (hash in itemImageHashes) {
+                if (hash !in exportedImageRelByHash) {
+                    val bytes = whImageBytesByHash[hash] ?: repository.getCmsAssetBytes(hash)
+                    if (bytes != null && bytes.isNotEmpty()) {
+                        exportedImageRelByHash[hash] = writeImageFile(bundleDir, hash, bytes)
                     }
                 }
             }
@@ -342,27 +364,21 @@ class ShopDataExporter(
         )
     }
 
-    private suspend fun resolveItemDetails(
+    private fun resolveItemDetails(
         listing: Storefront_listing,
-        whAvailable: Boolean,
+        whItem: org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary?,
     ): Pair<ListingItemDetails?, Double?> {
-        if (whAvailable) {
-            try {
-                val whItem = warehouseGateway.getItemById(listing.inventory_item_id)
-                if (whItem != null) {
-                    val built = StorefrontPayloadBuilder.buildListingPayload(
-                        item = whItem,
-                        sku = listing.sku,
-                        targetChannel = listing.target_channel,
-                        askingPrice = listing.asking_price ?: whItem.askingPrice,
-                        currency = listing.currency,
-                        titleOverride = listing.listing_title_override,
-                        sellerNotes = listing.seller_notes ?: whItem.sellerNotes,
-                    )
-                    return built.item to (listing.asking_price ?: built.pricing.askingPrice)
-                }
-            } catch (_: Exception) {
-            }
+        if (whItem != null) {
+            val built = StorefrontPayloadBuilder.buildListingPayload(
+                item = whItem,
+                sku = listing.sku,
+                targetChannel = listing.target_channel,
+                askingPrice = listing.asking_price ?: whItem.askingPrice,
+                currency = listing.currency,
+                titleOverride = listing.listing_title_override,
+                sellerNotes = listing.seller_notes ?: whItem.sellerNotes,
+            )
+            return built.item to (listing.asking_price ?: built.pricing.askingPrice)
         }
 
         val rawJson = listing.payload_json.trim()
