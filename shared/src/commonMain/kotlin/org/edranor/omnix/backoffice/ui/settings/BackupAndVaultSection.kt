@@ -631,8 +631,8 @@ internal fun BackupAndVaultSection(
                 val defaultExt = if (state.isBackupEncryptionConfigured) "omnixbak" else "zip"
                 val exts = if (state.isBackupEncryptionConfigured) listOf("omnixbak", "zip") else listOf("zip", "omnixbak")
                 val dest = filePicker?.pickSaveFile(
-                    title = "Create Fair / Complete Suite Backup",
-                    suggestedFileName = "omnix-fair-complete-backup.$defaultExt",
+                    title = "Full Backup",
+                    suggestedFileName = "omnix-full-backup.$defaultExt",
                     allowedExtensions = exts,
                     initialPath = state.autoBackupDirPath.ifBlank { null },
                 )
@@ -650,7 +650,7 @@ internal fun BackupAndVaultSection(
         ) {
             Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(6.dp))
-            Text("Create Fair / Complete Backup...")
+            Text("Full Backup")
         }
 
         OutlinedButton(
