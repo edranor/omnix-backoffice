@@ -17,6 +17,8 @@
 
 package org.edranor.omnix.backoffice.ui.fulfillment
 
+import org.edranor.omnix.backoffice.storefront.domain.ReservationStatus
+import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -126,15 +128,15 @@ class FulfillmentViewModel(
     fun syncAndLoad() {
         loadData()
         scope.launch {
-            val sfUrl = repository.getSetting("storefront_url")
-            val sfToken = repository.getSetting("storefront_token")
+            val sfUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+            val sfToken = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
             if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank()) {
-                if (repository.getSetting("storefront_name").isNullOrBlank()) {
+                if (repository.getSetting(BackofficeSettingKeys.STOREFRONT_NAME).isNullOrBlank()) {
                     try {
                         val config = apiClient.getStorefrontConfig(sfUrl, sfToken).getOrNull()
                         if (config != null) {
-                            repository.setSetting("storefront_name", config.branding.storeName)
-                            repository.setSetting("storefront_tagline", config.branding.tagline)
+                            repository.setSetting(BackofficeSettingKeys.STOREFRONT_NAME, config.branding.storeName)
+                            repository.setSetting(BackofficeSettingKeys.STOREFRONT_TAGLINE, config.branding.tagline)
                         }
                     } catch (e: CancellationException) {
                         throw e
@@ -247,7 +249,7 @@ class FulfillmentViewModel(
         val sku = inquiry?.sku?.takeIf { it.isNotBlank() }
             ?: itemSummary?.sku?.takeIf { it.isNotBlank() }
         val hasActiveReservation = reservations.any { res ->
-            res.status.uppercase() in listOf("PENDING_PAYMENT", "PAID_SOLD") && (
+            res.status.uppercase() in listOf(ReservationStatus.PENDING_PAYMENT.name, "PAID_SOLD") && (
                 (inquiry != null && res.source_inquiry_id == inquiry.inquiry_id) ||
                     (itemId != null && res.inventory_item_id == itemId) ||
                     (sku != null && res.sku.equals(sku, ignoreCase = true))
@@ -304,7 +306,7 @@ class FulfillmentViewModel(
 
         // 2. Active reservations in BackOffice
         val hasActiveReservation = reservations.any { res ->
-            res.status.uppercase() in listOf("PENDING_PAYMENT", "PAID_SOLD") && (
+            res.status.uppercase() in listOf(ReservationStatus.PENDING_PAYMENT.name, "PAID_SOLD") && (
                 (inquiry != null && res.source_inquiry_id == inquiry.inquiry_id) ||
                     (itemId != null && res.inventory_item_id == itemId) ||
                     (sku != null && res.sku.equals(sku, ignoreCase = true))
@@ -451,7 +453,7 @@ class FulfillmentViewModel(
                 postageAmount = postageAmount,
                 currency = listing?.currency ?: "GBP",
                 paymentReference = "REF-$resId",
-                status = "PENDING_PAYMENT",
+                status = ReservationStatus.PENDING_PAYMENT.name,
                 reservedAt = nowStr,
                 holdExpiresAt = expireStr,
                 notes = notes,
@@ -522,8 +524,8 @@ class FulfillmentViewModel(
         scope.launch {
             val nowStr = BackofficeRepository.currentIsoTimestamp()
             val groupItems = getRelatedOrderReservations(reservation)
-            val sfUrl = repository.getSetting("storefront_url")
-            val sfToken = repository.getSetting("storefront_token")
+            val sfUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+            val sfToken = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
 
             val remoteWarnings = mutableListOf<String>()
             for (item in groupItems) {
@@ -604,8 +606,8 @@ class FulfillmentViewModel(
             try {
                 val nowStr = BackofficeRepository.currentIsoTimestamp()
                 val groupItems = getRelatedOrderReservations(reservation)
-                val sfUrl = repository.getSetting("storefront_url")
-                val sfToken = repository.getSetting("storefront_token")
+                val sfUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+                val sfToken = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
                 val cleanTracking = trackingNumber?.trim()?.takeIf { it.isNotBlank() }
                 val cleanCarrier = trackingCarrier?.trim()?.takeIf { it.isNotBlank() }
                 val trackingSuffix = if (cleanTracking != null) {
@@ -679,8 +681,8 @@ class FulfillmentViewModel(
             _uiState.update { it.copy(dispatchingReservationId = reservation.reservation_id) }
             try {
                 val groupItems = getRelatedOrderReservations(reservation)
-                val sfUrl = repository.getSetting("storefront_url")
-                val sfToken = repository.getSetting("storefront_token")
+                val sfUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+                val sfToken = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
                 val orderRef = resolveOrderReference(reservation).removePrefix("REF-")
 
                 for (item in groupItems) {
@@ -787,8 +789,8 @@ class FulfillmentViewModel(
             val groupItems = getRelatedOrderReservations(reservation)
             val remoteWarnings = releaseReservationsInternal(groupItems).toMutableList()
             val orderRef = resolveOrderReference(reservation).removePrefix("REF-")
-            val sfUrl = repository.getSetting("storefront_url")
-            val sfToken = repository.getSetting("storefront_token")
+            val sfUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+            val sfToken = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
             if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && orderRef.startsWith("ORD-", ignoreCase = true)) {
                 try {
                     val ordRes = apiClient.updateOrder(
@@ -849,8 +851,8 @@ class FulfillmentViewModel(
 
     private suspend fun releaseReservationsInternal(itemsToRelease: List<Storefront_reservation>): List<String> {
         val nowStr = BackofficeRepository.currentIsoTimestamp()
-        val sfUrl = repository.getSetting("storefront_url")
-        val sfToken = repository.getSetting("storefront_token")
+        val sfUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+        val sfToken = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
         val remoteWarnings = mutableListOf<String>()
 
         for (item in itemsToRelease) {

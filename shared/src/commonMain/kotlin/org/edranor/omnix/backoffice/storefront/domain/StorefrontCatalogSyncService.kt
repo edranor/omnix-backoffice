@@ -645,7 +645,7 @@ internal class StorefrontCatalogSyncService(
                 lifecycleCoordinator.transitionToEnded(
                     inventoryItemId = listing.inventory_item_id,
                     storefrontListingIdOverride = listing.storefront_listing_id,
-                    warehouseStatusOnEnd = "FOR_SALE_INVALID",
+                    warehouseStatusOnEnd = WarehouseItemStatus.FOR_SALE_INVALID.name,
                     askingPriceOverride = 0.0,
                     timestamp = nowStr,
                     baseUrlOverride = baseUrl,
@@ -675,7 +675,7 @@ internal class StorefrontCatalogSyncService(
                 lifecycleCoordinator.transitionToEnded(
                     inventoryItemId = listing.inventory_item_id,
                     storefrontListingIdOverride = listing.storefront_listing_id,
-                    warehouseStatusOnEnd = "FOR_SALE_INVALID",
+                    warehouseStatusOnEnd = WarehouseItemStatus.FOR_SALE_INVALID.name,
                     timestamp = nowStr,
                     baseUrlOverride = baseUrl,
                     tokenOverride = token,

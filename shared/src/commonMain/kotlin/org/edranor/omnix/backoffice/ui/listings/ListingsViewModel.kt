@@ -17,6 +17,8 @@
 
 package org.edranor.omnix.backoffice.ui.listings
 
+import org.edranor.omnix.backoffice.storefront.domain.WarehouseItemStatus
+import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
@@ -116,7 +118,7 @@ class ListingsViewModel(
 
     fun toggleSoldTab() {
         val newShow = !_uiState.value.showSoldTab
-        repository.setSetting("listings_show_sold_tab", newShow.toString())
+        repository.setSetting(BackofficeSettingKeys.LISTINGS_SHOW_SOLD_TAB, newShow.toString())
         _uiState.update { current ->
             current.copy(
                 showSoldTab = newShow,
@@ -127,7 +129,7 @@ class ListingsViewModel(
     }
 
     fun setArchiveWindow(window: String) {
-        repository.setSetting("listings_archive_window", window)
+        repository.setSetting(BackofficeSettingKeys.LISTINGS_ARCHIVE_WINDOW, window)
         loadData()
     }
 
@@ -195,7 +197,7 @@ class ListingsViewModel(
 
             val exceptions = warehouseItems.filter {
                 val isFatalIssue = it.images.isEmpty() || (it.askingPrice ?: it.purchasePrice ?: 0.0) <= 0.0
-                (it.status == "FOR_SALE_INVALID" || it.images.isEmpty() || it.storefrontStatus == "ERROR") &&
+                (it.status == WarehouseItemStatus.FOR_SALE_INVALID.name || it.images.isEmpty() || it.storefrontStatus == "ERROR") &&
                     (isFatalIssue || (!boActiveItemIds.contains(it.inventoryItemId) && it.storefrontStatus != "ACTIVE"))
             }
 
@@ -204,7 +206,7 @@ class ListingsViewModel(
                 descriptions[item.inventoryItemId] = item.toDerivedDescription()
             }
 
-            val configuredArchiveWin = repository.getSetting("listings_archive_window")?.trim('\'', '"', ' ')
+            val configuredArchiveWin = repository.getSetting(BackofficeSettingKeys.LISTINGS_ARCHIVE_WINDOW)?.trim('\'', '"', ' ')
             var archiveWin = configuredArchiveWin ?: "90"
 
             val activeCandidates = boListings.filter {
@@ -489,7 +491,7 @@ class ListingsViewModel(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            warehouseGateway.markItemStatus(item.inventoryItemId, "FOR_SALE_INVALID")
+            warehouseGateway.markItemStatus(item.inventoryItemId, WarehouseItemStatus.FOR_SALE_INVALID.name)
             warehouseGateway.addProvenanceNote(
                 inventoryItemId = item.inventoryItemId,
                 note = "Publishing error: ${e.message}",

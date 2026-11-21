@@ -1,5 +1,6 @@
 package org.edranor.omnix.backoffice.storefront.domain
 
+import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -85,7 +86,7 @@ internal class StorefrontEventProcessor(
         baseUrl: String,
         token: String,
     ): Result<Int> {
-        val cursor = repository.getSetting("storefront_sync_cursor")
+        val cursor = repository.getSetting(BackofficeSettingKeys.STOREFRONT_SYNC_CURSOR)
         val updatesRes = apiClient.pullUpdates(baseUrl, token, sinceCursor = cursor)
         val updateData = updatesRes.getOrElse { return Result.failure(it) }
 
@@ -226,7 +227,7 @@ internal class StorefrontEventProcessor(
 
         if (!updateData.cursor.isNullOrBlank()) {
             apiClient.ackUpdates(baseUrl, token, updateData.cursor)
-            repository.setSetting("storefront_sync_cursor", updateData.cursor)
+            repository.setSetting(BackofficeSettingKeys.STOREFRONT_SYNC_CURSOR, updateData.cursor)
         }
 
         if (processedCount > 0) {
@@ -297,8 +298,8 @@ internal class StorefrontEventProcessor(
             ?: zoneKey?.takeIf { it.isNotBlank() }
         val orderPostageAmount = inquiry?.postageAmount ?: if (!zoneKey.isNullOrBlank()) {
             matchedRateOption?.amount ?: when (zoneKey.uppercase()) {
-                "EUROPE", "EU" -> repository.getSetting("shipping_rate_europe")?.toDoubleOrNull() ?: 4.00
-                "ROW", "REST_OF_WORLD", "WORLD" -> repository.getSetting("shipping_rate_row")?.toDoubleOrNull() ?: 6.00
+                "EUROPE", "EU" -> repository.getSetting(BackofficeSettingKeys.SHIPPING_RATE_EUROPE)?.toDoubleOrNull() ?: 4.00
+                "ROW", "REST_OF_WORLD", "WORLD" -> repository.getSetting(BackofficeSettingKeys.SHIPPING_RATE_ROW)?.toDoubleOrNull() ?: 6.00
                 "FREE", "NONE" -> 0.0
                 else -> configuredRates.firstOrNull()?.amount ?: 1.25
             }
@@ -309,7 +310,7 @@ internal class StorefrontEventProcessor(
         val sourceInquiryId = if (repository.getInquiry(event.eventId) != null) event.eventId else null
         val sharedPaymentRef = inquiry?.orderNumber?.takeIf { it.isNotBlank() } ?: "REF-$resId"
         val targetListingStatus = if (isOnlinePaid) "SOLD" else "RESERVED"
-        val targetReservationStatus = if (isOnlinePaid) "PAID_SOLD" else "PENDING_PAYMENT"
+        val targetReservationStatus = if (isOnlinePaid) "PAID_SOLD" else ReservationStatus.PENDING_PAYMENT.name
         val orderNotes = buildList {
             inquiry?.message?.takeIf { it.isNotBlank() }?.let { add(it) }
             if (isOnlinePaid) {

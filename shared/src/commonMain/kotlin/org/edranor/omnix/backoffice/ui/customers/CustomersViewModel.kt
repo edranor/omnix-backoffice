@@ -17,6 +17,7 @@
 
 package org.edranor.omnix.backoffice.ui.customers
 
+import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -74,8 +75,8 @@ class CustomersViewModel(
     init {
         scope.launch {
             runCatchingNonFatal("CustomersViewModel", "Warm up cached customers and orders", Unit) {
-                val savedImportPath = repository.getSetting("ocf_import_path")?.takeIf { it.isNotBlank() }
-                    ?: repository.getSetting("drupal_archive_orders_path")?.takeIf { it.isNotBlank() }
+                val savedImportPath = repository.getSetting(BackofficeSettingKeys.OCF_IMPORT_PATH)?.takeIf { it.isNotBlank() }
+                    ?: repository.getSetting(BackofficeSettingKeys.DRUPAL_ARCHIVE_ORDERS_PATH)?.takeIf { it.isNotBlank() }
                     ?: ""
                 if (savedImportPath.isNotEmpty()) {
                     _uiState.update { it.copy(ocfImportPath = savedImportPath) }
@@ -86,7 +87,7 @@ class CustomersViewModel(
                 }
                 val cachedOrders = repository.getAllStorefrontOrders()
                 if (cachedOrders.isNotEmpty()) {
-                    val baseUrl = repository.getSetting("storefront_url") ?: ""
+                    val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: ""
                     val mergedOrders = mergeWithLocalAndArchiveOrders(cachedOrders, baseUrl)
                     _uiState.update { current ->
                         current.copy(
@@ -113,8 +114,8 @@ class CustomersViewModel(
             if (localCustomers.isNotEmpty()) {
                 applyCustomersList(localCustomers)
             }
-            val baseUrl = repository.getSetting("storefront_url")
-            val token = repository.getSetting("storefront_token")
+            val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+            val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
             if (baseUrl.isNullOrBlank() || token.isNullOrBlank()) {
                 val mergedOfflineOrders = mergeWithLocalAndArchiveOrders(
                     repository.getAllStorefrontOrders(),
@@ -294,10 +295,10 @@ class CustomersViewModel(
                 )
                 val parsed = mirrorSummary.parsed
                 orchestrator?.reloadLocalMirrors()
-                repository.setSetting("ocf_import_path", file.absolutePath)
+                repository.setSetting(BackofficeSettingKeys.OCF_IMPORT_PATH, file.absolutePath)
 
-                val baseUrl = repository.getSetting("storefront_url")?.trim().orEmpty()
-                val token = repository.getSetting("storefront_token")?.trim().orEmpty()
+                val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)?.trim().orEmpty()
+                val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)?.trim().orEmpty()
                 val canPushRemote = baseUrl.isNotBlank() &&
                     !baseUrl.contains("example.com", ignoreCase = true) &&
                     token.isNotBlank()
@@ -356,8 +357,8 @@ class CustomersViewModel(
 
     fun setInvoiceApproval(customer: StorefrontCustomerDto, approved: Boolean) {
         scope.launch {
-            val baseUrl = repository.getSetting("storefront_url")
-            val token = repository.getSetting("storefront_token")
+            val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+            val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
             if (baseUrl.isNullOrBlank() || token.isNullOrBlank()) return@launch
 
             val isDenial = !approved && customer.invoiceRequested && !customer.invoiceApproved
@@ -405,8 +406,8 @@ class CustomersViewModel(
 
     fun setCustomerBlocked(customer: StorefrontCustomerDto, blocked: Boolean) {
         scope.launch {
-            val baseUrl = repository.getSetting("storefront_url")
-            val token = repository.getSetting("storefront_token")
+            val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+            val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
             if (baseUrl.isNullOrBlank() || token.isNullOrBlank()) return@launch
 
             val newStatus = if (blocked) "BLOCKED" else "ACTIVE"
@@ -444,8 +445,8 @@ class CustomersViewModel(
 
     fun saveCustomerNotes(customer: StorefrontCustomerDto, notes: String) {
         scope.launch {
-            val baseUrl = repository.getSetting("storefront_url")
-            val token = repository.getSetting("storefront_token")
+            val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+            val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
             if (baseUrl.isNullOrBlank() || token.isNullOrBlank()) return@launch
 
             val res = apiClient.updateCustomer(
@@ -488,8 +489,8 @@ class CustomersViewModel(
             return
         }
         scope.launch {
-            val baseUrl = repository.getSetting("storefront_url")
-            val token = repository.getSetting("storefront_token")
+            val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+            val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
             if (baseUrl.isNullOrBlank() || token.isNullOrBlank()) return@launch
 
             val res = apiClient.updateCustomer(

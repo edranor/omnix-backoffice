@@ -1,5 +1,7 @@
 package org.edranor.omnix.backoffice.ui.settings
 
+import org.edranor.omnix.backoffice.storefront.domain.ReservationStatus
+import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -128,7 +130,7 @@ internal class SettingsDriftAndArchiveCoordinator(
                 // Check Ghost Holds
                 if (remote.status.equals("RESERVED", ignoreCase = true)) {
                     val activeReservation = repository.getReservationForInventoryItem(itemId)
-                    if (activeReservation == null || activeReservation.status != "PENDING_PAYMENT") {
+                    if (activeReservation == null || activeReservation.status != ReservationStatus.PENDING_PAYMENT.name) {
                         issues.add(
                             AuditIssue(
                                 issueType = AuditIssueType.GHOST_HOLD,
@@ -333,14 +335,14 @@ internal class SettingsDriftAndArchiveCoordinator(
                 )
                 val parsed = mirrorSummary.parsed
                 orchestrator?.reloadLocalMirrors()
-                repository.setSetting("ocf_import_path", file.absolutePath)
+                repository.setSetting(BackofficeSettingKeys.OCF_IMPORT_PATH, file.absolutePath)
 
                 val custCount = repository.countStorefrontCustomers()
                 val ordCount = repository.countStorefrontOrders()
                 onMirrorCountsUpdated(custCount, ordCount)
 
-                val baseUrl = repository.getSetting("storefront_url")?.trim().orEmpty()
-                val token = repository.getSetting("storefront_token")?.trim().orEmpty()
+                val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)?.trim().orEmpty()
+                val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)?.trim().orEmpty()
                 val canPushRemote = baseUrl.isNotBlank() &&
                     !baseUrl.contains("example.com", ignoreCase = true) &&
                     token.isNotBlank()
@@ -421,7 +423,7 @@ internal class SettingsDriftAndArchiveCoordinator(
                         createZipArchive = stateSnapshot.shopExportCreateZip,
                     ),
                 )
-                repository.setSetting("shop_export_path", expandedDir)
+                repository.setSetting(BackofficeSettingKeys.SHOP_EXPORT_PATH, expandedDir)
                 val imgPart = if (result.imageCount > 0) ", ${result.imageCount} image(s)" else ""
                 state.update { it.copy(isExportingShopData = false) }
                 feedbackState.value = SettingsFeedbackState(

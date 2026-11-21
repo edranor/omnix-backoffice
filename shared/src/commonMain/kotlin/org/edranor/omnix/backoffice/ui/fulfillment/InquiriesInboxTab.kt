@@ -115,7 +115,7 @@ internal fun isInquiryOnHold(
 ): Boolean {
     return inquiry.status.uppercase() in listOf("CONVERTED", "CONVERTED_TO_HOLD", "RESERVED") ||
         reservations.any { res ->
-            res.status.uppercase() in listOf("PENDING_PAYMENT", "PAID_SOLD") && (
+            res.status.uppercase() in listOf(ReservationStatus.PENDING_PAYMENT.name, "PAID_SOLD") && (
                 res.source_inquiry_id == inquiry.inquiry_id ||
                     (!inquiry.inventory_item_id.isNullOrBlank() && res.inventory_item_id == inquiry.inventory_item_id) ||
                     (!inquiry.sku.isNullOrBlank() && res.sku.equals(inquiry.sku, ignoreCase = true))
@@ -299,7 +299,7 @@ internal fun InquiriesInboxTab(
                     }
                 } else {
                     val activeHold = state.reservations.firstOrNull { res ->
-                        res.status.uppercase() in listOf("PENDING_PAYMENT", "PAID_SOLD") && (
+                        res.status.uppercase() in listOf(ReservationStatus.PENDING_PAYMENT.name, "PAID_SOLD") && (
                             res.source_inquiry_id == selected.inquiry_id ||
                                 (!selected.inventory_item_id.isNullOrBlank() && res.inventory_item_id == selected.inventory_item_id) ||
                                 (!selected.sku.isNullOrBlank() && res.sku.equals(selected.sku, ignoreCase = true))
@@ -621,7 +621,7 @@ private fun InquiryDetailPanel(
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (isReserved) {
-                    if (activeHold != null && activeHold.status == "PENDING_PAYMENT") {
+                    if (activeHold != null && activeHold.status == ReservationStatus.PENDING_PAYMENT.name) {
                         OutlinedButton(
                             onClick = onReleaseHold,
                             shape = RoundedCornerShape(6.dp),

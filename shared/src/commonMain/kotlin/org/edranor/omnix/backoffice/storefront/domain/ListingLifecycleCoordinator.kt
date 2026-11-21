@@ -17,6 +17,7 @@
 
 package org.edranor.omnix.backoffice.storefront.domain
 
+import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -90,7 +91,7 @@ class ListingLifecycleCoordinator(
     },
 ) {
     fun isZeroPriceAllowed(): Boolean =
-        repository.getSetting("allow_zero_price_items")?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false
+        repository.getSetting(BackofficeSettingKeys.ALLOW_ZERO_PRICE_ITEMS)?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false
 
     fun resolveOrAssignSku(
         inventoryItemId: String,
@@ -186,7 +187,7 @@ class ListingLifecycleCoordinator(
         )
         if (validationFailure != null) return validationFailure
 
-        if (skipDuplicateInvalidMarking && item.status == "FOR_SALE_INVALID") {
+        if (skipDuplicateInvalidMarking && item.status == WarehouseItemStatus.FOR_SALE_INVALID.name) {
             return ListingPublishOutcome.ValidationFailed(
                 kind = ListingValidationFailureKind.MISSING_CATALOG_METADATA,
                 message = "Item is currently marked FOR_SALE_INVALID.",
@@ -665,7 +666,7 @@ class ListingLifecycleCoordinator(
 
         if (expirePendingReservationNotesSuffix != null) {
             val activeReservation = repository.getReservationForInventoryItem(inventoryItemId)
-            if (activeReservation != null && activeReservation.status == "PENDING_PAYMENT") {
+            if (activeReservation != null && activeReservation.status == ReservationStatus.PENDING_PAYMENT.name) {
                 repository.updateReservationStatus(
                     reservationId = activeReservation.reservation_id,
                     status = "EXPIRED_RELEASED",
@@ -825,8 +826,8 @@ class ListingLifecycleCoordinator(
         val effectivePrice = askingPrice ?: 0.0
 
         if (effectivePrice <= 0.0 && !allowZeroPrice) {
-            if (!skipDuplicateInvalidMarking || currentItemStatus != "FOR_SALE_INVALID") {
-                warehouseGateway.markItemStatus(inventoryItemId, "FOR_SALE_INVALID")
+            if (!skipDuplicateInvalidMarking || currentItemStatus != WarehouseItemStatus.FOR_SALE_INVALID.name) {
+                warehouseGateway.markItemStatus(inventoryItemId, WarehouseItemStatus.FOR_SALE_INVALID.name)
                 warehouseGateway.addProvenanceNote(
                     inventoryItemId = inventoryItemId,
                     note = "$validationNotePrefix: Item asking price is £0.00 and zero-price listings are not permitted by policy.",
@@ -840,8 +841,8 @@ class ListingLifecycleCoordinator(
         }
 
         if (!hasImages) {
-            if (!skipDuplicateInvalidMarking || currentItemStatus != "FOR_SALE_INVALID") {
-                warehouseGateway.markItemStatus(inventoryItemId, "FOR_SALE_INVALID")
+            if (!skipDuplicateInvalidMarking || currentItemStatus != WarehouseItemStatus.FOR_SALE_INVALID.name) {
+                warehouseGateway.markItemStatus(inventoryItemId, WarehouseItemStatus.FOR_SALE_INVALID.name)
                 warehouseGateway.addProvenanceNote(
                     inventoryItemId = inventoryItemId,
                     note = "$validationNotePrefix: Item has no images attached. At least one image is required.",
@@ -863,8 +864,8 @@ class ListingLifecycleCoordinator(
                 }
             if (metadataIssues.isNotEmpty()) {
                 val reasonStr = metadataIssues.joinToString(", ")
-                if (!skipDuplicateInvalidMarking || currentItemStatus != "FOR_SALE_INVALID") {
-                    warehouseGateway.markItemStatus(inventoryItemId, "FOR_SALE_INVALID")
+                if (!skipDuplicateInvalidMarking || currentItemStatus != WarehouseItemStatus.FOR_SALE_INVALID.name) {
+                    warehouseGateway.markItemStatus(inventoryItemId, WarehouseItemStatus.FOR_SALE_INVALID.name)
                     warehouseGateway.addProvenanceNote(
                         inventoryItemId = inventoryItemId,
                         note = "$validationNotePrefix: Item is missing required catalog data ($reasonStr).",
@@ -926,7 +927,7 @@ class ListingLifecycleCoordinator(
                 val errorDetail = pubRes.exceptionOrNull()?.message ?: "Marketplace rejected listing"
                 val connectivity = isConnectivityFailure(errorDetail)
                 if (!connectivity || markInvalidOnConnectivityFailure) {
-                    warehouseGateway.markItemStatus(inventoryItemId, "FOR_SALE_INVALID")
+                    warehouseGateway.markItemStatus(inventoryItemId, WarehouseItemStatus.FOR_SALE_INVALID.name)
                     warehouseGateway.addProvenanceNote(
                         inventoryItemId = inventoryItemId,
                         note = "$rejectionNotePrefix: $errorDetail",
@@ -1017,8 +1018,8 @@ class ListingLifecycleCoordinator(
         baseUrlOverride: String?,
         tokenOverride: String?,
     ): Pair<String?, String?> {
-        val url = baseUrlOverride?.takeIf { it.isNotBlank() } ?: repository.getSetting("storefront_url")
-        val token = tokenOverride?.takeIf { it.isNotBlank() } ?: repository.getSetting("storefront_token")
+        val url = baseUrlOverride?.takeIf { it.isNotBlank() } ?: repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+        val token = tokenOverride?.takeIf { it.isNotBlank() } ?: repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
         return url to token
     }
 

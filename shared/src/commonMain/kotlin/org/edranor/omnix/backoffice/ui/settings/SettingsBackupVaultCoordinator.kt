@@ -1,5 +1,6 @@
 package org.edranor.omnix.backoffice.ui.settings
 
+import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -76,10 +77,10 @@ internal class SettingsBackupVaultCoordinator(
         }
         val cleanHours = intervalHours.coerceIn(1, 720)
         val cleanRetained = maxRetained.coerceIn(1, 365)
-        repository.setSetting("auto_backup_enabled", enabled.toString())
-        repository.setSetting("auto_backup_dir", cleanDir)
-        repository.setSetting("auto_backup_interval_hours", cleanHours.toString())
-        repository.setSetting("auto_backup_max_retained", cleanRetained.toString())
+        repository.setSetting(BackofficeSettingKeys.AUTO_BACKUP_ENABLED, enabled.toString())
+        repository.setSetting(BackofficeSettingKeys.AUTO_BACKUP_DIR, cleanDir)
+        repository.setSetting(BackofficeSettingKeys.AUTO_BACKUP_INTERVAL_HOURS, cleanHours.toString())
+        repository.setSetting(BackofficeSettingKeys.AUTO_BACKUP_MAX_RETAINED, cleanRetained.toString())
         backupController?.setAutoBackupDirectory(cleanDir.ifBlank { null })
         return null
     }
@@ -223,7 +224,7 @@ internal class SettingsBackupVaultCoordinator(
             state.update { it.copy(isGeneratingRecoverySheet = true) }
             val sheetData = BackupRecoverySheetData(
                 storeName = printersAndTemplatesState.value.packingSlipHeader.ifBlank { "Omnix BackOffice" },
-                storefrontUrl = repository.getSetting("storefront_url") ?: connectivityState.value.storefrontUrl,
+                storefrontUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: connectivityState.value.storefrontUrl,
                 keyFingerprint = cfg.keyFingerprint,
                 createdDate = LocalDate.now().toString(),
                 recoveryPassphrase = passphraseToPrint?.trim()?.takeIf { it.isNotEmpty() },
@@ -779,8 +780,8 @@ internal class SettingsBackupVaultCoordinator(
                 )
                 if (wasDaemonRunning && !repository.isDaemonPaused()) {
                     orchestrator?.startSyncLoop(
-                        baseUrlProvider = { repository.getSetting("storefront_url") },
-                        tokenProvider = { repository.getSetting("storefront_token") },
+                        baseUrlProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
+                        tokenProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
                         intervalMs = (connectivityState.value.syncIntervalSeconds * 1000L),
                     )
                 }
@@ -788,8 +789,8 @@ internal class SettingsBackupVaultCoordinator(
             } else {
                 if (wasDaemonRunning && !repository.isDaemonPaused()) {
                     orchestrator?.startSyncLoop(
-                        baseUrlProvider = { repository.getSetting("storefront_url") },
-                        tokenProvider = { repository.getSetting("storefront_token") },
+                        baseUrlProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
+                        tokenProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
                         intervalMs = (connectivityState.value.syncIntervalSeconds * 1000L),
                     )
                 }

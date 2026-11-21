@@ -17,6 +17,7 @@
 
 package org.edranor.omnix.backoffice.storefront.domain
 
+import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import org.edranor.omnix.backoffice.database.Storefront_listing
@@ -39,8 +40,8 @@ class UnifiedOrderAggregator(
      * (if configured and on disk), avoiding redundant disk I/O and JSON parsing across screens.
      */
     fun loadCachedArchiveDocument(): OcfDocument? {
-        val archivePath = repository.getSetting("ocf_import_path")?.takeIf { it.isNotBlank() }
-            ?: repository.getSetting("drupal_archive_orders_path")?.takeIf { it.isNotBlank() }
+        val archivePath = repository.getSetting(BackofficeSettingKeys.OCF_IMPORT_PATH)?.takeIf { it.isNotBlank() }
+            ?: repository.getSetting(BackofficeSettingKeys.DRUPAL_ARCHIVE_ORDERS_PATH)?.takeIf { it.isNotBlank() }
             ?: return null
         val expandedPath = expandUserHomePath(archivePath)
         val archiveFile = File(expandedPath)
@@ -68,7 +69,7 @@ class UnifiedOrderAggregator(
     fun mergeReservationsWithMirrorAndArchive(
         localReservations: List<Storefront_reservation> = repository.getAllReservations(),
         mirroredOrders: List<StorefrontOrderDto> = repository.getAllStorefrontOrders(),
-        baseUrl: String? = repository.getSetting("storefront_url"),
+        baseUrl: String? = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL),
     ): List<Storefront_reservation> {
         if (baseUrl.isNullOrBlank() || isLocalLoopbackUrl(baseUrl)) {
             return localReservations
@@ -87,7 +88,7 @@ class UnifiedOrderAggregator(
             val mappedStatus = when {
                 isDispatched || ord.status.uppercase() in listOf("PAID", "PAID_SOLD") -> "PAID_SOLD"
                 ord.status.uppercase() in listOf("CANCELLED", "EXPIRED", "RELEASED") -> "EXPIRED_RELEASED"
-                else -> "PENDING_PAYMENT"
+                else -> ReservationStatus.PENDING_PAYMENT.name
             }
             val baseNotes = ord.customerNote?.takeIf { it.isNotBlank() } ?: "Order ${ord.orderNumber}"
             val notes = if (isDispatched && !baseNotes.contains("[Dispatched", ignoreCase = true)) {
@@ -190,7 +191,7 @@ class UnifiedOrderAggregator(
         includeSoldListings: Boolean = false,
         includeArchiveFile: Boolean = true,
         truncateDatesToIsoDay: Boolean = false,
-        baseUrl: String? = repository.getSetting("storefront_url"),
+        baseUrl: String? = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL),
     ): List<StorefrontOrderDto> {
         val byNormalizedRef = linkedMapOf<String, StorefrontOrderDto>()
 
@@ -206,7 +207,7 @@ class UnifiedOrderAggregator(
             val eligibleStatuses = if (completedOnly) {
                 setOf("PAID_SOLD")
             } else {
-                setOf("PAID_SOLD", "PENDING_PAYMENT")
+                setOf("PAID_SOLD", ReservationStatus.PENDING_PAYMENT.name)
             }
             val filteredReservations = localReservations.filter { res ->
                 res.status.uppercase() in eligibleStatuses &&
@@ -441,7 +442,7 @@ class UnifiedOrderAggregator(
         val sortedReservations = reservations.sortedByDescending {
             when (it.status.uppercase()) {
                 "PAID_SOLD" -> 2
-                "PENDING_PAYMENT" -> 1
+                ReservationStatus.PENDING_PAYMENT.name -> 1
                 else -> 0
             }
         }

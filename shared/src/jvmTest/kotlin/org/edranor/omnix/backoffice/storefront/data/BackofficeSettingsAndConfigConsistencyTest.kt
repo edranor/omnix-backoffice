@@ -268,4 +268,48 @@ class BackofficeSettingsAndConfigConsistencyTest {
             "Found hardcoded PII or workstation paths in production sources:\n${violations.joinToString("\n")}",
         )
     }
+
+    @Test
+    fun `production sources use BackofficeSettingKeys instead of raw string literals`() {
+        val cwd = File(System.getProperty("user.dir")).let {
+            if (File(it, "shared").exists()) it else it.parentFile
+        }
+        val srcRoots = listOf(
+            File(cwd, "shared/src/commonMain/kotlin"),
+            File(cwd, "shared/src/jvmMain/kotlin"),
+            File(cwd, "desktopApp/src/main/kotlin"),
+        ).filter { it.exists() && it.isDirectory }
+        assertTrue(srcRoots.isNotEmpty())
+
+        val rawKeyCallRegex = Regex("""(?:get|set|getInt|getBoolean|getDouble|getString|getRaw)Setting\s*\(\s*"[^"]+"""")
+        val violations = mutableListOf<String>()
+        for (root in srcRoots) {
+            root.walkTopDown()
+                .filter { it.isFile && it.extension == "kt" }
+                .forEach { file ->
+                    file.readLines().forEachIndexed { idx, line ->
+                        if (rawKeyCallRegex.containsMatchIn(line)) {
+                            violations.add("${file.name}:${idx + 1}: ${line.trim()}")
+                        }
+                    }
+                }
+        }
+
+        assertTrue(
+            violations.isEmpty(),
+            "Found raw string-literal setting keys in production sources:\n${violations.joinToString("\n")}",
+        )
+    }
+
+    @Test
+    fun `domain status enums round-trip raw strings cleanly`() {
+        assertEquals(
+            org.edranor.omnix.backoffice.storefront.domain.WarehouseItemStatus.FOR_SALE_INVALID,
+            org.edranor.omnix.backoffice.storefront.domain.WarehouseItemStatus.fromRaw(" for_sale_invalid "),
+        )
+        assertEquals(
+            org.edranor.omnix.backoffice.storefront.domain.ReservationStatus.PENDING_PAYMENT,
+            org.edranor.omnix.backoffice.storefront.domain.ReservationStatus.fromRaw("pending_payment"),
+        )
+    }
 }

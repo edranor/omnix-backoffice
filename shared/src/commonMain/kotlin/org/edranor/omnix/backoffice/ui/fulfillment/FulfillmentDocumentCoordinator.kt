@@ -1,5 +1,6 @@
 package org.edranor.omnix.backoffice.ui.fulfillment
 
+import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -73,8 +74,8 @@ internal class FulfillmentDocumentCoordinator(
             )
 
             if (documentPrinter != null) {
-                val docPrinterSetting = repository.getSetting("printer_document")
-                val isDirect = repository.getSetting("print_output_mode")?.uppercase() == "DIRECT"
+                val docPrinterSetting = repository.getSetting(BackofficeSettingKeys.PRINTER_DOCUMENT)
+                val isDirect = repository.getSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE)?.uppercase() == "DIRECT"
                 val ok = documentPrinter.printDocumentPdf(orderData, docPrinterSetting, isDirect)
                 if (ok) {
                     val msg = if (isDirect && !docPrinterSetting.isNullOrBlank() && docPrinterSetting != "PDF_VIEWER") {
@@ -126,15 +127,15 @@ internal class FulfillmentDocumentCoordinator(
                 deliveryMethod = deliveryMethod,
             )
 
-            val invoicePrefix = repository.getSetting("invoice_prefix") ?: "INV-"
-            val dueDays = repository.getSetting("invoice_due_days")?.toIntOrNull() ?: 7
-            val vatNumber = repository.getSetting("invoice_vat_number")?.takeIf { it.isNotBlank() }
-            val bankName = repository.getSetting("invoice_bank_name") ?: ""
-            val accountName = repository.getSetting("invoice_bank_account_name") ?: ""
-            val sortCode = repository.getSetting("invoice_bank_sort_code") ?: ""
-            val accountNumber = repository.getSetting("invoice_bank_account_number") ?: ""
-            val iban = repository.getSetting("invoice_bank_iban") ?: ""
-            val footerNote = repository.getSetting("invoice_footer_note")
+            val invoicePrefix = repository.getSetting(BackofficeSettingKeys.INVOICE_PREFIX) ?: "INV-"
+            val dueDays = repository.getSetting(BackofficeSettingKeys.INVOICE_DUE_DAYS)?.toIntOrNull() ?: 7
+            val vatNumber = repository.getSetting(BackofficeSettingKeys.INVOICE_VAT_NUMBER)?.takeIf { it.isNotBlank() }
+            val bankName = repository.getSetting(BackofficeSettingKeys.INVOICE_BANK_NAME) ?: ""
+            val accountName = repository.getSetting(BackofficeSettingKeys.INVOICE_BANK_ACCOUNT_NAME) ?: ""
+            val sortCode = repository.getSetting(BackofficeSettingKeys.INVOICE_BANK_SORT_CODE) ?: ""
+            val accountNumber = repository.getSetting(BackofficeSettingKeys.INVOICE_BANK_ACCOUNT_NUMBER) ?: ""
+            val iban = repository.getSetting(BackofficeSettingKeys.INVOICE_BANK_IBAN) ?: ""
+            val footerNote = repository.getSetting(BackofficeSettingKeys.INVOICE_FOOTER_NOTE)
 
             val bankDetails = buildString {
                 if (bankName.isNotBlank()) append("Bank: $bankName\n")
@@ -162,9 +163,9 @@ internal class FulfillmentDocumentCoordinator(
             var printedOk = true
             if (openPdf) {
                 if (documentPrinter != null) {
-                    val invoicePrinterSetting = repository.getSetting("printer_invoice").takeIf { !it.isNullOrBlank() && it != "SYSTEM_DEFAULT" }
-                        ?: repository.getSetting("printer_document")
-                    val isDirect = repository.getSetting("print_output_mode")?.uppercase() == "DIRECT"
+                    val invoicePrinterSetting = repository.getSetting(BackofficeSettingKeys.PRINTER_INVOICE).takeIf { !it.isNullOrBlank() && it != "SYSTEM_DEFAULT" }
+                        ?: repository.getSetting(BackofficeSettingKeys.PRINTER_DOCUMENT)
+                    val isDirect = repository.getSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE)?.uppercase() == "DIRECT"
                     printedOk = documentPrinter.printInvoicePdf(invoiceOrderData, invoicePrinterSetting, isDirect)
                 } else {
                     printedOk = false
@@ -175,8 +176,8 @@ internal class FulfillmentDocumentCoordinator(
             var emailWarning: String? = null
             if (sendEmailToBuyer) {
                 val cleanOrderRef = orderRef.removePrefix("REF-")
-                val sfUrl = repository.getSetting("storefront_url")
-                val sfToken = repository.getSetting("storefront_token")
+                val sfUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+                val sfToken = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
                 if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && cleanOrderRef.startsWith("ORD-", ignoreCase = true)) {
                     try {
                         val resp = apiClient.updateOrder(
@@ -262,8 +263,8 @@ internal class FulfillmentDocumentCoordinator(
             )
 
             if (documentPrinter != null) {
-                val docPrinterSetting = repository.getSetting("printer_document")
-                val isDirect = repository.getSetting("print_output_mode")?.uppercase() == "DIRECT"
+                val docPrinterSetting = repository.getSetting(BackofficeSettingKeys.PRINTER_DOCUMENT)
+                val isDirect = repository.getSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE)?.uppercase() == "DIRECT"
                 val ok = documentPrinter.printPickingListPdf(orderData, docPrinterSetting, isDirect)
                 if (ok) {
                     val msg = if (isDirect && !docPrinterSetting.isNullOrBlank() && docPrinterSetting != "PDF_VIEWER") {
@@ -321,8 +322,8 @@ internal class FulfillmentDocumentCoordinator(
 
             val totalItems = ordersData.sumOf { it.effectiveLineItems.size }
             if (documentPrinter != null) {
-                val docPrinterSetting = repository.getSetting("printer_document")
-                val isDirect = repository.getSetting("print_output_mode")?.uppercase() == "DIRECT"
+                val docPrinterSetting = repository.getSetting(BackofficeSettingKeys.PRINTER_DOCUMENT)
+                val isDirect = repository.getSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE)?.uppercase() == "DIRECT"
                 val ok = documentPrinter.printBatchPickingListPdf(ordersData, docPrinterSetting, isDirect)
                 if (ok) {
                     val msg = if (isDirect && !docPrinterSetting.isNullOrBlank() && docPrinterSetting != "PDF_VIEWER") {
@@ -371,8 +372,8 @@ internal class FulfillmentDocumentCoordinator(
             )
 
             if (documentPrinter != null) {
-                val labelPrinterSetting = repository.getSetting("printer_label")
-                val isDirect = repository.getSetting("print_output_mode")?.uppercase() == "DIRECT"
+                val labelPrinterSetting = repository.getSetting(BackofficeSettingKeys.PRINTER_LABEL)
+                val isDirect = repository.getSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE)?.uppercase() == "DIRECT"
                 val ok = documentPrinter.printShippingLabel(orderData, labelPrinterSetting, isDirect)
                 if (ok) {
                     val msg = if (isDirect && !labelPrinterSetting.isNullOrBlank() && labelPrinterSetting != "PDF_VIEWER") {

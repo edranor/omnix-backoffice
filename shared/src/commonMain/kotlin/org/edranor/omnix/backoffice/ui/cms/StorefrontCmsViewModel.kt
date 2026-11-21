@@ -377,33 +377,33 @@ class StorefrontCmsViewModel(
             _uiState.update { it.copy(isLoading = true) }
 
             // 1. First populate from backoffice settings if saved locally
-            val localStoreName = repository.getSetting("storefront_name")
-            val localTagline = repository.getSetting("storefront_tagline")
-            val localPublicUrl = repository.getSetting("storefront_public_url")
-            val localTheme = repository.getSetting("storefront_theme")
-            val localAccent = repository.getSetting("storefront_accent")
-            val localLogo = repository.getSetting("storefront_logo_hash")
-            val localBanner = repository.getSetting("storefront_banner_hash")
-            val localUkRate = repository.getSetting("shipping_rate_uk")?.toDoubleOrNull()
-            val localEuropeRate = repository.getSetting("shipping_rate_europe")?.toDoubleOrNull()
-            val localRowRate = repository.getSetting("shipping_rate_row")?.toDoubleOrNull()
-            val localRestrictedNotice = repository.getSetting("shipping_restricted_notice")
+            val localStoreName = repository.getSetting(BackofficeSettingKeys.STOREFRONT_NAME)
+            val localTagline = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TAGLINE)
+            val localPublicUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_PUBLIC_URL)
+            val localTheme = repository.getSetting(BackofficeSettingKeys.STOREFRONT_THEME)
+            val localAccent = repository.getSetting(BackofficeSettingKeys.STOREFRONT_ACCENT)
+            val localLogo = repository.getSetting(BackofficeSettingKeys.STOREFRONT_LOGO_HASH)
+            val localBanner = repository.getSetting(BackofficeSettingKeys.STOREFRONT_BANNER_HASH)
+            val localUkRate = repository.getSetting(BackofficeSettingKeys.SHIPPING_RATE_UK)?.toDoubleOrNull()
+            val localEuropeRate = repository.getSetting(BackofficeSettingKeys.SHIPPING_RATE_EUROPE)?.toDoubleOrNull()
+            val localRowRate = repository.getSetting(BackofficeSettingKeys.SHIPPING_RATE_ROW)?.toDoubleOrNull()
+            val localRestrictedNotice = repository.getSetting(BackofficeSettingKeys.SHIPPING_RESTRICTED_NOTICE)
             val localShippingOptions = repository.getShippingRateOptions()
-            val localEnableStripe = repository.getSetting("payment_enable_stripe")?.toBooleanStrictOrNull()
-            val localEnablePaypal = repository.getSetting("payment_enable_paypal")?.toBooleanStrictOrNull()
-            val localEnableInvoice = repository.getSetting("payment_enable_invoice")?.toBooleanStrictOrNull()
-            val localPaypalEnv = repository.getSetting("payment_paypal_env")
-            val localPaypalClientId = repository.getSetting("payment_paypal_client_id")
-            val localPaypalSecret = repository.getSetting("payment_paypal_secret")
-            val localStripePub = repository.getSetting("payment_stripe_pub")
-            val localStripeSec = repository.getSetting("payment_stripe_sec")
+            val localEnableStripe = repository.getSetting(BackofficeSettingKeys.PAYMENT_ENABLE_STRIPE)?.toBooleanStrictOrNull()
+            val localEnablePaypal = repository.getSetting(BackofficeSettingKeys.PAYMENT_ENABLE_PAYPAL)?.toBooleanStrictOrNull()
+            val localEnableInvoice = repository.getSetting(BackofficeSettingKeys.PAYMENT_ENABLE_INVOICE)?.toBooleanStrictOrNull()
+            val localPaypalEnv = repository.getSetting(BackofficeSettingKeys.PAYMENT_PAYPAL_ENV)
+            val localPaypalClientId = repository.getSetting(BackofficeSettingKeys.PAYMENT_PAYPAL_CLIENT_ID)
+            val localPaypalSecret = repository.getSetting(BackofficeSettingKeys.PAYMENT_PAYPAL_SECRET)
+            val localStripePub = repository.getSetting(BackofficeSettingKeys.PAYMENT_STRIPE_PUB)
+            val localStripeSec = repository.getSetting(BackofficeSettingKeys.PAYMENT_STRIPE_SEC)
 
-            val localSmtpHost = repository.getSetting("smtp_host")
-            val localSmtpPort = repository.getSetting("smtp_port")
-            val localSmtpSecure = repository.getSetting("smtp_secure")?.toBooleanStrictOrNull()
-            val localSmtpUser = repository.getSetting("smtp_user")
-            val localSmtpPass = repository.getSetting("smtp_pass")
-            val localSmtpFrom = repository.getSetting("smtp_from")
+            val localSmtpHost = repository.getSetting(BackofficeSettingKeys.SMTP_HOST)
+            val localSmtpPort = repository.getSetting(BackofficeSettingKeys.SMTP_PORT)
+            val localSmtpSecure = repository.getSetting(BackofficeSettingKeys.SMTP_SECURE)?.toBooleanStrictOrNull()
+            val localSmtpUser = repository.getSetting(BackofficeSettingKeys.SMTP_USER)
+            val localSmtpPass = repository.getSetting(BackofficeSettingKeys.SMTP_PASS)
+            val localSmtpFrom = repository.getSetting(BackofficeSettingKeys.SMTP_FROM)
 
             _uiState.update { current ->
                 current.copy(
@@ -443,8 +443,8 @@ class StorefrontCmsViewModel(
             }
 
             // 3. Push dirty local edits or pull from storefront cloud if connected
-            val baseUrl = repository.getSetting("storefront_url")
-            val token = repository.getSetting("storefront_token")
+            val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+            val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
             if (!baseUrl.isNullOrBlank() && !token.isNullOrBlank()) {
                 if (repository.isStorefrontConfigDirty() && localSnapshot != null) {
                     val pushRes = apiClient.updateStorefrontConfig(baseUrl, token, localSnapshot)
@@ -738,8 +738,8 @@ class StorefrontCmsViewModel(
                 return@launch
             }
 
-            val baseUrl = repository.getSetting("storefront_url") ?: ""
-            val token = repository.getSetting("storefront_token") ?: ""
+            val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: ""
+            val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) ?: ""
             if (baseUrl.isBlank() || token.isBlank()) {
                 _uiState.update {
                     it.copy(
@@ -793,7 +793,7 @@ class StorefrontCmsViewModel(
             }
         }
 
-        val baseUrl = repository.getSetting("storefront_url")?.takeIf { it.isNotBlank() } ?: "http://localhost:5173"
+        val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)?.takeIf { it.isNotBlank() } ?: "http://localhost:5173"
         val fetched = apiClient.fetchImageBytes(baseUrl, key).getOrNull()
         if (fetched != null && fetched.isNotEmpty()) {
             imageCache[key] = fetched
@@ -876,8 +876,8 @@ class StorefrontCmsViewModel(
                 imageCache[imagePath] = bytes
                 imageCache[hash] = bytes
 
-                val baseUrl = repository.getSetting("storefront_url")
-                val token = repository.getSetting("storefront_token")
+                val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+                val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
                 if (!baseUrl.isNullOrBlank() && !token.isNullOrBlank()) {
                     val uploadRes = apiClient.uploadImage(baseUrl, token, hash, bytes, mimeType)
                     if (uploadRes.isFailure) {
@@ -987,8 +987,8 @@ class StorefrontCmsViewModel(
                 imageCache[hash] = bytes
                 imageCache["/api/v1/images/$hash"] = bytes
 
-                val baseUrl = repository.getSetting("storefront_url")
-                val token = repository.getSetting("storefront_token")
+                val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+                val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
                 if (!baseUrl.isNullOrBlank() && !token.isNullOrBlank()) {
                     val uploadRes = apiClient.uploadImage(baseUrl, token, hash, bytes, mimeType)
                     if (uploadRes.isFailure) {

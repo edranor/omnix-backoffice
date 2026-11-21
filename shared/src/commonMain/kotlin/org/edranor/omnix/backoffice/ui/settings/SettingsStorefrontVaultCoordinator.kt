@@ -1,5 +1,6 @@
 package org.edranor.omnix.backoffice.ui.settings
 
+import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -78,8 +79,8 @@ internal class SettingsStorefrontVaultCoordinator(
             return
         }
         scope.launch {
-            val url = (repository.getSetting("storefront_url") ?: connectivityState.value.storefrontUrl).trim()
-            val token = (repository.getSetting("storefront_token") ?: connectivityState.value.storefrontToken).trim()
+            val url = (repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: connectivityState.value.storefrontUrl).trim()
+            val token = (repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) ?: connectivityState.value.storefrontToken).trim()
             if (url.isBlank() || token.isBlank()) {
                 feedbackState.value = SettingsFeedbackState(
                     feedbackMessage = "Configure Storefront URL and Storefront API Key before uploading to Storefront Vault.",
@@ -215,8 +216,8 @@ internal class SettingsStorefrontVaultCoordinator(
                 )
                 if (restoreRes.isSuccess) {
                     val stats = restoreRes.getOrThrow()
-                    repository.setSetting("storefront_url", cleanUrl)
-                    repository.setSetting("storefront_token", cleanToken)
+                    repository.setSetting(BackofficeSettingKeys.STOREFRONT_URL, cleanUrl)
+                    repository.setSetting(BackofficeSettingKeys.STOREFRONT_TOKEN, cleanToken)
                     if (stats.recoveredEncryptionConfig != null && repository.loadBackupEncryptionConfig() == null) {
                         repository.saveBackupEncryptionConfig(stats.recoveredEncryptionConfig)
                         controller.setEncryptionConfig(stats.recoveredEncryptionConfig)
@@ -257,8 +258,8 @@ internal class SettingsStorefrontVaultCoordinator(
                     )
                     if (wasDaemonRunning && !repository.isDaemonPaused()) {
                         orchestrator?.startSyncLoop(
-                            baseUrlProvider = { repository.getSetting("storefront_url") },
-                            tokenProvider = { repository.getSetting("storefront_token") },
+                            baseUrlProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
+                            tokenProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
                             intervalMs = (connectivityState.value.syncIntervalSeconds * 1000L),
                         )
                     }
@@ -266,8 +267,8 @@ internal class SettingsStorefrontVaultCoordinator(
                 } else {
                     if (wasDaemonRunning && !repository.isDaemonPaused()) {
                         orchestrator?.startSyncLoop(
-                            baseUrlProvider = { repository.getSetting("storefront_url") },
-                            tokenProvider = { repository.getSetting("storefront_token") },
+                            baseUrlProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
+                            tokenProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
                             intervalMs = (connectivityState.value.syncIntervalSeconds * 1000L),
                         )
                     }
@@ -288,8 +289,8 @@ internal class SettingsStorefrontVaultCoordinator(
         onRebuilt: (() -> Unit)? = null,
     ) {
         scope.launch {
-            val url = (repository.getSetting("storefront_url") ?: connectivityState.value.storefrontUrl).trim()
-            val token = (repository.getSetting("storefront_token") ?: connectivityState.value.storefrontToken).trim()
+            val url = (repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: connectivityState.value.storefrontUrl).trim()
+            val token = (repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) ?: connectivityState.value.storefrontToken).trim()
             if (url.isBlank() || token.isBlank()) {
                 feedbackState.value = SettingsFeedbackState(
                     feedbackMessage = "Configure Storefront URL and Storefront API Key before rebuilding Storefront.",

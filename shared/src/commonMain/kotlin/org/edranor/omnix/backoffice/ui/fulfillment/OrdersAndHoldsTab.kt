@@ -144,19 +144,19 @@ internal fun ReservationsTab(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("ACTIVE", "NEEDS_DISPATCH", "PENDING_PAYMENT", "DISPATCHED", "EXPIRED_RELEASED", "ALL").forEach { filter ->
+                listOf("ACTIVE", "NEEDS_DISPATCH", ReservationStatus.PENDING_PAYMENT.name, "DISPATCHED", "EXPIRED_RELEASED", "ALL").forEach { filter ->
                     val count = when (filter) {
                         "ALL" -> state.reservationGroups.size
                         "ACTIVE" -> state.actionableOrdersCount
                         "NEEDS_DISPATCH" -> state.needsDispatchCount
-                        "PENDING_PAYMENT" -> state.pendingHoldsCount
+                        ReservationStatus.PENDING_PAYMENT.name -> state.pendingHoldsCount
                         "DISPATCHED" -> state.reservationGroups.count { it.typedStatus == ReservationStatus.PAID_SOLD && it.isDispatched }
                         else -> state.reservationGroups.count { it.status.equals(filter, ignoreCase = true) }
                     }
                     val chipLabel = when (filter) {
                         "ACTIVE" -> "ACTIVE"
                         "NEEDS_DISPATCH" -> "NEEDS DISPATCH"
-                        "PENDING_PAYMENT" -> "ON HOLD"
+                        ReservationStatus.PENDING_PAYMENT.name -> "ON HOLD"
                         "DISPATCHED" -> "DISPATCHED"
                         "EXPIRED_RELEASED" -> "RELEASED"
                         "ALL" -> "ALL"
@@ -165,7 +165,7 @@ internal fun ReservationsTab(
                     FilterChip(
                         label = "$chipLabel ($count)",
                         isSelected = state.reservationFilter.equals(filter, ignoreCase = true),
-                        hasAlert = filter in listOf("NEEDS_DISPATCH", "PENDING_PAYMENT") && count > 0,
+                        hasAlert = filter in listOf("NEEDS_DISPATCH", ReservationStatus.PENDING_PAYMENT.name) && count > 0,
                         onClick = { viewModel.setReservationFilter(filter) },
                     )
                 }
@@ -184,7 +184,7 @@ internal fun ReservationsTab(
             if (state.filteredReservationGroups.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        text = if (state.reservationFilter.equals("ACTIVE", ignoreCase = true) || state.reservationFilter.equals("PENDING_PAYMENT", ignoreCase = true)) {
+                        text = if (state.reservationFilter.equals("ACTIVE", ignoreCase = true) || state.reservationFilter.equals(ReservationStatus.PENDING_PAYMENT.name, ignoreCase = true)) {
                             "No active orders or holds."
                         } else {
                             "No orders or holds match filter."
@@ -413,7 +413,7 @@ private fun ReservationsTable(
                     }
 
                     // Order Date (and Hold Expires if pending payment)
-                    val isPendingPayment = group.status.uppercase() == "PENDING_PAYMENT"
+                    val isPendingPayment = group.status.uppercase() == ReservationStatus.PENDING_PAYMENT.name
                     val orderDateText = group.reservedAt.take(10).ifBlank { "—" }
                     Column(modifier = Modifier.weight(0.95f).padding(end = 8.dp)) {
                         Text(
@@ -549,13 +549,13 @@ private fun ReservationsTable(
                                         }
                                     }
                                     Column(horizontalAlignment = Alignment.End) {
-                                        val dateLabel = if (group.status.uppercase() == "PENDING_PAYMENT") "Hold Placed" else "Order Date"
+                                        val dateLabel = if (group.status.uppercase() == ReservationStatus.PENDING_PAYMENT.name) "Hold Placed" else "Order Date"
                                         Text(
                                             text = "$dateLabel: ${group.reservedAt.take(19).replace('T', ' ')}",
                                             fontSize = 10.sp,
                                             color = MaterialTheme.colorScheme.outline,
                                         )
-                                        if (group.status.uppercase() == "PENDING_PAYMENT") {
+                                        if (group.status.uppercase() == ReservationStatus.PENDING_PAYMENT.name) {
                                             Text(
                                                 text = "Hold Expires: ${group.holdExpiresAt.take(19).replace('T', ' ')}",
                                                 fontSize = 10.sp,
@@ -571,7 +571,7 @@ private fun ReservationsTable(
                                     }
                                 }
                             }
-                            if (group.status == "PENDING_PAYMENT") {
+                            if (group.status == ReservationStatus.PENDING_PAYMENT.name) {
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -770,7 +770,7 @@ private fun ReservationsTable(
                                                     fontWeight = FontWeight.Bold,
                                                     color = OmnixNavy,
                                                 )
-                                                if (lineItem.status == "PENDING_PAYMENT") {
+                                                if (lineItem.status == ReservationStatus.PENDING_PAYMENT.name) {
                                                     OutlinedButton(
                                                         onClick = { onReleaseSingleItem(lineItem) },
                                                         shape = RoundedCornerShape(4.dp),

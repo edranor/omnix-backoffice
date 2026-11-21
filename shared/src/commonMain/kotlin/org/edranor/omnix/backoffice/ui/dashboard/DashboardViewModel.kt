@@ -17,6 +17,9 @@
 
 package org.edranor.omnix.backoffice.ui.dashboard
 
+import org.edranor.omnix.backoffice.storefront.domain.WarehouseItemStatus
+import org.edranor.omnix.backoffice.storefront.domain.ReservationStatus
+import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
@@ -101,7 +104,7 @@ class DashboardViewModel(
         val controller = backupController ?: return null
         return try {
             controller.setEncryptionConfig(repository.loadBackupEncryptionConfig())
-            controller.setAutoBackupDirectory(repository.getSetting("auto_backup_dir")?.ifBlank { null })
+            controller.setAutoBackupDirectory(repository.getSetting(BackofficeSettingKeys.AUTO_BACKUP_DIR)?.ifBlank { null })
             val result = controller.computeBackupHealth(
                 lastExternalEncryptedEpochMs = repository.getLastExternalEncryptedBackupEpochMs(),
                 vaultLastUploadedEpochMs = repository.getVaultLastUploadedEpochMs(),
@@ -119,7 +122,7 @@ class DashboardViewModel(
         viewModelScope.launch(ioDispatcher) {
             val daemonPaused = try { repository.isDaemonPaused() } catch (_: Exception) { false }
             try {
-                val configuredPath = repository.getSetting("warehouse_db_path")
+                val configuredPath = repository.getSetting(BackofficeSettingKeys.WAREHOUSE_DB_PATH)
                 if (!configuredPath.isNullOrBlank()) {
                     warehouseGateway.setDatabasePath(configuredPath.trim())
                 }
@@ -141,8 +144,8 @@ class DashboardViewModel(
                 val nowMs = System.currentTimeMillis()
                 val shouldScanBackup = includeBackupHealth || (nowMs - lastBackupHealthCheckMs >= BACKUP_HEALTH_TTL_MS)
                 val bHealth = if (shouldScanBackup) computeBackupHealthSafe() else null
-                val sfUrl = repository.getSetting("storefront_url")
-                val sfToken = repository.getSetting("storefront_token")
+                val sfUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+                val sfToken = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
                 if (!sfUrl.isNullOrBlank() && nowMs - lastHealthCheckMs >= HEALTH_CHECK_TTL_MS) {
                     lastHealthCheckMs = nowMs
                     val healthRes = apiClient.getHealth(sfUrl, sfToken?.ifBlank { null })
@@ -186,7 +189,7 @@ class DashboardViewModel(
         viewModelScope.launch(ioDispatcher) {
             try {
                 val daemonPaused = repository.isDaemonPaused()
-                val configuredPath = repository.getSetting("warehouse_db_path")
+                val configuredPath = repository.getSetting(BackofficeSettingKeys.WAREHOUSE_DB_PATH)
                 if (!configuredPath.isNullOrBlank()) {
                     warehouseGateway.setDatabasePath(configuredPath.trim())
                 }
@@ -206,8 +209,8 @@ class DashboardViewModel(
                     else -> "${dbNames.size} databases (${dbNames.take(2).joinToString(", ")}, +${dbNames.size - 2} more)"
                 }
 
-                val sfUrl = repository.getSetting("storefront_url")
-                val sfToken = repository.getSetting("storefront_token")
+                val sfUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+                val sfToken = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
                 val healthResult = if (!sfUrl.isNullOrBlank()) {
                     lastHealthCheckMs = System.currentTimeMillis()
                     apiClient.getHealth(sfUrl, sfToken?.ifBlank { null })
@@ -249,7 +252,7 @@ class DashboardViewModel(
                 val exceptionsInWarehouse = if (warehouseAvailable) {
                     try {
                         warehouseGateway.getItemsForSale().count {
-                            it.status == "FOR_SALE_INVALID" &&
+                            it.status == WarehouseItemStatus.FOR_SALE_INVALID.name &&
                                 !activeIds.contains(it.inventoryItemId) &&
                                 it.storefrontStatus != "ACTIVE"
                         }
@@ -265,7 +268,7 @@ class DashboardViewModel(
                 val allReservations = repository.getAllReservations()
                 val unreadInquiries = allInquiries.count { isInquiryActionableUnread(it, allReservations) }
                 val orderGroups = buildReservationGroups(allReservations)
-                val pendingHolds = orderGroups.count { it.status.equals("PENDING_PAYMENT", ignoreCase = true) }
+                val pendingHolds = orderGroups.count { it.status.equals(ReservationStatus.PENDING_PAYMENT.name, ignoreCase = true) }
                 val needsDispatch = orderGroups.count { it.status.equals("PAID_SOLD", ignoreCase = true) && !it.isDispatched }
                 val activeOrdersCount = pendingHolds + needsDispatch
 
@@ -338,7 +341,7 @@ class DashboardViewModel(
                 throw e
             } catch (e: Exception) {
                 val daemonPaused = try {
-                    repository.getSetting("sync_daemon_paused")?.trim()?.toBooleanStrictOrNull() ?: false
+                    repository.getSetting(BackofficeSettingKeys.SYNC_DAEMON_PAUSED)?.trim()?.toBooleanStrictOrNull() ?: false
                 } catch (_: Exception) {
                     false
                 }
@@ -365,8 +368,8 @@ class DashboardViewModel(
 
     fun triggerSyncNow() {
         viewModelScope.launch {
-            val sfUrl = repository.getSetting("storefront_url")
-            val sfToken = repository.getSetting("storefront_token")
+            val sfUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+            val sfToken = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
             if (sfUrl.isNullOrBlank() || sfToken.isNullOrBlank()) {
                 _uiState.update { it.copy(statusMessage = "Storefront connection not configured.") }
                 return@launch

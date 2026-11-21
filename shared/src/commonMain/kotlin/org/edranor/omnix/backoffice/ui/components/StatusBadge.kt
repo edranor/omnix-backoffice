@@ -17,6 +17,7 @@
 
 package org.edranor.omnix.backoffice.ui.components
 
+import org.edranor.omnix.backoffice.storefront.domain.ReservationStatus
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
@@ -51,7 +52,7 @@ fun StatusBadge(
     val norm = status.trim().uppercase()
     val (bgColor, textColor) = when (norm) {
         "ACTIVE", "PAID_SOLD", "ITEM_PUBLISHED", "QUEUE_DRAINED", "ITEM_RELISTED" -> ActivePillBg to ActivePillText
-        "RESERVED", "PENDING_PAYMENT", "PENDING", "UNREAD", "CONVERTED", "CONVERTED_TO_HOLD", "ITEM_RESERVED", "INQUIRY_RECEIVED" -> ReservedPillBg to ReservedPillText
+        "RESERVED", ReservationStatus.PENDING_PAYMENT.name, "PENDING", "UNREAD", "CONVERTED", "CONVERTED_TO_HOLD", "ITEM_RESERVED", "INQUIRY_RECEIVED" -> ReservedPillBg to ReservedPillText
         "QUEUED", "FOR_SALE", "REPLIED", "LISTING_REVISED", "HOLD_RELEASED" -> QueuedPillBg to QueuedPillText
         "SOLD", "ITEM_SOLD" -> SoldPillBg to SoldPillText
         "ENDED", "CLOSED", "EXPIRED_RELEASED", "LISTING_ENDED" -> EndedPillBg to EndedPillText

@@ -17,6 +17,7 @@
 
 package org.edranor.omnix.backoffice.storefront.domain
 
+import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -223,10 +224,10 @@ class StorefrontSyncOrchestrator(
         reconcileCatalog: Boolean = false,
     ): Result<SyncCycleResult> = syncMutex.withLock {
         val cleanUrl = baseUrl.trim()
-        val lastSyncedUrl = repository.getSetting("last_synced_storefront_url")?.trim()
+        val lastSyncedUrl = repository.getSetting(BackofficeSettingKeys.LAST_SYNCED_STOREFRONT_URL)?.trim()
         val urlChanged = !lastSyncedUrl.isNullOrBlank() && !lastSyncedUrl.equals(cleanUrl, ignoreCase = true)
         if (urlChanged) {
-            repository.setSetting("storefront_sync_cursor", "")
+            repository.setSetting(BackofficeSettingKeys.STOREFRONT_SYNC_CURSOR, "")
             hasReconciledThisSession = false
         }
 
@@ -289,11 +290,11 @@ class StorefrontSyncOrchestrator(
             val recRes = reconcileCatalog(cleanUrl, token, warehouseItems)
             val resolvedUrl = apiClient.resolveBaseUrl(cleanUrl)
             if (resolvedUrl != cleanUrl) {
-                repository.setSetting("storefront_url", resolvedUrl)
+                repository.setSetting(BackofficeSettingKeys.STOREFRONT_URL, resolvedUrl)
             }
             if (recRes.isSuccess) {
                 hasReconciledThisSession = true
-                repository.setSetting("last_synced_storefront_url", resolvedUrl)
+                repository.setSetting(BackofficeSettingKeys.LAST_SYNCED_STOREFRONT_URL, resolvedUrl)
                 recRes.getOrDefault(0)
             } else {
                 if (syncError == null) {

@@ -368,7 +368,7 @@ class BackofficeLocalApiServer(
                     error = if (row.event_type == "LISTING_ERROR") row.summary else null,
                 )
             }
-            val cursor = repository.getSetting("storefront_sync_cursor")
+            val cursor = repository.getSetting(BackofficeSettingKeys.STOREFRONT_SYNC_CURSOR)
             call.respond(
                 HttpStatusCode.OK,
                 SyncUpdatesResponse(
@@ -388,7 +388,7 @@ class BackofficeLocalApiServer(
                 call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Invalid cursor payload"))
                 return@post
             }
-            repository.setSetting("storefront_sync_cursor", req.cursor)
+            repository.setSetting(BackofficeSettingKeys.STOREFRONT_SYNC_CURSOR, req.cursor)
             call.respond(HttpStatusCode.OK, mapOf("status" to "ok"))
         }
     }

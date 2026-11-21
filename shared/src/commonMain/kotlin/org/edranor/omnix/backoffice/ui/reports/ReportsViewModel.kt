@@ -17,6 +17,7 @@
 
 package org.edranor.omnix.backoffice.ui.reports
 
+import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -94,8 +95,8 @@ class ReportsViewModel(
         scope.launch {
             _uiState.update { it.copy(isLoading = true, feedbackMessage = null, isError = false) }
             try {
-                val baseUrl = repository.getSetting("storefront_url") ?: ""
-                val token = repository.getSetting("storefront_token") ?: ""
+                val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: ""
+                val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) ?: ""
 
                 val remoteOrders = if (baseUrl.isNotBlank() && token.isNotBlank()) {
                     val fetched = apiClient.getOrders(baseUrl, token).getOrNull()
@@ -526,8 +527,8 @@ class ReportsViewModel(
         val sym = state.currencySymbol
         val cols = state.visibleColumns
         val sum = state.summary
-        val storeName = repository.getSetting("packing_slip_header")?.takeIf { it.isNotBlank() }
-            ?: repository.getSetting("storefront_name") ?: "Omnix BackOffice"
+        val storeName = repository.getSetting(BackofficeSettingKeys.PACKING_SLIP_HEADER)?.takeIf { it.isNotBlank() }
+            ?: repository.getSetting(BackofficeSettingKeys.STOREFRONT_NAME) ?: "Omnix BackOffice"
 
         val safeStoreName = escapeHtml(storeName)
         val safeTemplateTitle = state.selectedTemplate.title

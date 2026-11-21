@@ -31,10 +31,10 @@ internal class SettingsTemplatesAndPrintCoordinator(
         outputMode: String,
     ) {
         scope.launch {
-            repository.setSetting("printer_document", documentPrinter)
-            repository.setSetting("printer_label", labelPrinter)
-            repository.setSetting("printer_invoice", invoicePrinter)
-            repository.setSetting("print_output_mode", outputMode)
+            repository.setSetting(BackofficeSettingKeys.PRINTER_DOCUMENT, documentPrinter)
+            repository.setSetting(BackofficeSettingKeys.PRINTER_LABEL, labelPrinter)
+            repository.setSetting(BackofficeSettingKeys.PRINTER_INVOICE, invoicePrinter)
+            repository.setSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE, outputMode)
             state.update {
                 it.copy(
                     documentPrinter = documentPrinter,
@@ -62,15 +62,15 @@ internal class SettingsTemplatesAndPrintCoordinator(
         footerNote: String,
     ) {
         scope.launch {
-            repository.setSetting("invoice_prefix", prefix.trim())
-            repository.setSetting("invoice_due_days", dueDays.toString())
-            repository.setSetting("invoice_vat_number", vatNumber.trim())
-            repository.setSetting("invoice_bank_name", bankName.trim())
-            repository.setSetting("invoice_bank_account_name", accountName.trim())
-            repository.setSetting("invoice_bank_sort_code", sortCode.trim())
-            repository.setSetting("invoice_bank_account_number", accountNumber.trim())
-            repository.setSetting("invoice_bank_iban", iban.trim())
-            repository.setSetting("invoice_footer_note", footerNote.trim())
+            repository.setSetting(BackofficeSettingKeys.INVOICE_PREFIX, prefix.trim())
+            repository.setSetting(BackofficeSettingKeys.INVOICE_DUE_DAYS, dueDays.toString())
+            repository.setSetting(BackofficeSettingKeys.INVOICE_VAT_NUMBER, vatNumber.trim())
+            repository.setSetting(BackofficeSettingKeys.INVOICE_BANK_NAME, bankName.trim())
+            repository.setSetting(BackofficeSettingKeys.INVOICE_BANK_ACCOUNT_NAME, accountName.trim())
+            repository.setSetting(BackofficeSettingKeys.INVOICE_BANK_SORT_CODE, sortCode.trim())
+            repository.setSetting(BackofficeSettingKeys.INVOICE_BANK_ACCOUNT_NUMBER, accountNumber.trim())
+            repository.setSetting(BackofficeSettingKeys.INVOICE_BANK_IBAN, iban.trim())
+            repository.setSetting(BackofficeSettingKeys.INVOICE_FOOTER_NOTE, footerNote.trim())
 
             state.update {
                 it.copy(
@@ -186,8 +186,8 @@ internal class SettingsTemplatesAndPrintCoordinator(
         onSaved: (() -> Unit)? = null,
     ) {
         scope.launch {
-            repository.setSetting("shipping_label_return_enabled", shippingLabelReturnEnabled.toString())
-            repository.setSetting("shipping_label_return_name", shippingLabelReturnName.trim())
+            repository.setSetting(BackofficeSettingKeys.SHIPPING_LABEL_RETURN_ENABLED, shippingLabelReturnEnabled.toString())
+            repository.setSetting(BackofficeSettingKeys.SHIPPING_LABEL_RETURN_NAME, shippingLabelReturnName.trim())
             repository.setSetting(BackofficeSettingKeys.SHIPPING_LABEL_RETURN_ADDRESS, shippingLabelReturnAddress.trim())
             repository.setSetting(BackofficeSettingKeys.SHIPPING_LABEL_FOOTER_NOTE, shippingLabelFooterNote.trim())
             repository.setSetting(BackofficeSettingKeys.SHIPPING_LABEL_PRINT_ORDER_REF, shippingLabelPrintOrderRef.toString())

@@ -137,6 +137,13 @@ object BackofficeSettingKeys {
     const val OCF_IMPORT_PATH = "ocf_import_path"
     const val DRUPAL_ARCHIVE_ORDERS_PATH = "drupal_archive_orders_path"
     const val SHOP_EXPORT_PATH = "shop_export_path"
+
+    // Desktop Window Geometry
+    const val WINDOW_X_DP = "window_x_dp"
+    const val WINDOW_Y_DP = "window_y_dp"
+    const val WINDOW_WIDTH_DP = "window_width_dp"
+    const val WINDOW_HEIGHT_DP = "window_height_dp"
+    const val WINDOW_PLACEMENT = "window_placement"
 }
 
 /**

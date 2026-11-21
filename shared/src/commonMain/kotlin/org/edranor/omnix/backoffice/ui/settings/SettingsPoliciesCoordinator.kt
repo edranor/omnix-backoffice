@@ -1,5 +1,6 @@
 package org.edranor.omnix.backoffice.ui.settings
 
+import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -28,8 +29,8 @@ internal class SettingsPoliciesCoordinator(
             if (cached.isNotEmpty()) {
                 state.update { it.copy(plugins = cached) }
             }
-            val url = repository.getSetting("storefront_url") ?: ""
-            val token = repository.getSetting("storefront_token") ?: ""
+            val url = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: ""
+            val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) ?: ""
             if (url.isNotBlank() && token.isNotBlank()) {
                 state.update { it.copy(isLoadingPlugins = true) }
                 val pluginsRes = apiClient.getPlugins(url, token)
@@ -49,8 +50,8 @@ internal class SettingsPoliciesCoordinator(
 
     fun activatePlugin(pluginId: String) {
         scope.launch {
-            val url = repository.getSetting("storefront_url") ?: ""
-            val token = repository.getSetting("storefront_token") ?: ""
+            val url = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: ""
+            val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) ?: ""
             if (url.isBlank() || token.isBlank()) return@launch
 
             state.update { it.copy(isSavingPlugin = true) }
@@ -94,8 +95,8 @@ internal class SettingsPoliciesCoordinator(
         config: JsonObject,
     ) {
         scope.launch {
-            val url = repository.getSetting("storefront_url") ?: ""
-            val token = repository.getSetting("storefront_token") ?: ""
+            val url = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: ""
+            val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) ?: ""
             if (url.isBlank() || token.isBlank()) return@launch
 
             state.update { it.copy(isSavingPlugin = true) }
@@ -135,7 +136,7 @@ internal class SettingsPoliciesCoordinator(
 
     fun toggleAllowZeroPriceItems(allow: Boolean) {
         scope.launch {
-            repository.setSetting("allow_zero_price_items", allow.toString())
+            repository.setSetting(BackofficeSettingKeys.ALLOW_ZERO_PRICE_ITEMS, allow.toString())
             state.update { it.copy(allowZeroPriceItems = allow) }
             feedbackState.value = SettingsFeedbackState(
                 feedbackMessage = if (allow) "Zero-price listings permitted." else "Zero-price listings prohibited.",
@@ -146,7 +147,7 @@ internal class SettingsPoliciesCoordinator(
 
     fun setShowSoldListingsTab(enabled: Boolean) {
         scope.launch {
-            repository.setSetting("listings_show_sold_tab", enabled.toString())
+            repository.setSetting(BackofficeSettingKeys.LISTINGS_SHOW_SOLD_TAB, enabled.toString())
             state.update { it.copy(showSoldListingsTab = enabled) }
             feedbackState.value = SettingsFeedbackState(
                 feedbackMessage = if (enabled) "Sold & Archive tab enabled in Listings Manager." else "Sold & Archive tab hidden in Listings Manager.",
@@ -157,7 +158,7 @@ internal class SettingsPoliciesCoordinator(
 
     fun setListingsArchiveWindow(window: String) {
         scope.launch {
-            repository.setSetting("listings_archive_window", window)
+            repository.setSetting(BackofficeSettingKeys.LISTINGS_ARCHIVE_WINDOW, window)
             val label = when (window) {
                 "30" -> "30 Days"
                 "60" -> "60 Days"
@@ -176,7 +177,7 @@ internal class SettingsPoliciesCoordinator(
     fun updateThresholdSettings(minBundleValue: Double) {
         scope.launch {
             val cleanBundle = minBundleValue.coerceAtLeast(0.0)
-            repository.setSetting("minimum_bundle_value", cleanBundle.toString())
+            repository.setSetting(BackofficeSettingKeys.MINIMUM_BUNDLE_VALUE, cleanBundle.toString())
             state.update { it.copy(minimumBundleValue = cleanBundle) }
         }
     }

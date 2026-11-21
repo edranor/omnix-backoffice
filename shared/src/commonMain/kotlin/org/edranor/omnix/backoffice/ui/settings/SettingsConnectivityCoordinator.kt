@@ -48,7 +48,7 @@ internal class SettingsConnectivityCoordinator(
             ?: return null
         val fetchedPulse = keysStatus.pulseApiKey?.trim()?.takeIf { it.isNotBlank() }
         if (fetchedPulse != null) {
-            repository.setSetting("pulse_api_key", fetchedPulse)
+            repository.setSetting(BackofficeSettingKeys.PULSE_API_KEY, fetchedPulse)
         }
         state.update { current ->
             current.copy(
@@ -80,7 +80,7 @@ internal class SettingsConnectivityCoordinator(
                 isError = !available,
             )
             if (available) {
-                repository.setSetting("warehouse_db_path", newPath.trim())
+                repository.setSetting(BackofficeSettingKeys.WAREHOUSE_DB_PATH, newPath.trim())
             }
             onChanged?.invoke()
         }
@@ -200,8 +200,8 @@ internal class SettingsConnectivityCoordinator(
 
             if (state.value.isDaemonRunning) {
                 orchestrator?.startSyncLoop(
-                    baseUrlProvider = { repository.getSetting("storefront_url") },
-                    tokenProvider = { repository.getSetting("storefront_token") },
+                    baseUrlProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
+                    tokenProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
                     intervalMs = (intervalSeconds * 1000L),
                 )
             } else if (cleanUrl.isNotBlank() && cleanToken.isNotBlank()) {
@@ -249,7 +249,7 @@ internal class SettingsConnectivityCoordinator(
         onResetComplete: (() -> Unit)? = null,
     ) {
         scope.launch {
-            repository.setSetting("sync_daemon_paused", "true")
+            repository.setSetting(BackofficeSettingKeys.SYNC_DAEMON_PAUSED, "true")
             state.update {
                 it.copy(
                     isDaemonRunning = false,
@@ -395,12 +395,12 @@ internal class SettingsConnectivityCoordinator(
                 }
             }
 
-            repository.setSetting("storefront_url", cleanUrl)
-            repository.setSetting("storefront_token", committedKey)
+            repository.setSetting(BackofficeSettingKeys.STOREFRONT_URL, cleanUrl)
+            repository.setSetting(BackofficeSettingKeys.STOREFRONT_TOKEN, committedKey)
             if (state.value.isDaemonRunning) {
                 orchestrator?.startSyncLoop(
-                    baseUrlProvider = { repository.getSetting("storefront_url") },
-                    tokenProvider = { repository.getSetting("storefront_token") },
+                    baseUrlProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
+                    tokenProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
                     intervalMs = (state.value.syncIntervalSeconds * 1000L),
                 )
             }
@@ -449,7 +449,7 @@ internal class SettingsConnectivityCoordinator(
 
             if (rotateRes.isSuccess) {
                 val newPulseKey = rotateRes.getOrThrow().pulseApiKey?.trim()?.takeIf { it.isNotBlank() } ?: candidateKey
-                repository.setSetting("pulse_api_key", newPulseKey)
+                repository.setSetting(BackofficeSettingKeys.PULSE_API_KEY, newPulseKey)
                 val okMsg = "Omnix Pulse API Key regenerated. Please re-pair your Omnix Pulse mobile app(s) using the updated QR code."
                 state.update {
                     it.copy(

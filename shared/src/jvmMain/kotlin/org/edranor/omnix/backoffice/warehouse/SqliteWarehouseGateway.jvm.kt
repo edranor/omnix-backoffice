@@ -17,6 +17,7 @@
 
 package org.edranor.omnix.backoffice.warehouse
 
+import org.edranor.omnix.backoffice.storefront.domain.WarehouseItemStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -94,12 +95,12 @@ class SqliteWarehouseGateway(
         val hasValidationIssues = summaryWithImages.validationIssues(allowZeroPrice = allowZeroPrice).isNotEmpty()
         val isFatalIssue = images.isEmpty() ||
             (!allowZeroPrice && (summary.askingPrice ?: summary.purchasePrice ?: 0.0) <= 0.0)
-        val finalStatus = if ((summary.status == "FOR_SALE" || summary.status == "FOR_SALE_INVALID" || summary.status == "FOR_SALE_VALIDATION") &&
+        val finalStatus = if ((summary.status == "FOR_SALE" || summary.status == WarehouseItemStatus.FOR_SALE_INVALID.name || summary.status == "FOR_SALE_VALIDATION") &&
             hasValidationIssues &&
             (isFatalIssue || summary.storefrontStatus != "ACTIVE")
         ) {
-            "FOR_SALE_INVALID"
-        } else if ((summary.status == "FOR_SALE_INVALID" || summary.status == "FOR_SALE_VALIDATION") &&
+            WarehouseItemStatus.FOR_SALE_INVALID.name
+        } else if ((summary.status == WarehouseItemStatus.FOR_SALE_INVALID.name || summary.status == "FOR_SALE_VALIDATION") &&
             !hasValidationIssues &&
             summary.storefrontStatus != "ERROR"
         ) {
@@ -224,7 +225,7 @@ class SqliteWarehouseGateway(
                             val summary = rowMapper.mapRowToSummary(rs)
                             val images = imagesByItem[summary.inventoryItemId] ?: emptyList()
                             val derived = deriveValidationView(summary, images, allowZeroPrice = allowZeroPrice)
-                            if (derived.status == "FOR_SALE_INVALID" && dbStatus != "FOR_SALE_INVALID") {
+                            if (derived.status == WarehouseItemStatus.FOR_SALE_INVALID.name && dbStatus != WarehouseItemStatus.FOR_SALE_INVALID.name) {
                                 invalidatedIds.add(summary.inventoryItemId)
                             } else if (derived.status == "FOR_SALE" && dbStatus != "FOR_SALE") {
                                 healedIds.add(summary.inventoryItemId)

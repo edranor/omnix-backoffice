@@ -265,10 +265,10 @@ fun FulfillmentScreen(
                             }
                             ActionAlertPill(
                                 label = label,
-                                isActive = state.selectedTab == 1 && state.reservationFilter.equals("PENDING_PAYMENT", ignoreCase = true),
+                                isActive = state.selectedTab == 1 && state.reservationFilter.equals(ReservationStatus.PENDING_PAYMENT.name, ignoreCase = true),
                                 onClick = {
                                     viewModel.selectTab(1)
-                                    viewModel.setReservationFilter("PENDING_PAYMENT")
+                                    viewModel.setReservationFilter(ReservationStatus.PENDING_PAYMENT.name)
                                 },
                             )
                         }

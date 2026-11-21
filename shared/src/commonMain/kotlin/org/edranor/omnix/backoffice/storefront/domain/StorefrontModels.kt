@@ -729,6 +729,15 @@ enum class BackofficeListingStatus {
     }
 }
 
+enum class WarehouseItemStatus {
+    FOR_SALE, FOR_SALE_INVALID, FOR_SALE_VALIDATION, RESERVED, SOLD, OWNED;
+
+    companion object {
+        fun fromRaw(raw: String?): WarehouseItemStatus? =
+            raw?.trim()?.uppercase()?.let { norm -> entries.firstOrNull { it.name == norm } }
+    }
+}
+
 enum class InquiryStatus {
     UNREAD, READ, REPLIED, CONVERTED, CONVERTED_TO_HOLD, CLOSED, ARCHIVED;
 

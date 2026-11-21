@@ -17,6 +17,7 @@
 
 package org.edranor.omnix.backoffice.storefront.data
 
+import org.edranor.omnix.backoffice.storefront.domain.ReservationStatus
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.database.BackofficeDatabase
@@ -249,10 +250,10 @@ class BackofficeRepository(
             queries.clearStorefrontCustomers()
             queries.clearStorefrontOrders()
             queries.clearStorefrontCmsAssets()
-            queries.setSetting("storefront_sync_cursor", "")
-            queries.setSetting("storefront_config_json", "")
-            queries.setSetting("storefront_plugins_json", "")
-            queries.setSetting("storefront_config_dirty", "false")
+            queries.setSetting(BackofficeSettingKeys.STOREFRONT_SYNC_CURSOR, "")
+            queries.setSetting(BackofficeSettingKeys.STOREFRONT_CONFIG_JSON, "")
+            queries.setSetting(BackofficeSettingKeys.STOREFRONT_PLUGINS_JSON, "")
+            queries.setSetting(BackofficeSettingKeys.STOREFRONT_CONFIG_DIRTY, "false")
         }
     }
 
@@ -343,7 +344,7 @@ class BackofficeRepository(
     }
 
     fun getActiveReservations(): List<Storefront_reservation> {
-        return queries.getAllReservations().executeAsList().filter { it.status in listOf("PENDING_PAYMENT", "PAID_SOLD") }
+        return queries.getAllReservations().executeAsList().filter { it.status in listOf(ReservationStatus.PENDING_PAYMENT.name, "PAID_SOLD") }
     }
 
     fun saveReservation(
@@ -360,7 +361,7 @@ class BackofficeRepository(
         postageAmount: Double = 0.0,
         currency: String = "GBP",
         paymentReference: String? = null,
-        status: String = "PENDING_PAYMENT",
+        status: String = ReservationStatus.PENDING_PAYMENT.name,
         reservedAt: String,
         holdExpiresAt: String,
         completedAt: String? = null,
@@ -587,7 +588,7 @@ class BackofficeRepository(
     fun isDaemonServiceActive(): Boolean = !isDaemonPaused()
 
     fun getShippingRateOptions(): List<ShippingRateOption> {
-        val raw = getSetting("shipping_rate_options_json")
+        val raw = getSetting(BackofficeSettingKeys.SHIPPING_RATE_OPTIONS_JSON)
         if (!raw.isNullOrBlank()) {
             val parsed = runCatchingNonFatal("BackofficeRepository", "Decode shipping_rate_options_json", emptyList()) {
                 json.decodeFromString(ListSerializer(ShippingRateOption.serializer()), raw)
@@ -599,16 +600,16 @@ class BackofficeRepository(
 
     fun setShippingRateOptions(options: List<ShippingRateOption>) {
         val encoded = json.encodeToString(ListSerializer(ShippingRateOption.serializer()), options)
-        setSetting("shipping_rate_options_json", encoded)
+        setSetting(BackofficeSettingKeys.SHIPPING_RATE_OPTIONS_JSON, encoded)
     }
 
     fun loadBackupEncryptionConfig(): BackupEncryptionConfig? {
-        val pub = getSetting("backup_public_key")?.takeIf { it.isNotBlank() } ?: return null
-        val wrapped = getSetting("backup_privkey_wrapped")?.takeIf { it.isNotBlank() } ?: return null
-        val salt = getSetting("backup_kdf_salt")?.takeIf { it.isNotBlank() } ?: return null
-        val iterations = getSetting("backup_kdf_iterations")?.toIntOrNull()?.coerceAtLeast(100_000) ?: 600_000
-        val fingerprint = getSetting("backup_key_fingerprint")?.takeIf { it.isNotBlank() } ?: "UNKNOWN"
-        val encryptLocal = getSetting("backup_encrypt_local")?.toBooleanStrictOrNull() ?: false
+        val pub = getSetting(BackofficeSettingKeys.BACKUP_PUBLIC_KEY)?.takeIf { it.isNotBlank() } ?: return null
+        val wrapped = getSetting(BackofficeSettingKeys.BACKUP_PRIVKEY_WRAPPED)?.takeIf { it.isNotBlank() } ?: return null
+        val salt = getSetting(BackofficeSettingKeys.BACKUP_KDF_SALT)?.takeIf { it.isNotBlank() } ?: return null
+        val iterations = getSetting(BackofficeSettingKeys.BACKUP_KDF_ITERATIONS)?.toIntOrNull()?.coerceAtLeast(100_000) ?: 600_000
+        val fingerprint = getSetting(BackofficeSettingKeys.BACKUP_KEY_FINGERPRINT)?.takeIf { it.isNotBlank() } ?: "UNKNOWN"
+        val encryptLocal = getSetting(BackofficeSettingKeys.BACKUP_ENCRYPT_LOCAL)?.toBooleanStrictOrNull() ?: false
         return BackupEncryptionConfig(
             publicKeyBase64 = pub,
             wrappedPrivateKeyBase64 = wrapped,
@@ -621,49 +622,49 @@ class BackofficeRepository(
 
     fun saveBackupEncryptionConfig(config: BackupEncryptionConfig) {
         transaction {
-            queries.setSetting("backup_public_key", config.publicKeyBase64)
-            queries.setSetting("backup_privkey_wrapped", config.wrappedPrivateKeyBase64)
-            queries.setSetting("backup_kdf_salt", config.kdfSaltBase64)
-            queries.setSetting("backup_kdf_iterations", config.kdfIterations.toString())
-            queries.setSetting("backup_key_fingerprint", config.keyFingerprint)
-            queries.setSetting("backup_encrypt_local", config.encryptLocalSnapshots.toString())
+            queries.setSetting(BackofficeSettingKeys.BACKUP_PUBLIC_KEY, config.publicKeyBase64)
+            queries.setSetting(BackofficeSettingKeys.BACKUP_PRIVKEY_WRAPPED, config.wrappedPrivateKeyBase64)
+            queries.setSetting(BackofficeSettingKeys.BACKUP_KDF_SALT, config.kdfSaltBase64)
+            queries.setSetting(BackofficeSettingKeys.BACKUP_KDF_ITERATIONS, config.kdfIterations.toString())
+            queries.setSetting(BackofficeSettingKeys.BACKUP_KEY_FINGERPRINT, config.keyFingerprint)
+            queries.setSetting(BackofficeSettingKeys.BACKUP_ENCRYPT_LOCAL, config.encryptLocalSnapshots.toString())
         }
     }
 
     fun setEncryptLocalSnapshots(enabled: Boolean) {
-        setSetting("backup_encrypt_local", enabled.toString())
+        setSetting(BackofficeSettingKeys.BACKUP_ENCRYPT_LOCAL, enabled.toString())
     }
 
     fun isBackupIncludeWarehouseEnabled(): Boolean {
-        return getSetting("backup_include_warehouse_db")?.toBooleanStrictOrNull() ?: false
+        return getSetting(BackofficeSettingKeys.BACKUP_INCLUDE_WAREHOUSE_DB)?.toBooleanStrictOrNull() ?: false
     }
 
     fun setBackupIncludeWarehouseEnabled(enabled: Boolean) {
-        setSetting("backup_include_warehouse_db", enabled.toString())
+        setSetting(BackofficeSettingKeys.BACKUP_INCLUDE_WAREHOUSE_DB, enabled.toString())
     }
 
     fun isStorefrontVaultEnabled(): Boolean {
-        return getSetting("storefront_vault_enabled")?.toBooleanStrictOrNull() ?: false
+        return getSetting(BackofficeSettingKeys.STOREFRONT_VAULT_ENABLED)?.toBooleanStrictOrNull() ?: false
     }
 
     fun setStorefrontVaultEnabled(enabled: Boolean) {
-        setSetting("storefront_vault_enabled", enabled.toString())
+        setSetting(BackofficeSettingKeys.STOREFRONT_VAULT_ENABLED, enabled.toString())
     }
 
     fun getLastExternalEncryptedBackupEpochMs(): Long? {
-        return getSetting("last_offpc_encrypted_backup_ms")?.toLongOrNull()?.takeIf { it > 0L }
+        return getSetting(BackofficeSettingKeys.LAST_OFFPC_ENCRYPTED_BACKUP_MS)?.toLongOrNull()?.takeIf { it > 0L }
     }
 
     fun recordExternalEncryptedBackupEpochMs(epochMs: Long = System.currentTimeMillis()) {
-        setSetting("last_offpc_encrypted_backup_ms", epochMs.toString())
+        setSetting(BackofficeSettingKeys.LAST_OFFPC_ENCRYPTED_BACKUP_MS, epochMs.toString())
     }
 
     fun getVaultLastUploadedEpochMs(): Long? {
-        return getSetting("storefront_vault_last_uploaded_ms")?.toLongOrNull()?.takeIf { it > 0L }
+        return getSetting(BackofficeSettingKeys.STOREFRONT_VAULT_LAST_UPLOADED_MS)?.toLongOrNull()?.takeIf { it > 0L }
     }
 
     fun recordVaultLastUploadedEpochMs(epochMs: Long = System.currentTimeMillis()) {
-        setSetting("storefront_vault_last_uploaded_ms", epochMs.toString())
+        setSetting(BackofficeSettingKeys.STOREFRONT_VAULT_LAST_UPLOADED_MS, epochMs.toString())
     }
 
     // =========================================================================

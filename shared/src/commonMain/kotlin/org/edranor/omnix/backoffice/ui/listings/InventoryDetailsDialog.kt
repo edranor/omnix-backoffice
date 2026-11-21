@@ -17,6 +17,7 @@
 
 package org.edranor.omnix.backoffice.ui.listings
 
+import org.edranor.omnix.backoffice.storefront.domain.WarehouseItemStatus
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -273,7 +274,7 @@ fun InventoryDetailsDialog(
                     verticalArrangement = Arrangement.spacedBy(Dimens.spacingMedium),
                 ) {
                     val issues = item.validationIssues()
-                    if (item.status == "FOR_SALE_INVALID" || issues.isNotEmpty()) {
+                    if (item.status == WarehouseItemStatus.FOR_SALE_INVALID.name || issues.isNotEmpty()) {
                         DetailSection(title = "Validation Issues") {
                             val displayIssues = if (issues.isNotEmpty()) {
                                 issues

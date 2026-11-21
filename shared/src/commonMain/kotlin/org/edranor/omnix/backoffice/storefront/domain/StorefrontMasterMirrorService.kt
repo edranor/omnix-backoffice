@@ -1,5 +1,6 @@
 package org.edranor.omnix.backoffice.storefront.domain
 
+import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -327,17 +328,17 @@ internal class StorefrontMasterMirrorService(
         try {
             val encCfg = repository.loadBackupEncryptionConfig()
             controller.setEncryptionConfig(encCfg)
-            val customDir = repository.getSetting("auto_backup_dir")?.trim().orEmpty()
+            val customDir = repository.getSetting(BackofficeSettingKeys.AUTO_BACKUP_DIR)?.trim().orEmpty()
             controller.setAutoBackupDirectory(customDir.ifBlank { null })
 
-            val enabled = repository.getSetting("auto_backup_enabled")
+            val enabled = repository.getSetting(BackofficeSettingKeys.AUTO_BACKUP_ENABLED)
                 ?.trim()
                 ?.toBooleanStrictOrNull() ?: true
             if (enabled && (customDir.isEmpty() || encCfg != null)) {
-                val intervalHours = (repository.getSetting("auto_backup_interval_hours")
+                val intervalHours = (repository.getSetting(BackofficeSettingKeys.AUTO_BACKUP_INTERVAL_HOURS)
                     ?.trim()
                     ?.toIntOrNull() ?: 24).coerceIn(1, 720)
-                val maxRetained = (repository.getSetting("auto_backup_max_retained")
+                val maxRetained = (repository.getSetting(BackofficeSettingKeys.AUTO_BACKUP_MAX_RETAINED)
                     ?.trim()
                     ?.toIntOrNull() ?: 14).coerceIn(1, 365)
                 val includeWarehouse = repository.isBackupIncludeWarehouseEnabled()
@@ -428,7 +429,7 @@ internal class StorefrontMasterMirrorService(
             val ordersCount = repository.getAllStorefrontOrders()
                 .count { !it.status.equals("CHECKOUT_LOCK", ignoreCase = true) }
             val cmsDirty = repository.isStorefrontConfigDirty()
-            val pollIntervalSeconds = (repository.getSetting("storefront_sync_interval")?.toIntOrNull()
+            val pollIntervalSeconds = (repository.getSetting(BackofficeSettingKeys.STOREFRONT_SYNC_INTERVAL)?.toIntOrNull()
                 ?: currentLoopIntervalSeconds()).coerceIn(5, 3600)
             val daemonActive = repository.isDaemonServiceActive() || isSyncLoopActive()
             val lastBackupAt = try {

@@ -334,10 +334,10 @@ class SettingsViewModel(
         val hasCfg = runCatchingNonFatal("SettingsViewModel", "Check storefront config snapshot", false) {
             repository.hasStorefrontConfigSnapshot()
         }
-        val savedOcfImportPath = repository.getSetting("ocf_import_path")?.takeIf { it.isNotBlank() }
-            ?: repository.getSetting("drupal_archive_orders_path")?.takeIf { it.isNotBlank() }
+        val savedOcfImportPath = repository.getSetting(BackofficeSettingKeys.OCF_IMPORT_PATH)?.takeIf { it.isNotBlank() }
+            ?: repository.getSetting(BackofficeSettingKeys.DRUPAL_ARCHIVE_ORDERS_PATH)?.takeIf { it.isNotBlank() }
             ?: ""
-        val savedShopExportPath = repository.getSetting("shop_export_path")?.takeIf { it.isNotBlank() } ?: ""
+        val savedShopExportPath = repository.getSetting(BackofficeSettingKeys.SHOP_EXPORT_PATH)?.takeIf { it.isNotBlank() } ?: ""
 
         if (!preserveFeedback) {
             _feedbackState.value = SettingsFeedbackState()

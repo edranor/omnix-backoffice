@@ -17,6 +17,7 @@
 
 package org.edranor.omnix.backoffice
 
+import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -86,7 +87,7 @@ fun main(args: Array<String>) {
     val db = managedDb.database
     val repository = BackofficeRepository(db)
     val warehouseGateway = SqliteWarehouseGateway(
-        pathProvider = { repository.getSetting("warehouse_db_path") },
+        pathProvider = { repository.getSetting(BackofficeSettingKeys.WAREHOUSE_DB_PATH) },
     )
     val backupManager = managedDb.driver?.let { driver ->
         SqliteDatabaseBackupManager(
@@ -98,18 +99,18 @@ fun main(args: Array<String>) {
     if (backupManager != null) {
         val encConfig = repository.loadBackupEncryptionConfig()
         backupManager.setEncryptionConfig(encConfig)
-        val autoBackupDir = repository.getSetting("auto_backup_dir")?.trim().orEmpty()
+        val autoBackupDir = repository.getSetting(BackofficeSettingKeys.AUTO_BACKUP_DIR)?.trim().orEmpty()
         try {
             backupManager.setAutoBackupDirectory(autoBackupDir.ifBlank { null })
         } catch (_: Exception) {
         }
-        val autoBackupEnabled = repository.getSetting("auto_backup_enabled")
+        val autoBackupEnabled = repository.getSetting(BackofficeSettingKeys.AUTO_BACKUP_ENABLED)
             ?.trim()
             ?.toBooleanStrictOrNull() ?: true
-        val autoBackupHours = (repository.getSetting("auto_backup_interval_hours")
+        val autoBackupHours = (repository.getSetting(BackofficeSettingKeys.AUTO_BACKUP_INTERVAL_HOURS)
             ?.trim()
             ?.toIntOrNull() ?: 24).coerceIn(1, 720)
-        val autoBackupRetained = (repository.getSetting("auto_backup_max_retained")
+        val autoBackupRetained = (repository.getSetting(BackofficeSettingKeys.AUTO_BACKUP_MAX_RETAINED)
             ?.trim()
             ?.toIntOrNull() ?: 14).coerceIn(1, 365)
         val includeWarehouse = repository.isBackupIncludeWarehouseEnabled()
@@ -147,10 +148,10 @@ fun main(args: Array<String>) {
         backupController = backupManager,
     )
     if (repository.isDaemonServiceActive()) {
-        val intervalSec = repository.getSetting("storefront_sync_interval")?.toIntOrNull() ?: 15
+        val intervalSec = repository.getSetting(BackofficeSettingKeys.STOREFRONT_SYNC_INTERVAL)?.toIntOrNull() ?: 15
         orchestrator.startSyncLoop(
-            baseUrlProvider = { repository.getSetting("storefront_url") },
-            tokenProvider = { repository.getSetting("storefront_token") },
+            baseUrlProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
+            tokenProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
             intervalMs = (intervalSec * 1000L).coerceIn(5_000L, 120_000L),
         )
     }
@@ -162,8 +163,8 @@ fun main(args: Array<String>) {
         repository = repository,
         warehouseGateway = warehouseGateway,
         apiClient = apiClient,
-        storefrontBaseUrlProvider = { repository.getSetting("storefront_url") },
-        storefrontTokenProvider = { repository.getSetting("storefront_token") },
+        storefrontBaseUrlProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
+        storefrontTokenProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
     )
     val localServerStartResult = localServer.startIfAvailable(wait = false)
     if (localServerStartResult.isFailure) {
@@ -322,11 +323,11 @@ private fun resolveInitialWindowBounds(repository: BackofficeRepository): Initia
     val defaultWidth = (screenW * 0.90).toInt().coerceIn(minOf(1100, screenW), minOf(1680, screenW))
     val defaultHeight = (screenH * 0.90).toInt().coerceIn(minOf(740, screenH), minOf(1020, screenH))
 
-    val savedW = repository.getSetting("window_width_dp")?.toFloatOrNull()?.toInt()
-    val savedH = repository.getSetting("window_height_dp")?.toFloatOrNull()?.toInt()
-    val savedX = repository.getSetting("window_x_dp")?.toFloatOrNull()
-    val savedY = repository.getSetting("window_y_dp")?.toFloatOrNull()
-    val savedPlacement = repository.getSetting("window_placement")
+    val savedW = repository.getSetting(BackofficeSettingKeys.WINDOW_WIDTH_DP)?.toFloatOrNull()?.toInt()
+    val savedH = repository.getSetting(BackofficeSettingKeys.WINDOW_HEIGHT_DP)?.toFloatOrNull()?.toInt()
+    val savedX = repository.getSetting(BackofficeSettingKeys.WINDOW_X_DP)?.toFloatOrNull()
+    val savedY = repository.getSetting(BackofficeSettingKeys.WINDOW_Y_DP)?.toFloatOrNull()
+    val savedPlacement = repository.getSetting(BackofficeSettingKeys.WINDOW_PLACEMENT)
 
     val width = (savedW ?: defaultWidth).coerceIn(minOf(1080, screenW), screenW)
     val height = (savedH ?: defaultHeight).coerceIn(minOf(700, screenH), screenH)
@@ -392,14 +393,14 @@ private fun captureWindowBoundsSnapshot(windowState: WindowState): WindowBoundsS
 private fun persistWindowBoundsSnapshot(repository: BackofficeRepository, bounds: WindowBoundsSnapshot) {
     try {
         repository.transaction {
-            repository.setSetting("window_placement", bounds.placement.name)
+            repository.setSetting(BackofficeSettingKeys.WINDOW_PLACEMENT, bounds.placement.name)
             if (bounds.widthDp != null && bounds.heightDp != null) {
-                repository.setSetting("window_width_dp", bounds.widthDp.toString())
-                repository.setSetting("window_height_dp", bounds.heightDp.toString())
+                repository.setSetting(BackofficeSettingKeys.WINDOW_WIDTH_DP, bounds.widthDp.toString())
+                repository.setSetting(BackofficeSettingKeys.WINDOW_HEIGHT_DP, bounds.heightDp.toString())
             }
             if (bounds.xDp != null && bounds.yDp != null) {
-                repository.setSetting("window_x_dp", bounds.xDp.toString())
-                repository.setSetting("window_y_dp", bounds.yDp.toString())
+                repository.setSetting(BackofficeSettingKeys.WINDOW_X_DP, bounds.xDp.toString())
+                repository.setSetting(BackofficeSettingKeys.WINDOW_Y_DP, bounds.yDp.toString())
             }
         }
     } catch (_: Exception) {
