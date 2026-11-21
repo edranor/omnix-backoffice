@@ -45,6 +45,55 @@ import org.edranor.omnix.backoffice.storefront.domain.StorefrontTermsPage
 import org.edranor.omnix.backoffice.util.BackofficeLogger
 import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 
+data class SaveListingParams(
+    val inventoryItemId: String,
+    val storefrontListingId: String?,
+    val sku: String,
+    val targetChannel: String = "DIRECT",
+    val channelCustomName: String? = null,
+    val externalListingId: String? = null,
+    val externalListingUrl: String? = null,
+    val showcaseUrl: String? = null,
+    val listingStatus: String = "DRAFT",
+    val askingPrice: Double? = null,
+    val currency: String = "GBP",
+    val allowBestOffer: Boolean = false,
+    val autoAcceptPrice: Double? = null,
+    val minimumOfferPrice: Double? = null,
+    val listingTitleOverride: String? = null,
+    val sellerNotes: String? = null,
+    val payloadJson: String,
+    val lastErrorMessage: String? = null,
+    val lastSyncedAt: String? = null,
+    val createdAt: String? = null,
+)
+
+data class SaveReservationParams(
+    val reservationId: String,
+    val inventoryItemId: String,
+    val storefrontListingId: String?,
+    val sku: String,
+    val itemTitle: String,
+    val buyerName: String,
+    val buyerEmail: String?,
+    val buyerPostalAddress: String?,
+    val paymentMethod: String = "CHEQUE",
+    val agreedPrice: Double,
+    val postageAmount: Double = 0.0,
+    val currency: String = "GBP",
+    val paymentReference: String? = null,
+    val status: String = ReservationStatus.PENDING_PAYMENT.name,
+    val reservedAt: String,
+    val holdExpiresAt: String,
+    val completedAt: String? = null,
+    val notes: String? = null,
+    val sourceInquiryId: String? = null,
+    val dispatchedAt: String? = null,
+    val trackingNumber: String? = null,
+    val trackingCarrier: String? = null,
+    val deliveryMethod: String? = null,
+)
+
 class BackofficeRepository(
     private val db: BackofficeDatabase,
 ) {
@@ -146,6 +195,34 @@ class BackofficeRepository(
 
     private fun normalizeChannel(@Suppress("UNUSED_PARAMETER") channel: String?): String = "DIRECT"
 
+    fun saveListing(params: SaveListingParams) {
+        val effectiveChannel = normalizeChannel(params.targetChannel)
+        withWriteLock {
+            queries.insertOrReplaceListing(
+                inventory_item_id = params.inventoryItemId,
+                storefront_listing_id = params.storefrontListingId,
+                sku = params.sku,
+                target_channel = effectiveChannel,
+                channel_custom_name = params.channelCustomName,
+                external_listing_id = params.externalListingId,
+                external_listing_url = params.externalListingUrl,
+                showcase_url = params.showcaseUrl,
+                listing_status = params.listingStatus,
+                asking_price = params.askingPrice,
+                currency = params.currency,
+                allow_best_offer = if (params.allowBestOffer) 1L else 0L,
+                auto_accept_price = params.autoAcceptPrice,
+                minimum_offer_price = params.minimumOfferPrice,
+                listing_title_override = params.listingTitleOverride,
+                seller_notes = params.sellerNotes,
+                payload_json = params.payloadJson,
+                last_error_message = params.lastErrorMessage,
+                last_synced_at = params.lastSyncedAt,
+                created_at = params.createdAt,
+            )
+        }
+    }
+
     fun saveListing(
         inventoryItemId: String,
         storefrontListingId: String?,
@@ -167,33 +244,30 @@ class BackofficeRepository(
         lastErrorMessage: String? = null,
         lastSyncedAt: String? = null,
         createdAt: String? = null,
-    ) {
-        val effectiveChannel = normalizeChannel(targetChannel)
-        withWriteLock {
-            queries.insertOrReplaceListing(
-                inventory_item_id = inventoryItemId,
-                storefront_listing_id = storefrontListingId,
-                sku = sku,
-                target_channel = effectiveChannel,
-                channel_custom_name = channelCustomName,
-                external_listing_id = externalListingId,
-                external_listing_url = externalListingUrl,
-                showcase_url = showcaseUrl,
-                listing_status = listingStatus,
-                asking_price = askingPrice,
-                currency = currency,
-                allow_best_offer = if (allowBestOffer) 1L else 0L,
-                auto_accept_price = autoAcceptPrice,
-                minimum_offer_price = minimumOfferPrice,
-                listing_title_override = listingTitleOverride,
-                seller_notes = sellerNotes,
-                payload_json = payloadJson,
-                last_error_message = lastErrorMessage,
-                last_synced_at = lastSyncedAt,
-                created_at = createdAt,
-            )
-        }
-    }
+    ) = saveListing(
+        SaveListingParams(
+            inventoryItemId = inventoryItemId,
+            storefrontListingId = storefrontListingId,
+            sku = sku,
+            targetChannel = targetChannel,
+            channelCustomName = channelCustomName,
+            externalListingId = externalListingId,
+            externalListingUrl = externalListingUrl,
+            showcaseUrl = showcaseUrl,
+            listingStatus = listingStatus,
+            askingPrice = askingPrice,
+            currency = currency,
+            allowBestOffer = allowBestOffer,
+            autoAcceptPrice = autoAcceptPrice,
+            minimumOfferPrice = minimumOfferPrice,
+            listingTitleOverride = listingTitleOverride,
+            sellerNotes = sellerNotes,
+            payloadJson = payloadJson,
+            lastErrorMessage = lastErrorMessage,
+            lastSyncedAt = lastSyncedAt,
+            createdAt = createdAt,
+        ),
+    )
 
     fun updateListingStatus(
         inventoryItemId: String,
@@ -347,6 +421,38 @@ class BackofficeRepository(
         return queries.getAllReservations().executeAsList().filter { it.status in listOf(ReservationStatus.PENDING_PAYMENT.name, "PAID_SOLD") }
     }
 
+    fun saveReservation(params: SaveReservationParams) {
+        val resolvedDispatchedAt = params.dispatchedAt
+            ?: if (params.notes?.contains("[Dispatched", ignoreCase = true) == true) (params.completedAt ?: params.reservedAt) else null
+        withWriteLock {
+            queries.insertOrReplaceReservation(
+                reservation_id = params.reservationId,
+                inventory_item_id = params.inventoryItemId,
+                storefront_listing_id = params.storefrontListingId,
+                sku = params.sku,
+                item_title = params.itemTitle,
+                buyer_name = params.buyerName,
+                buyer_email = params.buyerEmail,
+                buyer_postal_address = params.buyerPostalAddress,
+                payment_method = params.paymentMethod,
+                agreed_price = params.agreedPrice,
+                postage_amount = params.postageAmount,
+                currency = params.currency,
+                payment_reference = params.paymentReference,
+                status = params.status,
+                reserved_at = params.reservedAt,
+                hold_expires_at = params.holdExpiresAt,
+                completed_at = params.completedAt,
+                notes = params.notes,
+                source_inquiry_id = params.sourceInquiryId,
+                dispatched_at = resolvedDispatchedAt,
+                tracking_number = params.trackingNumber,
+                tracking_carrier = params.trackingCarrier,
+                delivery_method = params.deliveryMethod,
+            )
+        }
+    }
+
     fun saveReservation(
         reservationId: String,
         inventoryItemId: String,
@@ -371,37 +477,33 @@ class BackofficeRepository(
         trackingNumber: String? = null,
         trackingCarrier: String? = null,
         deliveryMethod: String? = null,
-    ) {
-        val resolvedDispatchedAt = dispatchedAt
-            ?: if (notes?.contains("[Dispatched", ignoreCase = true) == true) (completedAt ?: reservedAt) else null
-        withWriteLock {
-            queries.insertOrReplaceReservation(
-                reservation_id = reservationId,
-                inventory_item_id = inventoryItemId,
-                storefront_listing_id = storefrontListingId,
-                sku = sku,
-                item_title = itemTitle,
-                buyer_name = buyerName,
-                buyer_email = buyerEmail,
-                buyer_postal_address = buyerPostalAddress,
-                payment_method = paymentMethod,
-                agreed_price = agreedPrice,
-                postage_amount = postageAmount,
-                currency = currency,
-                payment_reference = paymentReference,
-                status = status,
-                reserved_at = reservedAt,
-                hold_expires_at = holdExpiresAt,
-                completed_at = completedAt,
-                notes = notes,
-                source_inquiry_id = sourceInquiryId,
-                dispatched_at = resolvedDispatchedAt,
-                tracking_number = trackingNumber,
-                tracking_carrier = trackingCarrier,
-                delivery_method = deliveryMethod,
-            )
-        }
-    }
+    ) = saveReservation(
+        SaveReservationParams(
+            reservationId = reservationId,
+            inventoryItemId = inventoryItemId,
+            storefrontListingId = storefrontListingId,
+            sku = sku,
+            itemTitle = itemTitle,
+            buyerName = buyerName,
+            buyerEmail = buyerEmail,
+            buyerPostalAddress = buyerPostalAddress,
+            paymentMethod = paymentMethod,
+            agreedPrice = agreedPrice,
+            postageAmount = postageAmount,
+            currency = currency,
+            paymentReference = paymentReference,
+            status = status,
+            reservedAt = reservedAt,
+            holdExpiresAt = holdExpiresAt,
+            completedAt = completedAt,
+            notes = notes,
+            sourceInquiryId = sourceInquiryId,
+            dispatchedAt = dispatchedAt,
+            trackingNumber = trackingNumber,
+            trackingCarrier = trackingCarrier,
+            deliveryMethod = deliveryMethod,
+        ),
+    )
 
     fun updateReservationStatus(
         reservationId: String,

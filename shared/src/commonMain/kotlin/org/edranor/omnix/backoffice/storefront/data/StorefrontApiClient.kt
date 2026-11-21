@@ -88,7 +88,7 @@ private data class TestEmailRequest(
 )
 
 class StorefrontApiClient(
-    private val client: HttpClient = HttpClient {
+    internal val client: HttpClient = HttpClient {
         followRedirects = false
         install(HttpTimeout) {
             requestTimeoutMillis = 15_000L
@@ -97,7 +97,7 @@ class StorefrontApiClient(
         }
     },
 ) {
-    private val json = Json {
+    internal val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
         coerceInputValues = true
@@ -142,9 +142,9 @@ class StorefrontApiClient(
     private fun isLoopbackHost(host: String?): Boolean =
         host in LOOPBACK_HOSTS
 
-    private fun normalizeBaseUrl(url: String): String = resolveBaseUrl(url)
+    internal fun normalizeBaseUrl(url: String): String = resolveBaseUrl(url)
 
-    private suspend inline fun <T> runApiCall(block: suspend () -> Result<T>): Result<T> {
+    internal suspend inline fun <T> runApiCall(block: suspend () -> Result<T>): Result<T> {
         return try {
             block()
         } catch (e: CancellationException) {
@@ -154,7 +154,7 @@ class StorefrontApiClient(
         }
     }
 
-    private suspend inline fun executeWithRedirectRetry(
+    internal suspend inline fun executeWithRedirectRetry(
         baseUrl: String,
         crossinline requestBlock: suspend (resolvedBaseUrl: String) -> HttpResponse,
     ): HttpResponse {
@@ -183,7 +183,7 @@ class StorefrontApiClient(
         return response
     }
 
-    private suspend fun executeRequest(
+    internal suspend fun executeRequest(
         baseUrl: String,
         httpMethod: HttpMethod,
         path: String,
@@ -205,7 +205,7 @@ class StorefrontApiClient(
         }
     }
 
-    private suspend fun safeBodyAsText(response: HttpResponse): String {
+    internal suspend fun safeBodyAsText(response: HttpResponse): String {
         return try {
             response.bodyAsText()
         } catch (e: CancellationException) {
@@ -237,7 +237,7 @@ class StorefrontApiClient(
         }
     }
 
-    private fun buildHttpFailure(
+    internal fun buildHttpFailure(
         operation: String?,
         status: HttpStatusCode,
         body: String,
@@ -257,7 +257,7 @@ class StorefrontApiClient(
         return IllegalStateException(formatted)
     }
 
-    private suspend fun <Res> requestDecoded(
+    internal suspend fun <Res> requestDecoded(
         baseUrl: String,
         httpMethod: HttpMethod,
         path: String,
@@ -289,7 +289,7 @@ class StorefrontApiClient(
         }
     }
 
-    private suspend fun <Req, Res> requestJson(
+    internal suspend fun <Req, Res> requestJson(
         baseUrl: String,
         httpMethod: HttpMethod,
         path: String,
@@ -327,7 +327,7 @@ class StorefrontApiClient(
         }
     }
 
-    private suspend fun requestUnit(
+    internal suspend fun requestUnit(
         baseUrl: String,
         httpMethod: HttpMethod,
         path: String,
@@ -352,7 +352,7 @@ class StorefrontApiClient(
         }
     }
 
-    private suspend fun <Req> requestUnitJson(
+    internal suspend fun <Req> requestUnitJson(
         baseUrl: String,
         httpMethod: HttpMethod,
         path: String,
@@ -429,498 +429,6 @@ class StorefrontApiClient(
             blankFallback = { config },
         )
 
-    suspend fun checkImages(baseUrl: String, token: String, hashes: List<String>): Result<List<String>> {
-        if (hashes.isEmpty()) return Result.success(emptyList())
-        return requestJson(
-            baseUrl = baseUrl,
-            httpMethod = HttpMethod.Post,
-            path = "/api/v1/images/check",
-            token = token,
-            requestSerializer = ImagesCheckRequest.serializer(),
-            requestBody = ImagesCheckRequest(hashes),
-            responseDeserializer = ImagesCheckResponse.serializer(),
-            operation = "Check images",
-        ).map { it.missing }
-    }
-
-    suspend fun uploadImage(
-        baseUrl: String,
-        token: String,
-        hash: String,
-        bytes: ByteArray,
-        mimeType: String = "image/jpeg",
-    ): Result<Unit> {
-        val parsedMime = try {
-            ContentType.parse(mimeType)
-        } catch (_: Exception) {
-            ContentType.Application.OctetStream
-        }
-        return requestUnit(
-            baseUrl = baseUrl,
-            httpMethod = HttpMethod.Post,
-            path = "/api/v1/images",
-            token = token,
-            expectedStatuses = STATUS_OK_OR_CREATED,
-            operation = "Upload image",
-        ) {
-            header("X-Image-Hash", hash)
-            header("X-Image-Sha256", hash)
-            contentType(parsedMime)
-            setBody(bytes)
-        }
-    }
-
-    suspend fun fetchImageBytes(
-        baseUrl: String,
-        pathOrUrl: String,
-    ): Result<ByteArray> = runApiCall {
-        val trimmed = pathOrUrl.trim()
-        val response = executeWithRedirectRetry(baseUrl) { resolvedBase ->
-            val fullUrl = when {
-                trimmed.startsWith("http://", ignoreCase = true) ||
-                    trimmed.startsWith("https://", ignoreCase = true) -> trimmed
-                trimmed.startsWith("/") -> "$resolvedBase$trimmed"
-                else -> "$resolvedBase/api/v1/images/$trimmed"
-            }
-            client.request(fullUrl) { method = HttpMethod.Get }
-        }
-        if (response.status == HttpStatusCode.OK) {
-            Result.success(response.body<ByteArray>())
-        } else {
-            Result.failure(buildHttpFailure("Fetch image", response.status, safeBodyAsText(response)))
-        }
-    }
-
-    suspend fun publishListing(
-        baseUrl: String,
-        token: String,
-        payload: ListingPayload,
-        queueMode: Boolean = false,
-    ): Result<ListingResponse> =
-        requestJson(
-            baseUrl = baseUrl,
-            httpMethod = HttpMethod.Post,
-            path = if (queueMode) "/api/v1/listings?mode=queue" else "/api/v1/listings",
-            token = token,
-            requestSerializer = ListingPayload.serializer(),
-            requestBody = payload,
-            responseDeserializer = ListingResponse.serializer(),
-            expectedStatuses = STATUS_OK_OR_CREATED,
-            operation = "Publish listing",
-        )
-
-    suspend fun updateListing(
-        baseUrl: String,
-        token: String,
-        listingId: String,
-        payload: ListingPayload,
-    ): Result<ListingResponse> =
-        requestJson(
-            baseUrl = baseUrl,
-            httpMethod = HttpMethod.Put,
-            path = "/api/v1/listings/$listingId",
-            token = token,
-            requestSerializer = ListingPayload.serializer(),
-            requestBody = payload,
-            responseDeserializer = ListingResponse.serializer(),
-            operation = "Update listing",
-        )
-
-    suspend fun getListings(
-        baseUrl: String,
-        token: String,
-        status: String? = null,
-    ): Result<List<StorefrontRemoteListing>> =
-        requestDecoded(
-            baseUrl = baseUrl,
-            httpMethod = HttpMethod.Get,
-            path = "/api/v1/listings",
-            token = token,
-            deserializer = StorefrontRemoteListingsResponse.serializer(),
-            operation = "Fetch listings",
-        ) {
-            if (!status.isNullOrBlank() && !status.equals("all", ignoreCase = true)) {
-                parameter("status", status)
-            }
-        }.map { it.listings }
-
-    suspend fun endListing(
-        baseUrl: String,
-        token: String,
-        listingId: String,
-        purge: Boolean = false,
-    ): Result<Unit> =
-        requestUnit(
-            baseUrl = baseUrl,
-            httpMethod = HttpMethod.Delete,
-            path = "/api/v1/listings/$listingId",
-            token = token,
-            operation = "End listing",
-        ) {
-            contentType(ContentType.Application.Json)
-            if (purge) {
-                parameter("purge", "true")
-            }
-        }
-
-    suspend fun purgeAllListings(
-        baseUrl: String,
-        token: String,
-        purge: Boolean = true,
-        purgeOrders: Boolean = false,
-        purgeCustomers: Boolean = false,
-    ): Result<PurgeListingsResponse> =
-        requestDecoded(
-            baseUrl = baseUrl,
-            httpMethod = HttpMethod.Delete,
-            path = "/api/v1/listings",
-            token = token,
-            deserializer = PurgeListingsResponse.serializer(),
-            expectedStatuses = STATUS_OK_OR_NO_CONTENT,
-            operation = "Purge listings",
-            blankFallback = { PurgeListingsResponse() },
-        ) {
-            contentType(ContentType.Application.Json)
-            if (purge) parameter("purge", "true")
-            if (purgeOrders) parameter("purgeOrders", "true")
-            if (purgeCustomers) parameter("purgeCustomers", "true")
-        }
-
-    suspend fun purgeAllOrders(
-        baseUrl: String,
-        token: String,
-    ): Result<Int> = runApiCall {
-        val response = executeRequest(
-            baseUrl = baseUrl,
-            httpMethod = HttpMethod.Delete,
-            path = "/api/v1/orders?purge=true",
-            token = token,
-        ) {
-            contentType(ContentType.Application.Json)
-        }
-        val bodyText = safeBodyAsText(response)
-        if (response.status in STATUS_OK_OR_NO_CONTENT) {
-            val cleared = if (bodyText.isNotBlank()) {
-                try {
-                    json.decodeFromString(PurgeListingsResponse.serializer(), bodyText).clearedOrdersCount
-                } catch (_: Exception) {
-                    0
-                }
-            } else {
-                0
-            }
-            Result.success(cleared)
-        } else {
-            Result.failure(buildHttpFailure("Purge orders", response.status, bodyText))
-        }
-    }
-
-    suspend fun purgeAllCustomers(
-        baseUrl: String,
-        token: String,
-    ): Result<Int> = runApiCall {
-        val response = executeRequest(
-            baseUrl = baseUrl,
-            httpMethod = HttpMethod.Delete,
-            path = "/api/v1/customers?purge=true",
-            token = token,
-        ) {
-            contentType(ContentType.Application.Json)
-        }
-        val bodyText = safeBodyAsText(response)
-        if (response.status in STATUS_OK_OR_NO_CONTENT) {
-            val cleared = if (bodyText.isNotBlank()) {
-                try {
-                    json.decodeFromString(PurgeListingsResponse.serializer(), bodyText).clearedCustomersCount
-                } catch (_: Exception) {
-                    0
-                }
-            } else {
-                0
-            }
-            Result.success(cleared)
-        } else {
-            Result.failure(buildHttpFailure("Purge customers", response.status, bodyText))
-        }
-    }
-
-    suspend fun publishListingsBatch(
-        baseUrl: String,
-        token: String,
-        payloads: List<ListingPayload>,
-    ): Result<BatchListingResponse> {
-        if (payloads.isEmpty()) {
-            return Result.success(BatchListingResponse(total = 0, successful = 0, failed = 0))
-        }
-        return requestJson(
-            baseUrl = baseUrl,
-            httpMethod = HttpMethod.Post,
-            path = "/api/v1/listings/batch",
-            token = token,
-            requestSerializer = BatchListingRequest.serializer(),
-            requestBody = BatchListingRequest(listings = payloads),
-            responseDeserializer = BatchListingResponse.serializer(),
-            expectedStatuses = STATUS_OK_OR_CREATED,
-            operation = "Batch publish",
-        )
-    }
-
-    suspend fun pullUpdates(
-        baseUrl: String,
-        token: String,
-        sinceCursor: String? = null,
-    ): Result<SyncUpdatesResponse> =
-        requestDecoded(
-            baseUrl = baseUrl,
-            httpMethod = HttpMethod.Get,
-            path = "/api/v1/sync/updates",
-            token = token,
-            deserializer = SyncUpdatesResponse.serializer(),
-            operation = "Pull updates",
-        ) {
-            if (!sinceCursor.isNullOrBlank()) {
-                parameter("since", sinceCursor)
-            }
-        }
-
-    suspend fun ackUpdates(
-        baseUrl: String,
-        token: String,
-        cursor: String,
-    ): Result<Unit> =
-        requestUnitJson(
-            baseUrl = baseUrl,
-            httpMethod = HttpMethod.Post,
-            path = "/api/v1/sync/ack",
-            token = token,
-            requestSerializer = SyncAckRequest.serializer(),
-            requestBody = SyncAckRequest(cursor),
-            operation = "Ack updates",
-        )
-
-    suspend fun getCustomers(
-        baseUrl: String,
-        token: String,
-    ): Result<List<StorefrontCustomerDto>> =
-        requestDecoded(
-            baseUrl = baseUrl,
-            httpMethod = HttpMethod.Get,
-            path = "/api/v1/customers",
-            token = token,
-            deserializer = StorefrontCustomersResponse.serializer(),
-            operation = "Get customers",
-        ).map { it.customers }
-
-    suspend fun updateCustomer(
-        baseUrl: String,
-        token: String,
-        request: UpdateStorefrontCustomerRequest,
-    ): Result<Unit> =
-        requestUnitJson(
-            baseUrl = baseUrl,
-            httpMethod = HttpMethod.Patch,
-            path = "/api/v1/customers",
-            token = token,
-            requestSerializer = UpdateStorefrontCustomerRequest.serializer(),
-            requestBody = request,
-            operation = "Update customer",
-        )
-
-    suspend fun getOrders(
-        baseUrl: String,
-        token: String,
-    ): Result<List<StorefrontOrderDto>> =
-        requestDecoded(
-            baseUrl = baseUrl,
-            httpMethod = HttpMethod.Get,
-            path = "/api/v1/orders",
-            token = token,
-            deserializer = StorefrontOrdersResponse.serializer(),
-            operation = "Get orders",
-        ).map { it.orders }
-
-    suspend fun updateOrder(
-        baseUrl: String,
-        token: String,
-        request: UpdateStorefrontOrderRequest,
-    ): Result<Unit> =
-        requestUnitJson(
-            baseUrl = baseUrl,
-            httpMethod = HttpMethod.Patch,
-            path = "/api/v1/orders",
-            token = token,
-            requestSerializer = UpdateStorefrontOrderRequest.serializer(),
-            requestBody = request,
-            operation = "Update order",
-        )
-
-    suspend fun restoreCustomers(
-        baseUrl: String,
-        token: String,
-        customers: List<StorefrontCustomerDto>,
-    ): Result<RestoreCustomersResponse> {
-        if (customers.isEmpty()) {
-            return Result.success(RestoreCustomersResponse(upsertedCount = 0, addressCount = 0, status = "OK"))
-        }
-        return runApiCall {
-            var totalUpserted = 0
-            var totalAddresses = 0
-            for (chunk in customers.chunked(50)) {
-                val res = requestJson(
-                    baseUrl = baseUrl,
-                    httpMethod = HttpMethod.Post,
-                    path = "/api/v1/customers",
-                    token = token,
-                    requestSerializer = RestoreCustomersRequest.serializer(),
-                    requestBody = RestoreCustomersRequest(customers = chunk),
-                    responseDeserializer = RestoreCustomersResponse.serializer(),
-                    expectedStatuses = STATUS_OK_OR_CREATED,
-                    operation = "Restore customers",
-                )
-                val parsed = res.getOrElse { return@runApiCall Result.failure(it) }
-                totalUpserted += parsed.upsertedCount
-                totalAddresses += parsed.addressCount
-            }
-            Result.success(
-                RestoreCustomersResponse(
-                    upsertedCount = totalUpserted,
-                    addressCount = totalAddresses,
-                    status = "OK",
-                ),
-            )
-        }
-    }
-
-    suspend fun restoreOrders(
-        baseUrl: String,
-        token: String,
-        orders: List<StorefrontOrderDto>,
-    ): Result<RestoreOrdersResponse> {
-        if (orders.isEmpty()) {
-            return Result.success(RestoreOrdersResponse(upsertedCount = 0, itemCount = 0, status = "OK"))
-        }
-        return runApiCall {
-            var totalUpserted = 0
-            var totalItems = 0
-            for (chunk in orders.chunked(50)) {
-                val res = requestJson(
-                    baseUrl = baseUrl,
-                    httpMethod = HttpMethod.Post,
-                    path = "/api/v1/orders",
-                    token = token,
-                    requestSerializer = RestoreOrdersRequest.serializer(),
-                    requestBody = RestoreOrdersRequest(orders = chunk),
-                    responseDeserializer = RestoreOrdersResponse.serializer(),
-                    expectedStatuses = STATUS_OK_OR_CREATED,
-                    operation = "Restore orders",
-                )
-                val parsed = res.getOrElse { return@runApiCall Result.failure(it) }
-                totalUpserted += parsed.upsertedCount
-                totalItems += parsed.itemCount
-            }
-            Result.success(
-                RestoreOrdersResponse(
-                    upsertedCount = totalUpserted,
-                    itemCount = totalItems,
-                    status = "OK",
-                ),
-            )
-        }
-    }
-
-    private suspend fun postOcfChunkWithFallback(
-        baseUrl: String,
-        token: String,
-        body: String,
-    ): HttpResponse {
-        val primary = executeRequest(
-            baseUrl = baseUrl,
-            httpMethod = HttpMethod.Post,
-            path = "/api/v1/migration/ocf",
-            token = token,
-        ) {
-            contentType(ContentType.Application.Json)
-            setBody(body)
-        }
-        if (primary.status != HttpStatusCode.NotFound) {
-            return primary
-        }
-        // Fallback for older Storefront instances that only expose the legacy endpoint
-        return executeRequest(
-            baseUrl = baseUrl,
-            httpMethod = HttpMethod.Post,
-            path = "/api/v1/migration/drupal",
-            token = token,
-        ) {
-            contentType(ContentType.Application.Json)
-            setBody(body)
-        }
-    }
-
-    suspend fun importOcfArchive(
-        baseUrl: String,
-        token: String,
-        rawJson: String,
-    ): Result<OcfMigrationResponse> = runApiCall {
-        val parsed = try {
-            if (rawJson.length > 200_000) {
-                OcfArchiveParser.parse(rawJson)
-            } else {
-                null
-            }
-        } catch (_: Exception) {
-            null
-        }
-        val allOrders = parsed?.orders.orEmpty()
-        if (parsed != null && allOrders.size > 15) {
-            var totalCust = 0
-            var totalOrd = 0
-            var totalItems = 0
-            var anyPagesUpdated = false
-            val chunks = allOrders.chunked(15)
-            for ((idx, chunk) in chunks.withIndex()) {
-                val chunkPayload = OcfDocument(
-                    format = parsed.format ?: "omnix_common_v1",
-                    version = parsed.version ?: "1.0",
-                    source = parsed.source,
-                    exportedAt = parsed.exportedAt,
-                    items = if (idx == 0) parsed.items else emptyList(),
-                    customers = if (idx == 0) parsed.customers.filter { it.email.isNotBlank() } else emptyList(),
-                    orders = chunk,
-                    pages = if (idx == 0) parsed.pages else null,
-                )
-                val chunkBody = json.encodeToString(OcfDocument.serializer(), chunkPayload)
-                val response = postOcfChunkWithFallback(baseUrl, token, chunkBody)
-                val bodyText = safeBodyAsText(response)
-                if (response.status !in STATUS_OK_OR_CREATED) {
-                    return@runApiCall Result.failure(buildHttpFailure("OCF import", response.status, bodyText))
-                }
-                val resObj = json.decodeFromString(OcfMigrationResponse.serializer(), bodyText)
-                totalCust += resObj.importedCustomers
-                totalOrd += resObj.importedOrders
-                totalItems += resObj.importedItems
-                anyPagesUpdated = anyPagesUpdated || resObj.updatedPages
-            }
-            return@runApiCall Result.success(
-                OcfMigrationResponse(
-                    status = "IMPORTED",
-                    format = parsed.format ?: "omnix_common_v1",
-                    importedCustomers = totalCust,
-                    importedOrders = totalOrd,
-                    importedItems = totalItems,
-                    updatedPages = anyPagesUpdated,
-                ),
-            )
-        }
-
-        val response = postOcfChunkWithFallback(baseUrl, token, rawJson)
-        val bodyText = safeBodyAsText(response)
-        if (response.status in STATUS_OK_OR_CREATED) {
-            Result.success(json.decodeFromString(OcfMigrationResponse.serializer(), bodyText))
-        } else {
-            Result.failure(buildHttpFailure("OCF import", response.status, bodyText))
-        }
-    }
 
     suspend fun getPlugins(
         baseUrl: String,
@@ -1021,21 +529,158 @@ class StorefrontApiClient(
             noCache = true,
         )
 
+
+
+    suspend fun checkImages(baseUrl: String, token: String, hashes: List<String>): Result<List<String>> =
+        checkImagesImpl(baseUrl, token, hashes)
+
+    suspend fun uploadImage(
+        baseUrl: String,
+        token: String,
+        hash: String,
+        bytes: ByteArray,
+        mimeType: String = "image/jpeg",
+    ): Result<Unit> =
+        uploadImageImpl(baseUrl, token, hash, bytes, mimeType)
+
+    suspend fun fetchImageBytes(
+        baseUrl: String,
+        pathOrUrl: String,
+    ): Result<ByteArray> =
+        fetchImageBytesImpl(baseUrl, pathOrUrl)
+
+    suspend fun publishListing(
+        baseUrl: String,
+        token: String,
+        payload: ListingPayload,
+        queueMode: Boolean = false,
+    ): Result<ListingResponse> =
+        publishListingImpl(baseUrl, token, payload, queueMode)
+
+    suspend fun updateListing(
+        baseUrl: String,
+        token: String,
+        listingId: String,
+        payload: ListingPayload,
+    ): Result<ListingResponse> =
+        updateListingImpl(baseUrl, token, listingId, payload)
+
+    suspend fun getListings(
+        baseUrl: String,
+        token: String,
+        status: String? = null,
+    ): Result<List<StorefrontRemoteListing>> =
+        getListingsImpl(baseUrl, token, status)
+
+    suspend fun endListing(
+        baseUrl: String,
+        token: String,
+        listingId: String,
+        purge: Boolean = false,
+    ): Result<Unit> =
+        endListingImpl(baseUrl, token, listingId, purge)
+
+    suspend fun purgeAllListings(
+        baseUrl: String,
+        token: String,
+        purge: Boolean = true,
+        purgeOrders: Boolean = false,
+        purgeCustomers: Boolean = false,
+    ): Result<PurgeListingsResponse> =
+        purgeAllListingsImpl(baseUrl, token, purge, purgeOrders, purgeCustomers)
+
+    suspend fun purgeAllOrders(
+        baseUrl: String,
+        token: String,
+    ): Result<Int> =
+        purgeAllOrdersImpl(baseUrl, token)
+
+    suspend fun purgeAllCustomers(
+        baseUrl: String,
+        token: String,
+    ): Result<Int> =
+        purgeAllCustomersImpl(baseUrl, token)
+
+    suspend fun publishListingsBatch(
+        baseUrl: String,
+        token: String,
+        payloads: List<ListingPayload>,
+    ): Result<BatchListingResponse> =
+        publishListingsBatchImpl(baseUrl, token, payloads)
+
+    suspend fun pullUpdates(
+        baseUrl: String,
+        token: String,
+        sinceCursor: String? = null,
+    ): Result<SyncUpdatesResponse> =
+        pullUpdatesImpl(baseUrl, token, sinceCursor)
+
+    suspend fun ackUpdates(
+        baseUrl: String,
+        token: String,
+        cursor: String,
+    ): Result<Unit> =
+        ackUpdatesImpl(baseUrl, token, cursor)
+
     suspend fun postSyncHeartbeat(
         baseUrl: String,
         token: String,
         request: SyncHeartbeatRequest,
     ): Result<SyncHeartbeatResponse> =
-        requestJson(
-            baseUrl = baseUrl,
-            httpMethod = HttpMethod.Post,
-            path = "/api/v1/sync/heartbeat",
-            token = token,
-            requestSerializer = SyncHeartbeatRequest.serializer(),
-            requestBody = request,
-            responseDeserializer = SyncHeartbeatResponse.serializer(),
-            noCache = true,
-        )
+        postSyncHeartbeatImpl(baseUrl, token, request)
+
+    suspend fun listenToSyncStream(
+        baseUrl: String,
+        token: String,
+        onSyncSignal: suspend () -> Unit,
+    ) = listenToSyncStreamImpl(baseUrl, token, onSyncSignal)
+
+    suspend fun getCustomers(
+        baseUrl: String,
+        token: String,
+    ): Result<List<StorefrontCustomerDto>> =
+        getCustomersImpl(baseUrl, token)
+
+    suspend fun updateCustomer(
+        baseUrl: String,
+        token: String,
+        request: UpdateStorefrontCustomerRequest,
+    ): Result<Unit> =
+        updateCustomerImpl(baseUrl, token, request)
+
+    suspend fun getOrders(
+        baseUrl: String,
+        token: String,
+    ): Result<List<StorefrontOrderDto>> =
+        getOrdersImpl(baseUrl, token)
+
+    suspend fun updateOrder(
+        baseUrl: String,
+        token: String,
+        request: UpdateStorefrontOrderRequest,
+    ): Result<Unit> =
+        updateOrderImpl(baseUrl, token, request)
+
+    suspend fun restoreCustomers(
+        baseUrl: String,
+        token: String,
+        customers: List<StorefrontCustomerDto>,
+    ): Result<RestoreCustomersResponse> =
+        restoreCustomersImpl(baseUrl, token, customers)
+
+    suspend fun restoreOrders(
+        baseUrl: String,
+        token: String,
+        orders: List<StorefrontOrderDto>,
+    ): Result<RestoreOrdersResponse> =
+        restoreOrdersImpl(baseUrl, token, orders)
+
+    suspend fun importOcfArchive(
+        baseUrl: String,
+        token: String,
+        rawJson: String,
+    ): Result<OcfMigrationResponse> =
+        importOcfArchiveImpl(baseUrl, token, rawJson)
 
     suspend fun uploadVaultBackup(
         baseUrl: String,
@@ -1043,122 +688,36 @@ class StorefrontApiClient(
         encryptedBytes: ByteArray,
         sha256Hex: String,
         keyFingerprint: String,
-    ): Result<VaultUploadResponseDto> {
-        if (!hasValidVaultMagic(encryptedBytes)) {
-            return Result.failure(
-                IllegalArgumentException("Storefront Vault only accepts client-side encrypted .omnixbak archives."),
-            )
-        }
-        return requestDecoded(
-            baseUrl = baseUrl,
-            httpMethod = HttpMethod.Put,
-            path = "/api/v1/backup/vault",
-            token = token,
-            deserializer = VaultUploadResponseDto.serializer(),
-            expectedStatuses = STATUS_OK_OR_CREATED,
-            noCache = true,
-            blankFallback = {
-                VaultUploadResponseDto(
-                    status = "ok",
-                    sizeBytes = encryptedBytes.size.toLong(),
-                    sha256 = sha256Hex,
-                )
-            },
-        ) {
-            timeout {
-                requestTimeoutMillis = 60_000L
-                socketTimeoutMillis = 60_000L
-            }
-            header("X-Backup-Sha256", sha256Hex)
-            header("X-Backup-Key-Fingerprint", keyFingerprint)
-            contentType(ContentType.Application.OctetStream)
-            setBody(encryptedBytes)
-        }
-    }
+    ): Result<VaultUploadResponseDto> =
+        uploadVaultBackupImpl(baseUrl, token, encryptedBytes, sha256Hex, keyFingerprint)
 
     suspend fun getVaultStatus(
         baseUrl: String,
         token: String,
     ): Result<VaultSnapshotStatusDto> =
-        requestDecoded(
-            baseUrl = baseUrl,
-            httpMethod = HttpMethod.Get,
-            path = "/api/v1/backup/vault/status",
-            token = token,
-            deserializer = VaultSnapshotStatusDto.serializer(),
-            noCache = true,
-        )
+        getVaultStatusImpl(baseUrl, token)
 
     suspend fun downloadLatestVaultBackup(
         baseUrl: String,
         token: String,
-    ): Result<ByteArray> = runApiCall {
-        val response = executeRequest(
-            baseUrl = baseUrl,
-            httpMethod = HttpMethod.Get,
-            path = "/api/v1/backup/vault/latest",
-            token = token,
-            noCache = true,
-        ) {
-            timeout {
-                requestTimeoutMillis = 60_000L
-                socketTimeoutMillis = 60_000L
-            }
-        }
-        if (response.status == HttpStatusCode.OK) {
-            val bytes = response.body<ByteArray>()
-            if (!hasValidVaultMagic(bytes)) {
-                return@runApiCall Result.failure(
-                    IllegalStateException("Downloaded vault payload is not a valid encrypted .omnixbak archive."),
-                )
-            }
-            Result.success(bytes)
-        } else {
-            Result.failure(IllegalStateException(extractErrorMessage(response.status, safeBodyAsText(response))))
-        }
-    }
-
-    suspend fun listenToSyncStream(
-        baseUrl: String,
-        token: String,
-        onSyncSignal: suspend () -> Unit,
-    ) {
-        val url = "${normalizeBaseUrl(baseUrl)}/api/v1/sync/stream"
-        client.prepareGet(url) {
-            timeout {
-                requestTimeoutMillis = Long.MAX_VALUE
-                connectTimeoutMillis = 5_000L
-                socketTimeoutMillis = 60_000L
-            }
-            header(HttpHeaders.Authorization, "Bearer $token")
-            header(HttpHeaders.Accept, "text/event-stream")
-            header(HttpHeaders.CacheControl, "no-cache")
-        }.execute { response ->
-            if (response.status == HttpStatusCode.OK) {
-                val channel = response.bodyAsChannel()
-                while (!channel.isClosedForRead) {
-                    val line = channel.readUTF8Line() ?: break
-                    if (line.startsWith("data:") && !line.contains("\"PING\"")) {
-                        onSyncSignal()
-                    }
-                }
-            }
-        }
-    }
+    ): Result<ByteArray> =
+        downloadLatestVaultBackupImpl(baseUrl, token)
 
     fun close() {
         client.close()
     }
 
-    private fun hasValidVaultMagic(bytes: ByteArray): Boolean =
+    internal fun hasValidVaultMagic(bytes: ByteArray): Boolean =
         bytes.size >= VAULT_MAGIC.size && bytes.copyOfRange(0, VAULT_MAGIC.size).contentEquals(VAULT_MAGIC)
 
-    private companion object {
+    internal companion object {
         val LOOPBACK_HOSTS = setOf("localhost", "127.0.0.1", "::1", "10.0.2.2")
         val REDIRECT_STATUS_CODES = setOf(301, 302, 307, 308)
-        val STATUS_OK_ONLY = setOf(HttpStatusCode.OK)
-        val STATUS_OK_OR_CREATED = setOf(HttpStatusCode.OK, HttpStatusCode.Created)
-        val STATUS_OK_OR_NO_CONTENT = setOf(HttpStatusCode.OK, HttpStatusCode.NoContent)
-        val VAULT_MAGIC = "OMNIXBAK".encodeToByteArray()
     }
 }
+
+
+internal val STATUS_OK_ONLY = setOf(HttpStatusCode.OK)
+internal val STATUS_OK_OR_CREATED = setOf(HttpStatusCode.OK, HttpStatusCode.Created)
+internal val STATUS_OK_OR_NO_CONTENT = setOf(HttpStatusCode.OK, HttpStatusCode.NoContent)
+internal val VAULT_MAGIC = "OMNIXBAK".encodeToByteArray()

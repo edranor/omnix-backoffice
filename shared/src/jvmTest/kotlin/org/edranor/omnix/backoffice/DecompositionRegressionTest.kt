@@ -1165,4 +1165,42 @@ class DecompositionRegressionTest {
             kotlinx.coroutines.Dispatchers.resetMain()
         }
     }
+
+    @Test
+    fun `BackofficeRepository SaveListingParams and SaveReservationParams round-trip cleanly`() {
+        repository.saveListing(
+            org.edranor.omnix.backoffice.storefront.data.SaveListingParams(
+                inventoryItemId = "inv_param_1",
+                storefrontListingId = "sf_param_1",
+                sku = "COIN-P001",
+                listingStatus = "ACTIVE",
+                askingPrice = 42.50,
+                payloadJson = "{}",
+            ),
+        )
+        val savedListing = repository.getListing("inv_param_1")
+        assertNotNull(savedListing)
+        assertEquals("COIN-P001", savedListing.sku)
+        assertEquals(42.50, savedListing.asking_price)
+
+        repository.saveReservation(
+            org.edranor.omnix.backoffice.storefront.data.SaveReservationParams(
+                reservationId = "res_param_1",
+                inventoryItemId = "inv_param_1",
+                storefrontListingId = "sf_param_1",
+                sku = "COIN-P001",
+                itemTitle = "1902 Crown",
+                buyerName = "Alex Collector",
+                buyerEmail = "alex@example.com",
+                buyerPostalAddress = "10 Sample Street",
+                agreedPrice = 42.50,
+                reservedAt = "2026-11-21T10:00:00Z",
+                holdExpiresAt = "2026-11-28T10:00:00Z",
+            ),
+        )
+        val savedRes = repository.getReservation("res_param_1")
+        assertNotNull(savedRes)
+        assertEquals("1902 Crown", savedRes.item_title)
+        assertEquals(ReservationStatus.PENDING_PAYMENT.name, savedRes.status)
+    }
 }
