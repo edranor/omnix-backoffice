@@ -20,6 +20,7 @@ package org.edranor.omnix.backoffice.platform
 import kotlinx.coroutines.runBlocking
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.pdmodel.common.PDRectangle
+import org.apache.pdfbox.text.PDFTextStripper
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipData
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipGenerator
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipLineItem
@@ -392,5 +393,155 @@ class PdfOrderSlipPrinterTest {
             withPhraseFile.delete()
             writeInFile.delete()
         }
+    }
+
+    @Test
+    fun testMultiItemPickingListPaginatesWithoutTruncatingItems() = runBlocking {
+        val pickFile = File.createTempFile("test_multi_pick_", ".pdf")
+        try {
+            val items = (1..40).map { idx ->
+                OrderSlipLineItem(
+                    sku = "PICK-%04d".format(idx),
+                    title = "Historical Specimen #$idx",
+                    price = 12.50,
+                    storageLocation = "Cabinet %02d, Tray %02d".format((idx - 1) / 10 + 1, idx % 10 + 1),
+                    conditionGrade = "EF",
+                )
+            }
+            val order = sampleOrderData(isPaid = true).copy(lineItems = items)
+            assertTrue(printer.generatePickingListPdf(order, pickFile.absolutePath))
+
+            Loader.loadPDF(pickFile).use { doc ->
+                assertTrue(doc.numberOfPages >= 2, "40-item picking list must paginate across >= 2 pages, got ${doc.numberOfPages}")
+                val text = PDFTextStripper().getText(doc)
+                for (idx in 1..40) {
+                    val sku = "PICK-%04d".format(idx)
+                    assertTrue(text.contains(sku), "Missing $sku in paginated picking list PDF")
+                }
+                assertTrue(text.contains("Picked By:"), "Sign-off section must be rendered on final page")
+            }
+        } finally {
+            pickFile.delete()
+        }
+    }
+
+    @Test
+    fun testMultiItemBatchPickingListPaginatesWithoutTruncatingItems() = runBlocking {
+        val batchFile = File.createTempFile("test_multi_batch_pick_", ".pdf")
+        try {
+            val orders = (1..7).map { ordIdx ->
+                val items = (1..5).map { itemIdx ->
+                    val globalIdx = (ordIdx - 1) * 5 + itemIdx
+                    OrderSlipLineItem(
+                        sku = "BATCH-%04d".format(globalIdx),
+                        title = "Batch Specimen #$globalIdx",
+                        price = 10.0,
+                        storageLocation = "Tray %02d".format(globalIdx),
+                    )
+                }
+                sampleOrderData(isPaid = true).copy(
+                    orderRef = "ORD-BATCH-$ordIdx",
+                    buyerName = "Collector $ordIdx",
+                    lineItems = items,
+                )
+            }
+            assertTrue(printer.generateBatchPickingListPdf(orders, batchFile.absolutePath))
+
+            Loader.loadPDF(batchFile).use { doc ->
+                assertTrue(doc.numberOfPages >= 2, "35-item batch picking list must paginate across >= 2 pages, got ${doc.numberOfPages}")
+                val text = PDFTextStripper().getText(doc)
+                for (idx in 1..35) {
+                    val sku = "BATCH-%04d".format(idx)
+                    assertTrue(text.contains(sku), "Missing $sku in paginated batch picking list PDF")
+                }
+                assertTrue(text.contains("Batch Picked By:"), "Batch sign-off must be rendered")
+            }
+        } finally {
+            batchFile.delete()
+        }
+    }
+
+    @Test
+    fun testMultiItemInvoicePaginatesWithoutClippingItemsOrTotals() = runBlocking {
+        val invFile = File.createTempFile("test_multi_inv_", ".pdf")
+        try {
+            val items = (1..35).map { idx ->
+                OrderSlipLineItem(
+                    sku = "INVITEM-%04d".format(idx),
+                    title = "Invoice Coin #$idx",
+                    price = 10.0,
+                )
+            }
+            val invoiceData = sampleOrderData(isPaid = false).copy(
+                isInvoice = true,
+                invoiceNumber = "INV-2026-9999",
+                agreedPrice = 350.0,
+                postageAmount = 5.0,
+                bankDetails = "Bank: Sample Bank | Sort: 00-00-00 | Acc: 00000000",
+                lineItems = items,
+            )
+            assertTrue(printer.generateInvoicePdf(invoiceData, invFile.absolutePath))
+
+            Loader.loadPDF(invFile).use { doc ->
+                assertTrue(doc.numberOfPages >= 2, "35-item invoice must paginate across >= 2 pages, got ${doc.numberOfPages}")
+                val text = PDFTextStripper().getText(doc)
+                for (idx in 1..35) {
+                    val sku = "INVITEM-%04d".format(idx)
+                    assertTrue(text.contains(sku), "Missing $sku in paginated invoice PDF")
+                }
+                assertTrue(text.contains("Total Due:"), "Totals section must not be clipped")
+                assertTrue(text.contains("PAYMENT & BANK REMITTANCE INSTRUCTIONS:"), "Remittance instructions must not be clipped")
+            }
+        } finally {
+            invFile.delete()
+        }
+    }
+
+    @Test
+    fun testPrivateTempDirHardensPermissionsAndPrunesStaleTempFiles() = runBlocking {
+        val privateTempDir = Files.createTempDirectory("omnix-private-print-test-").toFile()
+        System.setProperty("omnix.print.temp.dir", privateTempDir.absolutePath)
+        try {
+            val staleFile = File(privateTempDir, "omnix_stale_old.pdf")
+            staleFile.writeText("stale")
+            staleFile.setLastModified(System.currentTimeMillis() - 2 * 60 * 60 * 1000L)
+
+            val ok = printer.generateEmergencyRecoverySheetPdf(
+                data = BackupRecoverySheetData(
+                    storeName = "Test Store",
+                    storefrontUrl = "https://shop.example.com",
+                    keyFingerprint = "AAAA-BBBB",
+                    createdDate = "2026-11-20",
+                    recoveryPassphrase = "secret-recovery-passphrase-1234",
+                ),
+                outputPath = null,
+            )
+            assertTrue(ok)
+            assertTrue(!staleFile.exists(), "Stale temp files older than 1 hour must be pruned")
+
+            val generatedFiles = privateTempDir.listFiles()?.filter { it.name.startsWith("omnix_recovery_sheet_") }.orEmpty()
+            assertEquals(1, generatedFiles.size, "Temp PDF must be written inside private print temp directory")
+            val generated = generatedFiles.single()
+            if (Files.getFileAttributeView(generated.toPath(), PosixFileAttributeView::class.java) != null) {
+                assertEquals(
+                    EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+                    Files.getPosixFilePermissions(generated.toPath()),
+                    "Recovery sheet temp file must be created owner-only (0600)",
+                )
+            }
+        } finally {
+            System.clearProperty("omnix.print.temp.dir")
+            privateTempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun testTransliteratesCentralEuropeanDiacriticsCleanly() {
+        val sanitized = PdfTextUtils.sanitizeText("Łukasz Żółć — Dvořák, Müller & Co.")
+        assertTrue(sanitized.contains("Lukasz"), "Expected Łukasz -> Lukasz, got: $sanitized")
+        assertTrue(sanitized.contains("Zólc"), "Expected Żółć -> Zólc (preserving Latin-1 ó), got: $sanitized")
+        assertTrue(sanitized.contains("Dvorák"), "Expected Dvořák -> Dvorák (preserving Latin-1 á), got: $sanitized")
+        assertTrue(sanitized.contains("Müller"), "Expected Latin-1 Müller preserved, got: $sanitized")
+        assertTrue(!sanitized.contains("?"), "Transliteration must not produce '?' placeholders: $sanitized")
     }
 }
