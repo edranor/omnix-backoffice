@@ -109,12 +109,14 @@ internal class SettingsTemplatesAndPrintCoordinator(
                 val iban = current.invoiceBankIban
                 if (iban.isNotBlank()) append("  |  IBAN: $iban")
             }
+            val todayIso = org.edranor.omnix.backoffice.platform.PlatformTime.currentLocalDateIso()
+            val dueIso = org.edranor.omnix.backoffice.platform.PlatformTime.addDaysToLocalDateIso(todayIso, current.invoiceDueDays.toLong())
             val sampleData = OrderSlipData(
                 storeName = current.packingSlipHeader.ifBlank { MerchantDefaults.STORE_NAME },
                 storeTagline = current.packingSlipTagline,
                 sellerPostalAddress = current.shippingLabelReturnAddress,
                 reservationId = "sample_inv_001",
-                date = java.time.LocalDate.now().toString(),
+                date = todayIso,
                 sku = "SAMPLE-INV-1",
                 specimenTitle = "1887 Victoria Double Florin Roman I",
                 agreedPrice = 150.0,
@@ -124,14 +126,14 @@ internal class SettingsTemplatesAndPrintCoordinator(
                 buyerPostalAddress = "10 Downing Street\nLondon\nSW1A 2AA",
                 paymentMethod = "INVOICE",
                 paymentReference = "SAMPLE-1001",
-                holdExpiresAt = java.time.LocalDate.now().plusDays(current.invoiceDueDays.toLong()).toString(),
+                holdExpiresAt = dueIso,
                 lineItems = sampleItems,
                 orderRef = "SAMPLE-1001",
                 isPaid = false,
                 isInvoice = true,
                 invoiceNumber = "${current.invoicePrefix}SAMPLE-1001",
-                invoiceDate = java.time.LocalDate.now().toString(),
-                invoiceDueDate = java.time.LocalDate.now().plusDays(current.invoiceDueDays.toLong()).toString(),
+                invoiceDate = todayIso,
+                invoiceDueDate = dueIso,
                 vatRegistrationNumber = current.invoiceVatNumber.ifBlank { null },
                 bankDetails = bankDetails,
                 invoiceFooterNote = current.invoiceFooterNote,

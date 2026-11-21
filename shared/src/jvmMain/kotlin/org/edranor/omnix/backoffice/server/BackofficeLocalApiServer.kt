@@ -89,10 +89,7 @@ class BackofficeLocalApiServer(
     private val storefrontTokenProvider: () -> String? = { null },
     var onShowWindowRequest: (() -> Unit)? = null,
 ) {
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
+    private val json = org.edranor.omnix.backoffice.util.BackofficeJson.Default
 
     internal val lifecycleCoordinator = ListingLifecycleCoordinator(
         repository = repository,

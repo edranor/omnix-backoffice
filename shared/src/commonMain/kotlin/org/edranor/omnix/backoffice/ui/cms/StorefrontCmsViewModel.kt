@@ -40,10 +40,11 @@ import org.edranor.omnix.backoffice.storefront.domain.StorefrontAboutPage
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontBranding
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontConfigPayload
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontContactPage
+import org.edranor.omnix.backoffice.platform.BackofficeCloseable
+import org.edranor.omnix.backoffice.platform.PlatformCollections
+import org.edranor.omnix.backoffice.platform.PlatformCrypto
+import org.edranor.omnix.backoffice.platform.PlatformFiles
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontTermsPage
-import java.io.File
-import java.security.MessageDigest
-import java.util.concurrent.ConcurrentHashMap
 
 data class StorefrontCmsUiState(
     val selectedTab: Int = 0, // 0 = Branding, 1 = Pages (Markdown), 2 = Price Bands
@@ -159,13 +160,13 @@ class StorefrontCmsViewModel(
     private val repository: BackofficeRepository,
     private val apiClient: StorefrontApiClient,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
-) : java.io.Closeable {
+) : BackofficeCloseable {
     override fun close() {
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
     private val _uiState = MutableStateFlow(StorefrontCmsUiState())
     val uiState: StateFlow<StorefrontCmsUiState> = _uiState.asStateFlow()
-    private val imageCache = ConcurrentHashMap<String, ByteArray>()
+    private val imageCache = PlatformCollections.createConcurrentMap<String, ByteArray>()
     private val saveMutex = Mutex()
 
     init {
@@ -805,15 +806,16 @@ class StorefrontCmsViewModel(
 
         // Local static fallback if path starts with "/" (confined to sibling static directory)
         if (key.startsWith("/")) {
-            val staticRoot = File("../omnix-storefront/static")
-            if (staticRoot.exists() && staticRoot.isDirectory) {
+            val staticRoot = "../omnix-storefront/static"
+            if (PlatformFiles.exists(staticRoot) && PlatformFiles.isDirectory(staticRoot)) {
                 try {
-                    val canonicalRoot = staticRoot.canonicalPath
-                    val candidate = File(staticRoot, key.removePrefix("/")).canonicalFile
-                    if ((candidate.path == canonicalRoot || candidate.path.startsWith("$canonicalRoot${File.separator}")) &&
-                        candidate.exists() && candidate.isFile
-                    ) {
-                        val bytes = candidate.readBytes()
+                    val canonicalRoot = PlatformFiles.canonicalPath(staticRoot)
+                    val candidatePath = PlatformFiles.canonicalPath(PlatformFiles.resolveChild(staticRoot, key.removePrefix("/")))
+                    val isInsideRoot = candidatePath == canonicalRoot ||
+                        candidatePath.startsWith("$canonicalRoot/") ||
+                        candidatePath.startsWith("$canonicalRoot\\")
+                    if (isInsideRoot && PlatformFiles.exists(candidatePath) && PlatformFiles.isFile(candidatePath)) {
+                        val bytes = PlatformFiles.readBytes(candidatePath)
                         imageCache[key] = bytes
                         return bytes
                     }
@@ -825,10 +827,8 @@ class StorefrontCmsViewModel(
         return null
     }
 
-    private fun computeSha256Hex(bytes: ByteArray): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
-        return digest.joinToString("") { "%02x".format(it) }
-    }
+    private fun computeSha256Hex(bytes: ByteArray): String =
+        PlatformCrypto.sha256Hex(bytes)
 
     private fun detectMimeType(fileName: String): String {
         val lower = fileName.lowercase()
@@ -846,8 +846,8 @@ class StorefrontCmsViewModel(
         floatRight: Boolean = true,
     ) {
         scope.launch {
-            val file = File(filePath.trim())
-            if (!file.exists() || !file.isFile) {
+            val cleanPath = filePath.trim()
+            if (!PlatformFiles.exists(cleanPath) || !PlatformFiles.isFile(cleanPath)) {
                 _uiState.update {
                     it.copy(
                         feedbackMessage = "Selected image file not found: $filePath",
@@ -866,9 +866,10 @@ class StorefrontCmsViewModel(
             }
 
             try {
-                val bytes = file.readBytes()
+                val bytes = PlatformFiles.readBytes(cleanPath)
                 val hash = computeSha256Hex(bytes)
-                val mimeType = detectMimeType(file.name)
+                val fileName = cleanPath.substringAfterLast('/').substringAfterLast('\\')
+                val mimeType = detectMimeType(fileName)
                 val imagePath = "/api/v1/images/$hash"
 
                 // Persist locally in BackOffice DB + memory cache immediately
@@ -893,7 +894,7 @@ class StorefrontCmsViewModel(
                 }
 
                 val cleanCaption = caption.trim().ifBlank {
-                    file.nameWithoutExtension.replace('-', ' ').replace('_', ' ')
+                    fileName.substringBeforeLast('.').replace('-', ' ').replace('_', ' ')
                 }
                 val altSpec = if (floatRight) "$cleanCaption|float" else cleanCaption
                 val markdownTag = "![$altSpec]($imagePath)"
@@ -960,8 +961,8 @@ class StorefrontCmsViewModel(
         isHeroBanner: Boolean,
     ) {
         scope.launch {
-            val file = File(filePath.trim())
-            if (!file.exists() || !file.isFile) {
+            val cleanPath = filePath.trim()
+            if (!PlatformFiles.exists(cleanPath) || !PlatformFiles.isFile(cleanPath)) {
                 _uiState.update {
                     it.copy(
                         feedbackMessage = "Selected image file not found: $filePath",
@@ -980,9 +981,10 @@ class StorefrontCmsViewModel(
             }
 
             try {
-                val bytes = file.readBytes()
+                val bytes = PlatformFiles.readBytes(cleanPath)
                 val hash = computeSha256Hex(bytes)
-                val mimeType = detectMimeType(file.name)
+                val fileName = cleanPath.substringAfterLast('/').substringAfterLast('\\')
+                val mimeType = detectMimeType(fileName)
                 repository.saveCmsAsset(hash = hash, contentType = mimeType, data = bytes)
                 imageCache[hash] = bytes
                 imageCache["/api/v1/images/$hash"] = bytes

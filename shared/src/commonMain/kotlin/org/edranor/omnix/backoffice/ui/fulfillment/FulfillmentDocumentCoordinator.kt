@@ -146,9 +146,8 @@ internal class FulfillmentDocumentCoordinator(
             }.trim().ifBlank { null }
 
             val invNumber = if (orderRef.startsWith(invoicePrefix)) orderRef else "$invoicePrefix$orderRef"
-            val now = java.time.LocalDate.now()
-            val invDate = now.toString()
-            val invDueDate = now.plusDays(dueDays.toLong()).toString()
+            val invDate = org.edranor.omnix.backoffice.platform.PlatformTime.currentLocalDateIso()
+            val invDueDate = org.edranor.omnix.backoffice.platform.PlatformTime.addDaysToLocalDateIso(invDate, dueDays.toLong())
 
             val invoiceOrderData = baseOrderData.copy(
                 isInvoice = true,

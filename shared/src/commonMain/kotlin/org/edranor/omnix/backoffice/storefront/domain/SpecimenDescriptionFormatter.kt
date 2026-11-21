@@ -95,7 +95,7 @@ fun WarehouseItemSummary.toDerivedDescription(): String {
     )
 }
 
-fun Storefront_listing.toDerivedDescription(json: Json = Json { ignoreUnknownKeys = true }): String? {
+fun Storefront_listing.toDerivedDescription(json: Json = org.edranor.omnix.backoffice.util.BackofficeJson.Default): String? {
     if (payload_json.isNotBlank() && payload_json != "{}") {
         try {
             val payload = json.decodeFromString(ListingPayload.serializer(), payload_json)
@@ -271,7 +271,7 @@ fun WarehouseItemSummary.toDisplayLabel(fallbackSku: String? = null): String {
  */
 fun extractPayloadDescription(
     payloadJson: String?,
-    json: Json = Json { ignoreUnknownKeys = true },
+    json: Json = org.edranor.omnix.backoffice.util.BackofficeJson.Default,
 ): String? {
     if (payloadJson.isNullOrBlank() || payloadJson == "{}") return null
     return try {
@@ -298,7 +298,7 @@ fun extractPayloadDescription(
  */
 fun extractPayloadSku(
     payloadJson: String?,
-    json: Json = Json { ignoreUnknownKeys = true },
+    json: Json = org.edranor.omnix.backoffice.util.BackofficeJson.Default,
 ): String? {
     if (payloadJson.isNullOrBlank() || payloadJson == "{}") return null
     return try {

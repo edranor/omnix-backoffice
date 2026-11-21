@@ -271,14 +271,8 @@ internal class StorefrontEventProcessor(
 
         val resId = "res_${event.eventId.removePrefix("evt_")}"
         val holdDays = (inquiry?.holdDurationDays ?: 14).coerceAtLeast(1)
-        val holdExpiresAt = try {
-            val baseDate = java.time.LocalDate.parse(event.timestamp.take(10))
-            baseDate.plusDays(holdDays.toLong()).toString() + "T23:59:59"
-        } catch (_: Exception) {
-            java.time.LocalDateTime.now()
-                .plusDays(holdDays.toLong())
-                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
-        }
+        val holdExpiresAt = org.edranor.omnix.backoffice.platform.PlatformTime
+            .addDaysToLocalDateIso(event.timestamp.take(10), holdDays.toLong()) + "T23:59:59"
 
         val buyerName = inquiry?.senderName?.takeIf { it.isNotBlank() } ?: "Buyer Reservation"
         val paymentMethod = PaymentMethod.normalizeDbCode(inquiry?.paymentMethod)

@@ -80,7 +80,8 @@ import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontCustomerRe
 import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontOrderRequest
 import org.edranor.omnix.backoffice.storefront.domain.VaultSnapshotStatusDto
 import org.edranor.omnix.backoffice.storefront.domain.VaultUploadResponseDto
-import java.util.concurrent.ConcurrentHashMap
+import org.edranor.omnix.backoffice.platform.PlatformCollections
+import org.edranor.omnix.backoffice.util.BackofficeJson
 
 @Serializable
 private data class TestEmailRequest(
@@ -97,13 +98,9 @@ class StorefrontApiClient(
         }
     },
 ) {
-    internal val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-        coerceInputValues = true
-    }
+    internal val json = BackofficeJson.Default
 
-    private val upgradedBaseUrls = ConcurrentHashMap<String, String>()
+    private val upgradedBaseUrls = PlatformCollections.createConcurrentMap<String, String>()
 
     fun resolveBaseUrl(url: String): String {
         val raw = url.trim().removeSuffix("/")

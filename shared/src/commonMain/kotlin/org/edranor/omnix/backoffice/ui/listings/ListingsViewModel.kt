@@ -84,10 +84,7 @@ class ListingsViewModel(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
-    private val json = Json {
-        ignoreUnknownKeys = true
-        coerceInputValues = true
-    }
+    private val json = org.edranor.omnix.backoffice.util.BackofficeJson.Default
     internal val lifecycleCoordinator = ListingLifecycleCoordinator(
         repository = repository,
         warehouseGateway = warehouseGateway,
@@ -219,12 +216,7 @@ class ListingsViewModel(
             fun filterByWindow(windowCode: String): List<Storefront_listing> {
                 if (windowCode.equals("ALL", ignoreCase = true)) return soldAndEnded
                 val days = windowCode.toLongOrNull() ?: 90L
-                val cutoff = try {
-                    java.time.LocalDateTime.now().minusDays(days)
-                        .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
-                } catch (_: Exception) {
-                    "2000-01-01T00:00:00"
-                }
+                val cutoff = org.edranor.omnix.backoffice.platform.PlatformTime.minusDaysToLocalDateTimeIso(days)
                 return soldAndEnded.filter { listing ->
                     val raw = listing.last_synced_at?.takeIf { it.isNotBlank() }
                         ?: listing.updated_at.takeIf { it.isNotBlank() }

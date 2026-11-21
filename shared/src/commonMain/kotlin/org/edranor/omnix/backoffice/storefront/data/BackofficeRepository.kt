@@ -98,8 +98,8 @@ class BackofficeRepository(
     private val db: BackofficeDatabase,
 ) {
     private val queries = db.backofficeDatabaseQueries
-    private val json = Json { ignoreUnknownKeys = true }
-    private val encodeJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val json = org.edranor.omnix.backoffice.util.BackofficeJson.Default
+    private val encodeJson = org.edranor.omnix.backoffice.util.BackofficeJson.Default
     private val writeLock = java.util.concurrent.locks.ReentrantLock()
 
     init {
@@ -596,10 +596,8 @@ class BackofficeRepository(
     }
 
     companion object {
-        fun currentIsoTimestamp(): String {
-            return java.time.LocalDateTime.now()
-                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
-        }
+        fun currentIsoTimestamp(): String =
+            org.edranor.omnix.backoffice.platform.PlatformTime.currentLocalDateTimeIso()
     }
 
     fun getRecentSyncEvents(limit: Long = 50L): List<Sync_event_log> {

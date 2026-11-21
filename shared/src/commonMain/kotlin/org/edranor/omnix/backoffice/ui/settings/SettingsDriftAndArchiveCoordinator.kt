@@ -19,8 +19,8 @@ import org.edranor.omnix.backoffice.storefront.domain.ListingPricing
 import org.edranor.omnix.backoffice.storefront.domain.OcfArchiveParser
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.storefront.domain.expandUserHomePath
+import org.edranor.omnix.backoffice.platform.PlatformFiles
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
-import java.io.File
 
 internal class SettingsDriftAndArchiveCoordinator(
     private val repository: BackofficeRepository,
@@ -301,8 +301,7 @@ internal class SettingsDriftAndArchiveCoordinator(
         scope.launch {
             val rawInput = (customPath ?: state.value.ocfImportPath).trim()
             val targetPath = expandUserHomePath(rawInput)
-            val file = File(targetPath)
-            if (targetPath.isBlank() || !file.exists() || !file.isFile) {
+            if (targetPath.isBlank() || !PlatformFiles.exists(targetPath) || !PlatformFiles.isFile(targetPath)) {
                 feedbackState.value = SettingsFeedbackState(
                     feedbackMessage = "OCF import file not found at: ${targetPath.ifBlank { "(none)" }}",
                     isError = true,
@@ -310,10 +309,11 @@ internal class SettingsDriftAndArchiveCoordinator(
                 return@launch
             }
 
+            val absPath = PlatformFiles.absolutePath(targetPath)
             state.update {
                 it.copy(
                     isImportingArchive = true,
-                    ocfImportPath = file.absolutePath,
+                    ocfImportPath = absPath,
                 )
             }
             feedbackState.value = SettingsFeedbackState(
@@ -322,7 +322,7 @@ internal class SettingsDriftAndArchiveCoordinator(
             )
 
             try {
-                val rawJson = file.readText()
+                val rawJson = PlatformFiles.readText(targetPath)
                 val existingListingsBySku = repository.getAllListings().associateBy { it.sku }
                 val mirrorSummary = OcfArchiveParser.applyToLocalMirror(
                     rawJson = rawJson,
@@ -335,7 +335,7 @@ internal class SettingsDriftAndArchiveCoordinator(
                 )
                 val parsed = mirrorSummary.parsed
                 orchestrator?.reloadLocalMirrors()
-                repository.setSetting(BackofficeSettingKeys.OCF_IMPORT_PATH, file.absolutePath)
+                repository.setSetting(BackofficeSettingKeys.OCF_IMPORT_PATH, absPath)
 
                 val custCount = repository.countStorefrontCustomers()
                 val ordCount = repository.countStorefrontOrders()

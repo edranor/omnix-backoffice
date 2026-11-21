@@ -26,9 +26,9 @@ interface WarehouseGateway {
 
     fun getResolvedDatabaseNames(): List<String> = emptyList()
 
-    fun getConnectedDatabaseFiles(): List<java.io.File> = emptyList()
+    fun getConnectedDatabasePaths(): List<String> = emptyList()
 
-    suspend fun snapshotConnectedDatabases(targetDir: java.io.File): Result<List<java.io.File>> =
+    suspend fun snapshotConnectedDatabasePaths(targetDirPath: String): Result<List<String>> =
         Result.success(emptyList())
 
     suspend fun getItemById(inventoryItemId: String): WarehouseItemSummary?

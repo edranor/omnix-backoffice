@@ -28,9 +28,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import org.edranor.omnix.backoffice.database.Storefront_listing
+import org.edranor.omnix.backoffice.platform.PlatformCrypto
+import org.edranor.omnix.backoffice.platform.PlatformTime
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
-import java.security.MessageDigest
-import java.time.Instant
 
 @Serializable
 data class OcfItemInventory(
@@ -289,11 +289,7 @@ fun expandUserHomePath(raw: String): String {
 object OcfArchiveParser {
     private val supportedFormats = setOf("omnix_common_v1", "omnix_catalog_v1")
 
-    private val json = Json {
-        ignoreUnknownKeys = true
-        isLenient = true
-        coerceInputValues = true
-    }
+    private val json = org.edranor.omnix.backoffice.util.BackofficeJson.Lenient
 
     fun parse(rawJson: String): OcfDocument {
         val trimmed = rawJson.trim()
@@ -345,7 +341,7 @@ object OcfArchiveParser {
         warehouseGateway: WarehouseGateway? = null,
         existingListingsBySku: Map<String, Storefront_listing> = emptyMap(),
     ): ParsedOcfCommerceData {
-        val now = Instant.now().toString()
+        val now = PlatformTime.currentIsoTimestamp()
         val whAvailable = try {
             warehouseGateway?.isAvailable() == true
         } catch (_: Exception) {
@@ -649,7 +645,7 @@ object OcfArchiveParser {
                     ?: (inv?.sold_to ?: rawItem.sold_to ?: rawItem.soldTo)
                 )?.trim().orEmpty().ifBlank { email.substringBefore('@') }
             val orderDate = (inv?.sold_date ?: rawItem.sold_date ?: rawItem.soldDate ?: attr("sold_date"))?.trim()
-                ?: Instant.now().toString().take(10)
+                ?: PlatformTime.currentIsoTimestamp().take(10)
             val soldPrice = inv?.sold_price ?: rawItem.sold_price ?: rawItem.soldPrice
                 ?: inv?.sell_price ?: rawItem.sell_price ?: rawItem.price ?: 0.0
             val currency = (inv?.currency ?: rawItem.currency).trim().uppercase().ifBlank { "GBP" }
@@ -750,8 +746,6 @@ object OcfArchiveParser {
         )
     }
 
-    private fun deterministicHash(seed: String): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(seed.toByteArray(Charsets.UTF_8))
-        return digest.take(6).joinToString("") { byte -> "%02x".format(byte) }
-    }
+    private fun deterministicHash(seed: String): String =
+        PlatformCrypto.sha256Hex(seed).take(12)
 }

@@ -55,15 +55,12 @@ class StorefrontSyncOrchestrator(
     private val warehouseGateway: WarehouseGateway,
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob()),
     private val backupController: DatabaseBackupController? = null,
-) : java.io.Closeable {
+) : org.edranor.omnix.backoffice.platform.BackofficeCloseable {
     override fun close() {
         stopSyncLoop()
         scope.coroutineContext[Job]?.cancel()
     }
-    private val json = Json {
-        ignoreUnknownKeys = true
-        coerceInputValues = true
-    }
+    private val json = org.edranor.omnix.backoffice.util.BackofficeJson.Default
     private var syncJob: Job? = null
     private var sseJob: Job? = null
     private var sseWorkerJob: Job? = null

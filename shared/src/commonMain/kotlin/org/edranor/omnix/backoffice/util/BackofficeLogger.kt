@@ -18,6 +18,8 @@
 package org.edranor.omnix.backoffice.util
 
 import kotlinx.coroutines.CancellationException
+import org.edranor.omnix.backoffice.platform.logToPlatformStderr
+import kotlin.concurrent.Volatile
 
 enum class BackofficeLogLevel {
     WARN,
@@ -38,6 +40,12 @@ data class BackofficeLogEntry(
 object BackofficeLogger {
     @Volatile
     var listener: ((BackofficeLogEntry) -> Unit)? = null
+
+    fun installDefaultConsoleSinkIfUnset() {
+        if (listener == null) {
+            listener = { entry -> logToPlatformStderr(entry) }
+        }
+    }
 
     fun warn(tag: String, message: String, throwable: Throwable? = null) {
         emit(BackofficeLogLevel.WARN, tag, message, throwable)

@@ -354,8 +354,8 @@ internal class StorefrontMasterMirrorService(
                         topo == BackupStorageTopology.CLOUD_SYNCED_FOLDER ||
                         topo == BackupStorageTopology.SEPARATE_OR_REMOVABLE_VOLUME
                     ) {
-                        val writtenParent = java.io.File(info.path).parentFile?.canonicalFile
-                        val defaultParent = java.io.File(controller.defaultAutoBackupDirectoryPath).canonicalFile
+                        val writtenParent = org.edranor.omnix.backoffice.platform.PlatformFiles.parentCanonicalPath(info.path)
+                        val defaultParent = org.edranor.omnix.backoffice.platform.PlatformFiles.canonicalPath(controller.defaultAutoBackupDirectoryPath)
                         if (writtenParent != defaultParent) {
                             repository.recordExternalEncryptedBackupEpochMs(info.modifiedAtEpochMillis)
                         }
@@ -437,7 +437,7 @@ internal class StorefrontMasterMirrorService(
                     ?.maxByOrNull { it.modifiedAtEpochMillis }
                     ?.modifiedAtEpochMillis
                     ?.takeIf { it > 0L }
-                    ?.let { java.time.Instant.ofEpochMilli(it).toString() }
+                    ?.let { org.edranor.omnix.backoffice.platform.PlatformTime.formatEpochMillisIso(it) }
             } catch (_: Exception) {
                 null
             }
@@ -472,7 +472,7 @@ internal class StorefrontMasterMirrorService(
                     localBackupStatus = backupHealth?.localSnapshotStatus,
                     offPcBackupStatus = backupHealth?.offPcStatus,
                     lastOffPcBackupAt = backupHealth?.offPcLastBackupAtEpochMs?.let {
-                        java.time.Instant.ofEpochMilli(it).toString()
+                        org.edranor.omnix.backoffice.platform.PlatformTime.formatEpochMillisIso(it)
                     },
                     backupEncrypted = backupHealth?.isEncryptionConfigured,
                 ),

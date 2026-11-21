@@ -80,7 +80,6 @@ import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontCustomerRe
 import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontOrderRequest
 import org.edranor.omnix.backoffice.storefront.domain.VaultSnapshotStatusDto
 import org.edranor.omnix.backoffice.storefront.domain.VaultUploadResponseDto
-import java.util.concurrent.ConcurrentHashMap
 
 internal suspend fun StorefrontApiClient.checkImagesImpl(baseUrl: String, token: String, hashes: List<String>): Result<List<String>> {
         if (hashes.isEmpty()) return Result.success(emptyList())

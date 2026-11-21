@@ -523,7 +523,9 @@ class SqliteDatabaseBackupManager(
 
             val warehouseSnapshots = if (includeWarehouseDatabases && warehouseGateway != null) {
                 val whStage = File(stagingDir, "warehouse")
-                val whRes = kotlinx.coroutines.runBlocking { warehouseGateway.snapshotConnectedDatabases(whStage) }
+                val whRes = kotlinx.coroutines.runBlocking {
+                    warehouseGateway.snapshotConnectedDatabasePaths(whStage.absolutePath)
+                }.map { paths -> paths.map(::File) }
                 if (whRes.isFailure) {
                     return Result.failure(
                         IllegalStateException(
@@ -929,7 +931,8 @@ class SqliteDatabaseBackupManager(
         explicitTargetDir: String?,
         stamp: String,
     ): List<String> {
-        val connectedByName = warehouseGateway?.getConnectedDatabaseFiles().orEmpty()
+        val connectedByName = warehouseGateway?.getConnectedDatabasePaths().orEmpty()
+            .map(::File)
             .associateBy { it.name.lowercase() }
         val explicitDir = explicitTargetDir?.trim()?.takeIf { it.isNotBlank() }?.let { File(expandUserHome(it)) }
         val fallbackDir = explicitDir

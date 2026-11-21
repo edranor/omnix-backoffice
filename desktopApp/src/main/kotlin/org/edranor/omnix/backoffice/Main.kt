@@ -71,6 +71,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.system.exitProcess
 
 fun main(args: Array<String>) {
+    org.edranor.omnix.backoffice.util.BackofficeLogger.installDefaultConsoleSinkIfUnset()
     val isDaemon = args.contains("--daemon") || args.contains("--minimized")
 
     // 1. Single-Instance Check

@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.edranor.omnix.backoffice.platform.BackupHealthSummary
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
+import org.edranor.omnix.backoffice.platform.PlatformFiles
 import org.edranor.omnix.backoffice.platform.generateBackupRecoveryPassphrase
 import org.edranor.omnix.backoffice.platform.sha256Hex
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
@@ -15,7 +16,6 @@ import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
-import java.nio.file.Files
 
 internal class SettingsStorefrontVaultCoordinator(
     private val repository: BackofficeRepository,
@@ -110,10 +110,10 @@ internal class SettingsStorefrontVaultCoordinator(
                 isError = false,
             )
 
-            val tempVault = Files.createTempFile("omnix-vault-manual-", ".omnixbak").toFile()
+            val tempVaultPath = PlatformFiles.createTempFile("omnix-vault-manual-", ".omnixbak")
             try {
                 val snapRes = controller.createBackup(
-                    destinationPath = tempVault.absolutePath,
+                    destinationPath = tempVaultPath,
                     encrypt = true,
                     includeWarehouseDatabases = false,
                 )
@@ -125,7 +125,7 @@ internal class SettingsStorefrontVaultCoordinator(
                     )
                     return@launch
                 }
-                val bytes = tempVault.readBytes()
+                val bytes = PlatformFiles.readBytes(tempVaultPath)
                 val sha = sha256Hex(bytes)
                 val upRes = apiClient.uploadVaultBackup(
                     baseUrl = url,
@@ -160,7 +160,7 @@ internal class SettingsStorefrontVaultCoordinator(
                     )
                 }
             } finally {
-                tempVault.delete()
+                PlatformFiles.deleteIfExists(tempVaultPath)
             }
         }
     }
@@ -193,7 +193,7 @@ internal class SettingsStorefrontVaultCoordinator(
                 feedbackMessage = "Downloading encrypted archive from Storefront Vault...",
                 isError = false,
             )
-            val tempFile = Files.createTempFile("omnix-vault-dl-", ".omnixbak").toFile()
+            val tempFilePath = PlatformFiles.createTempFile("omnix-vault-dl-", ".omnixbak")
             val passphraseChars = passphrase.toCharArray()
             try {
                 val dlRes = apiClient.downloadLatestVaultBackup(cleanUrl, cleanToken)
@@ -205,11 +205,11 @@ internal class SettingsStorefrontVaultCoordinator(
                     )
                     return@launch
                 }
-                tempFile.writeBytes(dlRes.getOrThrow())
+                PlatformFiles.writeBytes(tempFilePath, dlRes.getOrThrow())
                 val wasDaemonRunning = connectivityState.value.isDaemonRunning && !repository.isDaemonPaused()
                 orchestrator?.stopSyncLoopAndAwait()
                 val restoreRes = controller.restoreFromBackup(
-                    backupPath = tempFile.absolutePath,
+                    backupPath = tempFilePath,
                     passphrase = passphraseChars,
                     restoreWarehouseDatabases = false,
                     warehouseRestoreTargetDir = null,
@@ -280,7 +280,7 @@ internal class SettingsStorefrontVaultCoordinator(
                 }
             } finally {
                 passphraseChars.fill('\u0000')
-                tempFile.delete()
+                PlatformFiles.deleteIfExists(tempFilePath)
             }
         }
     }

@@ -17,9 +17,10 @@
 
 package org.edranor.omnix.backoffice.export
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import org.edranor.omnix.backoffice.database.Storefront_listing
+import org.edranor.omnix.backoffice.platform.PlatformFiles
+import org.edranor.omnix.backoffice.platform.PlatformTime
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails
 import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
@@ -41,15 +42,8 @@ import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontPayloadBuilder
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontRemoteListing
 import org.edranor.omnix.backoffice.storefront.domain.UnifiedOrderAggregator
+import org.edranor.omnix.backoffice.util.BackofficeJson
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
-import java.io.BufferedOutputStream
-import java.io.File
-import java.io.FileOutputStream
-import java.time.Instant
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 
 data class ShopExportOptions(
     val outputDirectory: String,
@@ -81,30 +75,24 @@ class ShopDataExporter(
     private val repository: BackofficeRepository,
     private val warehouseGateway: WarehouseGateway,
 ) {
-    private val decodeJson = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val decodeJson = BackofficeJson.Lenient
     private val orderAggregator = UnifiedOrderAggregator(repository)
-    private val exportJson = Json {
-        prettyPrint = true
-        encodeDefaults = true
-        explicitNulls = false
-    }
+    private val exportJson = BackofficeJson.Pretty
 
     suspend fun export(options: ShopExportOptions): ShopExportResult {
         val rawBaseDir = expandUserHomePath(options.outputDirectory)
         require(rawBaseDir.isNotBlank()) { "Please choose a valid export folder." }
-        val baseDir = File(rawBaseDir)
-        if (!baseDir.exists()) {
-            baseDir.mkdirs()
+        if (!PlatformFiles.exists(rawBaseDir)) {
+            PlatformFiles.mkdirs(rawBaseDir)
         }
-        require(baseDir.exists() && baseDir.isDirectory) {
-            "Export destination is not a writable folder: ${baseDir.absolutePath}"
+        require(PlatformFiles.exists(rawBaseDir) && PlatformFiles.isDirectory(rawBaseDir)) {
+            "Export destination is not a writable folder: ${PlatformFiles.absolutePath(rawBaseDir)}"
         }
 
-        val now = Instant.now()
-        val stamp = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss").withZone(ZoneOffset.UTC).format(now)
+        val stamp = PlatformTime.currentUtcCompactStamp()
         val bundleName = "omnix_shop_export_$stamp"
-        val bundleDir = File(baseDir, bundleName)
-        bundleDir.mkdirs()
+        val bundleDir = PlatformFiles.resolveChild(rawBaseDir, bundleName)
+        PlatformFiles.mkdirs(bundleDir)
 
         val whAvailable = try {
             warehouseGateway.isAvailable()
@@ -311,7 +299,7 @@ class ShopDataExporter(
             format = "omnix_common_v1",
             version = "1.0",
             source = "Omnix BackOffice Export",
-            exportedAt = now.toString(),
+            exportedAt = PlatformTime.currentIsoTimestamp(),
             metadata = safeMetadata,
             items = ocfItems,
             customers = ocfCustomers,
@@ -322,23 +310,31 @@ class ShopDataExporter(
         val writtenFiles = mutableListOf<String>()
 
         // Write ocf_shop_export.json
-        val ocfJsonFile = File(bundleDir, "ocf_shop_export.json")
-        ocfJsonFile.writeText(exportJson.encodeToString(OcfDocument.serializer(), ocfDoc), Charsets.UTF_8)
+        PlatformFiles.writeText(
+            PlatformFiles.resolveChild(bundleDir, "ocf_shop_export.json"),
+            exportJson.encodeToString(OcfDocument.serializer(), ocfDoc),
+        )
         writtenFiles.add("ocf_shop_export.json")
 
         // Write products.csv
-        val productsCsvFile = File(bundleDir, "products.csv")
-        productsCsvFile.writeText(buildProductsCsv(ocfItems, exportedImageRelByHash), Charsets.UTF_8)
+        PlatformFiles.writeText(
+            PlatformFiles.resolveChild(bundleDir, "products.csv"),
+            buildProductsCsv(ocfItems, exportedImageRelByHash),
+        )
         writtenFiles.add("products.csv")
 
         // Write customers.csv
-        val customersCsvFile = File(bundleDir, "customers.csv")
-        customersCsvFile.writeText(buildCustomersCsv(customers), Charsets.UTF_8)
+        PlatformFiles.writeText(
+            PlatformFiles.resolveChild(bundleDir, "customers.csv"),
+            buildCustomersCsv(customers),
+        )
         writtenFiles.add("customers.csv")
 
         // Write orders.csv
-        val ordersCsvFile = File(bundleDir, "orders.csv")
-        ordersCsvFile.writeText(buildOrdersCsv(orders), Charsets.UTF_8)
+        PlatformFiles.writeText(
+            PlatformFiles.resolveChild(bundleDir, "orders.csv"),
+            buildOrdersCsv(orders),
+        )
         writtenFiles.add("orders.csv")
 
         // Write Markdown pages
@@ -346,11 +342,11 @@ class ShopDataExporter(
         exportedImageRelByHash.values.forEach { rel -> writtenFiles.add(rel) }
 
         val finalOutputPath = if (options.createZipArchive) {
-            val zipFile = File(baseDir, "$bundleName.zip")
-            zipDirectory(bundleDir, zipFile)
-            zipFile.absolutePath
+            val zipPath = PlatformFiles.resolveChild(rawBaseDir, "$bundleName.zip")
+            PlatformFiles.writeZipArchiveFromDirectory(bundleDir, zipPath, rootPrefix = "")
+            PlatformFiles.absolutePath(zipPath)
         } else {
-            bundleDir.absolutePath
+            PlatformFiles.absolutePath(bundleDir)
         }
 
         return ShopExportResult(
@@ -442,7 +438,7 @@ class ShopDataExporter(
     }
 
     private fun writeMarkdownPages(
-        bundleDir: File,
+        bundleDir: String,
         config: StorefrontConfigPayload?,
         writtenFiles: MutableList<String>,
     ): Int {
@@ -470,10 +466,10 @@ class ShopDataExporter(
         ).filter { (_, content) -> content.isNotBlank() }
 
         if (candidates.isEmpty()) return 0
-        val pagesDir = File(bundleDir, "pages")
-        pagesDir.mkdirs()
+        val pagesDir = PlatformFiles.resolveChild(bundleDir, "pages")
+        PlatformFiles.mkdirs(pagesDir)
         for ((name, content) in candidates) {
-            File(pagesDir, name).writeText(content, Charsets.UTF_8)
+            PlatformFiles.writeText(PlatformFiles.resolveChild(pagesDir, name), content)
             writtenFiles.add("pages/$name")
         }
         return candidates.size
@@ -720,13 +716,13 @@ class ShopDataExporter(
         }
     }
 
-    private fun writeImageFile(bundleDir: File, hash: String, bytes: ByteArray): String {
-        val imagesDir = File(bundleDir, "images")
-        imagesDir.mkdirs()
+    private fun writeImageFile(bundleDir: String, hash: String, bytes: ByteArray): String {
+        val imagesDir = PlatformFiles.resolveChild(bundleDir, "images")
+        PlatformFiles.mkdirs(imagesDir)
         val ext = detectImageExtension(bytes)
         val safeHash = hash.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val fileName = "$safeHash.$ext"
-        File(imagesDir, fileName).writeBytes(bytes)
+        PlatformFiles.writeBytes(PlatformFiles.resolveChild(imagesDir, fileName), bytes)
         return "images/$fileName"
     }
 
@@ -755,19 +751,5 @@ class ShopDataExporter(
             return "gif"
         }
         return "jpg"
-    }
-
-    private fun zipDirectory(sourceDir: File, targetZip: File) {
-        ZipOutputStream(BufferedOutputStream(FileOutputStream(targetZip))).use { zos ->
-            val basePath = sourceDir.toPath()
-            sourceDir.walkTopDown()
-                .filter { it.isFile }
-                .forEach { file ->
-                    val relPath = basePath.relativize(file.toPath()).toString().replace('\\', '/')
-                    zos.putNextEntry(ZipEntry(relPath))
-                    file.inputStream().use { input -> input.copyTo(zos) }
-                    zos.closeEntry()
-                }
-        }
     }
 }

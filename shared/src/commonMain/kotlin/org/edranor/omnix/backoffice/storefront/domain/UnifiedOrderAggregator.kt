@@ -22,8 +22,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import org.edranor.omnix.backoffice.database.Storefront_listing
 import org.edranor.omnix.backoffice.database.Storefront_reservation
+import org.edranor.omnix.backoffice.platform.PlatformFiles
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
-import java.io.File
 
 /**
  * Single source of truth for aggregating orders, reservations, and OCF archive orders
@@ -44,16 +44,15 @@ class UnifiedOrderAggregator(
             ?: repository.getSetting(BackofficeSettingKeys.DRUPAL_ARCHIVE_ORDERS_PATH)?.takeIf { it.isNotBlank() }
             ?: return null
         val expandedPath = expandUserHomePath(archivePath)
-        val archiveFile = File(expandedPath)
-        if (!archiveFile.exists() || !archiveFile.isFile) return null
+        if (!PlatformFiles.exists(expandedPath) || !PlatformFiles.isFile(expandedPath)) return null
         return try {
-            val absPath = archiveFile.absolutePath
-            val lastMod = archiveFile.lastModified()
+            val absPath = PlatformFiles.absolutePath(expandedPath)
+            val lastMod = PlatformFiles.lastModifiedMillis(expandedPath)
             val cached = cachedArchive
             if (cached != null && cached.path == absPath && cached.lastModified == lastMod) {
                 cached.document
             } else {
-                OcfArchiveParser.parse(archiveFile.readText()).also { parsed ->
+                OcfArchiveParser.parse(PlatformFiles.readText(expandedPath)).also { parsed ->
                     cachedArchive = CachedArchiveEntry(absPath, lastMod, parsed)
                 }
             }

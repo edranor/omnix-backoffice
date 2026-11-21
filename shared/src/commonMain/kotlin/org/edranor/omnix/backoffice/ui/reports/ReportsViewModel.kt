@@ -27,15 +27,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.Json
+import org.edranor.omnix.backoffice.platform.BackofficeCloseable
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
+import org.edranor.omnix.backoffice.platform.PlatformFiles
+import org.edranor.omnix.backoffice.platform.PlatformTime
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto
 import org.edranor.omnix.backoffice.storefront.domain.UnifiedOrderAggregator
+import org.edranor.omnix.backoffice.util.BackofficeJson
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
-import java.io.File
-import java.time.LocalDate
 import kotlin.math.abs
 
 data class ReportsUiState(
@@ -76,12 +77,12 @@ class ReportsViewModel(
     private val apiClient: StorefrontApiClient,
     private val documentPrinter: DocumentPrinter? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
-    private val referenceDateProvider: () -> LocalDate = { LocalDate.now() },
-) : java.io.Closeable {
+    private val referenceDateProvider: () -> String = { PlatformTime.currentLocalDateIso() },
+) : BackofficeCloseable {
     override fun close() {
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = BackofficeJson.Default
     internal val orderAggregator = UnifiedOrderAggregator(repository)
 
     private val _uiState = MutableStateFlow(ReportsUiState())
@@ -374,19 +375,17 @@ class ReportsViewModel(
     private fun matchesDatePreset(
         dateStr: String,
         preset: ReportDatePreset,
-        today: LocalDate,
+        todayIso: String,
     ): Boolean {
         if (preset == ReportDatePreset.ALL_TIME) return true
-        val itemDate = try {
-            LocalDate.parse(dateStr.take(10))
-        } catch (_: Exception) {
-            return true
-        }
+        val daysAgo = PlatformTime.daysBetweenLocalDates(dateStr.take(10), todayIso) ?: return true
+        val itemYear = dateStr.take(4).toIntOrNull()
+        val todayYear = todayIso.take(4).toIntOrNull()
         return when (preset) {
-            ReportDatePreset.LAST_30_DAYS -> !itemDate.isBefore(today.minusDays(30))
-            ReportDatePreset.LAST_90_DAYS -> !itemDate.isBefore(today.minusDays(90))
-            ReportDatePreset.THIS_YEAR -> itemDate.year == today.year
-            ReportDatePreset.LAST_YEAR -> itemDate.year == today.year - 1
+            ReportDatePreset.LAST_30_DAYS -> daysAgo <= 30L
+            ReportDatePreset.LAST_90_DAYS -> daysAgo <= 90L
+            ReportDatePreset.THIS_YEAR -> itemYear != null && todayYear != null && itemYear == todayYear
+            ReportDatePreset.LAST_YEAR -> itemYear != null && todayYear != null && itemYear == todayYear - 1
             ReportDatePreset.ALL_TIME -> true
         }
     }
@@ -491,23 +490,23 @@ class ReportsViewModel(
         scope.launch {
             try {
                 val csv = generateCsvContent()
-                val file = if (!targetPath.isNullOrBlank()) {
-                    File(targetPath)
+                val outPath = if (!targetPath.isNullOrBlank()) {
+                    targetPath
                 } else {
-                    val userHome = System.getProperty("user.home") ?: "."
-                    val dir = File(userHome, "Documents/Omnix/Reports")
-                    dir.mkdirs()
+                    val userHome = PlatformFiles.userHomePath().ifBlank { "." }
+                    val dir = PlatformFiles.resolveChild(userHome, "Documents/Omnix/Reports")
+                    PlatformFiles.mkdirs(dir)
                     val tplSlug = _uiState.value.selectedTemplate.name.lowercase()
-                    val dateSlug = referenceDateProvider().toString()
-                    File(dir, "omnix_sales_report_${tplSlug}_$dateSlug.csv")
+                    val dateSlug = referenceDateProvider()
+                    PlatformFiles.resolveChild(dir, "omnix_sales_report_${tplSlug}_$dateSlug.csv")
                 }
-                file.parentFile?.mkdirs()
-                file.writeText(csv)
+                PlatformFiles.writeText(outPath, csv)
+                val absPath = PlatformFiles.absolutePath(outPath)
 
                 _uiState.update {
                     it.copy(
-                        lastExportPath = file.absolutePath,
-                        feedbackMessage = "Exported ${_uiState.value.filteredLineItems.size} rows to ${file.absolutePath}",
+                        lastExportPath = absPath,
+                        feedbackMessage = "Exported ${_uiState.value.filteredLineItems.size} rows to $absPath",
                         isError = false,
                     )
                 }

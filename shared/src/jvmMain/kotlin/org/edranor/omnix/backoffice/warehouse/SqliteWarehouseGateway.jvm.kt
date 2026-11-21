@@ -40,7 +40,7 @@ class SqliteWarehouseGateway(
     sellingEnabledProvider: (() -> Boolean)? = null,
 ) : WarehouseGateway, Closeable {
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = org.edranor.omnix.backoffice.util.BackofficeJson.Default
 
     internal val locator = WarehouseDatabaseLocator(
         explicitDatabasePath = explicitDatabasePath,
@@ -64,10 +64,16 @@ class SqliteWarehouseGateway(
     override fun getResolvedDatabaseNames(): List<String> =
         locator.getResolvedDatabaseNames()
 
-    override fun getConnectedDatabaseFiles(): List<File> =
+    override fun getConnectedDatabasePaths(): List<String> =
+        locator.getConnectedDatabaseFiles().map { it.absolutePath }
+
+    override suspend fun snapshotConnectedDatabasePaths(targetDirPath: String): Result<List<String>> =
+        locator.snapshotConnectedDatabases(File(targetDirPath)).map { files -> files.map { it.absolutePath } }
+
+    fun getConnectedDatabaseFiles(): List<File> =
         locator.getConnectedDatabaseFiles()
 
-    override suspend fun snapshotConnectedDatabases(targetDir: File): Result<List<File>> =
+    suspend fun snapshotConnectedDatabases(targetDir: File): Result<List<File>> =
         locator.snapshotConnectedDatabases(targetDir)
 
     fun resolveDatabaseFile(): File? =

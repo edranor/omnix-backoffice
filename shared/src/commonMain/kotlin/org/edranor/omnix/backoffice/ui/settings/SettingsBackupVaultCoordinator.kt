@@ -18,9 +18,9 @@ import org.edranor.omnix.backoffice.platform.generateBackupRecoveryPassphrase
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.storefront.domain.expandUserHomePath
+import org.edranor.omnix.backoffice.platform.PlatformFiles
+import org.edranor.omnix.backoffice.platform.PlatformTime
 import org.edranor.omnix.backoffice.util.runCatchingNonFatal
-import java.io.File
-import java.time.LocalDate
 
 internal class SettingsBackupVaultCoordinator(
     private val repository: BackofficeRepository,
@@ -56,7 +56,7 @@ internal class SettingsBackupVaultCoordinator(
         if (cleanDir.isBlank()) return false
         val defaultPath = backupController?.defaultAutoBackupDirectoryPath?.takeIf { it.isNotBlank() } ?: return true
         return try {
-            File(expandUserHomePath(cleanDir)).canonicalFile != File(defaultPath).canonicalFile
+            PlatformFiles.canonicalPath(expandUserHomePath(cleanDir)) != PlatformFiles.canonicalPath(defaultPath)
         } catch (_: Exception) {
             cleanDir != defaultPath
         }
@@ -70,8 +70,8 @@ internal class SettingsBackupVaultCoordinator(
     ): String? {
         val cleanDir = customDirectory.trim()
         if (cleanDir.isNotEmpty()) {
-            val candidate = File(expandUserHomePath(cleanDir))
-            if (candidate.exists() && !candidate.isDirectory) {
+            val candidatePath = expandUserHomePath(cleanDir)
+            if (PlatformFiles.exists(candidatePath) && !PlatformFiles.isDirectory(candidatePath)) {
                 return "Auto-backup destination must be a folder, not a file."
             }
         }
@@ -226,7 +226,7 @@ internal class SettingsBackupVaultCoordinator(
                 storeName = printersAndTemplatesState.value.packingSlipHeader.ifBlank { "Omnix BackOffice" },
                 storefrontUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: connectivityState.value.storefrontUrl,
                 keyFingerprint = cfg.keyFingerprint,
-                createdDate = LocalDate.now().toString(),
+                createdDate = PlatformTime.currentLocalDateIso(),
                 recoveryPassphrase = passphraseToPrint?.trim()?.takeIf { it.isNotEmpty() },
             )
             val ok = printer.generateEmergencyRecoverySheetPdf(
@@ -334,8 +334,8 @@ internal class SettingsBackupVaultCoordinator(
         val cleanRetained = maxRetained.coerceIn(1, 365)
 
         if (cleanDir.isNotEmpty()) {
-            val candidate = File(expandUserHomePath(cleanDir))
-            if (candidate.exists() && !candidate.isDirectory) {
+            val candidatePath = expandUserHomePath(cleanDir)
+            if (PlatformFiles.exists(candidatePath) && !PlatformFiles.isDirectory(candidatePath)) {
                 feedbackState.value = SettingsFeedbackState(
                     feedbackMessage = "Auto-backup destination must be a folder, not a file.",
                     isError = true,
@@ -403,9 +403,9 @@ internal class SettingsBackupVaultCoordinator(
                         topo == BackupStorageTopology.CLOUD_SYNCED_FOLDER ||
                         topo == BackupStorageTopology.SEPARATE_OR_REMOVABLE_VOLUME
                     ) {
-                        val writtenParent = File(createdBackup.path).parentFile?.canonicalFile
+                        val writtenParent = PlatformFiles.parentCanonicalPath(createdBackup.path)
                         val defaultParent = backupController.defaultAutoBackupDirectoryPath
-                            .takeIf { it.isNotBlank() }?.let { File(it).canonicalFile }
+                            .takeIf { it.isNotBlank() }?.let { PlatformFiles.canonicalPath(it) }
                         if (writtenParent != null && writtenParent != defaultParent) {
                             repository.recordExternalEncryptedBackupEpochMs(createdBackup.modifiedAtEpochMillis)
                         }

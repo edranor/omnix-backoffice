@@ -85,10 +85,7 @@ class ListingLifecycleCoordinator(
     private val repository: BackofficeRepository,
     private val warehouseGateway: WarehouseGateway,
     private val apiClient: StorefrontApiClient,
-    private val json: Json = Json {
-        ignoreUnknownKeys = true
-        coerceInputValues = true
-    },
+    private val json: Json = org.edranor.omnix.backoffice.util.BackofficeJson.Default,
 ) {
     fun isZeroPriceAllowed(): Boolean =
         repository.getSetting(BackofficeSettingKeys.ALLOW_ZERO_PRICE_ITEMS)?.trim('\'', '"', ' ')?.toBooleanStrictOrNull() ?: false

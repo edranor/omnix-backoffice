@@ -44,9 +44,11 @@ import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.storefront.domain.UnifiedOrderAggregator
 import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontOrderRequest
 import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
+import org.edranor.omnix.backoffice.platform.BackofficeCloseable
+import org.edranor.omnix.backoffice.platform.PlatformTime
+import org.edranor.omnix.backoffice.util.BackofficeJson
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
-import java.io.File
 import kotlin.random.Random
 
 class FulfillmentViewModel(
@@ -56,14 +58,11 @@ class FulfillmentViewModel(
     private val documentPrinter: DocumentPrinter? = null,
     private val orchestrator: StorefrontSyncOrchestrator? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
-) : java.io.Closeable {
+) : BackofficeCloseable {
     override fun close() {
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
-    private val json = Json {
-        ignoreUnknownKeys = true
-        coerceInputValues = true
-    }
+    private val json = BackofficeJson.Default
     internal val lifecycleCoordinator = ListingLifecycleCoordinator(
         repository = repository,
         warehouseGateway = warehouseGateway,
@@ -430,9 +429,7 @@ class FulfillmentViewModel(
         scope.launch {
             val resId = "res_${Random.nextInt(100000, 999999)}"
             val nowStr = BackofficeRepository.currentIsoTimestamp()
-            val expireStr = java.time.LocalDateTime.now()
-                .plusDays(holdDurationDays.toLong())
-                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
+            val expireStr = PlatformTime.addDaysToNowLocalDateTimeIso(holdDurationDays.toLong())
 
             val listing = repository.getListing(inventoryItemId)
             val effectiveSourceInquiryId = if (!sourceInquiryId.isNullOrBlank() && repository.getInquiry(sourceInquiryId) != null) {
@@ -746,13 +743,8 @@ class FulfillmentViewModel(
         scope.launch {
             val groupItems = getRelatedOrderReservations(reservation)
             val currentExp = reservation.hold_expires_at
-            val extendedExp = try {
-                val baseDate = java.time.LocalDate.parse(currentExp.take(10))
-                val suffix = currentExp.drop(10).ifBlank { "T12:00:00" }
-                baseDate.plusDays(daysToAdd.toLong()).toString() + suffix
-            } catch (_: Exception) {
-                java.time.LocalDate.now().plusDays(daysToAdd.toLong()).toString() + "T12:00:00"
-            }
+            val suffix = currentExp.drop(10).ifBlank { "T12:00:00" }
+            val extendedExp = PlatformTime.addDaysToLocalDateIso(currentExp.take(10), daysToAdd.toLong()) + suffix
 
             for (item in groupItems) {
                 repository.extendReservationHold(item.reservation_id, extendedExp)

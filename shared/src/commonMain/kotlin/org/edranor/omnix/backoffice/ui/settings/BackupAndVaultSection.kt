@@ -900,12 +900,5 @@ internal fun <T> AutoBackupOptionRow(
     }
 }
 
-internal fun formatBackupEpoch(epochMs: Long): String {
-    return try {
-        java.time.Instant.ofEpochMilli(epochMs)
-            .atZone(java.time.ZoneId.systemDefault())
-            .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
-    } catch (_: Exception) {
-        epochMs.toString()
-    }
-}
+internal fun formatBackupEpoch(epochMs: Long): String =
+    org.edranor.omnix.backoffice.platform.PlatformTime.formatEpochMillisLocalDateTime(epochMs)

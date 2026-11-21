@@ -37,8 +37,9 @@ import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.storefront.domain.UnifiedOrderAggregator
 import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontCustomerRequest
 import org.edranor.omnix.backoffice.util.runCatchingNonFatal
+import org.edranor.omnix.backoffice.platform.BackofficeCloseable
+import org.edranor.omnix.backoffice.platform.PlatformFiles
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
-import java.io.File
 
 data class CustomersUiState(
     val customers: List<StorefrontCustomerDto> = emptyList(),
@@ -64,7 +65,7 @@ class CustomersViewModel(
     private val orchestrator: StorefrontSyncOrchestrator? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val warehouseGateway: WarehouseGateway? = null,
-) : java.io.Closeable {
+) : BackofficeCloseable {
     override fun close() {
         kotlinx.coroutines.CancellationException("CustomersViewModel closed").let { scope.coroutineContext[kotlinx.coroutines.Job]?.cancel(it) }
     }
@@ -261,8 +262,7 @@ class CustomersViewModel(
     fun importOcfData(customPath: String? = null) {
         scope.launch {
             val targetPath = expandUserHomePath((customPath ?: _uiState.value.ocfImportPath).trim())
-            val file = File(targetPath)
-            if (targetPath.isBlank() || !file.exists() || !file.isFile) {
+            if (targetPath.isBlank() || !PlatformFiles.exists(targetPath) || !PlatformFiles.isFile(targetPath)) {
                 _uiState.update {
                     it.copy(
                         feedbackMessage = "OCF file not found at: ${targetPath.ifBlank { "(none)" }}",
@@ -272,17 +272,18 @@ class CustomersViewModel(
                 return@launch
             }
 
+            val absPath = PlatformFiles.absolutePath(targetPath)
             _uiState.update {
                 it.copy(
                     isImportingArchive = true,
-                    ocfImportPath = file.absolutePath,
+                    ocfImportPath = absPath,
                     feedbackMessage = "Importing Omnix Common Format (OCF) customers & orders...",
                     isError = false,
                 )
             }
 
             try {
-                val rawJson = file.readText()
+                val rawJson = PlatformFiles.readText(targetPath)
                 val existingListingsBySku = repository.getAllListings().associateBy { it.sku }
                 val mirrorSummary = OcfArchiveParser.applyToLocalMirror(
                     rawJson = rawJson,
@@ -295,7 +296,7 @@ class CustomersViewModel(
                 )
                 val parsed = mirrorSummary.parsed
                 orchestrator?.reloadLocalMirrors()
-                repository.setSetting(BackofficeSettingKeys.OCF_IMPORT_PATH, file.absolutePath)
+                repository.setSetting(BackofficeSettingKeys.OCF_IMPORT_PATH, absPath)
 
                 val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)?.trim().orEmpty()
                 val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)?.trim().orEmpty()

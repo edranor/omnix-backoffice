@@ -12,12 +12,12 @@ import org.edranor.omnix.backoffice.platform.generateBackupRecoveryPassphrase
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.platform.PlatformCrypto
 import org.edranor.omnix.backoffice.storefront.domain.ApiKeysStatusResponse
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.util.BackofficeLogger
 import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
-import java.security.SecureRandom
 
 internal class SettingsConnectivityCoordinator(
     private val repository: BackofficeRepository,
@@ -36,9 +36,8 @@ internal class SettingsConnectivityCoordinator(
     private val syncMinimumBundleValueToStorefront: suspend (String, String, Double) -> Unit,
 ) {
     private fun generateSecureToken(prefix: String): String {
-        val bytes = ByteArray(32)
-        SecureRandom().nextBytes(bytes)
-        val hex = bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        val bytes = PlatformCrypto.secureRandomBytes(32)
+        val hex = bytes.joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
         return "$prefix$hex"
     }
 

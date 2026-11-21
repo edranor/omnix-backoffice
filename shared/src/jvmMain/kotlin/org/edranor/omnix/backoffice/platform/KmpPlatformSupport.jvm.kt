@@ -1,0 +1,178 @@
+/*
+ * Copyright (C) 2026 Robert Scott
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package org.edranor.omnix.backoffice.platform
+
+import org.edranor.omnix.backoffice.util.BackofficeLogEntry
+import java.io.BufferedOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.Files
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
+import java.util.concurrent.ConcurrentHashMap
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+actual object PlatformCrypto {
+    private val secureRandom = SecureRandom()
+
+    actual fun sha256Hex(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(bytes)
+            .joinToString("") { "%02x".format(it) }
+
+    actual fun sha256Hex(text: String): String =
+        sha256Hex(text.toByteArray(Charsets.UTF_8))
+
+    actual fun secureRandomBytes(size: Int): ByteArray =
+        ByteArray(size).also { secureRandom.nextBytes(it) }
+}
+
+actual object PlatformTime {
+    private val utcStampFormatter = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss").withZone(ZoneOffset.UTC)
+
+    actual fun currentIsoTimestamp(): String = Instant.now().toString()
+
+    actual fun currentUtcCompactStamp(): String = utcStampFormatter.format(Instant.now())
+
+    actual fun currentLocalDateIso(): String = LocalDate.now().toString()
+
+    actual fun currentLocalDateTimeIso(): String =
+        LocalDateTime.now().withNano(0).toString()
+
+    actual fun addDaysToNowLocalDateTimeIso(days: Long): String =
+        LocalDateTime.now().plusDays(days).withNano(0).toString()
+
+    actual fun minusDaysToLocalDateTimeIso(days: Long): String =
+        LocalDateTime.now().minusDays(days).withNano(0).toString()
+
+    actual fun addDaysToLocalDateIso(baseIsoDate: String?, days: Long): String {
+        val base = try {
+            if (!baseIsoDate.isNullOrBlank()) LocalDate.parse(baseIsoDate.take(10)) else LocalDate.now()
+        } catch (_: Exception) {
+            LocalDate.now()
+        }
+        return base.plusDays(days).toString()
+    }
+
+    actual fun daysBetweenLocalDates(startIsoDate: String, endIsoDate: String): Long? =
+        try {
+            val start = LocalDate.parse(startIsoDate.take(10))
+            val end = LocalDate.parse(endIsoDate.take(10))
+            ChronoUnit.DAYS.between(start, end)
+        } catch (_: Exception) {
+            null
+        }
+
+    actual fun formatEpochMillisIso(epochMs: Long): String =
+        Instant.ofEpochMilli(epochMs).toString()
+
+    private val localDisplayFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+
+    actual fun formatEpochMillisLocalDateTime(epochMs: Long): String =
+        try {
+            Instant.ofEpochMilli(epochMs)
+                .atZone(java.time.ZoneId.systemDefault())
+                .format(localDisplayFormatter)
+        } catch (_: Exception) {
+            epochMs.toString()
+        }
+}
+
+actual object PlatformCollections {
+    actual fun <K : Any, V : Any> createConcurrentMap(): MutableMap<K, V> = ConcurrentHashMap()
+}
+
+actual object PlatformFiles {
+    actual fun exists(path: String): Boolean = File(path).exists()
+
+    actual fun isFile(path: String): Boolean = File(path).isFile
+
+    actual fun isDirectory(path: String): Boolean = File(path).isDirectory
+
+    actual fun absolutePath(path: String): String = File(path).absolutePath
+
+    actual fun canonicalPath(path: String): String = File(path).canonicalPath
+
+    actual fun parentCanonicalPath(path: String): String? = File(path).parentFile?.canonicalPath
+
+    actual fun lastModifiedMillis(path: String): Long = File(path).lastModified()
+
+    actual fun readText(path: String): String = File(path).readText()
+
+    actual fun readBytes(path: String): ByteArray = File(path).readBytes()
+
+    actual fun writeText(path: String, content: String) {
+        val f = File(path)
+        f.parentFile?.mkdirs()
+        f.writeText(content)
+    }
+
+    actual fun writeBytes(path: String, bytes: ByteArray) {
+        val f = File(path)
+        f.parentFile?.mkdirs()
+        f.writeBytes(bytes)
+    }
+
+    actual fun mkdirs(path: String) {
+        File(path).mkdirs()
+    }
+
+    actual fun createTempFile(prefix: String, suffix: String): String =
+        Files.createTempFile(prefix, suffix).toFile().absolutePath
+
+    actual fun deleteIfExists(path: String) {
+        try {
+            File(path).delete()
+        } catch (_: Exception) {
+        }
+    }
+
+    actual fun resolveChild(basePath: String, child: String): String =
+        File(basePath, child).path
+
+    actual fun userHomePath(): String = System.getProperty("user.home").orEmpty()
+
+    actual fun writeZipArchiveFromDirectory(sourceDirPath: String, zipOutputPath: String, rootPrefix: String) {
+        val sourceDir = File(sourceDirPath)
+        val zipFile = File(zipOutputPath)
+        zipFile.parentFile?.mkdirs()
+        ZipOutputStream(BufferedOutputStream(FileOutputStream(zipFile))).use { zos ->
+            sourceDir.walkTopDown()
+                .filter { it.isFile }
+                .forEach { file ->
+                    val rel = file.relativeTo(sourceDir).invariantSeparatorsPath
+                    val entryName = if (rootPrefix.isNotBlank()) "$rootPrefix/$rel" else rel
+                    zos.putNextEntry(ZipEntry(entryName))
+                    file.inputStream().use { it.copyTo(zos) }
+                    zos.closeEntry()
+                }
+        }
+    }
+}
+
+actual fun logToPlatformStderr(entry: BackofficeLogEntry) {
+    System.err.println("[${entry.level}] [${entry.tag}] ${entry.message}")
+    entry.throwable?.printStackTrace(System.err)
+}

@@ -141,10 +141,7 @@ object OmnixBackupCrypto {
         PSource.PSpecified.DEFAULT,
     )
 
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
+    private val json = org.edranor.omnix.backoffice.util.BackofficeJson.Default
 
     private val WORD_LIST = listOf(
         "acorn", "amber", "anchor", "arch", "atlas", "autumn", "badge", "basin",
