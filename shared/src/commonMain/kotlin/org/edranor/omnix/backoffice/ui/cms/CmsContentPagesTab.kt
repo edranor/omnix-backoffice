@@ -161,8 +161,12 @@ internal fun ContentPagesTab(
                             MarkdownImageInsertBar(
                                 isUploading = state.isUploadingImage,
                                 filePicker = filePicker,
+                                existingMarkdown = state.aboutMarkdown,
                                 onUploadImage = { path, caption, floatRight ->
                                     viewModel.uploadAndInsertMarkdownImage(path, caption, floatRight)
+                                },
+                                onUpdateCaption = { caption, floatRight ->
+                                    viewModel.updateAboutPageImageMeta(caption, floatRight)
                                 },
                             )
                             Spacer(modifier = Modifier.height(Dimens.spacingSmall))
@@ -401,10 +405,13 @@ internal fun ContentPagesTab(
 private fun MarkdownImageInsertBar(
     isUploading: Boolean,
     filePicker: PlatformFilePicker?,
+    existingMarkdown: String,
     onUploadImage: (filePath: String, caption: String, floatRight: Boolean) -> Unit,
+    onUpdateCaption: (caption: String, floatRight: Boolean) -> Unit,
 ) {
-    var captionText by remember { mutableStateOf("") }
-    var floatRight by remember { mutableStateOf(true) }
+    val existingMeta = remember(existingMarkdown) { extractFirstMarkdownImageMeta(existingMarkdown) }
+    var captionText by remember(existingMeta?.caption) { mutableStateOf(existingMeta?.caption ?: "") }
+    var floatRight by remember(existingMeta?.floatRight) { mutableStateOf(existingMeta?.floatRight ?: true) }
 
     Row(
         modifier = Modifier
@@ -436,12 +443,21 @@ private fun MarkdownImageInsertBar(
             Text("Float Right", fontSize = 11.sp, color = OmnixNavy)
         }
 
+        if (existingMeta != null) {
+            val isDirty = captionText.trim() != existingMeta.caption || floatRight != existingMeta.floatRight
+            OutlinedButton(
+                onClick = { onUpdateCaption(captionText, floatRight) },
+                enabled = isDirty && !isUploading,
+            ) {
+                Text("Update Caption", fontSize = 11.sp)
+            }
+        }
+
         OutlinedButton(
             onClick = {
                 val picked = filePicker?.pickImageFile("Select Image to Upload & Insert")
                 if (picked != null) {
                     onUploadImage(picked, captionText, floatRight)
-                    captionText = ""
                 }
             },
             enabled = !isUploading && filePicker != null,

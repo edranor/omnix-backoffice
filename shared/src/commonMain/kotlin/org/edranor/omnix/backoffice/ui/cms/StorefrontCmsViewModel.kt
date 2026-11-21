@@ -211,6 +211,25 @@ class StorefrontCmsViewModel(
         }
     }
 
+    fun updateAboutPageImageMeta(caption: String, floatRight: Boolean) {
+        _uiState.update { current ->
+            val updatedMd = updateFirstMarkdownImageMeta(
+                markdown = current.aboutMarkdown,
+                caption = caption,
+                floatRight = floatRight,
+            )
+            if (updatedMd == current.aboutMarkdown) {
+                current
+            } else {
+                current.copy(
+                    aboutMarkdown = updatedMd,
+                    feedbackMessage = "About page image caption updated. Click 'Save & Publish' to publish.",
+                    isError = false,
+                )
+            }
+        }
+    }
+
     fun updateTermsPage(
         headline: String? = null,
         termsMarkdown: String? = null,
@@ -1018,4 +1037,44 @@ class StorefrontCmsViewModel(
     fun dismissFeedback() {
         _uiState.update { it.copy(feedbackMessage = null) }
     }
+}
+
+internal data class MarkdownImageMeta(
+    val caption: String,
+    val floatRight: Boolean,
+    val url: String,
+)
+
+private val markdownImageLineRegex = Regex("""^!\[(.*?)\]\((.*?)\)$""")
+
+internal fun extractFirstMarkdownImageMeta(markdown: String): MarkdownImageMeta? {
+    for (line in markdown.lineSequence()) {
+        val match = markdownImageLineRegex.matchEntire(line.trim()) ?: continue
+        val rawAlt = match.groupValues[1]
+        val url = match.groupValues[2].trim()
+        val altParts = rawAlt.split("|")
+        val caption = altParts.firstOrNull()?.trim() ?: ""
+        val modifier = altParts.getOrNull(1)?.trim()?.lowercase()
+        val floatRight = modifier == "float" || modifier == "right"
+        return MarkdownImageMeta(caption = caption, floatRight = floatRight, url = url)
+    }
+    return null
+}
+
+internal fun updateFirstMarkdownImageMeta(
+    markdown: String,
+    caption: String,
+    floatRight: Boolean,
+): String {
+    val lines = markdown.split("\n").toMutableList()
+    for (i in lines.indices) {
+        val trimmed = lines[i].trim()
+        val match = markdownImageLineRegex.matchEntire(trimmed) ?: continue
+        val url = match.groupValues[2].trim()
+        val cleanCaption = caption.trim()
+        val altSpec = if (floatRight) "$cleanCaption|float" else cleanCaption
+        lines[i] = "![$altSpec]($url)"
+        return lines.joinToString("\n")
+    }
+    return markdown
 }

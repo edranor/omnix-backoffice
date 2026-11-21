@@ -202,4 +202,26 @@ class StorefrontCmsViewModelTest {
         val loadedBytes = viewModel.loadPreviewImageBytes("/api/v1/images/$hash")
         assertTrue(loadedBytes != null && loadedBytes.contentEquals(pngBytes))
     }
+
+    @Test
+    fun `about page image caption and float can be updated after insertion`() = runTest(testDispatcher) {
+        advanceUntilIdle()
+
+        viewModel.updateAboutPage(
+            markdown = "![Initial Caption|float](/api/v1/images/abc123)\n\nWelcome to our shop.",
+        )
+        val initialMeta = extractFirstMarkdownImageMeta(viewModel.uiState.value.aboutMarkdown)
+        assertEquals("Initial Caption", initialMeta?.caption)
+        assertTrue(initialMeta?.floatRight == true)
+        assertEquals("/api/v1/images/abc123", initialMeta?.url)
+
+        viewModel.updateAboutPageImageMeta(caption = "Updated Display", floatRight = false)
+        assertEquals(
+            "![Updated Display](/api/v1/images/abc123)\n\nWelcome to our shop.",
+            viewModel.uiState.value.aboutMarkdown,
+        )
+        val updatedMeta = extractFirstMarkdownImageMeta(viewModel.uiState.value.aboutMarkdown)
+        assertEquals("Updated Display", updatedMeta?.caption)
+        assertFalse(updatedMeta?.floatRight == true)
+    }
 }
