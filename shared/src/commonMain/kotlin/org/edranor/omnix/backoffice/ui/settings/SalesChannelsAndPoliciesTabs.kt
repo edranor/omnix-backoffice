@@ -39,6 +39,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,10 +57,10 @@ import org.edranor.omnix.backoffice.theme.OmnixNavy
 
 @Composable
 internal fun PublishingPoliciesTab(
-    state: SettingsUiState,
     viewModel: SettingsViewModel,
     onPoliciesSaved: (() -> Unit)? = null,
 ) {
+    val state by viewModel.policiesState.collectAsState()
     var minBundleValueText by remember(state.minimumBundleValue) { mutableStateOf("%.2f".format(state.minimumBundleValue)) }
 
     Card(
@@ -303,9 +304,9 @@ internal fun PublishingPoliciesTab(
 
 @Composable
 internal fun SalesChannelsTab(
-    state: SettingsUiState,
     viewModel: SettingsViewModel,
 ) {
+    val state by viewModel.policiesState.collectAsState()
     Card(
         modifier = Modifier.fillMaxSize(),
         shape = RoundedCornerShape(12.dp),
@@ -325,7 +326,7 @@ internal fun SalesChannelsTab(
 
 @Composable
 internal fun PluginsConfigurationSection(
-    state: SettingsUiState,
+    state: PoliciesAndPluginsState,
     viewModel: SettingsViewModel,
 ) {
     val shippingPlugins = state.plugins.filter { it.pluginType.equals("SHIPPING", ignoreCase = true) }

@@ -41,6 +41,8 @@ import org.edranor.omnix.backoffice.storefront.domain.StorefrontCustomerDto
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontTermsPage
+import org.edranor.omnix.backoffice.util.BackofficeLogger
+import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 
 class BackofficeRepository(
     private val db: BackofficeDatabase,
@@ -54,11 +56,13 @@ class BackofficeRepository(
         synchronized(writeLock) {
             try {
                 queries.repairSyncEventTimestamps()
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                BackofficeLogger.warn("BackofficeRepository", "Failed to repair sync event timestamps during init: ${e.message}", e)
             }
             try {
                 migratePlaintextSecretSettings()
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                BackofficeLogger.error("BackofficeRepository", "Failed to migrate plaintext secret settings during init: ${e.message}", e)
             }
         }
     }
@@ -83,7 +87,8 @@ class BackofficeRepository(
             synchronized(writeLock) {
                 try {
                     queries.setSetting(key, BackofficeSecretVault.encryptSettingValue(db, key, res.plaintext))
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    BackofficeLogger.warn("BackofficeRepository", "Failed to rewrap secret setting '$key': ${e.message}", e)
                 }
             }
         }
@@ -573,11 +578,10 @@ class BackofficeRepository(
     fun getShippingRateOptions(): List<ShippingRateOption> {
         val raw = getSetting("shipping_rate_options_json")
         if (!raw.isNullOrBlank()) {
-            try {
-                val parsed = json.decodeFromString(ListSerializer(ShippingRateOption.serializer()), raw)
-                if (parsed.isNotEmpty()) return parsed
-            } catch (_: Exception) {
+            val parsed = runCatchingNonFatal("BackofficeRepository", "Decode shipping_rate_options_json", emptyList()) {
+                json.decodeFromString(ListSerializer(ShippingRateOption.serializer()), raw)
             }
+            if (parsed.isNotEmpty()) return parsed
         }
         return ShippingRateConfig.defaultShippingRateOptions()
     }
@@ -718,17 +722,15 @@ class BackofficeRepository(
     }
 
     private fun toCustomerDto(row: Storefront_customer): StorefrontCustomerDto {
-        val addrs = try {
-            if (row.addresses_json.isBlank()) {
-                emptyList()
-            } else {
+        val addrs = if (row.addresses_json.isBlank()) {
+            emptyList()
+        } else {
+            runCatchingNonFatal("BackofficeRepository", "Decode customer addresses_json for ${row.id}", emptyList()) {
                 json.decodeFromString(
                     ListSerializer(StorefrontCustomerAddressDto.serializer()),
                     row.addresses_json,
                 )
             }
-        } catch (_: Exception) {
-            emptyList()
         }
         return StorefrontCustomerDto(
             id = row.id,
@@ -823,17 +825,15 @@ class BackofficeRepository(
     }
 
     private fun toOrderDto(row: Storefront_order): StorefrontOrderDto {
-        val items = try {
-            if (row.items_json.isBlank()) {
-                emptyList()
-            } else {
+        val items = if (row.items_json.isBlank()) {
+            emptyList()
+        } else {
+            runCatchingNonFatal("BackofficeRepository", "Decode order items_json for ${row.id}", emptyList()) {
                 json.decodeFromString(
                     ListSerializer(StorefrontOrderItemDto.serializer()),
                     row.items_json,
                 )
             }
-        } catch (_: Exception) {
-            emptyList()
         }
         return StorefrontOrderDto(
             id = row.id,
@@ -879,20 +879,16 @@ class BackofficeRepository(
     }
 
     fun hasStorefrontConfigSnapshot(): Boolean {
-        return try {
+        return runCatchingNonFatal("BackofficeRepository", "Check storefront_config_json presence", false) {
             !queries.getSetting(BackofficeSettingKeys.STOREFRONT_CONFIG_JSON).executeAsOneOrNull().isNullOrBlank()
-        } catch (_: Exception) {
-            false
         }
     }
 
     fun getStorefrontConfigSnapshot(): StorefrontConfigPayload? {
         val raw = getRawSetting(BackofficeSettingKeys.STOREFRONT_CONFIG_JSON)
         if (raw.isNullOrBlank()) return null
-        return try {
+        return runCatchingNonFatal("BackofficeRepository", "Decode storefront_config_json snapshot", null) {
             json.decodeFromString(StorefrontConfigPayload.serializer(), raw)
-        } catch (_: Exception) {
-            null
         }
     }
 
@@ -940,10 +936,8 @@ class BackofficeRepository(
     fun getPluginsSnapshot(): List<PluginStateDto> {
         val raw = getRawSetting(BackofficeSettingKeys.STOREFRONT_PLUGINS_JSON)
         if (raw.isNullOrBlank()) return emptyList()
-        return try {
+        return runCatchingNonFatal("BackofficeRepository", "Decode storefront_plugins_json snapshot", emptyList()) {
             json.decodeFromString(ListSerializer(PluginStateDto.serializer()), raw)
-        } catch (_: Exception) {
-            emptyList()
         }
     }
 

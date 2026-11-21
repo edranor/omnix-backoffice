@@ -69,7 +69,8 @@ fun AuditAndSettingsScreen(
     filePicker: PlatformFilePicker? = null,
     onDatabaseRestored: () -> Unit = {},
 ) {
-    val state by viewModel.uiState.collectAsState()
+    val feedbackState by viewModel.feedbackState.collectAsState()
+    val driftState by viewModel.driftAndArchiveState.collectAsState()
     var selectedTab by remember { mutableStateOf(0) }
 
     Column(
@@ -110,9 +111,9 @@ fun AuditAndSettingsScreen(
         Spacer(modifier = Modifier.height(Dimens.spacingMedium))
 
         // Feedback Banner
-        if (state.feedbackMessage != null) {
-            if (!state.isError) {
-                LaunchedEffect(state.feedbackMessage) {
+        if (feedbackState.feedbackMessage != null) {
+            if (!feedbackState.isError) {
+                LaunchedEffect(feedbackState.feedbackMessage) {
                     kotlinx.coroutines.delay(4500L)
                     viewModel.dismissFeedback()
                 }
@@ -121,7 +122,7 @@ fun AuditAndSettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
-                    .background(if (state.isError) Color(0xFFFFEBEE) else OmnixNavy.copy(alpha = 0.1f))
+                    .background(if (feedbackState.isError) Color(0xFFFFEBEE) else OmnixNavy.copy(alpha = 0.1f))
                     .padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
                 Row(
@@ -130,8 +131,8 @@ fun AuditAndSettingsScreen(
                     verticalAlignment = Alignment.Top,
                 ) {
                     Text(
-                        text = state.feedbackMessage ?: "",
-                        color = if (state.isError) Color(0xFFC62828) else OmnixNavy,
+                        text = feedbackState.feedbackMessage ?: "",
+                        color = if (feedbackState.isError) Color(0xFFC62828) else OmnixNavy,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp,
                         maxLines = 4,
@@ -217,7 +218,7 @@ fun AuditAndSettingsScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.SyncProblem, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Sync Check (${state.auditIssues.size})", fontWeight = FontWeight.SemiBold)
+                        Text("Sync Check (${driftState.auditIssues.size})", fontWeight = FontWeight.SemiBold)
                     }
                 },
             )
@@ -228,17 +229,16 @@ fun AuditAndSettingsScreen(
         // Content
         when (selectedTab) {
             0 -> ConnectivitySettingsTab(
-                state = state,
                 viewModel = viewModel,
                 filePicker = filePicker,
                 onResetComplete = onDatabaseRestored,
                 onDatabaseRestored = onDatabaseRestored,
             )
-            1 -> SalesChannelsTab(state, viewModel)
-            2 -> PublishingPoliciesTab(state, viewModel)
-            3 -> PrintersHardwareTab(state, viewModel)
-            4 -> TemplatesLayoutTab(state, viewModel)
-            else -> DriftAuditorTab(state, viewModel)
+            1 -> SalesChannelsTab(viewModel)
+            2 -> PublishingPoliciesTab(viewModel)
+            3 -> PrintersHardwareTab(viewModel)
+            4 -> TemplatesLayoutTab(viewModel)
+            else -> DriftAuditorTab(viewModel)
         }
     }
 }

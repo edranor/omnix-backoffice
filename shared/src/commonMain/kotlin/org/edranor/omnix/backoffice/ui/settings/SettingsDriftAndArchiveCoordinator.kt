@@ -3,6 +3,7 @@ package org.edranor.omnix.backoffice.ui.settings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.edranor.omnix.backoffice.export.ShopDataExporter
@@ -25,28 +26,30 @@ internal class SettingsDriftAndArchiveCoordinator(
     private val apiClient: StorefrontApiClient,
     private val orchestrator: StorefrontSyncOrchestrator?,
     private val scope: CoroutineScope,
-    private val uiState: MutableStateFlow<SettingsUiState>,
+    private val state: MutableStateFlow<DriftAndArchiveState>,
+    private val connectivityState: StateFlow<ConnectivitySettingsState>,
+    private val feedbackState: MutableStateFlow<SettingsFeedbackState>,
+    private val onMirrorCountsUpdated: (customerCount: Long, orderCount: Long) -> Unit,
 ) {
     internal val lifecycleCoordinator = ListingLifecycleCoordinator(
         repository = repository,
         warehouseGateway = warehouseGateway,
         apiClient = apiClient,
     )
+
     fun runDriftAudit() {
         scope.launch {
-            uiState.update { it.copy(isAuditing = true, auditIssues = emptyList()) }
-            val url = uiState.value.storefrontUrl
-            val token = uiState.value.storefrontToken
+            state.update { it.copy(isAuditing = true, auditIssues = emptyList()) }
+            val url = connectivityState.value.storefrontUrl
+            val token = connectivityState.value.storefrontToken
 
             val res = apiClient.getListings(url, token, status = "all")
             if (res.isFailure) {
-                uiState.update {
-                    it.copy(
-                        isAuditing = false,
-                        feedbackMessage = "Audit failed: Could not retrieve listings from storefront (${res.exceptionOrNull()?.message})",
-                        isError = true,
-                    )
-                }
+                state.update { it.copy(isAuditing = false) }
+                feedbackState.value = SettingsFeedbackState(
+                    feedbackMessage = "Audit failed: Could not retrieve listings from storefront (${res.exceptionOrNull()?.message})",
+                    isError = true,
+                )
                 return@launch
             }
 
@@ -143,49 +146,46 @@ internal class SettingsDriftAndArchiveCoordinator(
                 }
             }
 
-            uiState.update {
-                it.copy(
-                    isAuditing = false,
-                    auditIssues = issues,
-                    feedbackMessage = "Audit complete. Found ${issues.size} integrity issues.",
-                    isError = false,
-                )
-            }
+            state.update { it.copy(isAuditing = false, auditIssues = issues) }
+            feedbackState.value = SettingsFeedbackState(
+                feedbackMessage = "Audit complete. Found ${issues.size} integrity issues.",
+                isError = false,
+            )
         }
     }
 
     fun reconcileCatalog() {
         if (orchestrator == null) return
         scope.launch {
-            uiState.update { it.copy(isAuditing = true, feedbackMessage = "Reconciling catalog with Storefront & Omnix DB...") }
-            val url = uiState.value.storefrontUrl
-            val token = uiState.value.storefrontToken
+            state.update { it.copy(isAuditing = true) }
+            feedbackState.value = SettingsFeedbackState(
+                feedbackMessage = "Reconciling catalog with Storefront & Omnix DB...",
+                isError = false,
+            )
+            val url = connectivityState.value.storefrontUrl
+            val token = connectivityState.value.storefrontToken
             val result = orchestrator.reconcileCatalog(url, token)
             if (result.isSuccess) {
                 val count = result.getOrThrow()
-                uiState.update {
-                    it.copy(
-                        isAuditing = false,
-                        feedbackMessage = "Catalog reconciliation complete: $count listings synchronized.",
-                        isError = false,
-                    )
-                }
+                state.update { it.copy(isAuditing = false) }
+                feedbackState.value = SettingsFeedbackState(
+                    feedbackMessage = "Catalog reconciliation complete: $count listings synchronized.",
+                    isError = false,
+                )
             } else {
-                uiState.update {
-                    it.copy(
-                        isAuditing = false,
-                        feedbackMessage = "Reconciliation failed: ${result.exceptionOrNull()?.message}",
-                        isError = true,
-                    )
-                }
+                state.update { it.copy(isAuditing = false) }
+                feedbackState.value = SettingsFeedbackState(
+                    feedbackMessage = "Reconciliation failed: ${result.exceptionOrNull()?.message}",
+                    isError = true,
+                )
             }
         }
     }
 
     fun resolveAuditIssue(issue: AuditIssue, action: String) {
         scope.launch {
-            val url = uiState.value.storefrontUrl
-            val token = uiState.value.storefrontToken
+            val url = connectivityState.value.storefrontUrl
+            val token = connectivityState.value.storefrontToken
 
             when (action) {
                 "RE_SYNC_PRICE" -> {
@@ -215,12 +215,15 @@ internal class SettingsDriftAndArchiveCoordinator(
                                 askingPrice = issue.localPrice,
                                 showcaseUrl = null,
                             )
-                            uiState.update { current ->
+                            state.update { current ->
                                 current.copy(
                                     auditIssues = current.auditIssues.filter { it.storefrontListingId != issue.storefrontListingId },
-                                    feedbackMessage = "Price re-synced to £%.2f for ${issue.title}.".format(issue.localPrice),
                                 )
                             }
+                            feedbackState.value = SettingsFeedbackState(
+                                feedbackMessage = "Price re-synced to £%.2f for ${issue.title}.".format(issue.localPrice),
+                                isError = false,
+                            )
                         }
                     }
                 }
@@ -243,12 +246,15 @@ internal class SettingsDriftAndArchiveCoordinator(
                                 syncRemote = false,
                             )
                         }
-                        uiState.update { current ->
+                        state.update { current ->
                             current.copy(
                                 auditIssues = current.auditIssues.filter { it.storefrontListingId != issue.storefrontListingId },
-                                feedbackMessage = "Listing ${issue.sku?.takeIf { it.isNotBlank() } ?: issue.title} forced inactive.",
                             )
                         }
+                        feedbackState.value = SettingsFeedbackState(
+                            feedbackMessage = "Listing ${issue.sku?.takeIf { it.isNotBlank() } ?: issue.title} forced inactive.",
+                            isError = false,
+                        )
                     }
                 }
                 "RELEASE_GHOST_HOLD" -> {
@@ -274,12 +280,15 @@ internal class SettingsDriftAndArchiveCoordinator(
                                 syncRemote = false,
                             )
                         }
-                        uiState.update { current ->
+                        state.update { current ->
                             current.copy(
                                 auditIssues = current.auditIssues.filter { it.storefrontListingId != issue.storefrontListingId },
-                                feedbackMessage = "Ghost hold released: Listing restored to ACTIVE.",
                             )
                         }
+                        feedbackState.value = SettingsFeedbackState(
+                            feedbackMessage = "Ghost hold released: Listing restored to ACTIVE.",
+                            isError = false,
+                        )
                     }
                 }
             }
@@ -288,27 +297,27 @@ internal class SettingsDriftAndArchiveCoordinator(
 
     fun importOcfArchive(customPath: String? = null, onImported: (() -> Unit)? = null) {
         scope.launch {
-            val rawInput = (customPath ?: uiState.value.ocfImportPath).trim()
+            val rawInput = (customPath ?: state.value.ocfImportPath).trim()
             val targetPath = expandUserHomePath(rawInput)
             val file = File(targetPath)
             if (targetPath.isBlank() || !file.exists() || !file.isFile) {
-                uiState.update {
-                    it.copy(
-                        feedbackMessage = "OCF import file not found at: ${targetPath.ifBlank { "(none)" }}",
-                        isError = true,
-                    )
-                }
+                feedbackState.value = SettingsFeedbackState(
+                    feedbackMessage = "OCF import file not found at: ${targetPath.ifBlank { "(none)" }}",
+                    isError = true,
+                )
                 return@launch
             }
 
-            uiState.update {
+            state.update {
                 it.copy(
                     isImportingArchive = true,
                     ocfImportPath = file.absolutePath,
-                    feedbackMessage = "Importing Omnix Common Format (OCF) commerce data...",
-                    isError = false,
                 )
             }
+            feedbackState.value = SettingsFeedbackState(
+                feedbackMessage = "Importing Omnix Common Format (OCF) commerce data...",
+                isError = false,
+            )
 
             try {
                 val rawJson = file.readText()
@@ -328,6 +337,7 @@ internal class SettingsDriftAndArchiveCoordinator(
 
                 val custCount = repository.countStorefrontCustomers()
                 val ordCount = repository.countStorefrontOrders()
+                onMirrorCountsUpdated(custCount, ordCount)
 
                 val baseUrl = repository.getSetting("storefront_url")?.trim().orEmpty()
                 val token = repository.getSetting("storefront_token")?.trim().orEmpty()
@@ -338,15 +348,11 @@ internal class SettingsDriftAndArchiveCoordinator(
                 if (canPushRemote) {
                     val remoteRes = apiClient.importOcfArchive(baseUrl, token, rawJson)
                     if (remoteRes.isFailure) {
-                        uiState.update {
-                            it.copy(
-                                isImportingArchive = false,
-                                mirroredCustomerCount = custCount,
-                                mirroredOrderCount = ordCount,
-                                feedbackMessage = "Imported +${parsed.customers.size} customer(s) and +${parsed.orders.size} order(s) into local BackOffice mirror, but Storefront push failed: ${remoteRes.exceptionOrNull()?.message}",
-                                isError = false,
-                            )
-                        }
+                        state.update { it.copy(isImportingArchive = false) }
+                        feedbackState.value = SettingsFeedbackState(
+                            feedbackMessage = "Imported +${parsed.customers.size} customer(s) and +${parsed.orders.size} order(s) into local BackOffice mirror, but Storefront push failed: ${remoteRes.exceptionOrNull()?.message}",
+                            isError = false,
+                        )
                         onImported?.invoke()
                         return@launch
                     }
@@ -358,63 +364,53 @@ internal class SettingsDriftAndArchiveCoordinator(
                         lastSummary = "Imported OCF archive",
                     )
                     val pageSuffix = if (summary.updatedPages || mirrorSummary.updatedLocalPages) ", updated CMS pages" else ""
-                    uiState.update {
-                        it.copy(
-                            isImportingArchive = false,
-                            mirroredCustomerCount = custCount,
-                            mirroredOrderCount = ordCount,
-                            feedbackMessage = "OCF imported! Local mirror: +${parsed.customers.size} customer(s), +${parsed.orders.size} order(s). Storefront: +${summary.importedCustomers} customer(s), +${summary.importedOrders} order(s) (${summary.importedItems} items)$pageSuffix.",
-                            isError = false,
-                        )
-                    }
+                    state.update { it.copy(isImportingArchive = false) }
+                    feedbackState.value = SettingsFeedbackState(
+                        feedbackMessage = "OCF imported! Local mirror: +${parsed.customers.size} customer(s), +${parsed.orders.size} order(s). Storefront: +${summary.importedCustomers} customer(s), +${summary.importedOrders} order(s) (${summary.importedItems} items)$pageSuffix.",
+                        isError = false,
+                    )
                 } else {
                     val pageSuffix = if (mirrorSummary.updatedLocalPages) ", updated local CMS pages" else ""
-                    uiState.update {
-                        it.copy(
-                            isImportingArchive = false,
-                            mirroredCustomerCount = custCount,
-                            mirroredOrderCount = ordCount,
-                            feedbackMessage = "OCF imported offline into local BackOffice mirror (+${parsed.customers.size} customer(s), +${parsed.orders.size} order(s)$pageSuffix).",
-                            isError = false,
-                        )
-                    }
+                    state.update { it.copy(isImportingArchive = false) }
+                    feedbackState.value = SettingsFeedbackState(
+                        feedbackMessage = "OCF imported offline into local BackOffice mirror (+${parsed.customers.size} customer(s), +${parsed.orders.size} order(s)$pageSuffix).",
+                        isError = false,
+                    )
                 }
                 onImported?.invoke()
             } catch (e: Exception) {
-                uiState.update {
-                    it.copy(
-                        isImportingArchive = false,
-                        feedbackMessage = "Failed to import OCF archive: ${e.message}",
-                        isError = true,
-                    )
-                }
+                state.update { it.copy(isImportingArchive = false) }
+                feedbackState.value = SettingsFeedbackState(
+                    feedbackMessage = "Failed to import OCF archive: ${e.message}",
+                    isError = true,
+                )
             }
         }
     }
 
     fun exportShopData(customDirectory: String? = null) {
         scope.launch {
-            val rawDir = (customDirectory ?: uiState.value.shopExportPath).trim()
+            val rawDir = (customDirectory ?: state.value.shopExportPath).trim()
             val expandedDir = expandUserHomePath(rawDir)
             if (expandedDir.isBlank()) {
-                uiState.update {
-                    it.copy(
-                        feedbackMessage = "Choose an export destination folder before exporting shop data.",
-                        isError = true,
-                    )
-                }
+                feedbackState.value = SettingsFeedbackState(
+                    feedbackMessage = "Choose an export destination folder before exporting shop data.",
+                    isError = true,
+                )
                 return@launch
             }
 
-            val stateSnapshot = uiState.value
-            uiState.update {
+            val stateSnapshot = state.value
+            state.update {
                 it.copy(
                     isExportingShopData = true,
                     shopExportPath = expandedDir,
-                    feedbackMessage = "Exporting Open Shop Data (OCF, CSVs, and Markdown pages)...",
-                    isError = false,
                 )
             }
+            feedbackState.value = SettingsFeedbackState(
+                feedbackMessage = "Exporting Open Shop Data (OCF, CSVs, and Markdown pages)...",
+                isError = false,
+            )
 
             try {
                 val exporter = ShopDataExporter(repository = repository, warehouseGateway = warehouseGateway)
@@ -427,21 +423,17 @@ internal class SettingsDriftAndArchiveCoordinator(
                 )
                 repository.setSetting("shop_export_path", expandedDir)
                 val imgPart = if (result.imageCount > 0) ", ${result.imageCount} image(s)" else ""
-                uiState.update {
-                    it.copy(
-                        isExportingShopData = false,
-                        feedbackMessage = "Open Shop Data exported to ${result.outputPath} (${result.productCount} item(s), ${result.customerCount} customer(s), ${result.orderCount} order(s), ${result.pageCount} page(s)$imgPart).",
-                        isError = false,
-                    )
-                }
+                state.update { it.copy(isExportingShopData = false) }
+                feedbackState.value = SettingsFeedbackState(
+                    feedbackMessage = "Open Shop Data exported to ${result.outputPath} (${result.productCount} item(s), ${result.customerCount} customer(s), ${result.orderCount} order(s), ${result.pageCount} page(s)$imgPart).",
+                    isError = false,
+                )
             } catch (e: Exception) {
-                uiState.update {
-                    it.copy(
-                        isExportingShopData = false,
-                        feedbackMessage = "Failed to export shop data: ${e.message}",
-                        isError = true,
-                    )
-                }
+                state.update { it.copy(isExportingShopData = false) }
+                feedbackState.value = SettingsFeedbackState(
+                    feedbackMessage = "Failed to export shop data: ${e.message}",
+                    isError = true,
+                )
             }
         }
     }

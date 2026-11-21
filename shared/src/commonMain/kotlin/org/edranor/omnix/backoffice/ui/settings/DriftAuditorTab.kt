@@ -31,6 +31,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,9 +45,9 @@ import org.edranor.omnix.backoffice.theme.OmnixNavy
 
 @Composable
 internal fun DriftAuditorTab(
-    state: SettingsUiState,
     viewModel: SettingsViewModel,
 ) {
+    val state by viewModel.driftAndArchiveState.collectAsState()
     Card(
         modifier = Modifier.fillMaxSize(),
         shape = RoundedCornerShape(12.dp),

@@ -3,6 +3,7 @@ package org.edranor.omnix.backoffice.ui.settings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
@@ -19,7 +20,9 @@ internal class SettingsTemplatesAndPrintCoordinator(
     private val apiClient: StorefrontApiClient,
     private val documentPrinter: DocumentPrinter?,
     private val scope: CoroutineScope,
-    private val uiState: MutableStateFlow<SettingsUiState>,
+    private val state: MutableStateFlow<PrintersAndTemplatesState>,
+    private val connectivityState: StateFlow<ConnectivitySettingsState>,
+    private val feedbackState: MutableStateFlow<SettingsFeedbackState>,
 ) {
     fun savePrinterSettings(
         documentPrinter: String,
@@ -32,16 +35,18 @@ internal class SettingsTemplatesAndPrintCoordinator(
             repository.setSetting("printer_label", labelPrinter)
             repository.setSetting("printer_invoice", invoicePrinter)
             repository.setSetting("print_output_mode", outputMode)
-            uiState.update {
+            state.update {
                 it.copy(
                     documentPrinter = documentPrinter,
                     labelPrinter = labelPrinter,
                     printerInvoice = invoicePrinter,
                     printOutputMode = outputMode,
-                    feedbackMessage = "Printer configuration saved successfully.",
-                    isError = false,
                 )
             }
+            feedbackState.value = SettingsFeedbackState(
+                feedbackMessage = "Printer configuration saved successfully.",
+                isError = false,
+            )
         }
     }
 
@@ -67,7 +72,7 @@ internal class SettingsTemplatesAndPrintCoordinator(
             repository.setSetting("invoice_bank_iban", iban.trim())
             repository.setSetting("invoice_footer_note", footerNote.trim())
 
-            uiState.update {
+            state.update {
                 it.copy(
                     invoicePrefix = prefix.trim(),
                     invoiceDueDays = dueDays,
@@ -78,33 +83,36 @@ internal class SettingsTemplatesAndPrintCoordinator(
                     invoiceBankAccountNumber = accountNumber.trim(),
                     invoiceBankIban = iban.trim(),
                     invoiceFooterNote = footerNote.trim(),
-                    feedbackMessage = "Customer invoicing options successfully saved.",
-                    isError = false,
                 )
             }
+            feedbackState.value = SettingsFeedbackState(
+                feedbackMessage = "Customer invoicing options successfully saved.",
+                isError = false,
+            )
         }
     }
 
     fun testPrintInvoice() {
         scope.launch {
+            val current = state.value
             val sampleItems = listOf(
                 OrderSlipLineItem(sku = "SAMPLE-INV-1", title = "1887 Victoria Double Florin Roman I", price = 85.00),
                 OrderSlipLineItem(sku = "SAMPLE-INV-2", title = "1902 Edward VII Crown VF", price = 65.00),
             )
             val bankDetails = buildString {
-                val bName = uiState.value.invoiceBankName.takeIf { it.isNotBlank() } ?: "Sample Bank UK"
-                val accName = uiState.value.invoiceBankAccountName.takeIf { it.isNotBlank() } ?: MerchantDefaults.STORE_NAME
-                val sort = uiState.value.invoiceBankSortCode.takeIf { it.isNotBlank() } ?: "00-00-00"
-                val acc = uiState.value.invoiceBankAccountNumber.takeIf { it.isNotBlank() } ?: "00000000"
+                val bName = current.invoiceBankName.takeIf { it.isNotBlank() } ?: "Sample Bank UK"
+                val accName = current.invoiceBankAccountName.takeIf { it.isNotBlank() } ?: MerchantDefaults.STORE_NAME
+                val sort = current.invoiceBankSortCode.takeIf { it.isNotBlank() } ?: "00-00-00"
+                val acc = current.invoiceBankAccountNumber.takeIf { it.isNotBlank() } ?: "00000000"
                 append("Bank: $bName  |  Account Name: $accName\n")
                 append("Sort Code: $sort  |  Account Number: $acc")
-                val iban = uiState.value.invoiceBankIban
+                val iban = current.invoiceBankIban
                 if (iban.isNotBlank()) append("  |  IBAN: $iban")
             }
             val sampleData = OrderSlipData(
-                storeName = uiState.value.packingSlipHeader.ifBlank { MerchantDefaults.STORE_NAME },
-                storeTagline = uiState.value.packingSlipTagline,
-                sellerPostalAddress = uiState.value.shippingLabelReturnAddress,
+                storeName = current.packingSlipHeader.ifBlank { MerchantDefaults.STORE_NAME },
+                storeTagline = current.packingSlipTagline,
+                sellerPostalAddress = current.shippingLabelReturnAddress,
                 reservationId = "sample_inv_001",
                 date = java.time.LocalDate.now().toString(),
                 sku = "SAMPLE-INV-1",
@@ -116,46 +124,42 @@ internal class SettingsTemplatesAndPrintCoordinator(
                 buyerPostalAddress = "10 Downing Street\nLondon\nSW1A 2AA",
                 paymentMethod = "INVOICE",
                 paymentReference = "SAMPLE-1001",
-                holdExpiresAt = java.time.LocalDate.now().plusDays(uiState.value.invoiceDueDays.toLong()).toString(),
+                holdExpiresAt = java.time.LocalDate.now().plusDays(current.invoiceDueDays.toLong()).toString(),
                 lineItems = sampleItems,
                 orderRef = "SAMPLE-1001",
                 isPaid = false,
                 isInvoice = true,
-                invoiceNumber = "${uiState.value.invoicePrefix}SAMPLE-1001",
+                invoiceNumber = "${current.invoicePrefix}SAMPLE-1001",
                 invoiceDate = java.time.LocalDate.now().toString(),
-                invoiceDueDate = java.time.LocalDate.now().plusDays(uiState.value.invoiceDueDays.toLong()).toString(),
-                vatRegistrationNumber = uiState.value.invoiceVatNumber.ifBlank { null },
+                invoiceDueDate = java.time.LocalDate.now().plusDays(current.invoiceDueDays.toLong()).toString(),
+                vatRegistrationNumber = current.invoiceVatNumber.ifBlank { null },
                 bankDetails = bankDetails,
-                invoiceFooterNote = uiState.value.invoiceFooterNote,
+                invoiceFooterNote = current.invoiceFooterNote,
             )
-            val printerSetting = uiState.value.printerInvoice.takeIf { it != "SYSTEM_DEFAULT" }
-                ?: uiState.value.documentPrinter
-            val isDirect = uiState.value.printOutputMode == "DIRECT"
+            val printerSetting = current.printerInvoice.takeIf { it != "SYSTEM_DEFAULT" }
+                ?: current.documentPrinter
+            val isDirect = current.printOutputMode == "DIRECT"
             val ok = documentPrinter?.printInvoicePdf(sampleData, printerSetting, isDirect) ?: false
-            uiState.update {
-                it.copy(
-                    feedbackMessage = if (ok) "Sample commercial invoice generated & opened." else "Could not generate sample invoice PDF.",
-                    isError = !ok,
-                )
-            }
+            feedbackState.value = SettingsFeedbackState(
+                feedbackMessage = if (ok) "Sample commercial invoice generated & opened." else "Could not generate sample invoice PDF.",
+                isError = !ok,
+            )
         }
     }
 
     fun testPrint(printerName: String, isLabel: Boolean) {
         scope.launch {
-            uiState.update { it.copy(isTestingPrinter = true) }
+            state.update { it.copy(isTestingPrinter = true) }
             val ok = documentPrinter?.printTestPage(printerName = printerName, labelMode = isLabel) ?: false
-            uiState.update {
-                it.copy(
-                    isTestingPrinter = false,
-                    feedbackMessage = if (ok) {
-                        "Test ${if (isLabel) "label" else "document"} pattern successfully generated for '$printerName'."
-                    } else {
-                        "Could not generate or send test print to '$printerName'."
-                    },
-                    isError = !ok,
-                )
-            }
+            state.update { it.copy(isTestingPrinter = false) }
+            feedbackState.value = SettingsFeedbackState(
+                feedbackMessage = if (ok) {
+                    "Test ${if (isLabel) "label" else "document"} pattern successfully generated for '$printerName'."
+                } else {
+                    "Could not generate or send test print to '$printerName'."
+                },
+                isError = !ok,
+            )
         }
     }
 
@@ -217,8 +221,8 @@ internal class SettingsTemplatesAndPrintCoordinator(
                 current.copy(emailTemplates = templates)
             }
 
-            val sfUrl = uiState.value.storefrontUrl
-            val sfToken = uiState.value.storefrontToken
+            val sfUrl = connectivityState.value.storefrontUrl
+            val sfToken = connectivityState.value.storefrontToken
             var remoteWarning: String? = null
             if (sfUrl.isNotBlank() && sfToken.isNotBlank()) {
                 try {
@@ -256,7 +260,7 @@ internal class SettingsTemplatesAndPrintCoordinator(
             }
 
             val warnSuffix = remoteWarning?.takeIf { it.isNotBlank() }?.let { " (Storefront sync warning: $it)" }.orEmpty()
-            uiState.update {
+            state.update {
                 it.copy(
                     shippingLabelReturnEnabled = shippingLabelReturnEnabled,
                     shippingLabelReturnName = shippingLabelReturnName.trim(),
@@ -277,10 +281,12 @@ internal class SettingsTemplatesAndPrintCoordinator(
                     emailPaymentBody = emailPaymentBody,
                     emailEnquirySubject = emailEnquirySubject.trim(),
                     emailEnquiryBody = emailEnquiryBody,
-                    feedbackMessage = "Templates saved and updated successfully.$warnSuffix",
-                    isError = false,
                 )
             }
+            feedbackState.value = SettingsFeedbackState(
+                feedbackMessage = "Templates saved and updated successfully.$warnSuffix",
+                isError = false,
+            )
             onSaved?.invoke()
         }
     }
@@ -313,17 +319,18 @@ internal class SettingsTemplatesAndPrintCoordinator(
 
     fun printSamplePackingSlip() {
         scope.launch {
+            val current = state.value
             val sampleData = OrderSlipData(
-                storeName = uiState.value.packingSlipHeader,
-                storeTagline = uiState.value.packingSlipTagline,
-                sellerPostalAddress = uiState.value.shippingLabelReturnAddress,
-                sellerPaymentInstructions = uiState.value.packingSlipInstructions,
-                packingSlipFooterNote = uiState.value.packingSlipFooterNote,
-                returnAddressEnabled = uiState.value.shippingLabelReturnEnabled,
-                shippingLabelFooterNote = uiState.value.shippingLabelFooterNote,
-                shippingLabelPrintOrderRef = uiState.value.shippingLabelPrintOrderRef,
-                packingSlipRemittanceForHoldsOnly = uiState.value.packingSlipRemittanceForHoldsOnly,
-                showTaxOnSlip = uiState.value.packingSlipShowTax,
+                storeName = current.packingSlipHeader,
+                storeTagline = current.packingSlipTagline,
+                sellerPostalAddress = current.shippingLabelReturnAddress,
+                sellerPaymentInstructions = current.packingSlipInstructions,
+                packingSlipFooterNote = current.packingSlipFooterNote,
+                returnAddressEnabled = current.shippingLabelReturnEnabled,
+                shippingLabelFooterNote = current.shippingLabelFooterNote,
+                shippingLabelPrintOrderRef = current.shippingLabelPrintOrderRef,
+                packingSlipRemittanceForHoldsOnly = current.packingSlipRemittanceForHoldsOnly,
+                showTaxOnSlip = current.packingSlipShowTax,
                 reservationId = "res_sample_001",
                 date = "2026-11-08",
                 sku = "COIN-1001",
@@ -345,24 +352,25 @@ internal class SettingsTemplatesAndPrintCoordinator(
                 isPaid = false,
                 deliveryMethod = "Royal Mail Signed For (UK only)",
             )
-            val printerSetting = uiState.value.documentPrinter
-            val isDirect = uiState.value.printOutputMode.uppercase() == "DIRECT"
+            val printerSetting = current.documentPrinter
+            val isDirect = current.printOutputMode.uppercase() == "DIRECT"
             documentPrinter?.printDocumentPdf(sampleData, printerSetting, isDirect)
         }
     }
 
     fun printSampleShippingLabel() {
         scope.launch {
+            val current = state.value
             val sampleData = OrderSlipData(
-                storeName = uiState.value.shippingLabelReturnName,
-                storeTagline = uiState.value.packingSlipTagline,
-                sellerPostalAddress = uiState.value.shippingLabelReturnAddress,
-                sellerPaymentInstructions = uiState.value.packingSlipInstructions,
-                packingSlipFooterNote = uiState.value.packingSlipFooterNote,
-                returnAddressEnabled = uiState.value.shippingLabelReturnEnabled,
-                shippingLabelFooterNote = uiState.value.shippingLabelFooterNote,
-                shippingLabelPrintOrderRef = uiState.value.shippingLabelPrintOrderRef,
-                packingSlipRemittanceForHoldsOnly = uiState.value.packingSlipRemittanceForHoldsOnly,
+                storeName = current.shippingLabelReturnName,
+                storeTagline = current.packingSlipTagline,
+                sellerPostalAddress = current.shippingLabelReturnAddress,
+                sellerPaymentInstructions = current.packingSlipInstructions,
+                packingSlipFooterNote = current.packingSlipFooterNote,
+                returnAddressEnabled = current.shippingLabelReturnEnabled,
+                shippingLabelFooterNote = current.shippingLabelFooterNote,
+                shippingLabelPrintOrderRef = current.shippingLabelPrintOrderRef,
+                packingSlipRemittanceForHoldsOnly = current.packingSlipRemittanceForHoldsOnly,
                 reservationId = "res_sample_001",
                 date = "2026-11-08",
                 sku = "COIN-1001",
@@ -384,8 +392,8 @@ internal class SettingsTemplatesAndPrintCoordinator(
                 isPaid = true,
                 deliveryMethod = "Royal Mail 1st Class (UK only)",
             )
-            val printerSetting = uiState.value.labelPrinter
-            val isDirect = uiState.value.printOutputMode.uppercase() == "DIRECT"
+            val printerSetting = current.labelPrinter
+            val isDirect = current.printOutputMode.uppercase() == "DIRECT"
             documentPrinter?.printShippingLabel(sampleData, printerSetting, isDirect)
         }
     }

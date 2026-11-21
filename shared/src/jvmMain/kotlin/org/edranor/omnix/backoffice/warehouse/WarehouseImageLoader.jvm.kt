@@ -1,7 +1,9 @@
 package org.edranor.omnix.backoffice.warehouse
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.edranor.omnix.backoffice.util.BackofficeLogger
 import java.io.File
 import java.nio.file.Files
 import java.sql.Connection
@@ -103,25 +105,27 @@ internal class WarehouseImageLoader(
             ORDER BY iii.is_primary DESC, iii.sort_order ASC
         """.trimIndent()
 
-        try {
-            conn.prepareStatement(sqlWithFilename).use { stmt ->
-                val rs = stmt.executeQuery()
-                while (rs.next()) {
-                    val itemId = rs.getString("inventory_item_id")
-                    val isPrim = rs.getInt("is_primary") == 1
-                    map.getOrPut(itemId) { mutableListOf() }.add(
-                        WarehouseImageInfo(
-                            hash = rs.getString("image_hash"),
-                            caption = rs.getString("caption"),
-                            filePath = rs.getString("original_filename"),
-                            isPrimary = isPrim,
-                            role = if (isPrim) "PRIMARY" else "ADDITIONAL",
+        runImageQueryWithFallback(
+            label = "loadForSaleImageMap",
+            primary = {
+                conn.prepareStatement(sqlWithFilename).use { stmt ->
+                    val rs = stmt.executeQuery()
+                    while (rs.next()) {
+                        val itemId = rs.getString("inventory_item_id")
+                        val isPrim = rs.getInt("is_primary") == 1
+                        map.getOrPut(itemId) { mutableListOf() }.add(
+                            WarehouseImageInfo(
+                                hash = rs.getString("image_hash"),
+                                caption = rs.getString("caption"),
+                                filePath = rs.getString("original_filename"),
+                                isPrimary = isPrim,
+                                role = if (isPrim) "PRIMARY" else "ADDITIONAL",
+                            ),
                         )
-                    )
+                    }
                 }
-            }
-        } catch (_: Exception) {
-            try {
+            },
+            fallback = {
                 conn.prepareStatement(sqlWithoutFilename).use { stmt ->
                     val rs = stmt.executeQuery()
                     while (rs.next()) {
@@ -134,12 +138,12 @@ internal class WarehouseImageLoader(
                                 filePath = null,
                                 isPrimary = isPrim,
                                 role = if (isPrim) "PRIMARY" else "ADDITIONAL",
-                            )
+                            ),
                         )
                     }
                 }
-            } catch (_: Exception) {}
-        }
+            },
+        )
         // Fall back to reference_item_image for any for-sale items that didn't have inventory images
         val refSqlWithFilename = """
             SELECT 
@@ -171,17 +175,19 @@ internal class WarehouseImageLoader(
         """.trimIndent()
 
         val itemsWithInventoryImages = map.keys.toSet()
-        try {
-            conn.prepareStatement(refSqlWithFilename).use { stmt ->
-                collectReferenceFallbackImages(
-                    rs = stmt.executeQuery(),
-                    itemsWithInventoryImages = itemsWithInventoryImages,
-                    map = map,
-                    includeFilename = true,
-                )
-            }
-        } catch (_: Exception) {
-            try {
+        runImageQueryWithFallback(
+            label = "loadForSaleImageMap(ref)",
+            primary = {
+                conn.prepareStatement(refSqlWithFilename).use { stmt ->
+                    collectReferenceFallbackImages(
+                        rs = stmt.executeQuery(),
+                        itemsWithInventoryImages = itemsWithInventoryImages,
+                        map = map,
+                        includeFilename = true,
+                    )
+                }
+            },
+            fallback = {
                 conn.prepareStatement(refSqlWithoutFilename).use { stmt ->
                     collectReferenceFallbackImages(
                         rs = stmt.executeQuery(),
@@ -190,8 +196,8 @@ internal class WarehouseImageLoader(
                         includeFilename = false,
                     )
                 }
-            } catch (_: Exception) {}
-        }
+            },
+        )
 
         return map
     }
@@ -257,27 +263,29 @@ internal class WarehouseImageLoader(
                 ORDER BY iii.is_primary DESC, iii.sort_order ASC
             """.trimIndent()
 
-            try {
-                conn.prepareStatement(sqlWithFilename).use { stmt ->
-                    chunk.forEachIndexed { idx, id -> stmt.setString(idx + 1, id) }
-                    stmt.executeQuery().use { rs ->
-                        while (rs.next()) {
-                            val itemId = rs.getString("inventory_item_id")
-                            val isPrim = rs.getInt("is_primary") == 1
-                            map.getOrPut(itemId) { mutableListOf() }.add(
-                                WarehouseImageInfo(
-                                    hash = rs.getString("image_hash"),
-                                    caption = rs.getString("caption"),
-                                    filePath = rs.getString("original_filename"),
-                                    isPrimary = isPrim,
-                                    role = if (isPrim) "PRIMARY" else "ADDITIONAL",
-                                ),
-                            )
+            runImageQueryWithFallback(
+                label = "loadImagesByItemIds(chunk=${chunk.size})",
+                primary = {
+                    conn.prepareStatement(sqlWithFilename).use { stmt ->
+                        chunk.forEachIndexed { idx, id -> stmt.setString(idx + 1, id) }
+                        stmt.executeQuery().use { rs ->
+                            while (rs.next()) {
+                                val itemId = rs.getString("inventory_item_id")
+                                val isPrim = rs.getInt("is_primary") == 1
+                                map.getOrPut(itemId) { mutableListOf() }.add(
+                                    WarehouseImageInfo(
+                                        hash = rs.getString("image_hash"),
+                                        caption = rs.getString("caption"),
+                                        filePath = rs.getString("original_filename"),
+                                        isPrimary = isPrim,
+                                        role = if (isPrim) "PRIMARY" else "ADDITIONAL",
+                                    ),
+                                )
+                            }
                         }
                     }
-                }
-            } catch (_: Exception) {
-                try {
+                },
+                fallback = {
                     conn.prepareStatement(sqlWithoutFilename).use { stmt ->
                         chunk.forEachIndexed { idx, id -> stmt.setString(idx + 1, id) }
                         stmt.executeQuery().use { rs ->
@@ -296,8 +304,8 @@ internal class WarehouseImageLoader(
                             }
                         }
                     }
-                } catch (_: Exception) {}
-            }
+                },
+            )
 
             val missingInChunk = chunk.filterNot { map.containsKey(it) }
             if (missingInChunk.isNotEmpty()) {
@@ -328,20 +336,22 @@ internal class WarehouseImageLoader(
                     ORDER BY rii.is_primary DESC, rii.sort_order ASC
                 """.trimIndent()
                 val itemsWithInventoryImages = map.keys.toSet()
-                try {
-                    conn.prepareStatement(refSqlWithFilename).use { stmt ->
-                        missingInChunk.forEachIndexed { idx, id -> stmt.setString(idx + 1, id) }
-                        stmt.executeQuery().use { rs ->
-                            collectReferenceFallbackImages(
-                                rs = rs,
-                                itemsWithInventoryImages = itemsWithInventoryImages,
-                                map = map,
-                                includeFilename = true,
-                            )
+                runImageQueryWithFallback(
+                    label = "loadImagesByItemIds(ref,chunk=${missingInChunk.size})",
+                    primary = {
+                        conn.prepareStatement(refSqlWithFilename).use { stmt ->
+                            missingInChunk.forEachIndexed { idx, id -> stmt.setString(idx + 1, id) }
+                            stmt.executeQuery().use { rs ->
+                                collectReferenceFallbackImages(
+                                    rs = rs,
+                                    itemsWithInventoryImages = itemsWithInventoryImages,
+                                    map = map,
+                                    includeFilename = true,
+                                )
+                            }
                         }
-                    }
-                } catch (_: Exception) {
-                    try {
+                    },
+                    fallback = {
                         conn.prepareStatement(refSqlWithoutFilename).use { stmt ->
                             missingInChunk.forEachIndexed { idx, id -> stmt.setString(idx + 1, id) }
                             stmt.executeQuery().use { rs ->
@@ -353,8 +363,8 @@ internal class WarehouseImageLoader(
                                 )
                             }
                         }
-                    } catch (_: Exception) {}
-                }
+                    },
+                )
             }
         }
         return map
@@ -394,25 +404,27 @@ internal class WarehouseImageLoader(
             ORDER BY iii.is_primary DESC, iii.sort_order ASC
         """.trimIndent()
 
-        try {
-            conn.prepareStatement(sqlWithFilename).use { stmt ->
-                stmt.setString(1, inventoryItemId)
-                val rs = stmt.executeQuery()
-                while (rs.next()) {
-                    val isPrim = rs.getInt("is_primary") == 1
-                    list.add(
-                        WarehouseImageInfo(
-                            hash = rs.getString("image_hash"),
-                            caption = rs.getString("caption"),
-                            filePath = rs.getString("original_filename"),
-                            isPrimary = isPrim,
-                            role = if (isPrim) "PRIMARY" else "ADDITIONAL",
+        runImageQueryWithFallback(
+            label = "loadImagesForConn($inventoryItemId)",
+            primary = {
+                conn.prepareStatement(sqlWithFilename).use { stmt ->
+                    stmt.setString(1, inventoryItemId)
+                    val rs = stmt.executeQuery()
+                    while (rs.next()) {
+                        val isPrim = rs.getInt("is_primary") == 1
+                        list.add(
+                            WarehouseImageInfo(
+                                hash = rs.getString("image_hash"),
+                                caption = rs.getString("caption"),
+                                filePath = rs.getString("original_filename"),
+                                isPrimary = isPrim,
+                                role = if (isPrim) "PRIMARY" else "ADDITIONAL",
+                            ),
                         )
-                    )
+                    }
                 }
-            }
-        } catch (_: Exception) {
-            try {
+            },
+            fallback = {
                 conn.prepareStatement(sqlWithoutFilename).use { stmt ->
                     stmt.setString(1, inventoryItemId)
                     val rs = stmt.executeQuery()
@@ -425,12 +437,12 @@ internal class WarehouseImageLoader(
                                 filePath = null,
                                 isPrimary = isPrim,
                                 role = if (isPrim) "PRIMARY" else "ADDITIONAL",
-                            )
+                            ),
                         )
                     }
                 }
-            } catch (_: Exception) {}
-        }
+            },
+        )
         if (list.isEmpty()) {
             val refSqlWithFilename = """
                 SELECT 
@@ -457,25 +469,27 @@ internal class WarehouseImageLoader(
                 ORDER BY rii.is_primary DESC, rii.sort_order ASC
             """.trimIndent()
 
-            try {
-                conn.prepareStatement(refSqlWithFilename).use { stmt ->
-                    stmt.setString(1, inventoryItemId)
-                    val rs = stmt.executeQuery()
-                    while (rs.next()) {
-                        val isPrim = rs.getInt("is_primary") == 1
-                        list.add(
-                            WarehouseImageInfo(
-                                hash = rs.getString("image_hash"),
-                                caption = rs.getString("caption"),
-                                filePath = rs.getString("original_filename"),
-                                isPrimary = isPrim,
-                                role = if (isPrim) "PRIMARY" else "ADDITIONAL",
-                            ),
-                        )
+            runImageQueryWithFallback(
+                label = "loadImagesForConn(ref,$inventoryItemId)",
+                primary = {
+                    conn.prepareStatement(refSqlWithFilename).use { stmt ->
+                        stmt.setString(1, inventoryItemId)
+                        val rs = stmt.executeQuery()
+                        while (rs.next()) {
+                            val isPrim = rs.getInt("is_primary") == 1
+                            list.add(
+                                WarehouseImageInfo(
+                                    hash = rs.getString("image_hash"),
+                                    caption = rs.getString("caption"),
+                                    filePath = rs.getString("original_filename"),
+                                    isPrimary = isPrim,
+                                    role = if (isPrim) "PRIMARY" else "ADDITIONAL",
+                                ),
+                            )
+                        }
                     }
-                }
-            } catch (_: Exception) {
-                try {
+                },
+                fallback = {
                     conn.prepareStatement(refSqlWithoutFilename).use { stmt ->
                         stmt.setString(1, inventoryItemId)
                         val rs = stmt.executeQuery()
@@ -492,8 +506,8 @@ internal class WarehouseImageLoader(
                             )
                         }
                     }
-                } catch (_: Exception) {}
-            }
+                },
+            )
         }
         return list
     }
@@ -503,19 +517,21 @@ internal class WarehouseImageLoader(
         for (file in files) {
             val bytes = locator.withConnection(file) { c ->
                 var found: ByteArray? = null
-                try {
-                    c.prepareStatement("SELECT image_data FROM images WHERE hash = ?").use { stmt ->
-                        stmt.setString(1, hash)
-                        val rs = stmt.executeQuery()
-                        if (rs.next()) {
-                            val blob = rs.getBytes("image_data")
-                            if (blob != null && blob.isNotEmpty()) {
-                                found = blob
+                runImageQueryWithFallback(
+                    label = "getImageBytes($hash)",
+                    primary = {
+                        c.prepareStatement("SELECT image_data FROM images WHERE hash = ?").use { stmt ->
+                            stmt.setString(1, hash)
+                            val rs = stmt.executeQuery()
+                            if (rs.next()) {
+                                val blob = rs.getBytes("image_data")
+                                if (blob != null && blob.isNotEmpty()) {
+                                    found = blob
+                                }
                             }
                         }
-                    }
-                } catch (_: Exception) {
-                    try {
+                    },
+                    fallback = {
                         c.prepareStatement("SELECT path, data FROM images WHERE hash = ?").use { stmt ->
                             stmt.setString(1, hash)
                             val rs = stmt.executeQuery()
@@ -530,8 +546,8 @@ internal class WarehouseImageLoader(
                                 }
                             }
                         }
-                    } catch (_: Exception) {}
-                }
+                    },
+                )
                 found
             }
             if (bytes != null) return@withContext bytes
@@ -550,20 +566,22 @@ internal class WarehouseImageLoader(
             locator.withConnection(file) { c ->
                 for (chunk in remaining.chunked(50)) {
                     val placeholders = chunk.joinToString(",") { "?" }
-                    try {
-                        c.prepareStatement("SELECT hash, image_data FROM images WHERE hash IN ($placeholders)").use { stmt ->
-                            chunk.forEachIndexed { idx, h -> stmt.setString(idx + 1, h) }
-                            val rs = stmt.executeQuery()
-                            while (rs.next()) {
-                                val h = rs.getString("hash") ?: continue
-                                val blob = rs.getBytes("image_data")
-                                if (blob != null && blob.isNotEmpty()) {
-                                    result[h] = blob
+                    runImageQueryWithFallback(
+                        label = "getImageBytesBatch(chunk=${chunk.size})",
+                        primary = {
+                            c.prepareStatement("SELECT hash, image_data FROM images WHERE hash IN ($placeholders)").use { stmt ->
+                                chunk.forEachIndexed { idx, h -> stmt.setString(idx + 1, h) }
+                                val rs = stmt.executeQuery()
+                                while (rs.next()) {
+                                    val h = rs.getString("hash") ?: continue
+                                    val blob = rs.getBytes("image_data")
+                                    if (blob != null && blob.isNotEmpty()) {
+                                        result[h] = blob
+                                    }
                                 }
                             }
-                        }
-                    } catch (_: Exception) {
-                        try {
+                        },
+                        fallback = {
                             c.prepareStatement("SELECT hash, path, data FROM images WHERE hash IN ($placeholders)").use { stmt ->
                                 chunk.forEachIndexed { idx, h -> stmt.setString(idx + 1, h) }
                                 val rs = stmt.executeQuery()
@@ -582,11 +600,35 @@ internal class WarehouseImageLoader(
                                     }
                                 }
                             }
-                        } catch (_: Exception) {}
-                    }
+                        },
+                    )
                 }
             }
         }
         result
+    }
+}
+
+private inline fun runImageQueryWithFallback(
+    label: String,
+    primary: () -> Unit,
+    fallback: () -> Unit,
+) {
+    try {
+        primary()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (primaryErr: Exception) {
+        try {
+            fallback()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (fallbackErr: Exception) {
+            BackofficeLogger.warn(
+                "WarehouseImageLoader",
+                "$label failed (primary=${primaryErr.message}, fallback=${fallbackErr.message})",
+                fallbackErr,
+            )
+        }
     }
 }

@@ -70,7 +70,12 @@ data class PendingRestoreInspection(
     val validation: BackupValidationResult,
 )
 
-data class SettingsUiState(
+data class SettingsFeedbackState(
+    val feedbackMessage: String? = null,
+    val isError: Boolean = false,
+)
+
+data class ConnectivitySettingsState(
     val isDaemonRunning: Boolean = true,
     val isAutostartSupported: Boolean = false,
     val isAutostartEnabled: Boolean = false,
@@ -92,13 +97,20 @@ data class SettingsUiState(
     val syncIntervalSeconds: Int = 30,
     val connectionStatus: String = "IDLE", // IDLE, TESTING, ONLINE, ERROR
     val connectionError: String? = null,
-    val isAuditing: Boolean = false,
-    val auditIssues: List<AuditIssue> = emptyList(),
+    val isResettingStorefront: Boolean = false,
+)
+
+data class PoliciesAndPluginsState(
     val allowZeroPriceItems: Boolean = false,
     val minimumBundleValue: Double = 5.00,
-    val isResettingStorefront: Boolean = false,
-    val feedbackMessage: String? = null,
-    val isError: Boolean = false,
+    val showSoldListingsTab: Boolean = false,
+    val listingsArchiveWindow: String = "90", // "30", "60", "90", "365", "ALL"
+    val plugins: List<PluginStateDto> = emptyList(),
+    val isLoadingPlugins: Boolean = false,
+    val isSavingPlugin: Boolean = false,
+)
+
+data class PrintersAndTemplatesState(
     val availablePrinters: List<String> = emptyList(),
     val documentPrinter: String = "SYSTEM_DEFAULT",
     val labelPrinter: String = "SYSTEM_DEFAULT",
@@ -137,20 +149,20 @@ data class SettingsUiState(
     val emailPaymentBody: String = "Hello {customerName},\n\nWe have received your {paymentMethod} payment of £{totalAmount} for Order {orderNumber}.\n\nYour items are now being prepared for dispatch to:\n{shippingAddress}\n\nBest regards,\n{storeName}",
     val emailEnquirySubject: String = "Re: [{sku}] {itemTitle}",
     val emailEnquiryBody: String = "Hello {customerName},\n\nThank you for contacting {storeName} regarding {itemTitle} ({sku}).\n\n\n\nBest regards,\n{storeName}",
+)
+
+data class DriftAndArchiveState(
+    val isAuditing: Boolean = false,
+    val auditIssues: List<AuditIssue> = emptyList(),
     val isImportingArchive: Boolean = false,
     val ocfImportPath: String = "",
     val shopExportPath: String = "",
     val shopExportIncludeImages: Boolean = false,
     val shopExportCreateZip: Boolean = false,
     val isExportingShopData: Boolean = false,
-    // Plugins (Shipping & Tax)
-    val plugins: List<PluginStateDto> = emptyList(),
-    val isLoadingPlugins: Boolean = false,
-    val isSavingPlugin: Boolean = false,
-    // Listings & Archive Preferences
-    val showSoldListingsTab: Boolean = false,
-    val listingsArchiveWindow: String = "90", // "30", "60", "90", "365", "ALL"
-    // Local Database Backup & Disaster Recovery
+)
+
+data class BackupAndVaultState(
     val databasePath: String = "",
     val autoBackupDirPath: String = "",
     val defaultAutoBackupDirPath: String = "",
@@ -166,7 +178,6 @@ data class SettingsUiState(
     val isBackingUpDatabase: Boolean = false,
     val isRestoringDatabase: Boolean = false,
     val isRebuildingStorefront: Boolean = false,
-    // Tiered Backup Encryption, Topology & Zero-Knowledge Storefront Vault
     val isBackupEncryptionConfigured: Boolean = false,
     val backupKeyFingerprint: String? = null,
     val encryptLocalSnapshots: Boolean = false,

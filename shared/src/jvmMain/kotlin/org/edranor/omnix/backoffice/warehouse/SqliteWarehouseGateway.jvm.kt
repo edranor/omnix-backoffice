@@ -17,6 +17,7 @@
 
 package org.edranor.omnix.backoffice.warehouse
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -24,6 +25,8 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.edranor.omnix.backoffice.storefront.domain.ChannelPolicy
+import org.edranor.omnix.backoffice.util.BackofficeLogger
+import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 import java.io.Closeable
 import java.io.File
 import java.sql.Connection
@@ -243,7 +246,9 @@ class SqliteWarehouseGateway(
                             uStmt.executeBatch()
                             updatedCount += invalidatedIds.size
                         }
-                    } catch (_: Exception) {}
+                    } catch (e: Exception) {
+                        BackofficeLogger.warn("SqliteWarehouseGateway", "Failed to mark FOR_SALE_INVALID batch: ${e.message}", e)
+                    }
                 }
                 if (missingImageStorefrontIds.isNotEmpty()) {
                     try {
@@ -255,7 +260,9 @@ class SqliteWarehouseGateway(
                             sStmt.executeBatch()
                             updatedCount += missingImageStorefrontIds.size
                         }
-                    } catch (_: Exception) {}
+                    } catch (e: Exception) {
+                        BackofficeLogger.warn("SqliteWarehouseGateway", "Failed to mark missing-image storefront errors: ${e.message}", e)
+                    }
                 }
                 if (healedIds.isNotEmpty()) {
                     try {
@@ -267,7 +274,9 @@ class SqliteWarehouseGateway(
                             uStmt.executeBatch()
                             updatedCount += healedIds.size
                         }
-                    } catch (_: Exception) {}
+                    } catch (e: Exception) {
+                        BackofficeLogger.warn("SqliteWarehouseGateway", "Failed to heal FOR_SALE batch: ${e.message}", e)
+                    }
                 }
             }
         }
@@ -295,7 +304,9 @@ class SqliteWarehouseGateway(
                     uStmt.setString(1, inventoryItemId)
                     uStmt.executeUpdate()
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                BackofficeLogger.warn("SqliteWarehouseGateway", "Failed to heal status for $inventoryItemId: ${e.message}", e)
+            }
         }
     }
 
@@ -375,8 +386,11 @@ class SqliteWarehouseGateway(
 
                     c.commit()
                     true
-                } catch (_: Exception) {
-                    c.rollback()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    BackofficeLogger.warn("SqliteWarehouseGateway", "markItemSold failed for $inventoryItemId: ${e.message}", e)
+                    runCatchingNonFatal("SqliteWarehouseGateway", "Rollback markItemSold", Unit) { c.rollback() }
                     false
                 }
             } ?: false
@@ -397,8 +411,8 @@ class SqliteWarehouseGateway(
                             stmt.setString(1, inventoryItemId)
                             stmt.executeUpdate()
                         }
-                    } catch (_: Exception) {
-                        // Table constraint might not include RESERVED in older unmigrated schema
+                    } catch (e: Exception) {
+                        BackofficeLogger.warn("SqliteWarehouseGateway", "Optional RESERVED status update skipped for $inventoryItemId: ${e.message}", e)
                     }
 
                     val sql = """
@@ -414,8 +428,11 @@ class SqliteWarehouseGateway(
                     }
                     c.commit()
                     true
-                } catch (_: Exception) {
-                    c.rollback()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    BackofficeLogger.warn("SqliteWarehouseGateway", "markItemSold failed for $inventoryItemId: ${e.message}", e)
+                    runCatchingNonFatal("SqliteWarehouseGateway", "Rollback markItemSold", Unit) { c.rollback() }
                     false
                 }
             } ?: false
@@ -443,13 +460,16 @@ class SqliteWarehouseGateway(
                             stmt.setString(1, inventoryItemId)
                             stmt.executeUpdate()
                         }
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        BackofficeLogger.warn("SqliteWarehouseGateway", "Full FOR_SALE reset fallback for $inventoryItemId: ${e.message}", e)
                         try {
                             c.prepareStatement("UPDATE inventory_item SET status = 'FOR_SALE' WHERE id = ?").use { stmt ->
                                 stmt.setString(1, inventoryItemId)
                                 stmt.executeUpdate()
                             }
-                        } catch (_: Exception) {}
+                        } catch (fallbackErr: Exception) {
+                            BackofficeLogger.warn("SqliteWarehouseGateway", "Fallback FOR_SALE update failed for $inventoryItemId: ${fallbackErr.message}", fallbackErr)
+                        }
                     }
 
                     val sql = """
@@ -465,8 +485,11 @@ class SqliteWarehouseGateway(
                     }
                     c.commit()
                     true
-                } catch (_: Exception) {
-                    c.rollback()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    BackofficeLogger.warn("SqliteWarehouseGateway", "markItemSold failed for $inventoryItemId: ${e.message}", e)
+                    runCatchingNonFatal("SqliteWarehouseGateway", "Rollback markItemSold", Unit) { c.rollback() }
                     false
                 }
             } ?: false
@@ -780,10 +803,13 @@ class SqliteWarehouseGateway(
                         updated += results.count { it >= 0 || it == java.sql.Statement.SUCCESS_NO_INFO }
                     }
                     c.commit()
-                } catch (_: Exception) {
-                    try { c.rollback() } catch (_: Exception) {}
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    BackofficeLogger.warn("SqliteWarehouseGateway", "Batch storefront tracking update failed: ${e.message}", e)
+                    runCatchingNonFatal("SqliteWarehouseGateway", "Rollback batch tracking update", Unit) { c.rollback() }
                 } finally {
-                    try { c.autoCommit = prevAuto } catch (_: Exception) {}
+                    runCatchingNonFatal("SqliteWarehouseGateway", "Restore autoCommit after batch update", Unit) { c.autoCommit = prevAuto }
                 }
             }
         }
@@ -797,12 +823,11 @@ class SqliteWarehouseGateway(
             locator.withConnection(file) { c ->
                 val schema = locator.getSchemaCapabilities(file, c)
                 if (!schema.hasStorefrontTable) return@withConnection
-                try {
+                runCatchingNonFatal("SqliteWarehouseGateway", "Clear storefront tracking in ${file.name}", Unit) {
                     c.createStatement().use { stmt ->
                         cleared += stmt.executeUpdate("DELETE FROM inventory_item_storefront")
                         stmt.executeUpdate("UPDATE inventory_item SET status = 'FOR_SALE' WHERE status IN ('RESERVED', 'FOR_SALE_INVALID', 'FOR_SALE_VALIDATION')")
                     }
-                } catch (_: Exception) {
                 }
             }
         }
@@ -813,7 +838,7 @@ class SqliteWarehouseGateway(
         val files = resolveDatabaseFiles()
         for (file in files) {
             val found = locator.withConnection(file) { c ->
-                try {
+                runCatchingNonFatal("SqliteWarehouseGateway", "Lookup item by storefront/SKU '$identifier'", null) {
                     val sql = "SELECT inventory_item_id FROM inventory_item_storefront WHERE storefront_listing_id = ? OR sku = ? LIMIT 1"
                     c.prepareStatement(sql).use { stmt ->
                         stmt.setString(1, identifier)
@@ -821,8 +846,6 @@ class SqliteWarehouseGateway(
                         val rs = stmt.executeQuery()
                         if (rs.next()) rs.getString("inventory_item_id") else null
                     }
-                } catch (_: Exception) {
-                    null
                 }
             }
             if (found != null) return@withContext found
@@ -843,7 +866,7 @@ class SqliteWarehouseGateway(
                 } else {
                     "SELECT name FROM country"
                 }
-                try {
+                runCatchingNonFatal("SqliteWarehouseGateway", "Load available countries from ${file.name}", Unit) {
                     c.prepareStatement(sql).use { stmt ->
                         val rs = stmt.executeQuery()
                         while (rs.next()) {
@@ -858,7 +881,6 @@ class SqliteWarehouseGateway(
                             }
                         }
                     }
-                } catch (_: Exception) {
                 }
             }
         }
@@ -1037,11 +1059,14 @@ class SqliteWarehouseGateway(
                     healItemValidationStatusIfResolved(file, c, fix.inventoryItemId)
                     c.commit()
                     true
-                } catch (_: Exception) {
-                    try { c.rollback() } catch (_: Exception) {}
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    BackofficeLogger.warn("SqliteWarehouseGateway", "applyValidationFixes failed: ${e.message}", e)
+                    runCatchingNonFatal("SqliteWarehouseGateway", "Rollback applyValidationFixes", Unit) { c.rollback() }
                     false
                 } finally {
-                    try { c.autoCommit = prevAuto } catch (_: Exception) {}
+                    runCatchingNonFatal("SqliteWarehouseGateway", "Restore autoCommit after applyValidationFixes", Unit) { c.autoCommit = prevAuto }
                 }
             } ?: false
             if (handled) {

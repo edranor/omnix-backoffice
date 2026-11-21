@@ -202,11 +202,18 @@ class DecompositionRegressionTest {
             invoicePrinter = "Office_A4",
             outputMode = "DIRECT",
         )
-        assertEquals("HP_LaserJet", vm.uiState.value.documentPrinter)
-        assertEquals("Zebra_ZD420", vm.uiState.value.labelPrinter)
-        assertEquals("Office_A4", vm.uiState.value.printerInvoice)
-        assertEquals("DIRECT", vm.uiState.value.printOutputMode)
+        assertEquals("HP_LaserJet", vm.printersAndTemplatesState.value.documentPrinter)
+        assertEquals("Zebra_ZD420", vm.printersAndTemplatesState.value.labelPrinter)
+        assertEquals("Office_A4", vm.printersAndTemplatesState.value.printerInvoice)
+        assertEquals("DIRECT", vm.printersAndTemplatesState.value.printOutputMode)
         assertEquals("HP_LaserJet", repository.getSetting("printer_document"))
+
+        val connectivityBeforePolicy = vm.connectivityState.value
+        val backupBeforePolicy = vm.backupVaultState.value
+        vm.setShowSoldListingsTab(true)
+        assertTrue(vm.policiesState.value.showSoldListingsTab)
+        assertEquals(connectivityBeforePolicy, vm.connectivityState.value)
+        assertEquals(backupBeforePolicy, vm.backupVaultState.value)
 
         vm.saveInvoiceSettings(
             prefix = "INV-2026-",
@@ -219,15 +226,15 @@ class DecompositionRegressionTest {
             iban = "GB29BARC",
             footerNote = "Prompt payment appreciated",
         )
-        assertEquals("INV-2026-", vm.uiState.value.invoicePrefix)
-        assertEquals(14, vm.uiState.value.invoiceDueDays)
+        assertEquals("INV-2026-", vm.printersAndTemplatesState.value.invoicePrefix)
+        assertEquals(14, vm.printersAndTemplatesState.value.invoiceDueDays)
         assertEquals("GB123456789", repository.getSetting("invoice_vat_number"))
 
         vm.openEncryptionSetupPrompt()
-        assertTrue(vm.uiState.value.showEncryptionSetupPrompt)
-        assertTrue(vm.uiState.value.suggestedRecoveryPassphrase.isNotBlank())
+        assertTrue(vm.backupVaultState.value.showEncryptionSetupPrompt)
+        assertTrue(vm.backupVaultState.value.suggestedRecoveryPassphrase.isNotBlank())
         vm.dismissEncryptionSetupPrompt()
-        assertFalse(vm.uiState.value.showEncryptionSetupPrompt)
+        assertFalse(vm.backupVaultState.value.showEncryptionSetupPrompt)
 
         assertEquals(
             "/backups/archive.omnixbak",
@@ -1067,5 +1074,64 @@ class DecompositionRegressionTest {
             "Second page item description should be lazily populated after ensureListingsEnriched",
         )
         assertEquals(0, singleItemLookups, "Lazy page enrichment must never fall back to N+1 getItemById calls")
+    }
+
+    @Test
+    fun `runCatchingNonFatal rethrows CancellationException and logs non-fatal exceptions`() {
+        val captured = mutableListOf<org.edranor.omnix.backoffice.util.BackofficeLogEntry>()
+        val previousListener = org.edranor.omnix.backoffice.util.BackofficeLogger.listener
+        org.edranor.omnix.backoffice.util.BackofficeLogger.listener = { captured.add(it) }
+        try {
+            val fallback = org.edranor.omnix.backoffice.util.runCatchingNonFatal(
+                tag = "TestTag",
+                context = "Parsing config",
+                fallback = "default",
+            ) {
+                throw IllegalStateException("corrupt data")
+            }
+            assertEquals("default", fallback)
+            assertEquals(1, captured.size)
+            assertEquals("TestTag", captured.single().tag)
+            assertTrue(captured.single().message.contains("Parsing config"))
+            assertTrue(captured.single().message.contains("corrupt data"))
+
+            captured.clear()
+            var cancellationRethrown = false
+            try {
+                org.edranor.omnix.backoffice.util.runCatchingNonFatal(
+                    tag = "TestTag",
+                    context = "Cancelled job",
+                    fallback = "default",
+                ) {
+                    throw kotlinx.coroutines.CancellationException("cancelled")
+                }
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                cancellationRethrown = true
+            }
+            assertTrue(cancellationRethrown, "CancellationException must always be rethrown")
+            assertTrue(captured.isEmpty(), "CancellationException must not be logged as a warning")
+        } finally {
+            org.edranor.omnix.backoffice.util.BackofficeLogger.listener = previousListener
+        }
+    }
+
+    @Test
+    fun `BackofficeRepository logs malformed JSON snapshots instead of silently swallowing`() {
+        val captured = mutableListOf<org.edranor.omnix.backoffice.util.BackofficeLogEntry>()
+        val previousListener = org.edranor.omnix.backoffice.util.BackofficeLogger.listener
+        org.edranor.omnix.backoffice.util.BackofficeLogger.listener = { captured.add(it) }
+        try {
+            repository.setSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.STOREFRONT_PLUGINS_JSON, "{not-valid-json")
+            repository.setSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.STOREFRONT_CONFIG_JSON, "{not-valid-json")
+            repository.setSetting("shipping_rate_options_json", "{not-valid-json")
+
+            assertTrue(repository.getPluginsSnapshot().isEmpty())
+            assertNull(repository.getStorefrontConfigSnapshot())
+            assertTrue(repository.getShippingRateOptions().isNotEmpty())
+            assertEquals(3, captured.size, "All three malformed JSON reads should emit structured warnings")
+            assertTrue(captured.all { it.tag == "BackofficeRepository" })
+        } finally {
+            org.edranor.omnix.backoffice.util.BackofficeLogger.listener = previousListener
+        }
     }
 }

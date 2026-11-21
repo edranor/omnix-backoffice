@@ -156,7 +156,7 @@ class ViewModelLifecycleAndPollingRegressionTest {
         }
         assertEquals(1, spyBackup.listLocalBackupsCalls.get(), "Lightweight ticks must not rescan backup directory")
         assertEquals(1, spyBackup.computeBackupHealthCalls.get(), "Lightweight ticks must not recompute backup health")
-        assertTrue(vm.uiState.value.hasStorefrontConfigSnapshot)
+        assertTrue(vm.backupVaultState.value.hasStorefrontConfigSnapshot)
 
         // Explicit heavy scan refreshes immediately
         vm.refreshLocalStatus(includeHeavyDiskScan = true)

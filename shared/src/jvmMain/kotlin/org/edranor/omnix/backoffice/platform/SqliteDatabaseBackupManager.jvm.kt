@@ -18,8 +18,10 @@
 package org.edranor.omnix.backoffice.platform
 
 import app.cash.sqldelight.db.SqlDriver
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.edranor.omnix.backoffice.util.BackofficeLogger
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import java.io.File
 import java.nio.file.Files
@@ -234,7 +236,10 @@ class SqliteDatabaseBackupManager(
                 }
                 pruneOldAutoBackups(configuredDir, cleanRetained)
                 Result.success(created ?: caughtUpInfo)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
+                BackofficeLogger.warn("BackupManager", "Scheduled auto-backup failed: ${e.message}", e)
                 Result.failure(e)
             }
         }
@@ -288,7 +293,10 @@ class SqliteDatabaseBackupManager(
         withContext(Dispatchers.IO) {
             try {
                 Result.success(validateBackupFileSync(File(expandUserHome(backupPath.trim()))))
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
+                BackofficeLogger.warn("BackupManager", "Validate backup file failed for '$backupPath': ${e.message}", e)
                 Result.failure(e)
             }
         }
@@ -548,7 +556,10 @@ class SqliteDatabaseBackupManager(
                 )
             }
             Result.success(toBackupFileInfo(destFile))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
+            BackofficeLogger.warn("BackupManager", "Create backup failed for '${destFile.absolutePath}': ${e.message}", e)
             Result.failure(e)
         } finally {
             stagingDir?.deleteRecursively()
@@ -803,7 +814,10 @@ class SqliteDatabaseBackupManager(
                     recoveredEncryptionConfig = recoveredConfig,
                 ),
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
+            BackofficeLogger.warn("BackupManager", "Restore from backup failed: ${e.message}", e)
             Result.failure(e)
         } finally {
             extractDir?.deleteRecursively()
@@ -882,7 +896,8 @@ class SqliteDatabaseBackupManager(
                     if (inTx) {
                         try {
                             stmt.execute("ROLLBACK;")
-                        } catch (_: Exception) {
+                        } catch (re: Exception) {
+                            BackofficeLogger.warn("BackupManager", "Rollback failed during restore: ${re.message}", re)
                         }
                     }
                     throw t
@@ -890,16 +905,19 @@ class SqliteDatabaseBackupManager(
                     if (attached) {
                         try {
                             stmt.execute("DETACH DATABASE restore_src;")
-                        } catch (_: Exception) {
+                        } catch (de: Exception) {
+                            BackofficeLogger.warn("BackupManager", "Detach restore_src failed: ${de.message}", de)
                         }
                     }
                     try {
                         stmt.execute("PRAGMA foreign_keys = ON;")
-                    } catch (_: Exception) {
+                    } catch (fe: Exception) {
+                        BackofficeLogger.warn("BackupManager", "Re-enabling foreign_keys failed: ${fe.message}", fe)
                     }
                     try {
                         stmt.execute("PRAGMA wal_checkpoint(TRUNCATE);")
-                    } catch (_: Exception) {
+                    } catch (we: Exception) {
+                        BackofficeLogger.warn("BackupManager", "WAL checkpoint after restore failed: ${we.message}", we)
                     }
                 }
             }
@@ -1053,7 +1071,8 @@ class SqliteDatabaseBackupManager(
                 val hdr = OmnixBackupCrypto.inspectEnvelopeHeader(file)
                 bundleType = hdr.bundleType
                 warehouseDbNames = hdr.warehouseDbNames
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                BackofficeLogger.warn("BackupManager", "Failed to inspect .omnixbak header for '${file.name}': ${e.message}", e)
             }
         } else if (OmnixBackupCrypto.isZipFile(file)) {
             try {
@@ -1062,7 +1081,8 @@ class SqliteDatabaseBackupManager(
                 warehouseDbNames = manifest.entries
                     .filter { it.zipEntryName.startsWith("warehouse/") }
                     .map { it.originalFileName }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                BackofficeLogger.warn("BackupManager", "Failed to inspect ZIP backup manifest for '${file.name}': ${e.message}", e)
             }
         }
         return BackupFileInfo(

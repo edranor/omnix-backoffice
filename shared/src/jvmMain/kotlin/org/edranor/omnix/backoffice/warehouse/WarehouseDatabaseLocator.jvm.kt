@@ -1,8 +1,11 @@
 package org.edranor.omnix.backoffice.warehouse
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.edranor.omnix.backoffice.platform.FilesystemPermissionHardener
+import org.edranor.omnix.backoffice.util.BackofficeLogger
+import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -399,10 +402,12 @@ internal class WarehouseDatabaseLocator(
                         }
                         conn.autoCommit = true
                     }
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    BackofficeLogger.warn("WarehouseLocator", "Cleanup/rollback failed for '${file.name}': ${e.message}", e)
                     try {
                         conn.close()
-                    } catch (_: Exception) {
+                    } catch (ce: Exception) {
+                        BackofficeLogger.warn("WarehouseLocator", "Close failed after cleanup error: ${ce.message}", ce)
                     }
                     managed.connection = null
                 }

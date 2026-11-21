@@ -263,39 +263,39 @@ class SettingsViewModelTest {
     fun testAutostartToggle() = runTest(testDispatcher) {
         advanceUntilIdle()
 
-        assertTrue(viewModel.uiState.value.isAutostartSupported)
-        assertFalse(viewModel.uiState.value.isAutostartEnabled)
+        assertTrue(viewModel.connectivityState.value.isAutostartSupported)
+        assertFalse(viewModel.connectivityState.value.isAutostartEnabled)
 
         viewModel.toggleAutostart(true)
         advanceUntilIdle()
 
-        assertTrue(viewModel.uiState.value.isAutostartEnabled)
+        assertTrue(viewModel.connectivityState.value.isAutostartEnabled)
         assertTrue(fakeAutostart.enabled)
 
         viewModel.toggleAutostart(false)
         advanceUntilIdle()
 
-        assertFalse(viewModel.uiState.value.isAutostartEnabled)
+        assertFalse(viewModel.connectivityState.value.isAutostartEnabled)
         assertFalse(fakeAutostart.enabled)
     }
 
     @Test
     fun testToggleDaemonPersistsAndInvokesCallback() = runTest(testDispatcher) {
         advanceUntilIdle()
-        assertTrue(viewModel.uiState.value.isDaemonRunning)
+        assertTrue(viewModel.connectivityState.value.isDaemonRunning)
 
         var callbackFired = false
         viewModel.toggleDaemon(false) { callbackFired = true }
         advanceUntilIdle()
 
         assertTrue(callbackFired)
-        assertFalse(viewModel.uiState.value.isDaemonRunning)
+        assertFalse(viewModel.connectivityState.value.isDaemonRunning)
         assertEquals("true", repository.getSetting("sync_daemon_paused"))
         assertEquals(WindowCloseAction.EXIT_APPLICATION, DaemonLifecyclePolicy.resolveWindowCloseAction(repository))
 
         viewModel.toggleDaemon(true)
         advanceUntilIdle()
-        assertTrue(viewModel.uiState.value.isDaemonRunning)
+        assertTrue(viewModel.connectivityState.value.isDaemonRunning)
         assertEquals("false", repository.getSetting("sync_daemon_paused"))
         assertEquals(WindowCloseAction.MINIMIZE_TO_TRAY, DaemonLifecyclePolicy.resolveWindowCloseAction(repository))
     }
@@ -304,24 +304,24 @@ class SettingsViewModelTest {
     fun testHealthTestConnection() = runTest(testDispatcher) {
         viewModel.testStorefrontConnection()
         var attempts = 0
-        while (viewModel.uiState.value.connectionStatus != "ONLINE" && attempts++ < 50) {
+        while (viewModel.connectivityState.value.connectionStatus != "ONLINE" && attempts++ < 50) {
             advanceUntilIdle()
             Thread.sleep(20)
         }
 
-        assertEquals("ONLINE", viewModel.uiState.value.connectionStatus)
+        assertEquals("ONLINE", viewModel.connectivityState.value.connectionStatus)
     }
 
     @Test
     fun testDriftAuditDetectsIssues() = runTest(testDispatcher) {
         viewModel.runDriftAudit()
         var attempts = 0
-        while (viewModel.uiState.value.auditIssues.isEmpty() && attempts++ < 50) {
+        while (viewModel.driftAndArchiveState.value.auditIssues.isEmpty() && attempts++ < 50) {
             advanceUntilIdle()
             Thread.sleep(20)
         }
 
-        val issues = viewModel.uiState.value.auditIssues
+        val issues = viewModel.driftAndArchiveState.value.auditIssues
         assertEquals(3, issues.size)
 
         val priceDrift = issues.find { it.issueType == AuditIssueType.PRICE_DRIFT }
@@ -343,22 +343,22 @@ class SettingsViewModelTest {
     fun testResolvePriceDrift() = runTest(testDispatcher) {
         viewModel.runDriftAudit()
         var attempts = 0
-        while (viewModel.uiState.value.auditIssues.isEmpty() && attempts++ < 50) {
+        while (viewModel.driftAndArchiveState.value.auditIssues.isEmpty() && attempts++ < 50) {
             advanceUntilIdle()
             Thread.sleep(20)
         }
 
-        val priceDrift = viewModel.uiState.value.auditIssues.find { it.issueType == AuditIssueType.PRICE_DRIFT }!!
+        val priceDrift = viewModel.driftAndArchiveState.value.auditIssues.find { it.issueType == AuditIssueType.PRICE_DRIFT }!!
         viewModel.resolveAuditIssue(priceDrift, "RE_SYNC_PRICE")
         attempts = 0
-        while (viewModel.uiState.value.auditIssues.size == 3 && attempts++ < 50) {
+        while (viewModel.driftAndArchiveState.value.auditIssues.size == 3 && attempts++ < 50) {
             advanceUntilIdle()
             Thread.sleep(20)
         }
 
         // Issue removed from active list
-        val remaining = viewModel.uiState.value.auditIssues
-        println("DEBUG: remaining.size=${remaining.size}, types=${remaining.map { it.issueType }}, feedback=${viewModel.uiState.value.feedbackMessage}")
+        val remaining = viewModel.driftAndArchiveState.value.auditIssues
+        println("DEBUG: remaining.size=${remaining.size}, types=${remaining.map { it.issueType }}, feedback=${viewModel.feedbackState.value.feedbackMessage}")
         assertEquals(2, remaining.size)
         assertTrue(remaining.none { it.issueType == AuditIssueType.PRICE_DRIFT })
     }
@@ -378,7 +378,7 @@ class SettingsViewModelTest {
 
         viewModel.resetStorefrontAndBackoffice()
         var attempts = 0
-        while (viewModel.uiState.value.feedbackMessage?.contains("Storefront reset complete") != true && attempts++ < 50) {
+        while (viewModel.feedbackState.value.feedbackMessage?.contains("Storefront reset complete") != true && attempts++ < 50) {
             advanceUntilIdle()
             Thread.sleep(20)
         }
@@ -386,7 +386,7 @@ class SettingsViewModelTest {
 
         assertTrue(repository.getAllListings().isEmpty())
         assertTrue(fakeWarehouse.clearedAllTracking)
-        assertTrue(viewModel.uiState.value.feedbackMessage?.contains("Storefront reset complete") == true)
+        assertTrue(viewModel.feedbackState.value.feedbackMessage?.contains("Storefront reset complete") == true)
     }
 
     @Test
@@ -401,25 +401,25 @@ class SettingsViewModelTest {
         assertEquals("HP-5470DW", repository.getSetting("printer_document"))
         assertEquals("Dymo-450", repository.getSetting("printer_label"))
         assertEquals("DIRECT", repository.getSetting("print_output_mode"))
-        assertEquals("HP-5470DW", viewModel.uiState.value.documentPrinter)
-        assertEquals("Dymo-450", viewModel.uiState.value.labelPrinter)
-        assertEquals("DIRECT", viewModel.uiState.value.printOutputMode)
+        assertEquals("HP-5470DW", viewModel.printersAndTemplatesState.value.documentPrinter)
+        assertEquals("Dymo-450", viewModel.printersAndTemplatesState.value.labelPrinter)
+        assertEquals("DIRECT", viewModel.printersAndTemplatesState.value.printOutputMode)
     }
 
     @Test
     fun testTemplateSettingsPersistenceAndReset() = runTest(testDispatcher) {
         var initAttempts = 0
-        while (viewModel.uiState.value.shippingLabelReturnName.isEmpty() && initAttempts++ < 50) {
+        while (viewModel.printersAndTemplatesState.value.shippingLabelReturnName.isEmpty() && initAttempts++ < 50) {
             advanceUntilIdle()
             Thread.sleep(20)
         }
 
         // Check defaults
-        assertEquals(org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME, viewModel.uiState.value.shippingLabelReturnName)
-        assertEquals(org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME, viewModel.uiState.value.packingSlipHeader)
-        assertEquals("FRAGILE — PLEASE DO NOT BEND", viewModel.uiState.value.shippingLabelFooterNote)
-        assertTrue(viewModel.uiState.value.shippingLabelReturnEnabled)
-        assertTrue(viewModel.uiState.value.packingSlipRemittanceForHoldsOnly)
+        assertEquals(org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME, viewModel.printersAndTemplatesState.value.shippingLabelReturnName)
+        assertEquals(org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME, viewModel.printersAndTemplatesState.value.packingSlipHeader)
+        assertEquals("FRAGILE — PLEASE DO NOT BEND", viewModel.printersAndTemplatesState.value.shippingLabelFooterNote)
+        assertTrue(viewModel.printersAndTemplatesState.value.shippingLabelReturnEnabled)
+        assertTrue(viewModel.printersAndTemplatesState.value.packingSlipRemittanceForHoldsOnly)
 
         var savedFired = false
         viewModel.saveTemplateSettings(
@@ -464,9 +464,9 @@ class SettingsViewModelTest {
         assertEquals("[{orderNumber}] Dispatched!", repository.getSetting("template_email_dispatched_subject"))
 
         // UI state reflected
-        assertEquals("Custom Coin Shop", viewModel.uiState.value.shippingLabelReturnName)
-        assertFalse(viewModel.uiState.value.shippingLabelReturnEnabled)
-        assertEquals("Custom Numismatics Ltd", viewModel.uiState.value.packingSlipHeader)
+        assertEquals("Custom Coin Shop", viewModel.printersAndTemplatesState.value.shippingLabelReturnName)
+        assertFalse(viewModel.printersAndTemplatesState.value.shippingLabelReturnEnabled)
+        assertEquals("Custom Numismatics Ltd", viewModel.printersAndTemplatesState.value.packingSlipHeader)
 
         // Reset to defaults
         var resetFired = false
@@ -479,9 +479,9 @@ class SettingsViewModelTest {
         }
 
         assertTrue(resetFired)
-        assertEquals(org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME, viewModel.uiState.value.shippingLabelReturnName)
-        assertTrue(viewModel.uiState.value.shippingLabelReturnEnabled)
-        assertEquals(org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME, viewModel.uiState.value.packingSlipHeader)
+        assertEquals(org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME, viewModel.printersAndTemplatesState.value.shippingLabelReturnName)
+        assertTrue(viewModel.printersAndTemplatesState.value.shippingLabelReturnEnabled)
+        assertEquals(org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME, viewModel.printersAndTemplatesState.value.packingSlipHeader)
         assertEquals(org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME, repository.getSetting("shipping_label_return_name"))
         assertEquals("true", repository.getSetting("shipping_label_return_enabled"))
     }
@@ -489,92 +489,92 @@ class SettingsViewModelTest {
     @Test
     fun testLoadSettingsFetchesAndCachesPulseApiKey() = runTest(testDispatcher) {
         var attempts = 0
-        while (viewModel.uiState.value.pulseApiKey.isBlank() && attempts++ < 50) {
+        while (viewModel.connectivityState.value.pulseApiKey.isBlank() && attempts++ < 50) {
             advanceUntilIdle()
             Thread.sleep(20)
         }
 
-        assertEquals("pulse-initial-token", viewModel.uiState.value.pulseApiKey)
+        assertEquals("pulse-initial-token", viewModel.connectivityState.value.pulseApiKey)
         assertEquals("pulse-initial-token", repository.getSetting("pulse_api_key"))
-        assertEquals("database", viewModel.uiState.value.pulseKeySource)
-        assertEquals("env", viewModel.uiState.value.storefrontKeySource)
+        assertEquals("database", viewModel.connectivityState.value.pulseKeySource)
+        assertEquals("env", viewModel.connectivityState.value.storefrontKeySource)
     }
 
     @Test
     fun testRegenerateStorefrontApiKeyUpdatesRepositoryAndState() = runTest(testDispatcher) {
         var attempts = 0
-        while (viewModel.uiState.value.pulseApiKey.isBlank() && attempts++ < 50) {
+        while (viewModel.connectivityState.value.pulseApiKey.isBlank() && attempts++ < 50) {
             advanceUntilIdle()
             Thread.sleep(20)
         }
 
         viewModel.regenerateStorefrontApiKey()
         attempts = 0
-        while ((viewModel.uiState.value.isRotatingStorefrontKey || viewModel.uiState.value.storefrontToken == "test-token") && attempts++ < 50) {
+        while ((viewModel.connectivityState.value.isRotatingStorefrontKey || viewModel.connectivityState.value.storefrontToken == "test-token") && attempts++ < 50) {
             advanceUntilIdle()
             Thread.sleep(20)
         }
 
-        val newToken = viewModel.uiState.value.storefrontToken
+        val newToken = viewModel.connectivityState.value.storefrontToken
         assertTrue(newToken.startsWith("omnix_sk_"))
         assertEquals(64 + "omnix_sk_".length, newToken.length)
         assertEquals(newToken, repository.getSetting("storefront_token"))
         assertEquals(newToken, serverAdminKey)
-        assertEquals("database", viewModel.uiState.value.storefrontKeySource)
-        assertEquals(1, viewModel.uiState.value.storefrontKeyRotationCount)
-        assertFalse(viewModel.uiState.value.isKeyManagementError)
-        assertTrue(viewModel.uiState.value.keyManagementMessage?.contains("Storefront API Key regenerated") == true)
+        assertEquals("database", viewModel.connectivityState.value.storefrontKeySource)
+        assertEquals(1, viewModel.connectivityState.value.storefrontKeyRotationCount)
+        assertFalse(viewModel.connectivityState.value.isKeyManagementError)
+        assertTrue(viewModel.connectivityState.value.keyManagementMessage?.contains("Storefront API Key regenerated") == true)
         assertEquals(listOf("storefront"), keyRotationTargets)
-        assertFalse(viewModel.uiState.value.isError)
+        assertFalse(viewModel.feedbackState.value.isError)
     }
 
     @Test
     fun testRegeneratePulseApiKeyUpdatesRepositoryAndState() = runTest(testDispatcher) {
         var attempts = 0
-        while (viewModel.uiState.value.pulseApiKey.isBlank() && attempts++ < 50) {
+        while (viewModel.connectivityState.value.pulseApiKey.isBlank() && attempts++ < 50) {
             advanceUntilIdle()
             Thread.sleep(20)
         }
 
         viewModel.regeneratePulseApiKey()
         attempts = 0
-        while ((viewModel.uiState.value.isRotatingPulseKey || viewModel.uiState.value.pulseApiKey == "pulse-initial-token") && attempts++ < 50) {
+        while ((viewModel.connectivityState.value.isRotatingPulseKey || viewModel.connectivityState.value.pulseApiKey == "pulse-initial-token") && attempts++ < 50) {
             advanceUntilIdle()
             Thread.sleep(20)
         }
 
-        val newPulseKey = viewModel.uiState.value.pulseApiKey
+        val newPulseKey = viewModel.connectivityState.value.pulseApiKey
         assertTrue(newPulseKey.startsWith("omnix_pk_"))
         assertEquals(64 + "omnix_pk_".length, newPulseKey.length)
         assertEquals(newPulseKey, repository.getSetting("pulse_api_key"))
         assertEquals(newPulseKey, serverPulseKey)
-        assertEquals("database", viewModel.uiState.value.pulseKeySource)
-        assertEquals(1, viewModel.uiState.value.pulseKeyRotationCount)
-        assertFalse(viewModel.uiState.value.isKeyManagementError)
-        assertTrue(viewModel.uiState.value.keyManagementMessage?.contains("re-pair") == true)
+        assertEquals("database", viewModel.connectivityState.value.pulseKeySource)
+        assertEquals(1, viewModel.connectivityState.value.pulseKeyRotationCount)
+        assertFalse(viewModel.connectivityState.value.isKeyManagementError)
+        assertTrue(viewModel.connectivityState.value.keyManagementMessage?.contains("re-pair") == true)
         assertEquals(listOf("pulse"), keyRotationTargets)
-        assertFalse(viewModel.uiState.value.isError)
-        assertTrue(viewModel.uiState.value.feedbackMessage?.contains("re-pair") == true)
+        assertFalse(viewModel.feedbackState.value.isError)
+        assertTrue(viewModel.feedbackState.value.feedbackMessage?.contains("re-pair") == true)
     }
 
     @Test
     fun testRegeneratePulseApiKeyFailureSurfacesInlineError() = runTest(testDispatcher) {
         var attempts = 0
-        while (viewModel.uiState.value.pulseApiKey.isBlank() && attempts++ < 50) {
+        while (viewModel.connectivityState.value.pulseApiKey.isBlank() && attempts++ < 50) {
             advanceUntilIdle()
             Thread.sleep(20)
         }
 
         viewModel.regeneratePulseApiKey(currentToken = "wrong-token")
         attempts = 0
-        while ((viewModel.uiState.value.isRotatingPulseKey || !viewModel.uiState.value.isKeyManagementError) && attempts++ < 50) {
+        while ((viewModel.connectivityState.value.isRotatingPulseKey || !viewModel.connectivityState.value.isKeyManagementError) && attempts++ < 50) {
             advanceUntilIdle()
             Thread.sleep(20)
         }
 
-        assertEquals(0, viewModel.uiState.value.pulseKeyRotationCount)
-        assertTrue(viewModel.uiState.value.isKeyManagementError)
-        assertTrue(viewModel.uiState.value.keyManagementMessage?.contains("Failed to regenerate Omnix Pulse API Key") == true)
+        assertEquals(0, viewModel.connectivityState.value.pulseKeyRotationCount)
+        assertTrue(viewModel.connectivityState.value.isKeyManagementError)
+        assertTrue(viewModel.connectivityState.value.keyManagementMessage?.contains("Failed to regenerate Omnix Pulse API Key") == true)
     }
 
     @Test
@@ -788,12 +788,12 @@ class SettingsViewModelTest {
 
             viewModel.rebuildStorefrontFromLocalMaster()
             var attempts = 0
-            while ((viewModel.uiState.value.isRebuildingStorefront || viewModel.uiState.value.feedbackMessage == null || viewModel.uiState.value.feedbackMessage?.contains("Rebuilding") == true) && attempts++ < 80) {
+            while ((viewModel.backupVaultState.value.isRebuildingStorefront || viewModel.feedbackState.value.feedbackMessage == null || viewModel.feedbackState.value.feedbackMessage?.contains("Rebuilding") == true) && attempts++ < 80) {
                 advanceUntilIdle()
                 Thread.sleep(25)
             }
 
-            assertFalse(viewModel.uiState.value.isError, "Rebuild failed: ${viewModel.uiState.value.feedbackMessage}")
+            assertFalse(viewModel.feedbackState.value.isError, "Rebuild failed: ${viewModel.feedbackState.value.feedbackMessage}")
             assertTrue(uploadedCmsAssets.containsKey("cms_logo_hash_123456"))
             val configBody = restoredConfigBody
             assertTrue(configBody != null && configBody.contains("Rebuilt Sovereign Store"))
@@ -888,7 +888,7 @@ class SettingsViewModelTest {
                 maxRetained = 30,
             )
             advanceUntilIdle()
-            assertTrue(backupVm.uiState.value.isError)
+            assertTrue(backupVm.feedbackState.value.isError)
             assertEquals(0, scheduledCalls)
 
             // Valid custom folder without encryption triggers mandatory encryption setup gate
@@ -899,8 +899,8 @@ class SettingsViewModelTest {
                 maxRetained = 30,
             )
             advanceUntilIdle()
-            assertTrue(backupVm.uiState.value.showEncryptionSetupPrompt)
-            assertTrue(backupVm.uiState.value.pendingEncryptionAction is PendingBackupEncryptionAction.SaveAutoBackup)
+            assertTrue(backupVm.backupVaultState.value.showEncryptionSetupPrompt)
+            assertTrue(backupVm.backupVaultState.value.pendingEncryptionAction is PendingBackupEncryptionAction.SaveAutoBackup)
             assertEquals(0, scheduledCalls)
             assertEquals(defaultDir, currentDir)
 
@@ -910,9 +910,9 @@ class SettingsViewModelTest {
                 kdfIterations = 100_000,
             )
             advanceUntilIdle()
-            assertFalse(backupVm.uiState.value.isError, "Unexpected error: ${backupVm.uiState.value.feedbackMessage}")
-            assertFalse(backupVm.uiState.value.showEncryptionSetupPrompt)
-            assertTrue(backupVm.uiState.value.isBackupEncryptionConfigured)
+            assertFalse(backupVm.feedbackState.value.isError, "Unexpected error: ${backupVm.feedbackState.value.feedbackMessage}")
+            assertFalse(backupVm.backupVaultState.value.showEncryptionSetupPrompt)
+            assertTrue(backupVm.backupVaultState.value.isBackupEncryptionConfigured)
             assertEquals(customDir.absolutePath, currentDir)
             assertEquals(1, scheduledCalls)
             assertEquals(12, lastInterval)
@@ -930,7 +930,7 @@ class SettingsViewModelTest {
                 maxRetained = 60,
             )
             advanceUntilIdle()
-            assertFalse(backupVm.uiState.value.isError)
+            assertFalse(backupVm.feedbackState.value.isError)
             assertEquals(defaultDir, currentDir)
             assertEquals(1, scheduledCalls)
             assertEquals("false", repository.getSetting("auto_backup_enabled"))
@@ -968,12 +968,12 @@ class SettingsViewModelTest {
             val cloudExport = java.io.File(tempRoot, "Dropbox/manual-backup.db")
             vm.exportDatabaseBackup(cloudExport.absolutePath, encrypt = false, includeWarehouseDatabases = false)
             var warnWait = 0
-            while (vm.uiState.value.pendingUnencryptedExportWarning == null && warnWait++ < 80) {
+            while (vm.backupVaultState.value.pendingUnencryptedExportWarning == null && warnWait++ < 80) {
                 advanceUntilIdle()
                 Thread.sleep(15)
             }
 
-            val warning = vm.uiState.value.pendingUnencryptedExportWarning
+            val warning = vm.backupVaultState.value.pendingUnencryptedExportWarning
             assertNotNull(warning)
             assertEquals(BackupStorageTopology.CLOUD_SYNCED_FOLDER, warning.topology)
             assertFalse(cloudExport.exists())
@@ -985,13 +985,13 @@ class SettingsViewModelTest {
                 forceUnencrypted = true,
             )
             var exportWait = 0
-            while ((vm.uiState.value.isBackingUpDatabase || vm.uiState.value.pendingUnencryptedExportWarning != null) && exportWait++ < 80) {
+            while ((vm.backupVaultState.value.isBackingUpDatabase || vm.backupVaultState.value.pendingUnencryptedExportWarning != null) && exportWait++ < 80) {
                 advanceUntilIdle()
                 Thread.sleep(15)
             }
             advanceUntilIdle()
-            assertFalse(vm.uiState.value.isError, "Forced unencrypted export failed: ${vm.uiState.value.feedbackMessage}")
-            assertEquals(null, vm.uiState.value.pendingUnencryptedExportWarning)
+            assertFalse(vm.feedbackState.value.isError, "Forced unencrypted export failed: ${vm.feedbackState.value.feedbackMessage}")
+            assertEquals(null, vm.backupVaultState.value.pendingUnencryptedExportWarning)
             assertTrue(cloudExport.exists())
         } finally {
             managedDb.close()
@@ -1081,33 +1081,33 @@ class SettingsViewModelTest {
             // Vault cannot be enabled without client-side encryption
             vm.setStorefrontVaultEnabled(true)
             advanceUntilIdle()
-            assertTrue(vm.uiState.value.showEncryptionSetupPrompt)
-            assertFalse(vm.uiState.value.storefrontVaultEnabled)
+            assertTrue(vm.backupVaultState.value.showEncryptionSetupPrompt)
+            assertFalse(vm.backupVaultState.value.storefrontVaultEnabled)
 
             // Setting up encryption auto-enables Storefront Vault
             val phrase = "vault-recovery-passphrase-2026"
             vm.setupBackupEncryption(passphrase = phrase, kdfIterations = 100_000)
             var setupWait = 0
-            while ((vm.uiState.value.isSettingUpEncryption || !vm.uiState.value.storefrontVaultEnabled) && setupWait++ < 80) {
+            while ((vm.backupVaultState.value.isSettingUpEncryption || !vm.backupVaultState.value.storefrontVaultEnabled) && setupWait++ < 80) {
                 advanceUntilIdle()
                 Thread.sleep(15)
             }
-            assertTrue(vm.uiState.value.storefrontVaultEnabled)
+            assertTrue(vm.backupVaultState.value.storefrontVaultEnabled)
 
             // Upload encrypted .omnixbak blob
             vm.uploadToStorefrontVaultNow()
             var uploadWait = 0
-            while ((vm.uiState.value.isUploadingToVault || (storedVaultBytes == null && !vm.uiState.value.isError)) && uploadWait++ < 120) {
+            while ((vm.backupVaultState.value.isUploadingToVault || (storedVaultBytes == null && !vm.feedbackState.value.isError)) && uploadWait++ < 120) {
                 advanceUntilIdle()
                 Thread.sleep(20)
             }
             advanceUntilIdle()
-            assertFalse(vm.uiState.value.isError, "Vault upload failed: ${vm.uiState.value.feedbackMessage}")
+            assertFalse(vm.feedbackState.value.isError, "Vault upload failed: ${vm.feedbackState.value.feedbackMessage}")
             val uploaded = storedVaultBytes
             assertNotNull(uploaded)
             assertTrue(uploaded.size > 16)
             assertEquals("OMNIXBAK", uploaded.copyOfRange(0, 8).decodeToString())
-            assertEquals("GREEN", vm.uiState.value.backupHealth.offPcStatus)
+            assertEquals("GREEN", vm.backupVaultState.value.backupHealth.offPcStatus)
 
             // Wipe live DB & local settings (simulating fresh machine) and restore from Vault
             vaultRepo.clearAllStorefrontRecords()
@@ -1115,24 +1115,24 @@ class SettingsViewModelTest {
             vaultRepo.setSetting("storefront_url", "https://stale.example")
             vm.loadSettings(preserveFeedback = false)
             var wipeLoadWait = 0
-            while (vm.uiState.value.warehouseDbPath != "/wiped/placeholder.db" && wipeLoadWait++ < 80) {
+            while (vm.connectivityState.value.warehouseDbPath != "/wiped/placeholder.db" && wipeLoadWait++ < 80) {
                 advanceUntilIdle()
                 Thread.sleep(15)
             }
-            assertEquals("/wiped/placeholder.db", vm.uiState.value.warehouseDbPath)
+            assertEquals("/wiped/placeholder.db", vm.connectivityState.value.warehouseDbPath)
             assertTrue(vaultRepo.getAllListings().isEmpty())
 
             vm.restoreFromStorefrontVault(url = vaultUrl, token = "omnix_sk_test_vault_token", passphrase = phrase)
             var restoreWait = 0
-            while ((vm.uiState.value.isRestoringFromVault || (vaultRepo.getListing("inv_vault_1") == null && !vm.uiState.value.isError) || vm.uiState.value.warehouseDbPath != "/restored/omnix-coins.db") && restoreWait++ < 120) {
+            while ((vm.backupVaultState.value.isRestoringFromVault || (vaultRepo.getListing("inv_vault_1") == null && !vm.feedbackState.value.isError) || vm.connectivityState.value.warehouseDbPath != "/restored/omnix-coins.db") && restoreWait++ < 120) {
                 advanceUntilIdle()
                 Thread.sleep(20)
             }
             advanceUntilIdle()
-            assertFalse(vm.uiState.value.isError, "Vault restore failed: ${vm.uiState.value.feedbackMessage}")
+            assertFalse(vm.feedbackState.value.isError, "Vault restore failed: ${vm.feedbackState.value.feedbackMessage}")
             assertNotNull(vaultRepo.getListing("inv_vault_1"))
-            assertEquals(vaultUrl, vm.uiState.value.storefrontUrl)
-            assertEquals("/restored/omnix-coins.db", vm.uiState.value.warehouseDbPath)
+            assertEquals(vaultUrl, vm.connectivityState.value.storefrontUrl)
+            assertEquals("/restored/omnix-coins.db", vm.connectivityState.value.warehouseDbPath)
         } finally {
             vaultServer.stop(0)
             managedDb.close()
@@ -1219,8 +1219,8 @@ class SettingsViewModelTest {
             advanceUntilIdle()
 
             assertTrue(callbackFired)
-            assertFalse(viewModel.uiState.value.isError)
-            assertFalse(viewModel.uiState.value.isImportingArchive)
+            assertFalse(viewModel.feedbackState.value.isError)
+            assertFalse(viewModel.driftAndArchiveState.value.isImportingArchive)
             assertEquals(ocfFile.absolutePath, repository.getSetting("ocf_import_path"))
             assertEquals(1L, repository.countStorefrontCustomers())
             assertEquals(1L, repository.countStorefrontOrders())
@@ -1236,8 +1236,8 @@ class SettingsViewModelTest {
             viewModel.exportShopData()
             advanceUntilIdle()
 
-            assertFalse(viewModel.uiState.value.isError)
-            assertFalse(viewModel.uiState.value.isExportingShopData)
+            assertFalse(viewModel.feedbackState.value.isError)
+            assertFalse(viewModel.driftAndArchiveState.value.isExportingShopData)
             assertEquals(exportDest.absolutePath, repository.getSetting("shop_export_path"))
             val exportedBundles = exportDest.listFiles()?.filter { it.isDirectory }.orEmpty()
             assertEquals(1, exportedBundles.size)

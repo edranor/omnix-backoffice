@@ -263,45 +263,23 @@ fun App(
                         ),
                     )
 
-                    val listingsState = listingsViewModel?.uiState?.collectAsState()
-                    val exceptionsCount = listingsState?.value?.exceptionItems?.size ?: 0
-
-                    NavigationRailItem(
+                    ListingsNavRailItem(
                         selected = currentDestination == AppNavigationDestination.LISTINGS,
+                        listingsViewModel = listingsViewModel,
                         onClick = {
                             listingsViewModel?.loadData()
                             dashboardViewModel?.refreshLocalStatus()
                             currentDestination = AppNavigationDestination.LISTINGS
                         },
-                        icon = {
-                            BadgedBox(
-                                badge = {
-                                    if (exceptionsCount > 0) {
-                                        Badge(containerColor = Color(0xFFE65100), contentColor = Color.White) {
-                                            Text(exceptionsCount.toString(), fontSize = 9.sp)
-                                        }
-                                    }
-                                },
-                            ) {
-                                Icon(Icons.Outlined.Sell, contentDescription = "Listings")
-                            }
-                        },
-                        label = { Text("Listings", fontSize = 10.sp) },
-                        colors = NavigationRailItemDefaults.colors(
-                            selectedIconColor = OmnixNavy,
-                            selectedTextColor = OmnixNavy,
-                            indicatorColor = GradientStart,
-                        ),
                     )
 
-                    val fulfillmentState = fulfillmentViewModel?.uiState?.collectAsState()
-                    val unreadInquiriesCount = fulfillmentState?.value?.unreadInquiriesCount ?: 0
-                    val actionableOrdersCount = fulfillmentState?.value?.actionableOrdersCount ?: 0
-                    val totalOrdersBadgeCount = fulfillmentState?.value?.totalActionableCount ?: 0
-
-                    NavigationRailItem(
+                    OrdersNavRailItem(
                         selected = currentDestination == AppNavigationDestination.FULFILLMENT,
+                        fulfillmentViewModel = fulfillmentViewModel,
                         onClick = {
+                            val currentFulfillment = fulfillmentViewModel?.uiState?.value
+                            val unreadInquiriesCount = currentFulfillment?.unreadInquiriesCount ?: 0
+                            val actionableOrdersCount = currentFulfillment?.actionableOrdersCount ?: 0
                             if (unreadInquiriesCount > 0 && actionableOrdersCount == 0) {
                                 fulfillmentViewModel?.selectTab(0)
                             } else {
@@ -316,56 +294,16 @@ fun App(
                             dashboardViewModel?.refreshLocalStatus()
                             currentDestination = AppNavigationDestination.FULFILLMENT
                         },
-                        icon = {
-                            BadgedBox(
-                                badge = {
-                                    if (totalOrdersBadgeCount > 0) {
-                                        Badge(containerColor = Color(0xFFE65100), contentColor = Color.White) {
-                                            Text(totalOrdersBadgeCount.toString(), fontSize = 9.sp)
-                                        }
-                                    }
-                                },
-                            ) {
-                                Icon(Icons.Outlined.Inbox, contentDescription = "Orders")
-                            }
-                        },
-                        label = { Text("Orders", fontSize = 10.sp) },
-                        colors = NavigationRailItemDefaults.colors(
-                            selectedIconColor = OmnixNavy,
-                            selectedTextColor = OmnixNavy,
-                            indicatorColor = GradientStart,
-                        ),
                     )
 
-                    val customerState = customersViewModel?.uiState?.collectAsState()
-                    val pendingInvoiceRequests = customerState?.value?.pendingInvoiceApprovalCount ?: 0
-
-                    NavigationRailItem(
+                    CustomersNavRailItem(
                         selected = currentDestination == AppNavigationDestination.CUSTOMERS,
+                        customersViewModel = customersViewModel,
                         onClick = {
                             customersViewModel?.loadCustomers()
                             dashboardViewModel?.refreshLocalStatus()
                             currentDestination = AppNavigationDestination.CUSTOMERS
                         },
-                        icon = {
-                            BadgedBox(
-                                badge = {
-                                    if (pendingInvoiceRequests > 0) {
-                                        Badge(containerColor = Color(0xFFE65100), contentColor = Color.White) {
-                                            Text(pendingInvoiceRequests.toString(), fontSize = 9.sp)
-                                        }
-                                    }
-                                },
-                            ) {
-                                Icon(Icons.Outlined.People, contentDescription = "Customers")
-                            }
-                        },
-                        label = { Text("Customers", fontSize = 10.sp) },
-                        colors = NavigationRailItemDefaults.colors(
-                            selectedIconColor = OmnixNavy,
-                            selectedTextColor = OmnixNavy,
-                            indicatorColor = GradientStart,
-                        ),
                     )
 
                     NavigationRailItem(
@@ -555,19 +493,10 @@ fun App(
 
             // Docked Bottom Health & Status Bar across all screens
             if (dashboardViewModel != null) {
-                val dashState by dashboardViewModel.uiState.collectAsState()
-                val syncProgress by dashboardViewModel.syncProgress.collectAsState()
-                val settingsState = settingsViewModel?.uiState?.collectAsState()
-                val isSettingsActive = currentDestination == AppNavigationDestination.SETTINGS && settingsState != null
-                HealthIndicatorBar(
-                    isDaemonRunning = if (isSettingsActive) settingsState.value.isDaemonRunning else dashState.isDaemonRunning,
-                    daemonPort = dashState.daemonPort,
-                    isWarehouseConnected = if (isSettingsActive) settingsState.value.isWarehouseConnected else dashState.isWarehouseConnected,
-                    isStorefrontConnected = dashState.isStorefrontConnected,
-                    databaseName = dashState.databaseName,
-                    syncProgress = syncProgress,
-                    storefrontHealth = dashState.storefrontHealth,
-                    backupHealth = if (isSettingsActive) settingsState.value.backupHealth else dashState.backupHealth,
+                DockedHealthBar(
+                    currentDestination = currentDestination,
+                    dashboardViewModel = dashboardViewModel,
+                    settingsViewModel = settingsViewModel,
                     onNavigateToFulfillment = {
                         fulfillmentViewModel?.selectTab(1)
                         fulfillmentViewModel?.syncAndLoad()
@@ -590,6 +519,136 @@ fun App(
             }
         }
     }
+}
+
+@Composable
+private fun ListingsNavRailItem(
+    selected: Boolean,
+    listingsViewModel: ListingsViewModel?,
+    onClick: () -> Unit,
+) {
+    val listingsState = listingsViewModel?.uiState?.collectAsState()
+    val exceptionsCount = listingsState?.value?.exceptionItems?.size ?: 0
+    NavigationRailItem(
+        selected = selected,
+        onClick = onClick,
+        icon = {
+            BadgedBox(
+                badge = {
+                    if (exceptionsCount > 0) {
+                        Badge(containerColor = Color(0xFFE65100), contentColor = Color.White) {
+                            Text(exceptionsCount.toString(), fontSize = 9.sp)
+                        }
+                    }
+                },
+            ) {
+                Icon(Icons.Outlined.Sell, contentDescription = "Listings")
+            }
+        },
+        label = { Text("Listings", fontSize = 10.sp) },
+        colors = NavigationRailItemDefaults.colors(
+            selectedIconColor = OmnixNavy,
+            selectedTextColor = OmnixNavy,
+            indicatorColor = GradientStart,
+        ),
+    )
+}
+
+@Composable
+private fun OrdersNavRailItem(
+    selected: Boolean,
+    fulfillmentViewModel: FulfillmentViewModel?,
+    onClick: () -> Unit,
+) {
+    val fulfillmentState = fulfillmentViewModel?.uiState?.collectAsState()
+    val totalOrdersBadgeCount = fulfillmentState?.value?.totalActionableCount ?: 0
+    NavigationRailItem(
+        selected = selected,
+        onClick = onClick,
+        icon = {
+            BadgedBox(
+                badge = {
+                    if (totalOrdersBadgeCount > 0) {
+                        Badge(containerColor = Color(0xFFE65100), contentColor = Color.White) {
+                            Text(totalOrdersBadgeCount.toString(), fontSize = 9.sp)
+                        }
+                    }
+                },
+            ) {
+                Icon(Icons.Outlined.Inbox, contentDescription = "Orders")
+            }
+        },
+        label = { Text("Orders", fontSize = 10.sp) },
+        colors = NavigationRailItemDefaults.colors(
+            selectedIconColor = OmnixNavy,
+            selectedTextColor = OmnixNavy,
+            indicatorColor = GradientStart,
+        ),
+    )
+}
+
+@Composable
+private fun CustomersNavRailItem(
+    selected: Boolean,
+    customersViewModel: CustomersViewModel?,
+    onClick: () -> Unit,
+) {
+    val customerState = customersViewModel?.uiState?.collectAsState()
+    val pendingInvoiceRequests = customerState?.value?.pendingInvoiceApprovalCount ?: 0
+    NavigationRailItem(
+        selected = selected,
+        onClick = onClick,
+        icon = {
+            BadgedBox(
+                badge = {
+                    if (pendingInvoiceRequests > 0) {
+                        Badge(containerColor = Color(0xFFE65100), contentColor = Color.White) {
+                            Text(pendingInvoiceRequests.toString(), fontSize = 9.sp)
+                        }
+                    }
+                },
+            ) {
+                Icon(Icons.Outlined.People, contentDescription = "Customers")
+            }
+        },
+        label = { Text("Customers", fontSize = 10.sp) },
+        colors = NavigationRailItemDefaults.colors(
+            selectedIconColor = OmnixNavy,
+            selectedTextColor = OmnixNavy,
+            indicatorColor = GradientStart,
+        ),
+    )
+}
+
+@Composable
+private fun DockedHealthBar(
+    currentDestination: AppNavigationDestination,
+    dashboardViewModel: DashboardViewModel,
+    settingsViewModel: SettingsViewModel?,
+    onNavigateToFulfillment: () -> Unit,
+    onNavigateToInquiries: () -> Unit,
+    onNavigateToCustomers: () -> Unit,
+    onNavigateToSettings: () -> Unit,
+) {
+    val dashState by dashboardViewModel.uiState.collectAsState()
+    val syncProgress by dashboardViewModel.syncProgress.collectAsState()
+    val isSettingsActive = currentDestination == AppNavigationDestination.SETTINGS && settingsViewModel != null
+    val settingsConnectivity = settingsViewModel?.connectivityState?.collectAsState()
+    val settingsBackup = settingsViewModel?.backupVaultState?.collectAsState()
+    HealthIndicatorBar(
+        isDaemonRunning = if (isSettingsActive && settingsConnectivity != null) settingsConnectivity.value.isDaemonRunning else dashState.isDaemonRunning,
+        daemonPort = dashState.daemonPort,
+        isWarehouseConnected = if (isSettingsActive && settingsConnectivity != null) settingsConnectivity.value.isWarehouseConnected else dashState.isWarehouseConnected,
+        isStorefrontConnected = dashState.isStorefrontConnected,
+        databaseName = dashState.databaseName,
+        syncProgress = syncProgress,
+        storefrontHealth = dashState.storefrontHealth,
+        backupHealth = if (isSettingsActive && settingsBackup != null) settingsBackup.value.backupHealth else dashState.backupHealth,
+        onNavigateToFulfillment = onNavigateToFulfillment,
+        onNavigateToInquiries = onNavigateToInquiries,
+        onNavigateToCustomers = onNavigateToCustomers,
+        onNavigateToSettings = onNavigateToSettings,
+    )
 }
 
 @Composable

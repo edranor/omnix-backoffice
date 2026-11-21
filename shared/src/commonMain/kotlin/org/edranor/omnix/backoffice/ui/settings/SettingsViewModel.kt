@@ -17,7 +17,6 @@
 
 package org.edranor.omnix.backoffice.ui.settings
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -30,17 +29,13 @@ import kotlinx.coroutines.launch
 import org.edranor.omnix.backoffice.platform.BackgroundServiceController
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
-import org.edranor.omnix.backoffice.platform.generateBackupRecoveryPassphrase
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import org.edranor.omnix.backoffice.storefront.data.MerchantDefaults
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
-import org.edranor.omnix.backoffice.storefront.domain.ApiKeysStatusResponse
-import org.edranor.omnix.backoffice.storefront.domain.ShippingRateConfig
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
-import org.edranor.omnix.backoffice.storefront.domain.UpdatePluginRequest
+import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
-import java.security.SecureRandom
 
 class SettingsViewModel(
     private val repository: BackofficeRepository,
@@ -52,8 +47,24 @@ class SettingsViewModel(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val backupController: DatabaseBackupController? = null,
 ) : java.io.Closeable {
-    private val _uiState = MutableStateFlow(SettingsUiState())
-    val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
+    private val _feedbackState = MutableStateFlow(SettingsFeedbackState())
+    val feedbackState: StateFlow<SettingsFeedbackState> = _feedbackState.asStateFlow()
+
+    private val _connectivityState = MutableStateFlow(ConnectivitySettingsState())
+    val connectivityState: StateFlow<ConnectivitySettingsState> = _connectivityState.asStateFlow()
+
+    private val _policiesState = MutableStateFlow(PoliciesAndPluginsState())
+    val policiesState: StateFlow<PoliciesAndPluginsState> = _policiesState.asStateFlow()
+
+    private val _printersAndTemplatesState = MutableStateFlow(PrintersAndTemplatesState())
+    val printersAndTemplatesState: StateFlow<PrintersAndTemplatesState> = _printersAndTemplatesState.asStateFlow()
+
+    private val _driftAndArchiveState = MutableStateFlow(DriftAndArchiveState())
+    val driftAndArchiveState: StateFlow<DriftAndArchiveState> = _driftAndArchiveState.asStateFlow()
+
+    private val _backupVaultState = MutableStateFlow(BackupAndVaultState())
+    val backupVaultState: StateFlow<BackupAndVaultState> = _backupVaultState.asStateFlow()
+
     @Volatile
     private var lastBackupDiskScanMs: Long = 0L
 
@@ -66,7 +77,9 @@ class SettingsViewModel(
         apiClient = apiClient,
         documentPrinter = documentPrinter,
         scope = scope,
-        uiState = _uiState,
+        state = _printersAndTemplatesState,
+        connectivityState = connectivityState,
+        feedbackState = _feedbackState,
     )
 
     internal val driftAndArchiveCoordinator = SettingsDriftAndArchiveCoordinator(
@@ -75,19 +88,75 @@ class SettingsViewModel(
         apiClient = apiClient,
         orchestrator = orchestrator,
         scope = scope,
-        uiState = _uiState,
+        state = _driftAndArchiveState,
+        connectivityState = connectivityState,
+        feedbackState = _feedbackState,
+        onMirrorCountsUpdated = { custCount, ordCount ->
+            _backupVaultState.update {
+                it.copy(
+                    mirroredCustomerCount = custCount,
+                    mirroredOrderCount = ordCount,
+                )
+            }
+        },
     )
+
+    internal val policiesCoordinator = SettingsPoliciesCoordinator(
+        repository = repository,
+        apiClient = apiClient,
+        scope = scope,
+        state = _policiesState,
+        connectivityState = connectivityState,
+        feedbackState = _feedbackState,
+    )
+
+    internal val storefrontVaultCoordinator: SettingsStorefrontVaultCoordinator
 
     internal val backupVaultCoordinator = SettingsBackupVaultCoordinator(
         repository = repository,
-        warehouseGateway = warehouseGateway,
-        apiClient = apiClient,
         orchestrator = orchestrator,
         documentPrinter = documentPrinter,
         backupController = backupController,
         scope = scope,
-        uiState = _uiState,
+        state = _backupVaultState,
+        connectivityState = connectivityState,
+        printersAndTemplatesState = printersAndTemplatesState,
+        feedbackState = _feedbackState,
         executeLoadSettings = ::executeLoadSettings,
+        onEnableStorefrontVaultRequested = { storefrontVaultCoordinator.executeSetStorefrontVaultEnabled(true) },
+    )
+
+    init {
+        storefrontVaultCoordinator = SettingsStorefrontVaultCoordinator(
+            repository = repository,
+            warehouseGateway = warehouseGateway,
+            apiClient = apiClient,
+            orchestrator = orchestrator,
+            backupController = backupController,
+            scope = scope,
+            state = _backupVaultState,
+            connectivityState = connectivityState,
+            feedbackState = _feedbackState,
+            computeCurrentBackupHealth = backupVaultCoordinator::computeCurrentBackupHealth,
+            executeLoadSettings = ::executeLoadSettings,
+        )
+    }
+
+    internal val connectivityCoordinator = SettingsConnectivityCoordinator(
+        repository = repository,
+        warehouseGateway = warehouseGateway,
+        apiClient = apiClient,
+        orchestrator = orchestrator,
+        autostartController = autostartController,
+        backupController = backupController,
+        scope = scope,
+        state = _connectivityState,
+        policiesState = _policiesState,
+        backupVaultState = _backupVaultState,
+        driftAndArchiveState = _driftAndArchiveState,
+        feedbackState = _feedbackState,
+        backupVaultCoordinator = backupVaultCoordinator,
+        syncMinimumBundleValueToStorefront = policiesCoordinator::syncMinimumBundleValueToStorefront,
     )
 
     init {
@@ -97,32 +166,53 @@ class SettingsViewModel(
     fun refreshLocalStatus(includeHeavyDiskScan: Boolean = false) {
         scope.launch {
             val daemonPaused = repository.isDaemonPaused()
-            val isWhAvailable = try { warehouseGateway.isAvailable() } catch (_: Exception) { false }
+            val isWhAvailable = runCatchingNonFatal("SettingsViewModel", "Check warehouse availability", false) {
+                warehouseGateway.isAvailable()
+            }
             val dbNames = if (isWhAvailable) {
-                try { warehouseGateway.getResolvedDatabaseNames() } catch (_: Exception) { emptyList() }
+                runCatchingNonFatal("SettingsViewModel", "List warehouse databases", emptyList()) {
+                    warehouseGateway.getResolvedDatabaseNames()
+                }
             } else emptyList()
-            val encCfg = try { repository.loadBackupEncryptionConfig() } catch (_: Exception) { null }
+            val encCfg = runCatchingNonFatal("SettingsViewModel", "Load backup encryption config", null) {
+                repository.loadBackupEncryptionConfig()
+            }
             backupController?.setEncryptionConfig(encCfg)
 
             val nowMs = System.currentTimeMillis()
             val shouldScanDisk = includeHeavyDiskScan || (nowMs - lastBackupDiskScanMs >= BACKUP_DISK_SCAN_TTL_MS)
             val backups = if (shouldScanDisk) {
-                try { backupController?.listLocalBackups().orEmpty() } catch (_: Exception) { emptyList() }
+                runCatchingNonFatal("SettingsViewModel", "List local backups", emptyList()) {
+                    backupController?.listLocalBackups().orEmpty()
+                }
             } else null
             val backupHealth = if (shouldScanDisk) {
                 lastBackupDiskScanMs = nowMs
                 backupVaultCoordinator.computeCurrentBackupHealth()
             } else null
 
-            val custCount = try { repository.countStorefrontCustomers() } catch (_: Exception) { 0L }
-            val ordCount = try { repository.countStorefrontOrders() } catch (_: Exception) { 0L }
-            val assetCount = try { repository.countCmsAssets() } catch (_: Exception) { 0L }
-            val hasCfg = try { repository.hasStorefrontConfigSnapshot() } catch (_: Exception) { false }
-            _uiState.update {
+            val custCount = runCatchingNonFatal("SettingsViewModel", "Count storefront customers", 0L) {
+                repository.countStorefrontCustomers()
+            }
+            val ordCount = runCatchingNonFatal("SettingsViewModel", "Count storefront orders", 0L) {
+                repository.countStorefrontOrders()
+            }
+            val assetCount = runCatchingNonFatal("SettingsViewModel", "Count CMS assets", 0L) {
+                repository.countCmsAssets()
+            }
+            val hasCfg = runCatchingNonFatal("SettingsViewModel", "Check storefront config snapshot", false) {
+                repository.hasStorefrontConfigSnapshot()
+            }
+
+            _connectivityState.update {
                 it.copy(
                     isDaemonRunning = !daemonPaused,
                     isWarehouseConnected = isWhAvailable,
                     connectedDatabases = dbNames,
+                )
+            }
+            _backupVaultState.update {
+                it.copy(
                     localBackups = backups ?: it.localBackups,
                     isBackupEncryptionConfigured = encCfg != null,
                     backupKeyFingerprint = encCfg?.keyFingerprint,
@@ -190,15 +280,6 @@ class SettingsViewModel(
         val showTaxOnSlip = repository.getBooleanSetting(BackofficeSettingKeys.PACKING_SLIP_SHOW_TAX, false)
 
         val emailTemplates = repository.loadEmailTemplatesConfig()
-        val emDispSub = emailTemplates.dispatchedSubject
-        val emDispBody = emailTemplates.dispatchedBody
-        val emInvSub = emailTemplates.invoiceSubject
-        val emInvBody = emailTemplates.invoiceBody
-        val emPaySub = emailTemplates.paymentSubject
-        val emPayBody = emailTemplates.paymentBody
-        val emEnqSub = emailTemplates.enquiryReplySubject
-        val emEnqBody = emailTemplates.enquiryReplyBody
-
         val savedInvoicePrinter = repository.getSetting(BackofficeSettingKeys.PRINTER_INVOICE) ?: "SYSTEM_DEFAULT"
         val invPrefix = repository.getSetting(BackofficeSettingKeys.INVOICE_PREFIX) ?: "INV-"
         val invDueDays = repository.getIntSetting(BackofficeSettingKeys.INVOICE_DUE_DAYS, 7)
@@ -217,33 +298,52 @@ class SettingsViewModel(
         val customAutoBackupDir = repository.getSetting(BackofficeSettingKeys.AUTO_BACKUP_DIR)?.trim() ?: ""
         val autoBackupIntervalHours = repository.getIntSetting(BackofficeSettingKeys.AUTO_BACKUP_INTERVAL_HOURS, 24).coerceIn(1, 720)
         val autoBackupMaxRetained = repository.getIntSetting(BackofficeSettingKeys.AUTO_BACKUP_MAX_RETAINED, 14).coerceIn(1, 365)
-        val encCfg = try { repository.loadBackupEncryptionConfig() } catch (_: Exception) { null }
-        backupController?.setEncryptionConfig(encCfg)
-        val includeWarehouseInAuto = try { repository.isBackupIncludeWarehouseEnabled() } catch (_: Exception) { false }
-        val vaultEnabled = try { repository.isStorefrontVaultEnabled() } catch (_: Exception) { false }
-        val vaultLastUploadedMs = try { repository.getVaultLastUploadedEpochMs() } catch (_: Exception) { null }
-        try {
-            backupController?.setAutoBackupDirectory(customAutoBackupDir.ifBlank { null })
-        } catch (_: Exception) {
+        val encCfg = runCatchingNonFatal("SettingsViewModel", "Load backup encryption config", null) {
+            repository.loadBackupEncryptionConfig()
         }
-        val backups = try { backupController?.listLocalBackups().orEmpty() } catch (_: Exception) { emptyList() }
+        backupController?.setEncryptionConfig(encCfg)
+        val includeWarehouseInAuto = runCatchingNonFatal("SettingsViewModel", "Check warehouse backup flag", false) {
+            repository.isBackupIncludeWarehouseEnabled()
+        }
+        val vaultEnabled = runCatchingNonFatal("SettingsViewModel", "Check storefront vault flag", false) {
+            repository.isStorefrontVaultEnabled()
+        }
+        val vaultLastUploadedMs = runCatchingNonFatal("SettingsViewModel", "Read vault last upload timestamp", null) {
+            repository.getVaultLastUploadedEpochMs()
+        }
+        runCatchingNonFatal("SettingsViewModel", "Apply auto-backup directory", Unit) {
+            backupController?.setAutoBackupDirectory(customAutoBackupDir.ifBlank { null })
+        }
+        val backups = runCatchingNonFatal("SettingsViewModel", "List local backups", emptyList()) {
+            backupController?.listLocalBackups().orEmpty()
+        }
         val backupHealth = backupVaultCoordinator.computeCurrentBackupHealth()
         lastBackupDiskScanMs = System.currentTimeMillis()
-        val cachedPlugins = try { repository.getPluginsSnapshot() } catch (_: Exception) { emptyList() }
-        val custCount = try { repository.countStorefrontCustomers() } catch (_: Exception) { 0L }
-        val ordCount = try { repository.countStorefrontOrders() } catch (_: Exception) { 0L }
-        val assetCount = try { repository.countCmsAssets() } catch (_: Exception) { 0L }
-        val hasCfg = try { repository.hasStorefrontConfigSnapshot() } catch (_: Exception) { false }
+        val cachedPlugins = runCatchingNonFatal("SettingsViewModel", "Load cached plugins snapshot", emptyList()) {
+            repository.getPluginsSnapshot()
+        }
+        val custCount = runCatchingNonFatal("SettingsViewModel", "Count storefront customers", 0L) {
+            repository.countStorefrontCustomers()
+        }
+        val ordCount = runCatchingNonFatal("SettingsViewModel", "Count storefront orders", 0L) {
+            repository.countStorefrontOrders()
+        }
+        val assetCount = runCatchingNonFatal("SettingsViewModel", "Count CMS assets", 0L) {
+            repository.countCmsAssets()
+        }
+        val hasCfg = runCatchingNonFatal("SettingsViewModel", "Check storefront config snapshot", false) {
+            repository.hasStorefrontConfigSnapshot()
+        }
         val savedOcfImportPath = repository.getSetting("ocf_import_path")?.takeIf { it.isNotBlank() }
             ?: repository.getSetting("drupal_archive_orders_path")?.takeIf { it.isNotBlank() }
             ?: ""
-        val savedShopExportPath = repository.getSetting("shop_export_path")?.takeIf { it.isNotBlank() }
-            ?: ""
+        val savedShopExportPath = repository.getSetting("shop_export_path")?.takeIf { it.isNotBlank() } ?: ""
 
-        _uiState.update {
+        if (!preserveFeedback) {
+            _feedbackState.value = SettingsFeedbackState()
+        }
+        _connectivityState.update {
             it.copy(
-                feedbackMessage = if (preserveFeedback) it.feedbackMessage else null,
-                isError = if (preserveFeedback) it.isError else false,
                 keyManagementMessage = null,
                 isKeyManagementError = false,
                 storefrontUrl = url,
@@ -257,8 +357,19 @@ class SettingsViewModel(
                 autostartCommand = command,
                 isWarehouseConnected = isWhAvailable,
                 connectedDatabases = dbNames,
+            )
+        }
+        _policiesState.update {
+            it.copy(
                 allowZeroPriceItems = allowZeroPrice,
                 minimumBundleValue = minBundleVal,
+                showSoldListingsTab = showSold,
+                listingsArchiveWindow = archiveWindow,
+                plugins = cachedPlugins.ifEmpty { it.plugins },
+            )
+        }
+        _printersAndTemplatesState.update {
+            it.copy(
                 availablePrinters = detectedPrinters,
                 documentPrinter = savedDocPrinter,
                 labelPrinter = savedLabelPrinter,
@@ -284,17 +395,24 @@ class SettingsViewModel(
                 packingSlipFooterNote = slipFoot,
                 packingSlipRemittanceForHoldsOnly = remitHoldsOnly,
                 packingSlipShowTax = showTaxOnSlip,
-                emailDispatchedSubject = emDispSub,
-                emailDispatchedBody = emDispBody,
-                emailInvoiceSubject = emInvSub,
-                emailInvoiceBody = emInvBody,
-                emailPaymentSubject = emPaySub,
-                emailPaymentBody = emPayBody,
-                emailEnquirySubject = emEnqSub,
-                emailEnquiryBody = emEnqBody,
-                showSoldListingsTab = showSold,
-                listingsArchiveWindow = archiveWindow,
-                plugins = cachedPlugins.ifEmpty { it.plugins },
+                emailDispatchedSubject = emailTemplates.dispatchedSubject,
+                emailDispatchedBody = emailTemplates.dispatchedBody,
+                emailInvoiceSubject = emailTemplates.invoiceSubject,
+                emailInvoiceBody = emailTemplates.invoiceBody,
+                emailPaymentSubject = emailTemplates.paymentSubject,
+                emailPaymentBody = emailTemplates.paymentBody,
+                emailEnquirySubject = emailTemplates.enquiryReplySubject,
+                emailEnquiryBody = emailTemplates.enquiryReplyBody,
+            )
+        }
+        _driftAndArchiveState.update {
+            it.copy(
+                ocfImportPath = savedOcfImportPath,
+                shopExportPath = savedShopExportPath,
+            )
+        }
+        _backupVaultState.update {
+            it.copy(
                 databasePath = backupController?.databasePath ?: "",
                 autoBackupDirPath = backupController?.autoBackupDirectoryPath ?: "",
                 defaultAutoBackupDirPath = backupController?.defaultAutoBackupDirectoryPath ?: "",
@@ -314,8 +432,6 @@ class SettingsViewModel(
                 mirroredOrderCount = ordCount,
                 mirroredCmsAssetCount = assetCount,
                 hasStorefrontConfigSnapshot = hasCfg,
-                ocfImportPath = savedOcfImportPath,
-                shopExportPath = savedShopExportPath,
             )
         }
 
@@ -326,39 +442,14 @@ class SettingsViewModel(
             if (remotePlugins != null && (cachedPlugins.isEmpty() || remotePlugins.any { it.isEnabled || it.config != null })) {
                 repository.savePluginsSnapshot(remotePlugins)
             }
-            _uiState.update { current ->
-                current.copy(
-                    plugins = remotePlugins ?: current.plugins,
-                    storefrontVaultRemoteStatus = vaultStatusRes.getOrNull() ?: current.storefrontVaultRemoteStatus,
-                )
+            _policiesState.update { current ->
+                current.copy(plugins = remotePlugins ?: current.plugins)
             }
-            fetchAndCacheApiKeys(url, token)
+            _backupVaultState.update { current ->
+                current.copy(storefrontVaultRemoteStatus = vaultStatusRes.getOrNull() ?: current.storefrontVaultRemoteStatus)
+            }
+            connectivityCoordinator.fetchAndCacheApiKeys(url, token)
         }
-    }
-
-    private fun generateSecureToken(prefix: String): String {
-        val bytes = ByteArray(32)
-        SecureRandom().nextBytes(bytes)
-        val hex = bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
-        return "$prefix$hex"
-    }
-
-    private suspend fun fetchAndCacheApiKeys(url: String, token: String): ApiKeysStatusResponse? {
-        if (url.isBlank() || token.isBlank()) return null
-        val keysStatus = apiClient.getApiKeysStatus(url.trim(), token.trim(), ensurePulseKey = true).getOrNull()
-            ?: return null
-        val fetchedPulse = keysStatus.pulseApiKey?.trim()?.takeIf { it.isNotBlank() }
-        if (fetchedPulse != null) {
-            repository.setSetting("pulse_api_key", fetchedPulse)
-        }
-        _uiState.update { current ->
-            current.copy(
-                pulseApiKey = fetchedPulse ?: current.pulseApiKey,
-                pulseKeySource = keysStatus.pulseKeySource,
-                storefrontKeySource = keysStatus.storefrontKeySource,
-            )
-        }
-        return keysStatus
     }
 
     fun savePrinterSettings(
@@ -366,12 +457,7 @@ class SettingsViewModel(
         labelPrinter: String,
         invoicePrinter: String = "SYSTEM_DEFAULT",
         outputMode: String,
-    ) = templatesAndPrintCoordinator.savePrinterSettings(
-        documentPrinter = documentPrinter,
-        labelPrinter = labelPrinter,
-        invoicePrinter = invoicePrinter,
-        outputMode = outputMode,
-    )
+    ) = templatesAndPrintCoordinator.savePrinterSettings(documentPrinter, labelPrinter, invoicePrinter, outputMode)
 
     fun saveInvoiceSettings(
         prefix: String,
@@ -384,15 +470,7 @@ class SettingsViewModel(
         iban: String,
         footerNote: String,
     ) = templatesAndPrintCoordinator.saveInvoiceSettings(
-        prefix = prefix,
-        dueDays = dueDays,
-        vatNumber = vatNumber,
-        bankName = bankName,
-        accountName = accountName,
-        sortCode = sortCode,
-        accountNumber = accountNumber,
-        iban = iban,
-        footerNote = footerNote,
+        prefix, dueDays, vatNumber, bankName, accountName, sortCode, accountNumber, iban, footerNote,
     )
 
     fun testPrintInvoice() = templatesAndPrintCoordinator.testPrintInvoice()
@@ -422,138 +500,11 @@ class SettingsViewModel(
         emailEnquiryBody: String,
         onSaved: (() -> Unit)? = null,
     ) = templatesAndPrintCoordinator.saveTemplateSettings(
-        shippingLabelReturnEnabled = shippingLabelReturnEnabled,
-        shippingLabelReturnName = shippingLabelReturnName,
-        shippingLabelReturnAddress = shippingLabelReturnAddress,
-        shippingLabelFooterNote = shippingLabelFooterNote,
-        shippingLabelPrintOrderRef = shippingLabelPrintOrderRef,
-        packingSlipHeader = packingSlipHeader,
-        packingSlipTagline = packingSlipTagline,
-        packingSlipInstructions = packingSlipInstructions,
-        packingSlipFooterNote = packingSlipFooterNote,
-        packingSlipRemittanceForHoldsOnly = packingSlipRemittanceForHoldsOnly,
-        packingSlipShowTax = packingSlipShowTax,
-        emailDispatchedSubject = emailDispatchedSubject,
-        emailDispatchedBody = emailDispatchedBody,
-        emailInvoiceSubject = emailInvoiceSubject,
-        emailInvoiceBody = emailInvoiceBody,
-        emailPaymentSubject = emailPaymentSubject,
-        emailPaymentBody = emailPaymentBody,
-        emailEnquirySubject = emailEnquirySubject,
-        emailEnquiryBody = emailEnquiryBody,
-        onSaved = onSaved,
+        shippingLabelReturnEnabled, shippingLabelReturnName, shippingLabelReturnAddress, shippingLabelFooterNote,
+        shippingLabelPrintOrderRef, packingSlipHeader, packingSlipTagline, packingSlipInstructions, packingSlipFooterNote,
+        packingSlipRemittanceForHoldsOnly, packingSlipShowTax, emailDispatchedSubject, emailDispatchedBody,
+        emailInvoiceSubject, emailInvoiceBody, emailPaymentSubject, emailPaymentBody, emailEnquirySubject, emailEnquiryBody, onSaved,
     )
-
-    fun loadPlugins() {
-        scope.launch {
-            val cached = try { repository.getPluginsSnapshot() } catch (_: Exception) { emptyList() }
-            if (cached.isNotEmpty()) {
-                _uiState.update { it.copy(plugins = cached) }
-            }
-            val url = repository.getSetting("storefront_url") ?: ""
-            val token = repository.getSetting("storefront_token") ?: ""
-            if (url.isNotBlank() && token.isNotBlank()) {
-                _uiState.update { it.copy(isLoadingPlugins = true) }
-                val pluginsRes = apiClient.getPlugins(url, token)
-                val remotePlugins = pluginsRes.getOrNull()
-                if (remotePlugins != null) {
-                    repository.savePluginsSnapshot(remotePlugins)
-                }
-                _uiState.update {
-                    it.copy(
-                        isLoadingPlugins = false,
-                        plugins = remotePlugins ?: it.plugins,
-                    )
-                }
-            }
-        }
-    }
-
-    fun activatePlugin(pluginId: String) {
-        scope.launch {
-            val url = repository.getSetting("storefront_url") ?: ""
-            val token = repository.getSetting("storefront_token") ?: ""
-            if (url.isBlank() || token.isBlank()) return@launch
-
-            _uiState.update { it.copy(isSavingPlugin = true) }
-            val res = apiClient.updatePlugin(
-                baseUrl = url,
-                token = token,
-                request = UpdatePluginRequest(
-                    pluginId = pluginId,
-                    isEnabled = true,
-                    isDefault = true,
-                ),
-            )
-            if (res.isSuccess) {
-                val pluginsRes = apiClient.getPlugins(url, token)
-                val updatedPlugins = pluginsRes.getOrNull()
-                if (updatedPlugins != null) {
-                    repository.savePluginsSnapshot(updatedPlugins)
-                }
-                _uiState.update {
-                    it.copy(
-                        isSavingPlugin = false,
-                        plugins = updatedPlugins ?: it.plugins,
-                        feedbackMessage = "Active plugin switched to ${res.getOrNull()?.name ?: pluginId}.",
-                        isError = false,
-                    )
-                }
-            } else {
-                _uiState.update {
-                    it.copy(
-                        isSavingPlugin = false,
-                        feedbackMessage = "Failed to switch plugin: ${res.exceptionOrNull()?.message}",
-                        isError = true,
-                    )
-                }
-            }
-        }
-    }
-
-    fun updatePluginConfiguration(
-        pluginId: String,
-        config: kotlinx.serialization.json.JsonObject,
-    ) {
-        scope.launch {
-            val url = repository.getSetting("storefront_url") ?: ""
-            val token = repository.getSetting("storefront_token") ?: ""
-            if (url.isBlank() || token.isBlank()) return@launch
-
-            _uiState.update { it.copy(isSavingPlugin = true) }
-            val res = apiClient.updatePlugin(
-                baseUrl = url,
-                token = token,
-                request = UpdatePluginRequest(
-                    pluginId = pluginId,
-                    config = config,
-                ),
-            )
-            if (res.isSuccess) {
-                val pluginsRes = apiClient.getPlugins(url, token)
-                val updatedPlugins = pluginsRes.getOrNull()
-                if (updatedPlugins != null) {
-                    repository.savePluginsSnapshot(updatedPlugins)
-                }
-                _uiState.update {
-                    it.copy(
-                        isSavingPlugin = false,
-                        plugins = updatedPlugins ?: it.plugins,
-                        feedbackMessage = "Saved configuration for ${res.getOrNull()?.name ?: pluginId}.",
-                        isError = false,
-                    )
-                }
-            } else {
-                _uiState.update {
-                    it.copy(
-                        isSavingPlugin = false,
-                        feedbackMessage = "Failed to save plugin configuration: ${res.exceptionOrNull()?.message}",
-                        isError = true,
-                    )
-                }
-            }
-        }
-    }
 
     fun resetTemplatesToDefaults(onReset: (() -> Unit)? = null) =
         templatesAndPrintCoordinator.resetTemplatesToDefaults(onReset)
@@ -562,556 +513,77 @@ class SettingsViewModel(
 
     fun printSampleShippingLabel() = templatesAndPrintCoordinator.printSampleShippingLabel()
 
-    fun validateAndSetDbPath(newPath: String, onChanged: (() -> Unit)? = null) {
-        scope.launch {
-            warehouseGateway.setDatabasePath(newPath.trim())
-            val available = warehouseGateway.isAvailable()
-            val dbNames = if (available) warehouseGateway.getResolvedDatabaseNames() else emptyList()
-            _uiState.update {
-                it.copy(
-                    warehouseDbPath = newPath.trim(),
-                    isWarehouseConnected = available,
-                    connectedDatabases = dbNames,
-                    feedbackMessage = if (available) {
-                        if (dbNames.isNotEmpty()) "Omnix Database connected (${dbNames.joinToString(", ")})."
-                        else "Omnix Database connected successfully."
-                    } else "Database file or directory not accessible at specified path.",
-                    isError = !available,
-                )
-            }
-            if (available) {
-                repository.setSetting("warehouse_db_path", newPath.trim())
-            }
-            onChanged?.invoke()
-        }
-    }
+    fun loadPlugins() = policiesCoordinator.loadPlugins()
 
-    fun toggleAutostart(enabled: Boolean) {
-        val success = autostartController?.setAutostartEnabled(enabled) ?: false
-        if (success) {
-            _uiState.update {
-                it.copy(
-                    isAutostartEnabled = enabled,
-                    feedbackMessage = if (enabled) "Autostart at system login enabled." else "Autostart disabled.",
-                    isError = false,
-                )
-            }
-        } else {
-            _uiState.update {
-                it.copy(
-                    feedbackMessage = "Failed to update system autostart configuration.",
-                    isError = true,
-                )
-            }
-        }
-    }
+    fun activatePlugin(pluginId: String) = policiesCoordinator.activatePlugin(pluginId)
 
-    fun toggleDaemon(running: Boolean, onChanged: (() -> Unit)? = null) {
-        scope.launch {
-            repository.setSetting(BackofficeSettingKeys.SYNC_DAEMON_PAUSED, (!running).toString())
-            if (running) {
-                orchestrator?.startSyncLoop(
-                    baseUrlProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
-                    tokenProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
-                    intervalMs = (_uiState.value.syncIntervalSeconds * 1000L),
-                )
-                _uiState.update { it.copy(isDaemonRunning = true, feedbackMessage = "Daemon sync engine started.") }
-            } else {
-                orchestrator?.stopSyncLoop()
-                _uiState.update { it.copy(isDaemonRunning = false, feedbackMessage = "Daemon sync engine stopped.") }
-            }
-            onChanged?.invoke()
-        }
-    }
+    fun updatePluginConfiguration(
+        pluginId: String,
+        config: kotlinx.serialization.json.JsonObject,
+    ) = policiesCoordinator.updatePluginConfiguration(pluginId, config)
 
-    fun toggleAllowZeroPriceItems(allow: Boolean) {
-        scope.launch {
-            repository.setSetting("allow_zero_price_items", allow.toString())
-            _uiState.update {
-                it.copy(
-                    allowZeroPriceItems = allow,
-                    feedbackMessage = if (allow) "Zero-price listings permitted." else "Zero-price listings prohibited.",
-                    isError = false,
-                )
-            }
-        }
-    }
+    fun validateAndSetDbPath(newPath: String, onChanged: (() -> Unit)? = null) =
+        connectivityCoordinator.validateAndSetDbPath(newPath, onChanged)
 
-    fun setShowSoldListingsTab(enabled: Boolean) {
-        scope.launch {
-            repository.setSetting("listings_show_sold_tab", enabled.toString())
-            _uiState.update {
-                it.copy(
-                    showSoldListingsTab = enabled,
-                    feedbackMessage = if (enabled) "Sold & Archive tab enabled in Listings Manager." else "Sold & Archive tab hidden in Listings Manager.",
-                    isError = false,
-                )
-            }
-        }
-    }
+    fun toggleAutostart(enabled: Boolean) = connectivityCoordinator.toggleAutostart(enabled)
 
-    fun setListingsArchiveWindow(window: String) {
-        scope.launch {
-            repository.setSetting("listings_archive_window", window)
-            val label = when (window) {
-                "30" -> "30 Days"
-                "60" -> "60 Days"
-                "90" -> "90 Days"
-                "365" -> "1 Year"
-                else -> "All Time"
-            }
-            _uiState.update {
-                it.copy(
-                    listingsArchiveWindow = window,
-                    feedbackMessage = "Archive retention window set to $label.",
-                    isError = false,
-                )
-            }
-        }
-    }
+    fun toggleDaemon(running: Boolean, onChanged: (() -> Unit)? = null) =
+        connectivityCoordinator.toggleDaemon(running, onChanged)
 
-    fun updateThresholdSettings(minBundleValue: Double) {
-        scope.launch {
-            val cleanBundle = minBundleValue.coerceAtLeast(0.0)
-            repository.setSetting("minimum_bundle_value", cleanBundle.toString())
-            _uiState.update {
-                it.copy(
-                    minimumBundleValue = cleanBundle,
-                )
-            }
-        }
-    }
+    fun toggleAllowZeroPriceItems(allow: Boolean) = policiesCoordinator.toggleAllowZeroPriceItems(allow)
 
-    private suspend fun syncMinimumBundleValueToStorefront(
-        url: String,
-        token: String,
-        cleanBundle: Double,
-    ) {
-        val localUpdated = repository.updateStorefrontConfigSnapshot { cfg ->
-            val currentShipping = cfg.shippingRates ?: ShippingRateConfig()
-            cfg.copy(shippingRates = currentShipping.copy(minimumBundleValue = cleanBundle))
-        }
-        if (url.isBlank() || token.isBlank()) {
-            repository.setStorefrontConfigDirty(true)
-            return
-        }
-        val payloadToPush = if (repository.isStorefrontConfigDirty()) {
-            localUpdated
-        } else {
-            val remote = apiClient.getStorefrontConfig(url, token).getOrNull()
-            if (remote != null) {
-                val currentShipping = remote.shippingRates ?: ShippingRateConfig()
-                remote.copy(shippingRates = currentShipping.copy(minimumBundleValue = cleanBundle))
-            } else {
-                localUpdated
-            }
-        }
-        val updRes = apiClient.updateStorefrontConfig(url, token, payloadToPush)
-        if (updRes.isSuccess) {
-            repository.saveStorefrontConfigSnapshot(updRes.getOrNull() ?: payloadToPush)
-            repository.setStorefrontConfigDirty(false)
-        } else {
-            repository.setStorefrontConfigDirty(true)
-        }
-    }
+    fun setShowSoldListingsTab(enabled: Boolean) = policiesCoordinator.setShowSoldListingsTab(enabled)
+
+    fun setListingsArchiveWindow(window: String) = policiesCoordinator.setListingsArchiveWindow(window)
+
+    fun updateThresholdSettings(minBundleValue: Double) = policiesCoordinator.updateThresholdSettings(minBundleValue)
 
     fun savePublishingPolicies(
         minimumBundleValue: Double,
         onSaved: (() -> Unit)? = null,
-    ) {
-        scope.launch {
-            val cleanBundle = minimumBundleValue.coerceAtLeast(0.0)
-            repository.setMinimumBundleValue(cleanBundle)
-            _uiState.update {
-                it.copy(
-                    minimumBundleValue = cleanBundle,
-                    feedbackMessage = "Storefront policies saved successfully.",
-                    isError = false,
-                )
-            }
-            val url = _uiState.value.storefrontUrl.trim()
-            val token = _uiState.value.storefrontToken.trim()
-            syncMinimumBundleValueToStorefront(url, token, cleanBundle)
-            onSaved?.invoke()
-        }
-    }
+    ) = policiesCoordinator.savePublishingPolicies(minimumBundleValue, onSaved)
 
     fun saveConnectivitySettings(
         url: String,
         token: String,
         intervalSeconds: Int,
         dbPath: String,
-        minimumBundleValue: Double = _uiState.value.minimumBundleValue,
-        autoBackupEnabled: Boolean = _uiState.value.autoBackupEnabled,
-        customAutoBackupDir: String = _uiState.value.customAutoBackupDir,
-        autoBackupIntervalHours: Int = _uiState.value.autoBackupIntervalHours,
-        autoBackupMaxRetained: Int = _uiState.value.autoBackupMaxRetained,
+        minimumBundleValue: Double = _policiesState.value.minimumBundleValue,
+        autoBackupEnabled: Boolean = _backupVaultState.value.autoBackupEnabled,
+        customAutoBackupDir: String = _backupVaultState.value.customAutoBackupDir,
+        autoBackupIntervalHours: Int = _backupVaultState.value.autoBackupIntervalHours,
+        autoBackupMaxRetained: Int = _backupVaultState.value.autoBackupMaxRetained,
         onSaved: (() -> Unit)? = null,
-    ) {
-        scope.launch {
-            val cleanUrl = url.trim()
-            val cleanToken = token.trim()
-            val cleanAutoDir = customAutoBackupDir.trim()
-            val cleanAutoHours = autoBackupIntervalHours.coerceIn(1, 720)
-            val cleanAutoRetained = autoBackupMaxRetained.coerceIn(1, 365)
-            if (autoBackupEnabled && backupVaultCoordinator.isLeavingDefaultBackupDir(cleanAutoDir) && repository.loadBackupEncryptionConfig() == null) {
-                _uiState.update {
-                    it.copy(
-                        showEncryptionSetupPrompt = true,
-                        suggestedRecoveryPassphrase = generateBackupRecoveryPassphrase(),
-                        pendingEncryptionAction = PendingBackupEncryptionAction.SaveAutoBackup(
-                            enabled = autoBackupEnabled,
-                            customDirectory = cleanAutoDir,
-                            intervalHours = cleanAutoHours,
-                            maxRetained = cleanAutoRetained,
-                            runIfDue = true,
-                        ),
-                        feedbackMessage = "Automated backups outside the private app-data folder require backup encryption. Set up your Recovery Passphrase to continue.",
-                        isError = true,
-                    )
-                }
-                return@launch
-            }
-            val backupConfigError = try {
-                backupVaultCoordinator.applyAutoBackupConfiguration(
-                    enabled = autoBackupEnabled,
-                    customDirectory = cleanAutoDir,
-                    intervalHours = cleanAutoHours,
-                    maxRetained = cleanAutoRetained,
-                )
-            } catch (e: Exception) {
-                e.message ?: "Invalid auto-backup folder."
-            }
-            if (backupConfigError != null) {
-                _uiState.update {
-                    it.copy(
-                        feedbackMessage = backupConfigError,
-                        isError = true,
-                    )
-                }
-                return@launch
-            }
-            val previousUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)?.trim()
-            val cleanBundle = minimumBundleValue.coerceAtLeast(0.0)
-            repository.setSetting(BackofficeSettingKeys.STOREFRONT_URL, cleanUrl)
-            repository.setSetting(BackofficeSettingKeys.STOREFRONT_TOKEN, cleanToken)
-            repository.setSetting(BackofficeSettingKeys.STOREFRONT_SYNC_INTERVAL, intervalSeconds.toString())
-            repository.setSetting(BackofficeSettingKeys.WAREHOUSE_DB_PATH, dbPath.trim())
-            repository.setMinimumBundleValue(cleanBundle)
-
-            if (!previousUrl.isNullOrBlank() && !previousUrl.equals(cleanUrl, ignoreCase = true)) {
-                repository.setSetting(BackofficeSettingKeys.STOREFRONT_SYNC_CURSOR, "")
-                repository.setSetting(BackofficeSettingKeys.LAST_SYNCED_STOREFRONT_URL, "")
-                repository.setSetting(BackofficeSettingKeys.PULSE_API_KEY, "")
-                _uiState.update { it.copy(pulseApiKey = "", pulseKeySource = "none") }
-            }
-
-            warehouseGateway.setDatabasePath(dbPath.trim())
-            val isWhAvailable = warehouseGateway.isAvailable()
-            val dbNames = if (isWhAvailable) warehouseGateway.getResolvedDatabaseNames() else emptyList()
-
-            // Merge minimumBundleValue into local snapshot & push to Storefront; sync Pulse API key if connected
-            syncMinimumBundleValueToStorefront(cleanUrl, cleanToken, cleanBundle)
-            if (cleanUrl.isNotBlank() && cleanToken.isNotBlank()) {
-                fetchAndCacheApiKeys(cleanUrl, cleanToken)
-            }
-
-            // Restart orchestrator loop if daemon running (or run immediate reconcile if URL changed)
-            if (_uiState.value.isDaemonRunning) {
-                orchestrator?.startSyncLoop(
-                    baseUrlProvider = { repository.getSetting("storefront_url") },
-                    tokenProvider = { repository.getSetting("storefront_token") },
-                    intervalMs = (intervalSeconds * 1000L),
-                )
-            } else if (cleanUrl.isNotBlank() && cleanToken.isNotBlank()) {
-                try {
-                    orchestrator?.runSyncCycle(cleanUrl, cleanToken, reconcileCatalog = true)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                }
-            }
-
-            val backups = try { backupController?.listLocalBackups().orEmpty() } catch (_: Exception) { emptyList() }
-            val resolvedBackupDir = backupController?.autoBackupDirectoryPath ?: _uiState.value.autoBackupDirPath
-            val backupHealth = backupVaultCoordinator.computeCurrentBackupHealth()
-            _uiState.update {
-                it.copy(
-                    storefrontUrl = url.trim(),
-                    storefrontToken = token.trim(),
-                    syncIntervalSeconds = intervalSeconds,
-                    warehouseDbPath = dbPath.trim(),
-                    minimumBundleValue = cleanBundle,
-                    isWarehouseConnected = isWhAvailable,
-                    connectedDatabases = dbNames,
-                    autoBackupEnabled = autoBackupEnabled,
-                    customAutoBackupDir = cleanAutoDir,
-                    autoBackupDirPath = resolvedBackupDir,
-                    defaultAutoBackupDirPath = backupController?.defaultAutoBackupDirectoryPath ?: it.defaultAutoBackupDirPath,
-                    autoBackupIntervalHours = cleanAutoHours,
-                    autoBackupMaxRetained = cleanAutoRetained,
-                    localBackups = backups,
-                    backupHealth = backupHealth,
-                    feedbackMessage = "Settings saved successfully.",
-                    isError = false,
-                )
-            }
-            onSaved?.invoke()
-        }
-    }
+    ) = connectivityCoordinator.saveConnectivitySettings(
+        url, token, intervalSeconds, dbPath, minimumBundleValue,
+        autoBackupEnabled, customAutoBackupDir, autoBackupIntervalHours, autoBackupMaxRetained, onSaved,
+    )
 
     fun resetStorefrontAndBackoffice(
         flushOrders: Boolean = false,
         flushCustomers: Boolean = false,
         onResetComplete: (() -> Unit)? = null,
-    ) {
-        scope.launch {
-            // Stop the background sync loop and await any in-flight sync iteration before resetting
-            repository.setSetting("sync_daemon_paused", "true")
-            _uiState.update {
-                it.copy(
-                    isDaemonRunning = false,
-                    isResettingStorefront = true,
-                    feedbackMessage = "Stopping sync daemon, delisting Storefront & clearing BackOffice state...",
-                )
-            }
-            orchestrator?.stopSyncLoopAndAwait()
-            try {
-                backupController?.createSafetySnapshot("backoffice-pre-reset")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            }
-            val url = _uiState.value.storefrontUrl
-            val token = _uiState.value.storefrontToken
-            var remoteCleared = 0
-            var ordersCleared = 0
-            var customersCleared = 0
-            if (url.isNotBlank() && token.isNotBlank()) {
-                val purgeRes = apiClient.purgeAllListings(
-                    url,
-                    token,
-                    purge = true,
-                    purgeOrders = flushOrders,
-                    purgeCustomers = flushCustomers,
-                )
-                if (purgeRes.isSuccess) {
-                    val resp = purgeRes.getOrNull()
-                    remoteCleared = resp?.clearedCount ?: 0
-                    ordersCleared = resp?.clearedOrdersCount ?: 0
-                    customersCleared = resp?.clearedCustomersCount ?: 0
-                }
-            }
-            repository.clearAllStorefrontRecords()
-            val whCleared = warehouseGateway.clearAllStorefrontTracking()
-            _uiState.update {
-                it.copy(
-                    isResettingStorefront = false,
-                    auditIssues = emptyList(),
-                    feedbackMessage = buildString {
-                        append("Storefront reset complete: purged $remoteCleared remote listings")
-                        if (flushOrders) {
-                            append(", $ordersCleared orders")
-                        }
-                        if (flushCustomers) {
-                            append(", $customersCleared customers")
-                        }
-                        append(" and unlocked $whCleared Omnix database items. (Sync daemon paused until re-enabled.)")
-                    },
-                    isError = false,
-                )
-            }
-            onResetComplete?.invoke()
-        }
-    }
+    ) = connectivityCoordinator.resetStorefrontAndBackoffice(flushOrders, flushCustomers, onResetComplete)
 
     fun testStorefrontConnection(
         urlOverride: String? = null,
         tokenOverride: String? = null,
-    ) {
-        scope.launch {
-            _uiState.update { it.copy(connectionStatus = "TESTING", connectionError = null) }
-            val url = (urlOverride ?: _uiState.value.storefrontUrl).trim()
-            val token = (tokenOverride ?: _uiState.value.storefrontToken).trim()
-
-            val res = apiClient.getHealth(url, token)
-            if (res.isSuccess) {
-                fetchAndCacheApiKeys(url, token)
-                _uiState.update {
-                    it.copy(
-                        connectionStatus = "ONLINE",
-                        connectionError = null,
-                        feedbackMessage = "Connection verified: Storefront API is ONLINE and authenticated.",
-                        isError = false,
-                    )
-                }
-            } else {
-                val err = res.exceptionOrNull()?.message ?: "Unknown connection error"
-                _uiState.update {
-                    it.copy(
-                        connectionStatus = "ERROR",
-                        connectionError = err,
-                        feedbackMessage = "Connection test failed: $err",
-                        isError = true,
-                    )
-                }
-            }
-        }
-    }
+    ) = connectivityCoordinator.testStorefrontConnection(urlOverride, tokenOverride)
 
     fun ensurePulseApiKey(
-        url: String = _uiState.value.storefrontUrl,
-        token: String = _uiState.value.storefrontToken,
-    ) {
-        scope.launch {
-            val cleanUrl = url.trim()
-            val cleanToken = token.trim()
-            if (cleanUrl.isBlank() || cleanToken.isBlank()) return@launch
-            fetchAndCacheApiKeys(cleanUrl, cleanToken)
-        }
-    }
+        url: String = _connectivityState.value.storefrontUrl,
+        token: String = _connectivityState.value.storefrontToken,
+    ) = connectivityCoordinator.ensurePulseApiKey(url, token)
 
     fun regenerateStorefrontApiKey(
-        url: String = _uiState.value.storefrontUrl,
-        currentToken: String = _uiState.value.storefrontToken,
-    ) {
-        scope.launch {
-            val cleanUrl = url.trim()
-            val cleanToken = currentToken.trim()
-            if (cleanUrl.isBlank() || cleanToken.isBlank()) {
-                val msg = "Configure Storefront Base URL and current Storefront API Key first."
-                _uiState.update {
-                    it.copy(
-                        feedbackMessage = msg,
-                        isError = true,
-                        keyManagementMessage = msg,
-                        isKeyManagementError = true,
-                    )
-                }
-                return@launch
-            }
-
-            _uiState.update {
-                it.copy(
-                    isRotatingStorefrontKey = true,
-                    keyManagementMessage = null,
-                    isKeyManagementError = false,
-                )
-            }
-            val candidateKey = generateSecureToken("omnix_sk_")
-            val rotateRes = apiClient.rotateApiKey(cleanUrl, cleanToken, target = "storefront", newKey = candidateKey)
-
-            val committedKey = if (rotateRes.isSuccess) {
-                rotateRes.getOrThrow().storefrontApiKey?.trim()?.takeIf { it.isNotBlank() } ?: candidateKey
-            } else {
-                // Verify whether the server rotated the key before dropping the response
-                val probeRes = apiClient.getApiKeysStatus(cleanUrl, candidateKey, ensurePulseKey = false)
-                if (probeRes.isSuccess) {
-                    candidateKey
-                } else {
-                    val errMsg = "Failed to regenerate Storefront API Key: ${rotateRes.exceptionOrNull()?.message}"
-                    _uiState.update {
-                        it.copy(
-                            isRotatingStorefrontKey = false,
-                            feedbackMessage = errMsg,
-                            isError = true,
-                            keyManagementMessage = errMsg,
-                            isKeyManagementError = true,
-                        )
-                    }
-                    return@launch
-                }
-            }
-
-            repository.setSetting("storefront_url", cleanUrl)
-            repository.setSetting("storefront_token", committedKey)
-            if (_uiState.value.isDaemonRunning) {
-                orchestrator?.startSyncLoop(
-                    baseUrlProvider = { repository.getSetting("storefront_url") },
-                    tokenProvider = { repository.getSetting("storefront_token") },
-                    intervalMs = (_uiState.value.syncIntervalSeconds * 1000L),
-                )
-            }
-
-            val okMsg = "Storefront API Key regenerated, encrypted in Storefront DB, and updated in BackOffice."
-            _uiState.update {
-                it.copy(
-                    storefrontUrl = cleanUrl,
-                    storefrontToken = committedKey,
-                    storefrontKeySource = "database",
-                    connectionStatus = "ONLINE",
-                    connectionError = null,
-                    isRotatingStorefrontKey = false,
-                    storefrontKeyRotationCount = it.storefrontKeyRotationCount + 1,
-                    feedbackMessage = okMsg,
-                    isError = false,
-                    keyManagementMessage = okMsg,
-                    isKeyManagementError = false,
-                )
-            }
-        }
-    }
+        url: String = _connectivityState.value.storefrontUrl,
+        currentToken: String = _connectivityState.value.storefrontToken,
+    ) = connectivityCoordinator.regenerateStorefrontApiKey(url, currentToken)
 
     fun regeneratePulseApiKey(
-        url: String = _uiState.value.storefrontUrl,
-        currentToken: String = _uiState.value.storefrontToken,
-    ) {
-        scope.launch {
-            val cleanUrl = url.trim()
-            val cleanToken = currentToken.trim()
-            if (cleanUrl.isBlank() || cleanToken.isBlank()) {
-                val msg = "Configure Storefront Base URL and Storefront API Key first."
-                _uiState.update {
-                    it.copy(
-                        feedbackMessage = msg,
-                        isError = true,
-                        keyManagementMessage = msg,
-                        isKeyManagementError = true,
-                    )
-                }
-                return@launch
-            }
-
-            _uiState.update {
-                it.copy(
-                    isRotatingPulseKey = true,
-                    keyManagementMessage = null,
-                    isKeyManagementError = false,
-                )
-            }
-            val candidateKey = generateSecureToken("omnix_pk_")
-            val rotateRes = apiClient.rotateApiKey(cleanUrl, cleanToken, target = "pulse", newKey = candidateKey)
-
-            if (rotateRes.isSuccess) {
-                val newPulseKey = rotateRes.getOrThrow().pulseApiKey?.trim()?.takeIf { it.isNotBlank() } ?: candidateKey
-                repository.setSetting("pulse_api_key", newPulseKey)
-                val okMsg = "Omnix Pulse API Key regenerated. Please re-pair your Omnix Pulse mobile app(s) using the updated QR code."
-                _uiState.update {
-                    it.copy(
-                        pulseApiKey = newPulseKey,
-                        pulseKeySource = "database",
-                        isRotatingPulseKey = false,
-                        pulseKeyRotationCount = it.pulseKeyRotationCount + 1,
-                        feedbackMessage = okMsg,
-                        isError = false,
-                        keyManagementMessage = okMsg,
-                        isKeyManagementError = false,
-                    )
-                }
-            } else {
-                val errMsg = "Failed to regenerate Omnix Pulse API Key: ${rotateRes.exceptionOrNull()?.message}"
-                _uiState.update {
-                    it.copy(
-                        isRotatingPulseKey = false,
-                        feedbackMessage = errMsg,
-                        isError = true,
-                        keyManagementMessage = errMsg,
-                        isKeyManagementError = true,
-                    )
-                }
-            }
-        }
-    }
+        url: String = _connectivityState.value.storefrontUrl,
+        currentToken: String = _connectivityState.value.storefrontToken,
+    ) = connectivityCoordinator.regeneratePulseApiKey(url, currentToken)
 
     fun runDriftAudit() = driftAndArchiveCoordinator.runDriftAudit()
 
@@ -1121,19 +593,19 @@ class SettingsViewModel(
         driftAndArchiveCoordinator.resolveAuditIssue(issue, action)
 
     fun updateOcfImportPath(path: String) {
-        _uiState.update { it.copy(ocfImportPath = path) }
+        _driftAndArchiveState.update { it.copy(ocfImportPath = path) }
     }
 
     fun updateShopExportPath(path: String) {
-        _uiState.update { it.copy(shopExportPath = path) }
+        _driftAndArchiveState.update { it.copy(shopExportPath = path) }
     }
 
     fun setShopExportIncludeImages(include: Boolean) {
-        _uiState.update { it.copy(shopExportIncludeImages = include) }
+        _driftAndArchiveState.update { it.copy(shopExportIncludeImages = include) }
     }
 
     fun setShopExportCreateZip(createZip: Boolean) {
-        _uiState.update { it.copy(shopExportCreateZip = createZip) }
+        _driftAndArchiveState.update { it.copy(shopExportCreateZip = createZip) }
     }
 
     fun importOcfArchive(customPath: String? = null, onImported: (() -> Unit)? = null) =
@@ -1143,11 +615,11 @@ class SettingsViewModel(
         driftAndArchiveCoordinator.exportShopData(customDirectory)
 
     fun dismissKeyManagementFeedback() {
-        _uiState.update { it.copy(keyManagementMessage = null) }
+        _connectivityState.update { it.copy(keyManagementMessage = null) }
     }
 
     fun dismissFeedback() {
-        _uiState.update { it.copy(feedbackMessage = null) }
+        _feedbackState.update { it.copy(feedbackMessage = null) }
     }
 
     fun openEncryptionSetupPrompt() = backupVaultCoordinator.openEncryptionSetupPrompt()
@@ -1158,15 +630,10 @@ class SettingsViewModel(
 
     fun setupBackupEncryption(
         passphrase: String,
-        encryptLocalSnapshots: Boolean = _uiState.value.encryptLocalSnapshots,
+        encryptLocalSnapshots: Boolean = _backupVaultState.value.encryptLocalSnapshots,
         kdfIterations: Int = 600_000,
         onConfigured: (() -> Unit)? = null,
-    ) = backupVaultCoordinator.setupBackupEncryption(
-        passphrase = passphrase,
-        encryptLocalSnapshots = encryptLocalSnapshots,
-        kdfIterations = kdfIterations,
-        onConfigured = onConfigured,
-    )
+    ) = backupVaultCoordinator.setupBackupEncryption(passphrase, encryptLocalSnapshots, kdfIterations, onConfigured)
 
     fun generateEmergencyRecoverySheet(
         outputPath: String? = null,
@@ -1185,25 +652,14 @@ class SettingsViewModel(
         intervalHours: Int,
         maxRetained: Int,
         runIfDue: Boolean = true,
-    ) = backupVaultCoordinator.saveAutoBackupSettings(
-        enabled = enabled,
-        customDirectory = customDirectory,
-        intervalHours = intervalHours,
-        maxRetained = maxRetained,
-        runIfDue = runIfDue,
-    )
+    ) = backupVaultCoordinator.saveAutoBackupSettings(enabled, customDirectory, intervalHours, maxRetained, runIfDue)
 
     fun exportDatabaseBackup(
         destinationPath: String,
-        encrypt: Boolean = _uiState.value.isBackupEncryptionConfigured,
+        encrypt: Boolean = _backupVaultState.value.isBackupEncryptionConfigured,
         includeWarehouseDatabases: Boolean = false,
         forceUnencrypted: Boolean = false,
-    ) = backupVaultCoordinator.exportDatabaseBackup(
-        destinationPath = destinationPath,
-        encrypt = encrypt,
-        includeWarehouseDatabases = includeWarehouseDatabases,
-        forceUnencrypted = forceUnencrypted,
-    )
+    ) = backupVaultCoordinator.exportDatabaseBackup(destinationPath, encrypt, includeWarehouseDatabases, forceUnencrypted)
 
     fun dismissUnencryptedExportWarning() = backupVaultCoordinator.dismissUnencryptedExportWarning()
 
@@ -1224,33 +680,24 @@ class SettingsViewModel(
         warehouseRestoreTargetDir: String? = null,
         onRestored: (() -> Unit)? = null,
     ) = backupVaultCoordinator.restoreDatabaseFromBackup(
-        backupPath = backupPath,
-        passphrase = passphrase,
-        restoreWarehouseDatabases = restoreWarehouseDatabases,
-        warehouseRestoreTargetDir = warehouseRestoreTargetDir,
-        onRestored = onRestored,
+        backupPath, passphrase, restoreWarehouseDatabases, warehouseRestoreTargetDir, onRestored,
     )
 
     fun setStorefrontVaultEnabled(enabled: Boolean) =
-        backupVaultCoordinator.setStorefrontVaultEnabled(enabled)
+        storefrontVaultCoordinator.setStorefrontVaultEnabled(enabled)
 
-    fun uploadToStorefrontVaultNow() = backupVaultCoordinator.uploadToStorefrontVaultNow()
+    fun uploadToStorefrontVaultNow() = storefrontVaultCoordinator.uploadToStorefrontVaultNow()
 
     fun restoreFromStorefrontVault(
-        url: String = _uiState.value.storefrontUrl,
-        token: String = _uiState.value.storefrontToken,
+        url: String = _connectivityState.value.storefrontUrl,
+        token: String = _connectivityState.value.storefrontToken,
         passphrase: String,
         onRestored: (() -> Unit)? = null,
-    ) = backupVaultCoordinator.restoreFromStorefrontVault(
-        url = url,
-        token = token,
-        passphrase = passphrase,
-        onRestored = onRestored,
-    )
+    ) = storefrontVaultCoordinator.restoreFromStorefrontVault(url, token, passphrase, onRestored)
 
     fun rebuildStorefrontFromLocalMaster(
         onRebuilt: (() -> Unit)? = null,
-    ) = backupVaultCoordinator.rebuildStorefrontFromLocalMaster(onRebuilt)
+    ) = storefrontVaultCoordinator.rebuildStorefrontFromLocalMaster(onRebuilt)
 
     private companion object {
         const val BACKUP_DISK_SCAN_TTL_MS = 60_000L

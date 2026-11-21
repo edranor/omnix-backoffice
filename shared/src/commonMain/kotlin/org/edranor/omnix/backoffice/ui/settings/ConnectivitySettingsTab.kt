@@ -52,6 +52,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,20 +74,21 @@ import org.edranor.omnix.backoffice.util.generateQrCodeMatrix
 
 @Composable
 internal fun ConnectivitySettingsTab(
-    state: SettingsUiState,
     viewModel: SettingsViewModel,
     filePicker: PlatformFilePicker? = null,
     onResetComplete: (() -> Unit)? = null,
     onDatabaseRestored: (() -> Unit)? = null,
 ) {
+    val state by viewModel.connectivityState.collectAsState()
+    val backupState by viewModel.backupVaultState.collectAsState()
     var urlText by remember(state.storefrontUrl) { mutableStateOf(state.storefrontUrl) }
     var tokenText by remember(state.storefrontToken) { mutableStateOf(state.storefrontToken) }
     var dbPathText by remember(state.warehouseDbPath) { mutableStateOf(state.warehouseDbPath) }
     var intervalSec by remember(state.syncIntervalSeconds) { mutableStateOf(state.syncIntervalSeconds) }
-    var autoBackupEnabled by remember(state.autoBackupEnabled) { mutableStateOf(state.autoBackupEnabled) }
-    var autoBackupDirText by remember(state.customAutoBackupDir) { mutableStateOf(state.customAutoBackupDir) }
-    var autoBackupIntervalHours by remember(state.autoBackupIntervalHours) { mutableStateOf(state.autoBackupIntervalHours) }
-    var autoBackupMaxRetained by remember(state.autoBackupMaxRetained) { mutableStateOf(state.autoBackupMaxRetained) }
+    var autoBackupEnabled by remember(backupState.autoBackupEnabled) { mutableStateOf(backupState.autoBackupEnabled) }
+    var autoBackupDirText by remember(backupState.customAutoBackupDir) { mutableStateOf(backupState.customAutoBackupDir) }
+    var autoBackupIntervalHours by remember(backupState.autoBackupIntervalHours) { mutableStateOf(backupState.autoBackupIntervalHours) }
+    var autoBackupMaxRetained by remember(backupState.autoBackupMaxRetained) { mutableStateOf(backupState.autoBackupMaxRetained) }
     var showResetDialog by remember { mutableStateOf(false) }
     var confirmResetText by remember { mutableStateOf("") }
     var flushOrdersOnReset by remember { mutableStateOf(false) }
@@ -659,10 +661,11 @@ internal fun ConnectivitySettingsTab(
 
             if (showPulsePairingModal) {
                 val hasPulseKey = state.pulseApiKey.isNotBlank()
-                val pairingPayload = remember(urlText, state.pulseApiKey, state.packingSlipHeader) {
+                val storeTitle = viewModel.printersAndTemplatesState.collectAsState().value.packingSlipHeader
+                val pairingPayload = remember(urlText, state.pulseApiKey, storeTitle) {
                     if (hasPulseKey) {
                         buildPulsePairingUri(
-                            name = state.packingSlipHeader.ifBlank { "Omnix Storefront" },
+                            name = storeTitle.ifBlank { "Omnix Storefront" },
                             url = urlText.trim(),
                             token = state.pulseApiKey.trim(),
                         )
@@ -782,7 +785,6 @@ internal fun ConnectivitySettingsTab(
 
             // Section 3B: BackOffice Master Database Backup & Disaster Recovery
             BackupAndVaultSection(
-                state = state,
                 viewModel = viewModel,
                 filePicker = filePicker,
                 urlText = urlText,
@@ -802,163 +804,11 @@ internal fun ConnectivitySettingsTab(
             HorizontalDivider()
             Spacer(modifier = Modifier.height(Dimens.spacingLarge))
 
-            // Section 4A: External & Legacy Data Import (OCF)
-            Text(text = "External & Legacy Data Import (OCF)", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Import products, customers, delivery addresses, historical orders, and public CMS pages from an Omnix Common Format (omnix_common_v1 or omnix_catalog_v1) JSON file into the local BackOffice mirror and Storefront.",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            OcfImportExportSection(
+                viewModel = viewModel,
+                filePicker = filePicker,
+                onResetComplete = onResetComplete,
             )
-            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedTextField(
-                    value = state.ocfImportPath,
-                    onValueChange = { viewModel.updateOcfImportPath(it) },
-                    label = { Text("OCF JSON File Path") },
-                    placeholder = { Text("/path/to/ocf_archive.json", fontSize = 12.sp) },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                )
-
-                if (filePicker != null) {
-                    OutlinedButton(
-                        onClick = {
-                            val chosen = filePicker.pickJsonFile(
-                                title = "Select Omnix Common Format (OCF) JSON",
-                                initialPath = state.ocfImportPath.ifBlank { null },
-                            )
-                            if (!chosen.isNullOrBlank()) {
-                                viewModel.updateOcfImportPath(chosen)
-                            }
-                        },
-                        enabled = !state.isImportingArchive,
-                        modifier = Modifier.height(54.dp),
-                    ) {
-                        Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Browse...")
-                    }
-                }
-
-                OutlinedButton(
-                    onClick = { viewModel.importOcfArchive(onImported = onResetComplete) },
-                    enabled = !state.isImportingArchive,
-                    modifier = Modifier.height(54.dp),
-                ) {
-                    if (state.isImportingArchive) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Import OCF File")
-                }
-            }
-
-            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
-            HorizontalDivider()
-            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
-
-            // Section 4B: Open Shop Data Export (OCF & CSV)
-            Text(text = "Open Shop Data Export (OCF & CSV)", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Export your public shop catalog, customers, order history, and Markdown CMS pages to portable Omnix Common Format (ocf_shop_export.json) and Shopify/spreadsheet-compatible CSVs. Private secrets and cost prices are excluded.",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedTextField(
-                    value = state.shopExportPath,
-                    onValueChange = { viewModel.updateShopExportPath(it) },
-                    label = { Text("Export Destination Folder") },
-                    placeholder = { Text("/path/to/shop-export", fontSize = 12.sp) },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                )
-
-                if (filePicker != null) {
-                    OutlinedButton(
-                        onClick = {
-                            val chosen = filePicker.pickDirectory(
-                                title = "Choose Open Shop Export Folder",
-                                initialPath = state.shopExportPath.ifBlank { null },
-                            )
-                            if (!chosen.isNullOrBlank()) {
-                                viewModel.updateShopExportPath(chosen)
-                            }
-                        },
-                        enabled = !state.isExportingShopData,
-                        modifier = Modifier.height(54.dp),
-                    ) {
-                        Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Browse...")
-                    }
-                }
-
-                Button(
-                    onClick = { viewModel.exportShopData() },
-                    enabled = !state.isExportingShopData,
-                    colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
-                    modifier = Modifier.height(54.dp),
-                ) {
-                    if (state.isExportingShopData) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
-                    } else {
-                        Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Export Shop Data")
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.clickable(enabled = !state.isExportingShopData) {
-                        viewModel.setShopExportIncludeImages(!state.shopExportIncludeImages)
-                    },
-                ) {
-                    Checkbox(
-                        checked = state.shopExportIncludeImages,
-                        onCheckedChange = { viewModel.setShopExportIncludeImages(it) },
-                        enabled = !state.isExportingShopData,
-                    )
-                    Text(text = "Include product & CMS images", fontSize = 12.sp)
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.clickable(enabled = !state.isExportingShopData) {
-                        viewModel.setShopExportCreateZip(!state.shopExportCreateZip)
-                    },
-                ) {
-                    Checkbox(
-                        checked = state.shopExportCreateZip,
-                        onCheckedChange = { viewModel.setShopExportCreateZip(it) },
-                        enabled = !state.isExportingShopData,
-                    )
-                    Text(text = "Create .zip archive", fontSize = 12.sp)
-                }
-            }
 
             Spacer(modifier = Modifier.height(Dimens.spacingLarge))
             HorizontalDivider()
@@ -1178,6 +1028,173 @@ internal fun ConnectivitySettingsTab(
                     Text("Save Configuration")
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun OcfImportExportSection(
+    viewModel: SettingsViewModel,
+    filePicker: PlatformFilePicker?,
+    onResetComplete: (() -> Unit)?,
+) {
+    val state by viewModel.driftAndArchiveState.collectAsState()
+
+    // Section 4A: External & Legacy Data Import (OCF)
+    Text(text = "External & Legacy Data Import (OCF)", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
+    Spacer(modifier = Modifier.height(4.dp))
+    Text(
+        text = "Import products, customers, delivery addresses, historical orders, and public CMS pages from an Omnix Common Format (omnix_common_v1 or omnix_catalog_v1) JSON file into the local BackOffice mirror and Storefront.",
+        fontSize = 12.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        OutlinedTextField(
+            value = state.ocfImportPath,
+            onValueChange = { viewModel.updateOcfImportPath(it) },
+            label = { Text("OCF JSON File Path") },
+            placeholder = { Text("/path/to/ocf_archive.json", fontSize = 12.sp) },
+            modifier = Modifier.weight(1f),
+            singleLine = true,
+        )
+
+        if (filePicker != null) {
+            OutlinedButton(
+                onClick = {
+                    val chosen = filePicker.pickJsonFile(
+                        title = "Select Omnix Common Format (OCF) JSON",
+                        initialPath = state.ocfImportPath.ifBlank { null },
+                    )
+                    if (!chosen.isNullOrBlank()) {
+                        viewModel.updateOcfImportPath(chosen)
+                    }
+                },
+                enabled = !state.isImportingArchive,
+                modifier = Modifier.height(54.dp),
+            ) {
+                Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Browse...")
+            }
+        }
+
+        OutlinedButton(
+            onClick = { viewModel.importOcfArchive(onImported = onResetComplete) },
+            enabled = !state.isImportingArchive,
+            modifier = Modifier.height(54.dp),
+        ) {
+            if (state.isImportingArchive) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            } else {
+                Icon(Icons.Outlined.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+            }
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Import OCF File")
+        }
+    }
+
+    Spacer(modifier = Modifier.height(Dimens.spacingLarge))
+    HorizontalDivider()
+    Spacer(modifier = Modifier.height(Dimens.spacingLarge))
+
+    // Section 4B: Open Shop Data Export (OCF & CSV)
+    Text(text = "Open Shop Data Export (OCF & CSV)", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
+    Spacer(modifier = Modifier.height(4.dp))
+    Text(
+        text = "Export your public shop catalog, customers, order history, and Markdown CMS pages to portable Omnix Common Format (ocf_shop_export.json) and Shopify/spreadsheet-compatible CSVs. Private secrets and cost prices are excluded.",
+        fontSize = 12.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        OutlinedTextField(
+            value = state.shopExportPath,
+            onValueChange = { viewModel.updateShopExportPath(it) },
+            label = { Text("Export Destination Folder") },
+            placeholder = { Text("/path/to/shop-export", fontSize = 12.sp) },
+            modifier = Modifier.weight(1f),
+            singleLine = true,
+        )
+
+        if (filePicker != null) {
+            OutlinedButton(
+                onClick = {
+                    val chosen = filePicker.pickDirectory(
+                        title = "Choose Open Shop Export Folder",
+                        initialPath = state.shopExportPath.ifBlank { null },
+                    )
+                    if (!chosen.isNullOrBlank()) {
+                        viewModel.updateShopExportPath(chosen)
+                    }
+                },
+                enabled = !state.isExportingShopData,
+                modifier = Modifier.height(54.dp),
+            ) {
+                Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Browse...")
+            }
+        }
+
+        Button(
+            onClick = { viewModel.exportShopData() },
+            enabled = !state.isExportingShopData,
+            colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+            modifier = Modifier.height(54.dp),
+        ) {
+            if (state.isExportingShopData) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+            } else {
+                Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+            }
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Export Shop Data")
+        }
+    }
+
+    Spacer(modifier = Modifier.height(8.dp))
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.clickable(enabled = !state.isExportingShopData) {
+                viewModel.setShopExportIncludeImages(!state.shopExportIncludeImages)
+            },
+        ) {
+            Checkbox(
+                checked = state.shopExportIncludeImages,
+                onCheckedChange = { viewModel.setShopExportIncludeImages(it) },
+                enabled = !state.isExportingShopData,
+            )
+            Text(text = "Include product & CMS images", fontSize = 12.sp)
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.clickable(enabled = !state.isExportingShopData) {
+                viewModel.setShopExportCreateZip(!state.shopExportCreateZip)
+            },
+        ) {
+            Checkbox(
+                checked = state.shopExportCreateZip,
+                onCheckedChange = { viewModel.setShopExportCreateZip(it) },
+                enabled = !state.isExportingShopData,
+            )
+            Text(text = "Create .zip archive", fontSize = 12.sp)
         }
     }
 }
