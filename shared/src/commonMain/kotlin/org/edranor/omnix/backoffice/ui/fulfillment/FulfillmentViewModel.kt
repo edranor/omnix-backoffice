@@ -53,7 +53,7 @@ class FulfillmentViewModel(
     private val apiClient: StorefrontApiClient,
     private val documentPrinter: DocumentPrinter? = null,
     private val orchestrator: StorefrontSyncOrchestrator? = null,
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) : java.io.Closeable {
     override fun close() {
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()

@@ -82,7 +82,7 @@ class ListingsViewModelTest {
             )
         )
 
-        viewModel = ListingsViewModel(repository, fakeWarehouse, apiClient)
+        viewModel = ListingsViewModel(repository, fakeWarehouse, apiClient, ioDispatcher = testDispatcher)
     }
 
     @After

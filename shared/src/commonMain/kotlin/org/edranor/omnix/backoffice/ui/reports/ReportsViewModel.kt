@@ -74,7 +74,7 @@ class ReportsViewModel(
     private val warehouseGateway: WarehouseGateway,
     private val apiClient: StorefrontApiClient,
     private val documentPrinter: DocumentPrinter? = null,
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val referenceDateProvider: () -> LocalDate = { LocalDate.now() },
 ) : java.io.Closeable {
     override fun close() {

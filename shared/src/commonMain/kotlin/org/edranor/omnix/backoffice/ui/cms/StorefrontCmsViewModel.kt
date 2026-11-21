@@ -158,7 +158,7 @@ London, WC2N 5DU, United Kingdom
 class StorefrontCmsViewModel(
     private val repository: BackofficeRepository,
     private val apiClient: StorefrontApiClient,
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) : java.io.Closeable {
     override fun close() {
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()

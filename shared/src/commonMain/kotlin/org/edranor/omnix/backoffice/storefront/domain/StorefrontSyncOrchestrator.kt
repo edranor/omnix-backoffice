@@ -52,7 +52,7 @@ class StorefrontSyncOrchestrator(
     private val apiClient: StorefrontApiClient,
     private val repository: BackofficeRepository,
     private val warehouseGateway: WarehouseGateway,
-    private val scope: CoroutineScope = CoroutineScope(Dispatchers.Default + kotlinx.coroutines.SupervisorJob()),
+    private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob()),
     private val backupController: DatabaseBackupController? = null,
 ) : java.io.Closeable {
     override fun close() {

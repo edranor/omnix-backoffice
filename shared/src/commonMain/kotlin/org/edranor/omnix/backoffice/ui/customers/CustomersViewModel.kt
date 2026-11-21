@@ -35,6 +35,7 @@ import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.storefront.domain.UnifiedOrderAggregator
 import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontCustomerRequest
+import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import java.io.File
 
@@ -60,7 +61,7 @@ class CustomersViewModel(
     private val repository: BackofficeRepository,
     private val apiClient: StorefrontApiClient,
     private val orchestrator: StorefrontSyncOrchestrator? = null,
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val warehouseGateway: WarehouseGateway? = null,
 ) : java.io.Closeable {
     override fun close() {
@@ -71,29 +72,30 @@ class CustomersViewModel(
     internal val orderAggregator = UnifiedOrderAggregator(repository)
 
     init {
-        try {
-            val savedImportPath = repository.getSetting("ocf_import_path")?.takeIf { it.isNotBlank() }
-                ?: repository.getSetting("drupal_archive_orders_path")?.takeIf { it.isNotBlank() }
-                ?: ""
-            if (savedImportPath.isNotEmpty()) {
-                _uiState.update { it.copy(ocfImportPath = savedImportPath) }
-            }
-            val cached = repository.getAllStorefrontCustomers()
-            if (cached.isNotEmpty()) {
-                applyCustomersList(cached)
-            }
-            val cachedOrders = repository.getAllStorefrontOrders()
-            if (cachedOrders.isNotEmpty()) {
-                val baseUrl = repository.getSetting("storefront_url") ?: ""
-                val mergedOrders = mergeWithLocalAndArchiveOrders(cachedOrders, baseUrl)
-                _uiState.update { current ->
-                    current.copy(
-                        orders = mergedOrders,
-                        selectedCustomerOrders = filterOrdersForCustomer(mergedOrders, current.selectedCustomer),
-                    )
+        scope.launch {
+            runCatchingNonFatal("CustomersViewModel", "Warm up cached customers and orders", Unit) {
+                val savedImportPath = repository.getSetting("ocf_import_path")?.takeIf { it.isNotBlank() }
+                    ?: repository.getSetting("drupal_archive_orders_path")?.takeIf { it.isNotBlank() }
+                    ?: ""
+                if (savedImportPath.isNotEmpty()) {
+                    _uiState.update { it.copy(ocfImportPath = savedImportPath) }
+                }
+                val cached = repository.getAllStorefrontCustomers()
+                if (cached.isNotEmpty()) {
+                    applyCustomersList(cached)
+                }
+                val cachedOrders = repository.getAllStorefrontOrders()
+                if (cachedOrders.isNotEmpty()) {
+                    val baseUrl = repository.getSetting("storefront_url") ?: ""
+                    val mergedOrders = mergeWithLocalAndArchiveOrders(cachedOrders, baseUrl)
+                    _uiState.update { current ->
+                        current.copy(
+                            orders = mergedOrders,
+                            selectedCustomerOrders = filterOrdersForCustomer(mergedOrders, current.selectedCustomer),
+                        )
+                    }
                 }
             }
-        } catch (_: Exception) {
         }
         if (orchestrator != null) {
             scope.launch {

@@ -25,7 +25,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.edranor.omnix.backoffice.database.BackofficeDatabaseManager
 import org.edranor.omnix.backoffice.database.Storefront_inquiry
 import org.edranor.omnix.backoffice.database.Storefront_reservation
@@ -1132,6 +1134,35 @@ class DecompositionRegressionTest {
             assertTrue(captured.all { it.tag == "BackofficeRepository" })
         } finally {
             org.edranor.omnix.backoffice.util.BackofficeLogger.listener = previousListener
+        }
+    }
+
+    @Test
+    fun `ListingsViewModel dispatches loadData onto injected ioDispatcher`() {
+        val dispatched = java.util.concurrent.atomic.AtomicBoolean(false)
+        val mainDispatcher = kotlinx.coroutines.test.StandardTestDispatcher()
+        val trackingDispatcher = object : kotlinx.coroutines.CoroutineDispatcher() {
+            override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) {
+                dispatched.set(true)
+                mainDispatcher.dispatch(context, block)
+            }
+        }
+        kotlinx.coroutines.Dispatchers.setMain(mainDispatcher)
+        try {
+            runTest(mainDispatcher) {
+                val vm = org.edranor.omnix.backoffice.ui.listings.ListingsViewModel(
+                    repository = repository,
+                    warehouseGateway = warehouseGateway,
+                    apiClient = apiClient,
+                    ioDispatcher = trackingDispatcher,
+                )
+                vm.loadData()
+                mainDispatcher.scheduler.advanceUntilIdle()
+                assertTrue(dispatched.get(), "ListingsViewModel.loadData() must dispatch onto ioDispatcher")
+                vm.close()
+            }
+        } finally {
+            kotlinx.coroutines.Dispatchers.resetMain()
         }
     }
 }
