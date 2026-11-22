@@ -1,5 +1,7 @@
 package org.edranor.omnix.backoffice.ui.settings
 
+import org.edranor.omnix.backoffice.theme.OmnixColors
+
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -276,7 +278,7 @@ private fun DaemonAndAutostartSection(
                     modifier = Modifier
                         .size(10.dp)
                         .clip(CircleShape)
-                        .background(if (state.isDaemonRunning) Color(0xFF2E7D32) else Color.Gray),
+                        .background(if (state.isDaemonRunning) OmnixColors.Success else Color.Gray),
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
@@ -394,7 +396,7 @@ private fun WarehouseDatabaseSection(
         ) {
             Text(
                 text = if (state.isWarehouseConnected) "CONNECTED" else "UNAVAILABLE",
-                color = if (state.isWarehouseConnected) Color(0xFF2E7D32) else Color(0xFFC62828),
+                color = if (state.isWarehouseConnected) OmnixColors.Success else OmnixColors.Error,
                 fontWeight = FontWeight.Bold,
                 fontSize = 11.sp,
             )
@@ -591,15 +593,15 @@ private fun StorefrontCloudSyncSection(
 
         if (state.connectionStatus == "ONLINE") {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = Color(0xFF2E7D32), modifier = Modifier.size(16.dp))
+                Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = OmnixColors.Success, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Online & Authenticated", color = Color(0xFF2E7D32), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text("Online & Authenticated", color = OmnixColors.Success, fontWeight = FontWeight.Bold, fontSize = 13.sp)
             }
         } else if (state.connectionStatus == "ERROR") {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Error, contentDescription = null, tint = Color(0xFFC62828), modifier = Modifier.size(16.dp))
+                Icon(Icons.Outlined.Error, contentDescription = null, tint = OmnixColors.Error, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(state.connectionError ?: "Connection Failed", color = Color(0xFFC62828), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text(state.connectionError ?: "Connection Failed", color = OmnixColors.Error, fontWeight = FontWeight.Bold, fontSize = 13.sp)
             }
         }
     }
@@ -714,7 +716,7 @@ private fun KeyManagementFeedbackBanner(
 ) {
     Spacer(modifier = Modifier.height(Dimens.spacingSmall))
     val msgBg = if (isError) Color(0xFFFFEBEE) else Color(0xFFE8F5E9)
-    val msgAccent = if (isError) Color(0xFFC62828) else Color(0xFF1B5E20)
+    val msgAccent = if (isError) OmnixColors.Error else Color(0xFF1B5E20)
     Row(
         modifier = Modifier
             .fillMaxWidth(0.92f)
@@ -928,7 +930,7 @@ private fun StorefrontResetDangerSection(
                 text = "Delist All & Reset Storefront Tracking",
                 fontWeight = FontWeight.Bold,
                 fontSize = 14.sp,
-                color = Color(0xFFB71C1C),
+                color = OmnixColors.ErrorDark,
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
@@ -941,7 +943,7 @@ private fun StorefrontResetDangerSection(
         Spacer(modifier = Modifier.width(16.dp))
 
         OutlinedButton(onClick = onOpenResetDialog, enabled = !isResetting) {
-            Text("Reset Storefront...", color = Color(0xFFB71C1C))
+            Text("Reset Storefront...", color = OmnixColors.ErrorDark)
         }
     }
 }
@@ -973,7 +975,7 @@ private fun StorefrontResetConfirmDialog(
             Icon(
                 imageVector = Icons.Outlined.Error,
                 contentDescription = null,
-                tint = Color(0xFFB71C1C),
+                tint = OmnixColors.ErrorDark,
                 modifier = Modifier.size(32.dp),
             )
         },
@@ -982,7 +984,7 @@ private fun StorefrontResetConfirmDialog(
                 text = "Reset Storefront & Purge Data",
                 fontWeight = FontWeight.Bold,
                 fontSize = 18.sp,
-                color = Color(0xFFB71C1C),
+                color = OmnixColors.ErrorDark,
                 textAlign = TextAlign.Center,
             )
         },
@@ -1036,7 +1038,7 @@ private fun StorefrontResetConfirmDialog(
             Button(
                 onClick = { onConfirm(flushOrdersOnReset, flushCustomersOnReset) },
                 enabled = isConfirmationValid && !isResetting,
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828)),
+                colors = ButtonDefaults.buttonColors(containerColor = OmnixColors.Error),
             ) {
                 Text("Confirm Reset & Unlock")
             }
@@ -1069,7 +1071,7 @@ private fun ResetOptionCheckboxRow(
             text = label,
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
-            color = if (checked) Color(0xFFB71C1C) else MaterialTheme.colorScheme.onSurface,
+            color = if (checked) OmnixColors.ErrorDark else MaterialTheme.colorScheme.onSurface,
         )
     }
 }

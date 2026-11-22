@@ -53,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import org.edranor.omnix.backoffice.theme.OmnixColors
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -169,18 +170,18 @@ fun BulkPublishDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFFFFF3E0))
+                            .background(OmnixColors.WarningContainer)
                             .padding(Dimens.paddingSmall),
                     ) {
                         Column {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Outlined.Warning, contentDescription = null, tint = Color(0xFFE65100), modifier = Modifier.size(16.dp))
+                                Icon(Icons.Outlined.Warning, contentDescription = null, tint = OmnixColors.Warning, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = "${unpricedItems.size} of ${itemsToPublish.size} selected items have no asking price (£0.00)",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFE65100),
+                                    color = OmnixColors.Warning,
                                 )
                             }
                             Spacer(modifier = Modifier.height(4.dp))
@@ -209,7 +210,7 @@ fun BulkPublishDialog(
                                     Text(
                                         text = "I explicitly acknowledge publishing £0.00 items",
                                         fontSize = 11.sp,
-                                        color = Color(0xFFC62828),
+                                        color = OmnixColors.Error,
                                         fontWeight = FontWeight.Bold,
                                     )
                                 }

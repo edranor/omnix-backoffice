@@ -35,9 +35,12 @@ import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
+import org.edranor.omnix.backoffice.platform.BackofficeCloseable
 import org.edranor.omnix.backoffice.ui.cms.StorefrontCmsViewModel
 import org.edranor.omnix.backoffice.ui.customers.CustomersViewModel
+import org.edranor.omnix.backoffice.ui.dashboard.DashboardViewModel
 import org.edranor.omnix.backoffice.ui.fulfillment.FulfillmentViewModel
+import org.edranor.omnix.backoffice.ui.listings.ListingsViewModel
 import org.edranor.omnix.backoffice.ui.reports.ReportsViewModel
 import org.edranor.omnix.backoffice.ui.settings.SettingsViewModel
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
@@ -192,11 +195,22 @@ class ViewModelLifecycleAndPollingRegressionTest {
         val customersScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val customersVm = CustomersViewModel(repository, apiClient, orchestrator = orchestrator, scope = customersScope)
 
-        settingsVm.close()
-        cmsVm.close()
-        fulfillmentVm.close()
-        reportsVm.close()
-        customersVm.close()
+        val dashboardScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val dashboardVm = DashboardViewModel(repository, dummyWarehouse, apiClient, orchestrator = orchestrator, scope = dashboardScope)
+
+        val listingsScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val listingsVm = ListingsViewModel(repository, dummyWarehouse, apiClient, scope = listingsScope)
+
+        val allCloseables: List<BackofficeCloseable> = listOf(
+            settingsVm,
+            cmsVm,
+            fulfillmentVm,
+            reportsVm,
+            customersVm,
+            dashboardVm,
+            listingsVm,
+        )
+        allCloseables.forEach { it.close() }
         orchestrator.close()
 
         assertFalse(settingsScope.isActive, "SettingsViewModel.close() must cancel scope")
@@ -204,6 +218,8 @@ class ViewModelLifecycleAndPollingRegressionTest {
         assertFalse(fulfillmentScope.isActive, "FulfillmentViewModel.close() must cancel scope")
         assertFalse(reportsScope.isActive, "ReportsViewModel.close() must cancel scope")
         assertFalse(customersScope.isActive, "CustomersViewModel.close() must cancel scope")
+        assertFalse(dashboardScope.isActive, "DashboardViewModel.close() must cancel scope")
+        assertFalse(listingsScope.isActive, "ListingsViewModel.close() must cancel scope")
         assertFalse(orchestratorScope.isActive, "StorefrontSyncOrchestrator.close() must cancel scope")
     }
 

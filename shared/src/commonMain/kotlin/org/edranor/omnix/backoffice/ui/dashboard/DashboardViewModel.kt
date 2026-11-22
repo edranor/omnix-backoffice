@@ -17,14 +17,15 @@
 
 package org.edranor.omnix.backoffice.ui.dashboard
 
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeListingStatus
 import org.edranor.omnix.backoffice.storefront.domain.WarehouseItemStatus
 import org.edranor.omnix.backoffice.storefront.domain.ReservationStatus
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -33,6 +34,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.database.Sync_event_log
+import org.edranor.omnix.backoffice.platform.BackofficeCloseable
 import org.edranor.omnix.backoffice.platform.BackupHealthSummary
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
@@ -83,7 +85,8 @@ class DashboardViewModel(
     private val orchestrator: StorefrontSyncOrchestrator,
     private val backupController: DatabaseBackupController? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-) : ViewModel() {
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
+) : BackofficeCloseable {
 
     private val json = org.edranor.omnix.backoffice.util.BackofficeJson.Default
     private val _uiState = MutableStateFlow(DashboardUiState())
@@ -98,8 +101,8 @@ class DashboardViewModel(
         refresh()
     }
 
-    fun close() {
-        viewModelScope.cancel()
+    override fun close() {
+        scope.cancel()
     }
 
     private suspend fun computeBackupHealthSafe(): BackupHealthSummary? {
@@ -117,7 +120,7 @@ class DashboardViewModel(
     }
 
     fun refreshLocalStatus(includeBackupHealth: Boolean = false) {
-        viewModelScope.launch(ioDispatcher) {
+        scope.launch(ioDispatcher) {
             val daemonPaused = runCatchingNonFatal("DashboardViewModel", "Failed to read daemon pause state", false) {
                 repository.isDaemonPaused()
             }
@@ -187,7 +190,7 @@ class DashboardViewModel(
         _uiState.update { current ->
             current.copy(isLoading = true)
         }
-        viewModelScope.launch(ioDispatcher) {
+        scope.launch(ioDispatcher) {
             try {
                 val daemonPaused = repository.isDaemonPaused()
                 val configuredPath = repository.getSetting(BackofficeSettingKeys.WAREHOUSE_DB_PATH)
@@ -221,9 +224,9 @@ class DashboardViewModel(
 
                 // Query BackOffice listings
                 val allListings = repository.getAllListings()
-                val activeListings = allListings.filter { it.listing_status == "ACTIVE" }
+                val activeListings = allListings.filter { it.listing_status == BackofficeListingStatus.ACTIVE.name }
                 val activeCount = activeListings.size
-                val soldListings = allListings.filter { it.listing_status == "SOLD" }
+                val soldListings = allListings.filter { it.listing_status == BackofficeListingStatus.SOLD.name }
                 val soldCount = soldListings.size
                 val events = repository.getRecentSyncEvents(30L)
                 val eventItemIds = events.mapNotNull { it.inventory_item_id?.takeIf { id -> id.isNotBlank() } }.distinct()
@@ -251,7 +254,7 @@ class DashboardViewModel(
                         warehouseGateway.getItemsForSale().count {
                             it.status == WarehouseItemStatus.FOR_SALE_INVALID.name &&
                                 !activeIds.contains(it.inventoryItemId) &&
-                                it.storefrontStatus != "ACTIVE"
+                                it.storefrontStatus != BackofficeListingStatus.ACTIVE.name
                         }
                     }
                 } else 0
@@ -357,7 +360,7 @@ class DashboardViewModel(
     }
 
     fun triggerSyncNow() {
-        viewModelScope.launch {
+        scope.launch {
             val sfUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
             val sfToken = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
             if (sfUrl.isNullOrBlank() || sfToken.isNullOrBlank()) {

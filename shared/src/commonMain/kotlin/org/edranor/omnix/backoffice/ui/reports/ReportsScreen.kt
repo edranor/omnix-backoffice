@@ -53,6 +53,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import org.edranor.omnix.backoffice.theme.OmnixColors
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -188,7 +189,7 @@ private fun ReportsFeedbackBanner(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(8.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (isError) Color(0xFFFDECEA) else Color(0xFFE8F5E9),
+            containerColor = if (isError) OmnixColors.ErrorContainerSoft else OmnixColors.SuccessContainer,
         ),
     ) {
         Row(
@@ -199,7 +200,7 @@ private fun ReportsFeedbackBanner(
             Text(
                 text = message,
                 fontSize = 12.sp,
-                color = if (isError) Color(0xFFB71C1C) else Color(0xFF1B5E20),
+                color = if (isError) OmnixColors.ErrorDark else OmnixColors.SuccessDark,
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.weight(1f),
             )
@@ -408,7 +409,7 @@ private fun ReportsKpiRow(
             value = "$sym${"%.2f".format(sum.totalCogs)}",
             subtitle = "Warehouse Acquisition Cost",
             icon = Icons.Outlined.AccountBalanceWallet,
-            iconTint = Color(0xFF546E7A),
+            iconTint = OmnixColors.Slate,
             modifier = Modifier.weight(1f),
         )
         KpiCard(
@@ -416,7 +417,7 @@ private fun ReportsKpiRow(
             value = "$sym${"%.2f".format(sum.totalGrossProfit)}",
             subtitle = "Margin: ${"%.1f".format(sum.grossMarginPercent)}%",
             icon = Icons.Outlined.TrendingUp,
-            iconTint = if (sum.totalGrossProfit >= 0.0) Color(0xFF2E7D32) else Color(0xFFC62828),
+            iconTint = if (sum.totalGrossProfit >= 0.0) OmnixColors.Success else OmnixColors.Error,
             modifier = Modifier.weight(1f),
         )
         KpiCard(
@@ -424,7 +425,7 @@ private fun ReportsKpiRow(
             value = "$sym${"%.2f".format(sum.totalPostage)}",
             subtitle = "Avg Order: $sym${"%.2f".format(sum.averageOrderValue)}",
             icon = Icons.Outlined.LocalShipping,
-            iconTint = Color(0xFF00695C),
+            iconTint = OmnixColors.TealDark,
             modifier = Modifier.weight(1f),
         )
         if (state.isTaxVisible) {
@@ -433,7 +434,7 @@ private fun ReportsKpiRow(
                 value = "$sym${"%.2f".format(sum.totalTax)}",
                 subtitle = "Opt-in Tax Column",
                 icon = Icons.Outlined.Assessment,
-                iconTint = Color(0xFF6A1B9A),
+                iconTint = OmnixColors.PurpleAccent,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -443,7 +444,7 @@ private fun ReportsKpiRow(
                 value = "$sym${"%.2f".format(sum.totalMarginSchemeVat)}",
                 subtitle = "1/6 of Positive Margin",
                 icon = Icons.Outlined.Assessment,
-                iconTint = Color(0xFFE65100),
+                iconTint = OmnixColors.Warning,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -529,7 +530,7 @@ private fun ReportsLedgerTable(
         Column(modifier = Modifier.fillMaxSize().horizontalScroll(horizScroll)) {
             Row(
                 modifier = Modifier
-                    .background(Color(0xFFF0F4FA))
+                    .background(OmnixColors.SurfaceMuted)
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -570,7 +571,7 @@ private fun ReportsLedgerTable(
                             state.visibleColumns.forEach { col ->
                                 val cellText = viewModel?.formatCellValue(item, col, sym) ?: ""
                                 val textColor = when (col) {
-                                    ReportColumn.GROSS_PROFIT -> if (item.grossProfit >= 0.0) Color(0xFF1B5E20) else Color(0xFFC62828)
+                                    ReportColumn.GROSS_PROFIT -> if (item.grossProfit >= 0.0) OmnixColors.SuccessDark else OmnixColors.Error
                                     ReportColumn.ORDER_NUMBER, ReportColumn.SKU -> OmnixNavy
                                     else -> MaterialTheme.colorScheme.onSurface
                                 }

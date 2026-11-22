@@ -1,5 +1,7 @@
 package org.edranor.omnix.backoffice.ui.settings
 
+import org.edranor.omnix.backoffice.theme.OmnixColors
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -203,9 +205,9 @@ private fun BackupHealthStatusCards(state: BackupAndVaultState) {
             else -> Color(0xFFFFEBEE)
         }
         val localAccent = when (state.backupHealth.localSnapshotStatus) {
-            "OK" -> Color(0xFF1B5E20)
-            "STALE" -> Color(0xFFE65100)
-            else -> Color(0xFFC62828)
+            "OK" -> OmnixColors.SuccessDark
+            "STALE" -> OmnixColors.Warning
+            else -> OmnixColors.Error
         }
         Column(
             modifier = Modifier
@@ -251,7 +253,7 @@ private fun BackupHealthStatusCards(state: BackupAndVaultState) {
 
         val offPcGreen = state.backupHealth.offPcStatus == "GREEN"
         val offPcBg = if (offPcGreen) Color(0xFFE8F5E9) else Color(0xFFFFF8E1)
-        val offPcAccent = if (offPcGreen) Color(0xFF1B5E20) else Color(0xFFE65100)
+        val offPcAccent = if (offPcGreen) OmnixColors.SuccessDark else OmnixColors.Warning
         val offPcLabel = when (state.backupHealth.offPcStatus) {
             "GREEN" -> "Protected (Encrypted)"
             "DISCONNECTED" -> "Drive Disconnected (Local Fallback)"
@@ -323,7 +325,7 @@ private fun BackupEncryptionCard(
                     Icon(
                         imageVector = Icons.Outlined.Lock,
                         contentDescription = null,
-                        tint = if (state.isBackupEncryptionConfigured) Color(0xFF1B5E20) else OmnixNavy,
+                        tint = if (state.isBackupEncryptionConfigured) OmnixColors.SuccessDark else OmnixNavy,
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(modifier = Modifier.width(6.dp))
@@ -335,7 +337,7 @@ private fun BackupEncryptionCard(
                         },
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp,
-                        color = if (state.isBackupEncryptionConfigured) Color(0xFF1B5E20) else OmnixNavy,
+                        color = if (state.isBackupEncryptionConfigured) OmnixColors.SuccessDark else OmnixNavy,
                     )
                 }
                 Spacer(modifier = Modifier.height(2.dp))
@@ -747,7 +749,7 @@ private fun BackupActionsAndRecentSnapshots(
                 }
             },
             enabled = !state.isBackingUpDatabase && !state.isRestoringDatabase,
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1B5E20)),
+            colors = ButtonDefaults.buttonColors(containerColor = OmnixColors.SuccessDark),
         ) {
             Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(6.dp))

@@ -1,5 +1,7 @@
 package org.edranor.omnix.backoffice.ui.settings
 
+import org.edranor.omnix.backoffice.theme.OmnixColors
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -113,7 +115,7 @@ internal fun DriftAuditorTab(
             if (state.auditIssues.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = Color(0xFF2E7D32), modifier = Modifier.size(48.dp))
+                        Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = OmnixColors.Success, modifier = Modifier.size(48.dp))
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = if (state.isAuditing) "Comparing storefront with local database..." else "No discrepancies detected. Catalog is fully synchronized.",
@@ -144,7 +146,7 @@ internal fun AuditIssueCard(
     onResolve: (action: String) -> Unit,
 ) {
     val (badgeBg, badgeText, _) = when (issue.issueType) {
-        AuditIssueType.ORPHAN_LISTING -> Triple(Color(0xFFFFEBEE), Color(0xFFC62828), Color(0xFFC62828))
+        AuditIssueType.ORPHAN_LISTING -> Triple(OmnixColors.ErrorContainer, OmnixColors.Error, OmnixColors.Error)
         AuditIssueType.PRICE_DRIFT -> Triple(Color(0xFFFFF8E1), Color(0xFFF57F17), Color(0xFFF57F17))
         AuditIssueType.GHOST_HOLD -> Triple(Color(0xFFEDE7F6), Color(0xFF512DA8), Color(0xFF512DA8))
     }

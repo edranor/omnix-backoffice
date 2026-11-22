@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.edranor.omnix.backoffice.storefront.data.MerchantDefaults
+import org.edranor.omnix.backoffice.theme.OmnixColors
 import org.edranor.omnix.backoffice.theme.OmnixNavy
 
 @Composable
@@ -257,7 +258,7 @@ private fun InvoiceLivePreviewCard(
                     Text("Invoice No: ${draft.prefix.ifBlank { "INV-" }}SAMPLE-1001", fontWeight = FontWeight.SemiBold, fontSize = 10.sp)
                     Text("Date: 2026-11-12", fontSize = 9.sp, color = Color.DarkGray)
                     val dueText = "Due in ${draft.dueDaysText.ifBlank { "7" }} days"
-                    Text("Terms: $dueText", fontSize = 9.sp, color = Color(0xFFC62828), fontWeight = FontWeight.SemiBold)
+                    Text("Terms: $dueText", fontSize = 9.sp, color = OmnixColors.Error, fontWeight = FontWeight.SemiBold)
                 }
             }
 
@@ -277,7 +278,7 @@ private fun InvoiceLivePreviewCard(
                         Text("VAT Reg: ${draft.vatNumber}", fontSize = 9.sp, color = Color.DarkGray)
                     }
                     Text("Payment: Direct Bank Transfer / BACS", fontSize = 9.sp, color = Color.DarkGray)
-                    Text("Status: UNPAID", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFC62828))
+                    Text("Status: UNPAID", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = OmnixColors.Error)
                 }
             }
 
@@ -287,7 +288,7 @@ private fun InvoiceLivePreviewCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(4.dp))
-                    .background(Color(0xFFF1F5F9))
+                    .background(OmnixColors.SurfaceSubtle)
                     .padding(8.dp),
             ) {
                 Column {

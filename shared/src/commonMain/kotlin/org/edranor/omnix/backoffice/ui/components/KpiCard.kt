@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixBlue
+import org.edranor.omnix.backoffice.theme.OmnixColors
 import org.edranor.omnix.backoffice.theme.OmnixNavy
 
 @Composable
@@ -169,14 +170,14 @@ fun KpiCard(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
-                        .background(Color(0xFFFFF3E0))
+                        .background(OmnixColors.WarningContainer)
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 ) {
                     Text(
                         text = warning,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFE65100),
+                        color = OmnixColors.Warning,
                     )
                 }
             }

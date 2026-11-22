@@ -18,6 +18,7 @@
 package org.edranor.omnix.backoffice
 
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
+import org.edranor.omnix.backoffice.theme.OmnixColors
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -247,7 +248,7 @@ fun main(args: Array<String>) {
             }
         }
 
-        val trayIcon = remember { ColorPainter(Color(0xFF041E49)) }
+        val trayIcon = remember { ColorPainter(OmnixColors.Navy) }
 
         Tray(
             state = trayState,

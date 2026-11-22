@@ -1,5 +1,7 @@
 package org.edranor.omnix.backoffice.warehouse
 
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeListingStatus
+
 import org.edranor.omnix.backoffice.storefront.domain.WarehouseItemStatus
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -104,7 +106,7 @@ internal class WarehouseRowMapper(
         }
         // If an item has zero or missing asking price on migration/warehouse without active listing, it must be flagged FOR_SALE_INVALID
         val parsedStatus = WarehouseItemStatus.fromRaw(rawStatus)?.normalized()
-        val effectiveStatus = if (parsedStatus != null && parsedStatus.isForSaleLike && (askingPrice == null || askingPrice <= 0.0) && sfStatus != "ACTIVE") {
+        val effectiveStatus = if (parsedStatus != null && parsedStatus.isForSaleLike && (askingPrice == null || askingPrice <= 0.0) && sfStatus != BackofficeListingStatus.ACTIVE.name) {
             WarehouseItemStatus.FOR_SALE_INVALID.name
         } else {
             parsedStatus?.name ?: rawStatus

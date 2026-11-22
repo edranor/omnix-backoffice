@@ -17,7 +17,10 @@
 
 package org.edranor.omnix.backoffice.ui.components
 
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeListingStatus
+import org.edranor.omnix.backoffice.storefront.domain.InquiryStatus
 import org.edranor.omnix.backoffice.storefront.domain.ReservationStatus
+import org.edranor.omnix.backoffice.storefront.domain.WarehouseItemStatus
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
@@ -51,22 +54,22 @@ fun StatusBadge(
 ) {
     val norm = status.trim().uppercase()
     val (bgColor, textColor) = when (norm) {
-        "ACTIVE", "PAID_SOLD", "ITEM_PUBLISHED", "QUEUE_DRAINED", "ITEM_RELISTED" -> ActivePillBg to ActivePillText
-        "RESERVED", ReservationStatus.PENDING_PAYMENT.name, "PENDING", "UNREAD", "CONVERTED", "CONVERTED_TO_HOLD", "ITEM_RESERVED", "INQUIRY_RECEIVED" -> ReservedPillBg to ReservedPillText
-        "QUEUED", "FOR_SALE", "REPLIED", "LISTING_REVISED", "HOLD_RELEASED" -> QueuedPillBg to QueuedPillText
-        "SOLD", "ITEM_SOLD" -> SoldPillBg to SoldPillText
-        "ENDED", "CLOSED", "EXPIRED_RELEASED", "LISTING_ENDED" -> EndedPillBg to EndedPillText
-        "ERROR", "LISTING_ERROR" -> ErrorPillBg to ErrorPillText
+        BackofficeListingStatus.ACTIVE.name, ReservationStatus.PAID_SOLD.name, "ITEM_PUBLISHED", "QUEUE_DRAINED", "ITEM_RELISTED" -> ActivePillBg to ActivePillText
+        BackofficeListingStatus.RESERVED.name, ReservationStatus.PENDING_PAYMENT.name, "PENDING", InquiryStatus.UNREAD.name, InquiryStatus.CONVERTED.name, InquiryStatus.CONVERTED_TO_HOLD.name, "ITEM_RESERVED", "INQUIRY_RECEIVED" -> ReservedPillBg to ReservedPillText
+        BackofficeListingStatus.QUEUED.name, WarehouseItemStatus.FOR_SALE.name, InquiryStatus.REPLIED.name, "LISTING_REVISED", "HOLD_RELEASED" -> QueuedPillBg to QueuedPillText
+        BackofficeListingStatus.SOLD.name, "ITEM_SOLD" -> SoldPillBg to SoldPillText
+        BackofficeListingStatus.ENDED.name, InquiryStatus.CLOSED.name, ReservationStatus.EXPIRED_RELEASED.name, "LISTING_ENDED" -> EndedPillBg to EndedPillText
+        BackofficeListingStatus.ERROR.name, "LISTING_ERROR" -> ErrorPillBg to ErrorPillText
         else -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
     }
 
     val displayText = when (norm) {
-        "RESERVED", "CONVERTED_TO_HOLD", "CONVERTED", "HELD", "ON_HOLD", "ON HOLD" -> "ON HOLD"
-        "PAID_SOLD" -> "PAID"
+        BackofficeListingStatus.RESERVED.name, InquiryStatus.CONVERTED_TO_HOLD.name, InquiryStatus.CONVERTED.name, "HELD", "ON_HOLD", "ON HOLD" -> "ON HOLD"
+        ReservationStatus.PAID_SOLD.name -> "PAID"
         "ITEM_RESERVED" -> "ITEM ON HOLD"
         "ITEM_RELISTED" -> "ITEM RELISTED"
         "INQUIRY_RECEIVED" -> "ENQUIRY RECEIVED"
-        "EXPIRED_RELEASED" -> "RELEASED"
+        ReservationStatus.EXPIRED_RELEASED.name -> "RELEASED"
         else -> norm.replace('_', ' ')
     }
 

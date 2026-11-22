@@ -53,6 +53,8 @@ import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeListingStatus
+import org.edranor.omnix.backoffice.theme.OmnixColors
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -233,10 +235,10 @@ fun ListingsManagerScreen(
             when (state.currentTab) {
                 ListingsTab.ACTIVE -> {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        listOf("ALL", "ACTIVE", "RESERVED").forEach { status ->
+                        listOf("ALL", BackofficeListingStatus.ACTIVE.name, BackofficeListingStatus.RESERVED.name).forEach { status ->
                             val isSelected = state.statusFilter == status
                             FilterChip(
-                                label = if (status == "RESERVED") "ON HOLD" else status,
+                                label = if (status == BackofficeListingStatus.RESERVED.name) "ON HOLD" else status,
                                 isSelected = isSelected,
                                 onClick = { viewModel.setStatusFilter(status) },
                             )
@@ -245,7 +247,7 @@ fun ListingsManagerScreen(
                 }
                 ListingsTab.SOLD_ARCHIVE -> {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        listOf("ALL", "SOLD", "ENDED").forEach { status ->
+                        listOf("ALL", BackofficeListingStatus.SOLD.name, BackofficeListingStatus.ENDED.name).forEach { status ->
                             val isSelected = state.statusFilter == status
                             FilterChip(
                                 label = status,
@@ -322,7 +324,7 @@ fun ListingsManagerScreen(
                         )
                         Button(
                             onClick = { viewModel.dismissSelectedToOwned() },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828)),
+                            colors = ButtonDefaults.buttonColors(containerColor = OmnixColors.Error),
                             shape = RoundedCornerShape(8.dp),
                         ) {
                             Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -605,7 +607,7 @@ private fun TabButton(
                 Icon(
                     Icons.Outlined.Warning,
                     contentDescription = null,
-                    tint = Color(0xFFE65100),
+                    tint = OmnixColors.Warning,
                     modifier = Modifier.size(13.dp),
                 )
                 Spacer(modifier = Modifier.width(4.dp))
@@ -616,7 +618,7 @@ private fun TabButton(
                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                 color = when {
                     isSelected -> Color.White
-                    hasAlert -> Color(0xFFE65100)
+                    hasAlert -> OmnixColors.Warning
                     else -> MaterialTheme.colorScheme.onSurfaceVariant
                 },
             )

@@ -19,6 +19,7 @@ package org.edranor.omnix.backoffice.ui.cms
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import org.edranor.omnix.backoffice.theme.OmnixColors
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -233,7 +234,7 @@ internal fun ContentPagesTab(
                                         Icon(
                                             Icons.Outlined.Delete,
                                             contentDescription = "Remove Shipping Option",
-                                            tint = if (state.shippingRateOptions.size > 1) Color(0xFFC62828) else MaterialTheme.colorScheme.outline,
+                                            tint = if (state.shippingRateOptions.size > 1) OmnixColors.Error else MaterialTheme.colorScheme.outline,
                                         )
                                     }
                                 }
@@ -373,10 +374,10 @@ internal fun ContentPagesTab(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(4.dp))
-                                .background(Color(0xFF2E7D32).copy(alpha = 0.15f))
+                                .background(OmnixColors.Success.copy(alpha = 0.15f))
                                 .padding(horizontal = 6.dp, vertical = 2.dp),
                         ) {
-                            Text("HTML5 Render", color = Color(0xFF2E7D32), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text("HTML5 Render", color = OmnixColors.Success, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
                     }
 

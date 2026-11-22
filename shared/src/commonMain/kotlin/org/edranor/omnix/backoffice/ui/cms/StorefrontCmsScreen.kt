@@ -19,6 +19,7 @@ package org.edranor.omnix.backoffice.ui.cms
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import org.edranor.omnix.backoffice.theme.OmnixColors
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -166,7 +167,7 @@ fun StorefrontCmsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
-                    .background(if (state.isError) Color(0xFFFFEBEE) else OmnixNavy.copy(alpha = 0.1f))
+                    .background(if (state.isError) OmnixColors.ErrorContainer else OmnixNavy.copy(alpha = 0.1f))
                     .padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
                 Row(
@@ -176,7 +177,7 @@ fun StorefrontCmsScreen(
                 ) {
                     Text(
                         text = state.feedbackMessage ?: "",
-                        color = if (state.isError) Color(0xFFC62828) else OmnixNavy,
+                        color = if (state.isError) OmnixColors.Error else OmnixNavy,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp,
                     )

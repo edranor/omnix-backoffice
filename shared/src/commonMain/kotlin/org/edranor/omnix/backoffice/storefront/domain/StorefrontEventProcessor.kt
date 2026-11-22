@@ -52,7 +52,7 @@ internal class StorefrontEventProcessor(
                 item = itemDetails,
                 sku = assignedSku,
                 storefrontListingId = remote.storefrontListingId,
-                status = "ACTIVE",
+                status = BackofficeListingStatus.ACTIVE.name,
             )
 
             val outcome = lifecycleCoordinator.updateListingPayload(
@@ -307,8 +307,8 @@ internal class StorefrontEventProcessor(
 
         val sourceInquiryId = if (repository.getInquiry(event.eventId) != null) event.eventId else null
         val sharedPaymentRef = inquiry?.orderNumber?.takeIf { it.isNotBlank() } ?: "REF-$resId"
-        val targetListingStatus = if (isOnlinePaid) "SOLD" else "RESERVED"
-        val targetReservationStatus = if (isOnlinePaid) "PAID_SOLD" else ReservationStatus.PENDING_PAYMENT.name
+        val targetListingStatus = if (isOnlinePaid) BackofficeListingStatus.SOLD.name else BackofficeListingStatus.RESERVED.name
+        val targetReservationStatus = if (isOnlinePaid) ReservationStatus.PAID_SOLD.name else ReservationStatus.PENDING_PAYMENT.name
         val orderNotes = buildList {
             inquiry?.message?.takeIf { it.isNotBlank() }?.let { add(it) }
             if (isOnlinePaid) {

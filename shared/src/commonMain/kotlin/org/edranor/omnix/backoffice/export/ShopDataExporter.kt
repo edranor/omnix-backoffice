@@ -17,6 +17,9 @@
 
 package org.edranor.omnix.backoffice.export
 
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeListingStatus
+import org.edranor.omnix.backoffice.storefront.domain.WarehouseItemStatus
+
 import kotlinx.serialization.json.JsonPrimitive
 import org.edranor.omnix.backoffice.database.Storefront_listing
 import org.edranor.omnix.backoffice.platform.PlatformFiles
@@ -523,11 +526,11 @@ class ShopDataExporter(
             val tags = listOfNotNull(item.country, item.year?.content, item.condition_grade)
                 .filter { it.isNotBlank() }
                 .joinToString(", ")
-            val published = item.status.equals("ACTIVE", ignoreCase = true) ||
-                item.status.equals("FOR_SALE", ignoreCase = true)
+            val published = item.status.equals(BackofficeListingStatus.ACTIVE.name, ignoreCase = true) ||
+                item.status.equals(WarehouseItemStatus.FOR_SALE.name, ignoreCase = true)
             val shopifyStatus = when (item.status.uppercase()) {
-                "ACTIVE", "FOR_SALE" -> "active"
-                "SOLD", "ENDED" -> "archived"
+                BackofficeListingStatus.ACTIVE.name, WarehouseItemStatus.FOR_SALE.name -> "active"
+                BackofficeListingStatus.SOLD.name, BackofficeListingStatus.ENDED.name -> "archived"
                 else -> "draft"
             }
             listOf(

@@ -49,6 +49,47 @@ val EndedPillText = Color(0xFF616161)
 val ErrorPillBg = Color(0xFFFFEBEE)
 val ErrorPillText = Color(0xFFC62828)
 
+/**
+ * Semantic design tokens used across Omnix Backoffice UI screens and dialogs.
+ */
+object OmnixColors {
+    val Navy = OmnixNavy
+    val Blue = OmnixBlue
+    val Teal = OmnixTeal
+
+    // Semantic status & feedback colors
+    val Success = Color(0xFF2E7D32)
+    val SuccessDark = Color(0xFF1B5E20)
+    val SuccessContainer = Color(0xFFE8F5E9)
+    val SuccessBorder = Color(0xFFA5D6A7)
+
+    val Warning = Color(0xFFE65100)
+    val WarningAccent = Color(0xFFF57C00)
+    val WarningContainer = Color(0xFFFFF3E0)
+    val WarningContainerSoft = Color(0xFFFFF8E1)
+    val WarningBorder = Color(0xFFFFE082)
+
+    val Error = ErrorPillText
+    val ErrorDark = Color(0xFFB71C1C)
+    val ErrorContainer = ErrorPillBg
+    val ErrorContainerSoft = Color(0xFFFDECEA)
+    val ErrorBorder = Color(0xFFEF9A9A)
+
+    val Info = Color(0xFF1565C0)
+    val InfoContainer = Color(0xFFEFF6FF)
+    val TealDark = Color(0xFF00695C)
+    val PurpleAccent = Color(0xFF6A1B9A)
+    val Slate = Color(0xFF546E7A)
+
+    // Neutral surfaces & text
+    val SurfaceMuted = Color(0xFFF0F4FA)
+    val SurfaceSubtle = Color(0xFFF1F5F9)
+    val SurfaceTint = Color(0xFFFAFAFA)
+    val NeutralPillBg = EndedPillBg
+    val NeutralText = Color(0xFF424242)
+    val InkDark = Color(0xFF212121)
+}
+
 private val LightColorScheme = lightColorScheme(
     primary = OmnixBlue,
     onPrimary = Color.White,

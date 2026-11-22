@@ -17,6 +17,8 @@
 
 package org.edranor.omnix.backoffice.ui.customers
 
+import org.edranor.omnix.backoffice.theme.OmnixColors
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -134,7 +136,7 @@ fun CustomersScreen(
                     ) {
                         Text(
                             text = "${state.pendingInvoiceApprovalCount} Invoice Approval Request(s)",
-                            color = Color(0xFFE65100),
+                            color = OmnixColors.Warning,
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.sp,
                         )
@@ -180,7 +182,7 @@ fun CustomersScreen(
                 ) {
                     Text(
                         text = state.feedbackMessage ?: "",
-                        color = if (state.isError) Color(0xFFC62828) else OmnixNavy,
+                        color = if (state.isError) OmnixColors.Error else OmnixNavy,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp,
                     )
@@ -333,7 +335,7 @@ private fun CustomerListRow(
                 text = customer.fullName,
                 fontWeight = FontWeight.Bold,
                 fontSize = 13.sp,
-                color = if (isBlocked) Color(0xFFC62828) else OmnixNavy,
+                color = if (isBlocked) OmnixColors.Error else OmnixNavy,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -358,11 +360,11 @@ private fun CustomerListRow(
         Spacer(modifier = Modifier.height(6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             if (isBlocked) {
-                SmallBadge("BLOCKED", Color(0xFFC62828), Color(0xFFFFEBEE))
+                SmallBadge("BLOCKED", OmnixColors.Error, Color(0xFFFFEBEE))
             } else if (customer.status.equals("LEGACY_UNCLAIMED", ignoreCase = true)) {
-                SmallBadge("UNCLAIMED", Color(0xFFE65100), Color(0xFFFFF3E0))
+                SmallBadge("UNCLAIMED", OmnixColors.Warning, Color(0xFFFFF3E0))
             } else if (customer.emailVerified) {
-                SmallBadge("VERIFIED", Color(0xFF2E7D32), Color(0xFFE8F5E9))
+                SmallBadge("VERIFIED", OmnixColors.Success, Color(0xFFE8F5E9))
             } else {
                 SmallBadge("UNVERIFIED", Color(0xFF757575), Color(0xFFEEEEEE))
             }
@@ -370,7 +372,7 @@ private fun CustomerListRow(
             if (customer.invoiceApproved) {
                 SmallBadge("INVOICE APPROVED", OmnixNavy, OmnixNavy.copy(alpha = 0.1f))
             } else if (customer.invoiceRequested) {
-                SmallBadge("INVOICE REQUESTED", Color(0xFFE65100), Color(0xFFFFF3E0))
+                SmallBadge("INVOICE REQUESTED", OmnixColors.Warning, Color(0xFFFFF3E0))
             }
         }
     }
@@ -449,7 +451,7 @@ private fun CustomerDetailPane(
                 OutlinedButton(
                     onClick = { onSetBlocked(!isBlocked) },
                     colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = if (isBlocked) Color(0xFF2E7D32) else Color(0xFFC62828),
+                        contentColor = if (isBlocked) OmnixColors.Success else OmnixColors.Error,
                     ),
                 ) {
                     Icon(
@@ -544,7 +546,7 @@ private fun CustomerDetailPane(
             StatPill(
                 label = "Email Status",
                 value = if (customer.emailVerified) "Verified" else "Pending Code",
-                valueColor = if (customer.emailVerified) Color(0xFF2E7D32) else Color(0xFFE65100),
+                valueColor = if (customer.emailVerified) OmnixColors.Success else OmnixColors.Warning,
                 modifier = Modifier.weight(1f),
             )
             StatPill(
@@ -556,7 +558,7 @@ private fun CustomerDetailPane(
             StatPill(
                 label = "Abandoned Checkouts",
                 value = customer.abandonedLockCount.toString(),
-                valueColor = if (customer.abandonedLockCount >= 3) Color(0xFFC62828) else MaterialTheme.colorScheme.onSurface,
+                valueColor = if (customer.abandonedLockCount >= 3) OmnixColors.Error else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -590,14 +592,14 @@ private fun CustomerDetailPane(
                         Icon(
                             Icons.Outlined.VerifiedUser,
                             contentDescription = null,
-                            tint = if (highlightRequest) Color(0xFFE65100) else OmnixNavy,
+                            tint = if (highlightRequest) OmnixColors.Warning else OmnixNavy,
                             modifier = Modifier.size(18.dp),
                         )
                         Text(
                             text = "Pay by Invoice Privilege (Bank Transfer / Cheque / Postal Order)",
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
-                            color = if (highlightRequest) Color(0xFFE65100) else OmnixNavy,
+                            color = if (highlightRequest) OmnixColors.Warning else OmnixNavy,
                         )
                     }
                     Spacer(modifier = Modifier.height(2.dp))
@@ -618,15 +620,15 @@ private fun CustomerDetailPane(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = { onSetInvoiceApproval(false) },
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFC62828)),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFC62828).copy(alpha = 0.5f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = OmnixColors.Error),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, OmnixColors.Error.copy(alpha = 0.5f)),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                         ) {
                             Text("Deny", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                         Button(
                             onClick = { onSetInvoiceApproval(true) },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
+                            colors = ButtonDefaults.buttonColors(containerColor = OmnixColors.Success),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                         ) {
                             Text("Approve Request", fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -768,7 +770,7 @@ private fun CustomerDetailPane(
                                     )
                                     SmallBadge(
                                         text = ord.status,
-                                        textColor = if (ord.status in listOf("PAID", "DISPATCHED")) Color(0xFF2E7D32) else Color(0xFFE65100),
+                                        textColor = if (ord.status in listOf("PAID", "DISPATCHED")) OmnixColors.Success else OmnixColors.Warning,
                                         bgColor = if (ord.status in listOf("PAID", "DISPATCHED")) Color(0xFFE8F5E9) else Color(0xFFFFF3E0),
                                     )
                                 }

@@ -18,6 +18,7 @@
 package org.edranor.omnix.backoffice.ui.fulfillment
 
 import androidx.compose.foundation.background
+import org.edranor.omnix.backoffice.theme.OmnixColors
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -426,7 +427,7 @@ private fun ReservationsTable(
                                 text = "Exp: ${group.holdExpiresAt.take(10)}",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFFC62828),
+                                color = OmnixColors.Error,
                             )
                         }
                     }
@@ -445,7 +446,7 @@ private fun ReservationsTable(
                         if (group.typedStatus == ReservationStatus.PENDING_PAYMENT) {
                             Button(
                                 onClick = { onMarkSold(res) },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
+                                colors = ButtonDefaults.buttonColors(containerColor = OmnixColors.Success),
                                 shape = RoundedCornerShape(6.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             ) {
@@ -558,7 +559,7 @@ private fun ReservationsTable(
                                             Text(
                                                 text = "Hold Expires: ${group.holdExpiresAt.take(19).replace('T', ' ')}",
                                                 fontSize = 10.sp,
-                                                color = Color(0xFFC62828),
+                                                color = OmnixColors.Error,
                                             )
                                         } else {
                                             Text(
@@ -638,7 +639,7 @@ private fun ReservationsTable(
                                         ) {
                                             Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(13.dp))
                                             Spacer(modifier = Modifier.width(4.dp))
-                                            Text("Release Hold", fontSize = 11.sp, color = Color(0xFFC62828))
+                                            Text("Release Hold", fontSize = 11.sp, color = OmnixColors.Error)
                                         }
                                     }
                                 }

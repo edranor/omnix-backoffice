@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import org.edranor.omnix.backoffice.platform.BackupHealthSummary
 import org.edranor.omnix.backoffice.storefront.domain.HealthResponse
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontHealthMetricsDto
+import org.edranor.omnix.backoffice.theme.OmnixColors
 import org.edranor.omnix.backoffice.storefront.domain.SyncProgressState
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixNavy
@@ -165,9 +166,9 @@ fun HealthIndicatorBar(
                                 ?: "⚠️ Parity Drift"
                             AmbientActionBadge(
                                 text = driftBadgeText,
-                                bgColor = Color(0xFFFFEBEE),
+                                bgColor = OmnixColors.ErrorContainer,
                                 borderColor = Color(0xFFEF9A9A),
-                                textColor = Color(0xFFC62828),
+                                textColor = OmnixColors.Error,
                                 onClick = { pulseExpanded = true },
                             )
                         }
@@ -176,7 +177,7 @@ fun HealthIndicatorBar(
                                 text = "🔒 ${metrics.shopFloor.activeCheckoutLocks} in checkout",
                                 bgColor = Color(0xFFFFF8E1),
                                 borderColor = Color(0xFFFFE082),
-                                textColor = Color(0xFFE65100),
+                                textColor = OmnixColors.Warning,
                                 onClick = { pulseExpanded = true },
                             )
                         }
@@ -455,7 +456,7 @@ private fun StorefrontPulseDrawer(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xFFFFEBEE))
+                    .background(OmnixColors.ErrorContainer)
                     .border(1.dp, Color(0xFFEF9A9A), RoundedCornerShape(6.dp))
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -464,7 +465,7 @@ private fun StorefrontPulseDrawer(
                     text = if (!syncMetrics.driftSummary.isNullOrBlank()) "⚠️ Parity Drift Detected: " else "🔴 Sync Error: ",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFFC62828),
+                    color = OmnixColors.Error,
                 )
                 Text(
                     text = syncMetrics.driftSummary?.takeIf { it.isNotBlank() } ?: syncMetrics.lastError.orEmpty(),
@@ -554,8 +555,8 @@ private fun PulseMetricRow(
             fontSize = 11.sp,
             fontWeight = if (highlight || isWarning) FontWeight.Bold else FontWeight.SemiBold,
             color = when {
-                isWarning -> Color(0xFFC62828)
-                highlight -> Color(0xFFE65100)
+                isWarning -> OmnixColors.Error
+                highlight -> OmnixColors.Warning
                 else -> OmnixNavy
             },
         )
@@ -596,7 +597,7 @@ private fun StatusPill(
     onClick: (() -> Unit)? = null,
 ) {
     val bgColor = when {
-        !active -> Color(0xFFFFEBEE)
+        !active -> OmnixColors.ErrorContainer
         warning -> Color(0xFFFFF8E1)
         else -> Color(0xFFE8F5E9)
     }
@@ -607,7 +608,7 @@ private fun StatusPill(
     }
     val textCol = when {
         !active -> Color(0xFFB71C1C)
-        warning -> Color(0xFFE65100)
+        warning -> OmnixColors.Warning
         else -> Color(0xFF1B5E20)
     }
 
@@ -643,7 +644,7 @@ private fun StatusDot(active: Boolean, warning: Boolean = false) {
             .clip(CircleShape)
             .background(
                 when {
-                    !active -> Color(0xFFC62828)
+                    !active -> OmnixColors.Error
                     warning -> Color(0xFFF57C00)
                     else -> Color(0xFF2E7D32)
                 },

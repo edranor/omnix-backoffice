@@ -53,6 +53,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import org.edranor.omnix.backoffice.theme.OmnixColors
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -112,13 +113,13 @@ fun ZeroPriceWarningDialog(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFFFFF3E0)),
+                            .background(OmnixColors.WarningContainer),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
                             Icons.Outlined.Warning,
                             contentDescription = null,
-                            tint = Color(0xFFE65100),
+                            tint = OmnixColors.Warning,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -133,7 +134,7 @@ fun ZeroPriceWarningDialog(
                         Text(
                             text = "Item currently has no asking price set (£0.00)",
                             fontSize = 11.sp,
-                            color = Color(0xFFE65100),
+                            color = OmnixColors.Warning,
                             fontWeight = FontWeight.Medium,
                         )
                     }
@@ -177,7 +178,7 @@ fun ZeroPriceWarningDialog(
                     Text(
                         text = "I explicitly intend to publish this item with £0.00 price",
                         fontSize = 11.sp,
-                        color = if (allowZeroPrice) Color(0xFFE65100) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (allowZeroPrice) OmnixColors.Warning else MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = if (allowZeroPrice) FontWeight.Bold else FontWeight.Normal,
                     )
                 }
@@ -206,7 +207,7 @@ fun ZeroPriceWarningDialog(
                         },
                         enabled = canProceed,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (allowZeroPrice && (parsedPrice == null || parsedPrice <= 0.0)) Color(0xFFC62828) else OmnixNavy
+                            containerColor = if (allowZeroPrice && (parsedPrice == null || parsedPrice <= 0.0)) OmnixColors.Error else OmnixNavy
                         ),
                         shape = RoundedCornerShape(8.dp),
                     ) {
@@ -506,7 +507,7 @@ fun ValidationFixDialog(
                             Text(
                                 text = "I explicitly intend to publish this item with £0.00 price",
                                 fontSize = 11.sp,
-                                color = if (allowZeroPrice) Color(0xFFE65100) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (allowZeroPrice) OmnixColors.Warning else MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontWeight = if (allowZeroPrice) FontWeight.Bold else FontWeight.Normal,
                             )
                         }
@@ -623,7 +624,7 @@ private fun ValidationFixHeader(
                 Icon(
                     Icons.Outlined.Warning,
                     contentDescription = null,
-                    tint = Color(0xFFE65100),
+                    tint = OmnixColors.Warning,
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(modifier = Modifier.width(6.dp))
@@ -638,7 +639,7 @@ private fun ValidationFixHeader(
             Text(
                 text = if (issues.isNotEmpty()) issues.joinToString(" • ") else "Validation fields review",
                 fontSize = 11.sp,
-                color = Color(0xFFE65100),
+                color = OmnixColors.Warning,
                 fontWeight = FontWeight.SemiBold,
             )
         }
@@ -738,7 +739,7 @@ private fun ValidationFixFooter(
                 onClick = onSaveAndPublish,
                 enabled = canSaveAndPublish,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (warnZeroPricePublish) Color(0xFFC62828) else OmnixNavy,
+                    containerColor = if (warnZeroPricePublish) OmnixColors.Error else OmnixNavy,
                 ),
                 shape = RoundedCornerShape(8.dp),
             ) {

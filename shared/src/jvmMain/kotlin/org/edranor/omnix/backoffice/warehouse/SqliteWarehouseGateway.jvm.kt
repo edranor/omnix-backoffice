@@ -17,6 +17,8 @@
 
 package org.edranor.omnix.backoffice.warehouse
 
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeListingStatus
+
 import org.edranor.omnix.backoffice.storefront.domain.WarehouseItemStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -109,19 +111,19 @@ class SqliteWarehouseGateway(
         val parsedStatus = WarehouseItemStatus.fromRaw(summary.status)
         val finalStatus = if (parsedStatus?.isForSaleLike == true &&
             hasValidationIssues &&
-            (isFatalIssue || summary.storefrontStatus != "ACTIVE")
+            (isFatalIssue || summary.storefrontStatus != BackofficeListingStatus.ACTIVE.name)
         ) {
             WarehouseItemStatus.FOR_SALE_INVALID.name
         } else if ((parsedStatus == WarehouseItemStatus.FOR_SALE_INVALID || parsedStatus == WarehouseItemStatus.FOR_SALE_VALIDATION) &&
             !hasValidationIssues &&
-            summary.storefrontStatus != "ERROR"
+            summary.storefrontStatus != BackofficeListingStatus.ERROR.name
         ) {
             WarehouseItemStatus.FOR_SALE.name
         } else {
             summary.status
         }
-        val finalStorefrontStatus = if (images.isEmpty() && summary.storefrontStatus == "ACTIVE") {
-            "ERROR"
+        val finalStorefrontStatus = if (images.isEmpty() && summary.storefrontStatus == BackofficeListingStatus.ACTIVE.name) {
+            BackofficeListingStatus.ERROR.name
         } else {
             summary.storefrontStatus
         }
@@ -244,7 +246,7 @@ class SqliteWarehouseGateway(
                             } else if (derivedStatus == WarehouseItemStatus.FOR_SALE && currentDbStatus != WarehouseItemStatus.FOR_SALE) {
                                 healedIds.add(summary.inventoryItemId)
                             }
-                            if (derived.storefrontStatus == "ERROR" && dbStorefrontStatus == "ACTIVE") {
+                            if (derived.storefrontStatus == BackofficeListingStatus.ERROR.name && dbStorefrontStatus == BackofficeListingStatus.ACTIVE.name) {
                                 missingImageStorefrontIds.add(summary.inventoryItemId)
                             }
                         }

@@ -17,6 +17,9 @@
 
 package org.edranor.omnix.backoffice.ui.listings
 
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeListingStatus
+import org.edranor.omnix.backoffice.theme.OmnixColors
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -110,7 +113,7 @@ internal fun ExceptionsTable(
                 Icon(
                     Icons.Outlined.CheckCircle,
                     contentDescription = null,
-                    tint = Color(0xFF2E7D32),
+                    tint = OmnixColors.Success,
                     modifier = Modifier.size(48.dp),
                 )
                 Spacer(modifier = Modifier.height(Dimens.spacingMedium))
@@ -214,7 +217,7 @@ internal fun ExceptionsTable(
                     Icon(
                         Icons.Outlined.Warning,
                         contentDescription = null,
-                        tint = Color(0xFFE65100),
+                        tint = OmnixColors.Warning,
                         modifier = Modifier.size(14.dp),
                     )
                     Spacer(modifier = Modifier.width(4.dp))
@@ -222,7 +225,7 @@ internal fun ExceptionsTable(
                         text = issueText,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFE65100),
+                        color = OmnixColors.Warning,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -241,7 +244,7 @@ internal fun ExceptionsTable(
                         text = "£0.00",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFFE65100),
+                        color = OmnixColors.Warning,
                         modifier = Modifier.weight(0.9f),
                     )
                 }
@@ -271,9 +274,9 @@ internal fun ExceptionsTable(
                         shape = RoundedCornerShape(6.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
                     ) {
-                        Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(13.dp), tint = Color(0xFFC62828))
+                        Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(13.dp), tint = OmnixColors.Error)
                         Spacer(modifier = Modifier.width(3.dp))
-                        Text("Remove", fontSize = 11.sp, color = Color(0xFFC62828))
+                        Text("Remove", fontSize = 11.sp, color = OmnixColors.Error)
                     }
                 }
             }
@@ -415,7 +418,7 @@ internal fun HistoricalTable(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (listing.listing_status == "ACTIVE") {
+                    if (listing.listing_status == BackofficeListingStatus.ACTIVE.name) {
                         OutlinedButton(
                             onClick = { onMarkReserved(listing.inventory_item_id) },
                             shape = RoundedCornerShape(6.dp),
@@ -427,7 +430,7 @@ internal fun HistoricalTable(
 
                         Button(
                             onClick = { onMarkSold(listing) },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
+                            colors = ButtonDefaults.buttonColors(containerColor = OmnixColors.Success),
                             shape = RoundedCornerShape(6.dp),
                         ) {
                             Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(14.dp))
@@ -440,11 +443,11 @@ internal fun HistoricalTable(
                             shape = RoundedCornerShape(6.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         ) {
-                            Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(13.dp), tint = Color(0xFFC62828))
+                            Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(13.dp), tint = OmnixColors.Error)
                             Spacer(modifier = Modifier.width(3.dp))
-                            Text("Delist", fontSize = 11.sp, color = Color(0xFFC62828))
+                            Text("Delist", fontSize = 11.sp, color = OmnixColors.Error)
                         }
-                    } else if (listing.listing_status == "RESERVED") {
+                    } else if (listing.listing_status == BackofficeListingStatus.RESERVED.name) {
                         if (orderRef != null) {
                             OutlinedButton(
                                 onClick = { onNavigateToOrder(orderRef) },
@@ -458,7 +461,7 @@ internal fun HistoricalTable(
                         }
                         Button(
                             onClick = { onMarkSold(listing) },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
+                            colors = ButtonDefaults.buttonColors(containerColor = OmnixColors.Success),
                             shape = RoundedCornerShape(6.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         ) {
@@ -476,7 +479,7 @@ internal fun HistoricalTable(
                             Spacer(modifier = Modifier.width(3.dp))
                             Text("Release", fontSize = 11.sp)
                         }
-                    } else if (listing.listing_status == "SOLD") {
+                    } else if (listing.listing_status == BackofficeListingStatus.SOLD.name) {
                         val targetOrderRef = orderRef ?: listing.sku
                         OutlinedButton(
                             onClick = { onNavigateToOrder(targetOrderRef) },

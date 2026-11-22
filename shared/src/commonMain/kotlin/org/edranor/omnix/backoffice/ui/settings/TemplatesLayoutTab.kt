@@ -1,5 +1,7 @@
 package org.edranor.omnix.backoffice.ui.settings
 
+import org.edranor.omnix.backoffice.theme.OmnixColors
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -397,7 +399,7 @@ private fun ShippingLabelTemplatePanel(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(4.dp))
-                            .background(Color(0xFFF0F4FA))
+                            .background(OmnixColors.SurfaceMuted)
                             .padding(horizontal = 8.dp, vertical = 5.dp),
                     ) {
                         Text("Royal Mail 1st Class (UK only)", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = OmnixNavy)
@@ -580,7 +582,7 @@ private fun PackingSlipTemplatePanel(
                         Column(horizontalAlignment = Alignment.End) {
                             Text("ORDER REF: ORD-2026-0001", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = OmnixNavy)
                             Text("Date: 2026-11-08", fontSize = 10.sp, color = Color.DarkGray)
-                            Text("Status: PAID (PayPal)", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF2E7D32))
+                            Text("Status: PAID (PayPal)", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = OmnixColors.Success)
                         }
                     }
 

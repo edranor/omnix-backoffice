@@ -1414,4 +1414,80 @@ class DecompositionRegressionTest {
             testJob.cancelAndJoin()
         }
     }
+
+    @Test
+    fun `design tokens, typed status enums, and ViewModel BackofficeCloseable contracts are enforced`() {
+        val sharedRoot = listOf(File("src"), File("shared/src"))
+            .firstOrNull { it.exists() && it.isDirectory }
+            ?: error("Could not locate shared/src directory from ${File("").absolutePath}")
+
+        val viewModelFiles = listOf(
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/dashboard/DashboardViewModel.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/listings/ListingsViewModel.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/fulfillment/FulfillmentViewModel.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/customers/CustomersViewModel.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/reports/ReportsViewModel.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/cms/StorefrontCmsViewModel.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/settings/SettingsViewModel.kt",
+        )
+        for (relPath in viewModelFiles) {
+            val text = File(sharedRoot, relPath).readText()
+            assertTrue(
+                text.contains("BackofficeCloseable"),
+                "Expected $relPath to implement BackofficeCloseable for consistent lifecycle management",
+            )
+            assertTrue(
+                text.contains("override fun close()"),
+                "Expected $relPath to override close()",
+            )
+        }
+
+        val tokenEnforcedFiles = listOf(
+            "commonMain/kotlin/org/edranor/omnix/backoffice/App.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/reports/ReportsScreen.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/dashboard/DashboardScreen.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/customers/CustomersScreen.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/listings/ListingsManagerScreen.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/listings/ListingsTables.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/fulfillment/FulfillmentScreen.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/fulfillment/OrdersAndHoldsTab.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/fulfillment/InquiriesInboxTab.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/listings/ZeroPriceWarningDialog.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/listings/BulkPublishDialog.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/components/KpiCard.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/settings/ConnectivitySettingsTab.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/settings/AuditAndSettingsScreen.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/settings/BackupDialogs.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/settings/BackupAndVaultSection.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/settings/SalesChannelsAndPoliciesTabs.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/settings/DriftAuditorTab.kt",
+        )
+        val bannedSemanticHex = listOf("Color(0xFFE65100)", "Color(0xFFC62828)", "Color(0xFF2E7D32)")
+        for (relPath in tokenEnforcedFiles) {
+            val text = File(sharedRoot, relPath).readText()
+            for (hex in bannedSemanticHex) {
+                assertFalse(
+                    text.contains(hex),
+                    "Expected $relPath to use OmnixColors semantic token instead of hardcoded $hex",
+                )
+            }
+        }
+
+        val statusLiteralEnforcedFiles = listOf(
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/dashboard/DashboardViewModel.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/listings/ListingsViewModel.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/storefront/domain/StorefrontMasterMirrorService.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/storefront/domain/StorefrontEventProcessor.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/export/ShopDataExporter.kt",
+            "jvmMain/kotlin/org/edranor/omnix/backoffice/warehouse/WarehouseRowMapper.jvm.kt",
+        )
+        val rawStatusComparison = Regex("""(==|!=)\s*"(ACTIVE|SOLD|ENDED)"|"^(ACTIVE|SOLD|ENDED)"\s*->""")
+        for (relPath in statusLiteralEnforcedFiles) {
+            val text = File(sharedRoot, relPath).readText()
+            assertFalse(
+                rawStatusComparison.containsMatchIn(text),
+                "Expected $relPath to use BackofficeListingStatus instead of raw status string literals",
+            )
+        }
+    }
 }

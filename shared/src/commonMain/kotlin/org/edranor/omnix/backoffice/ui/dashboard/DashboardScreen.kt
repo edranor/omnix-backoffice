@@ -17,6 +17,8 @@
 
 package org.edranor.omnix.backoffice.ui.dashboard
 
+import org.edranor.omnix.backoffice.theme.OmnixColors
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -235,7 +237,7 @@ fun DashboardScreen(
                 value = "${state.exceptionsCount}",
                 subtitle = if (state.exceptionsCount == 0) "No policy issues" else "Failed validation",
                 icon = Icons.Outlined.Warning,
-                iconTint = if (state.exceptionsCount > 0) Color(0xFFE65100) else Color(0xFF2E7D32),
+                iconTint = if (state.exceptionsCount > 0) OmnixColors.Warning else OmnixColors.Success,
                 warning = if (state.exceptionsCount > 0) "${state.exceptionsCount} need review" else null,
                 modifier = Modifier.weight(1f),
                 onClick = onNavigateToExceptions,
@@ -246,7 +248,7 @@ fun DashboardScreen(
                 value = "${state.activeCount}",
                 subtitle = "Value: £${state.activeTotalValue.toInt()}",
                 icon = Icons.Outlined.Sell,
-                iconTint = Color(0xFF2E7D32),
+                iconTint = OmnixColors.Success,
                 modifier = Modifier.weight(1f),
                 onClick = onNavigateToListings,
             )
@@ -328,7 +330,7 @@ fun DashboardScreen(
                     Icon(
                         imageVector = Icons.Outlined.Warning,
                         contentDescription = null,
-                        tint = Color(0xFFE65100),
+                        tint = OmnixColors.Warning,
                         modifier = Modifier.size(16.dp),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
@@ -336,7 +338,7 @@ fun DashboardScreen(
                         text = "Off-PC Disaster Backup: ",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFFE65100),
+                        color = OmnixColors.Warning,
                     )
                     Text(
                         text = bh.offPcStatusDetail.ifBlank {
@@ -621,7 +623,7 @@ private fun StorefrontPulseBanner(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color(0xFFFFEBEE), RoundedCornerShape(6.dp))
+                        .background(OmnixColors.ErrorContainer, RoundedCornerShape(6.dp))
                         .border(1.dp, Color(0xFFEF9A9A), RoundedCornerShape(6.dp))
                         .padding(horizontal = 10.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -630,7 +632,7 @@ private fun StorefrontPulseBanner(
                         text = "Parity Drift Detected: ",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFFC62828),
+                        color = OmnixColors.Error,
                     )
                     Text(
                         text = (sync.driftSummary?.takeIf { it.isNotBlank() } ?: "Entity count mismatch") + countsText,
@@ -674,13 +676,13 @@ private fun PulseChip(
     isWarning: Boolean = false,
 ) {
     val bgColor = when {
-        isWarning -> Color(0xFFFFEBEE)
+        isWarning -> OmnixColors.ErrorContainer
         isAlert -> Color(0xFFFFF8E1)
         else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
     }
     val valueColor = when {
-        isWarning -> Color(0xFFC62828)
-        isAlert -> Color(0xFFE65100)
+        isWarning -> OmnixColors.Error
+        isAlert -> OmnixColors.Warning
         else -> OmnixNavy
     }
 

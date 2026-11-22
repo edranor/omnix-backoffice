@@ -18,6 +18,7 @@
 package org.edranor.omnix.backoffice.ui.fulfillment
 
 import androidx.compose.foundation.background
+import org.edranor.omnix.backoffice.theme.OmnixColors
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -195,8 +196,8 @@ fun FulfillmentScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFFE65100).copy(alpha = 0.08f))
-                    .border(1.dp, Color(0xFFE65100).copy(alpha = 0.28f), RoundedCornerShape(8.dp))
+                    .background(OmnixColors.Warning.copy(alpha = 0.08f))
+                    .border(1.dp, OmnixColors.Warning.copy(alpha = 0.28f), RoundedCornerShape(8.dp))
                     .padding(horizontal = 14.dp, vertical = 8.dp),
             ) {
                 Row(
@@ -211,12 +212,12 @@ fun FulfillmentScreen(
                         Icon(
                             Icons.Outlined.Warning,
                             contentDescription = "Action Required",
-                            tint = Color(0xFFE65100),
+                            tint = OmnixColors.Warning,
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
                             text = "Action Required (${state.totalActionableCount}):",
-                            color = Color(0xFFE65100),
+                            color = OmnixColors.Warning,
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.sp,
                         )
@@ -407,7 +408,7 @@ private fun TabButton(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFFE65100))
+                        .background(OmnixColors.Warning)
                         .padding(horizontal = 6.dp, vertical = 1.dp),
                 ) {
                     Text(
@@ -431,8 +432,8 @@ private fun ActionAlertPill(
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(if (isActive) Color(0xFFE65100) else Color(0xFFE65100).copy(alpha = 0.14f))
-            .border(1.dp, Color(0xFFE65100).copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+            .background(if (isActive) OmnixColors.Warning else OmnixColors.Warning.copy(alpha = 0.14f))
+            .border(1.dp, OmnixColors.Warning.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
             .clickable { onClick() }
             .padding(horizontal = 10.dp, vertical = 4.dp),
     ) {
@@ -440,7 +441,7 @@ private fun ActionAlertPill(
             text = label,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
-            color = if (isActive) Color.White else Color(0xFFE65100),
+            color = if (isActive) Color.White else OmnixColors.Warning,
         )
     }
 }
@@ -458,13 +459,13 @@ internal fun FilterChip(
             .background(
                 when {
                     isSelected -> OmnixNavy
-                    hasAlert -> Color(0xFFE65100).copy(alpha = 0.12f)
+                    hasAlert -> OmnixColors.Warning.copy(alpha = 0.12f)
                     else -> MaterialTheme.colorScheme.surfaceVariant
                 },
             )
             .let { mod ->
                 if (hasAlert && !isSelected) {
-                    mod.border(1.dp, Color(0xFFE65100).copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                    mod.border(1.dp, OmnixColors.Warning.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
                 } else {
                     mod
                 }
@@ -478,7 +479,7 @@ internal fun FilterChip(
             fontWeight = if (isSelected || hasAlert) FontWeight.Bold else FontWeight.Normal,
             color = when {
                 isSelected -> Color.White
-                hasAlert -> Color(0xFFE65100)
+                hasAlert -> OmnixColors.Warning
                 else -> MaterialTheme.colorScheme.onSurface
             },
         )

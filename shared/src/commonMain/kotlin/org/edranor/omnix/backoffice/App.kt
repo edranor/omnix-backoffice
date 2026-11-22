@@ -76,12 +76,14 @@ import org.edranor.omnix.backoffice.platform.DocumentPrinter
 import org.edranor.omnix.backoffice.platform.PlatformFilePicker
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeListingStatus
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.GradientEnd
 import org.edranor.omnix.backoffice.theme.GradientStart
 import org.edranor.omnix.backoffice.theme.OmnixBackofficeTheme
 import org.edranor.omnix.backoffice.theme.OmnixBlue
+import org.edranor.omnix.backoffice.theme.OmnixColors
 import org.edranor.omnix.backoffice.theme.OmnixNavy
 import org.edranor.omnix.backoffice.ui.cms.StorefrontCmsScreen
 import org.edranor.omnix.backoffice.ui.cms.StorefrontCmsViewModel
@@ -367,13 +369,13 @@ fun App(
                                     viewModel = dashboardViewModel,
                                     onNavigateToListings = {
                                         listingsViewModel?.setTab(org.edranor.omnix.backoffice.ui.listings.ListingsTab.ACTIVE)
-                                        listingsViewModel?.setStatusFilter("ACTIVE")
+                                        listingsViewModel?.setStatusFilter(BackofficeListingStatus.ACTIVE.name)
                                         listingsViewModel?.loadData()
                                         currentDestination = AppNavigationDestination.LISTINGS
                                     },
                                     onNavigateToRecentSales = {
                                         listingsViewModel?.setTab(org.edranor.omnix.backoffice.ui.listings.ListingsTab.SOLD_ARCHIVE)
-                                        listingsViewModel?.setStatusFilter("SOLD")
+                                        listingsViewModel?.setStatusFilter(BackofficeListingStatus.SOLD.name)
                                         listingsViewModel?.loadData()
                                         currentDestination = AppNavigationDestination.LISTINGS
                                     },
@@ -536,7 +538,7 @@ private fun ListingsNavRailItem(
             BadgedBox(
                 badge = {
                     if (exceptionsCount > 0) {
-                        Badge(containerColor = Color(0xFFE65100), contentColor = Color.White) {
+                        Badge(containerColor = OmnixColors.Warning, contentColor = Color.White) {
                             Text(exceptionsCount.toString(), fontSize = 9.sp)
                         }
                     }
@@ -569,7 +571,7 @@ private fun OrdersNavRailItem(
             BadgedBox(
                 badge = {
                     if (totalOrdersBadgeCount > 0) {
-                        Badge(containerColor = Color(0xFFE65100), contentColor = Color.White) {
+                        Badge(containerColor = OmnixColors.Warning, contentColor = Color.White) {
                             Text(totalOrdersBadgeCount.toString(), fontSize = 9.sp)
                         }
                     }
@@ -602,7 +604,7 @@ private fun CustomersNavRailItem(
             BadgedBox(
                 badge = {
                     if (pendingInvoiceRequests > 0) {
-                        Badge(containerColor = Color(0xFFE65100), contentColor = Color.White) {
+                        Badge(containerColor = OmnixColors.Warning, contentColor = Color.White) {
                             Text(pendingInvoiceRequests.toString(), fontSize = 9.sp)
                         }
                     }

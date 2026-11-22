@@ -17,6 +17,8 @@
 
 package org.edranor.omnix.backoffice.ui.settings
 
+import org.edranor.omnix.backoffice.theme.OmnixColors
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -122,7 +124,7 @@ fun AuditAndSettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
-                    .background(if (feedbackState.isError) Color(0xFFFFEBEE) else OmnixNavy.copy(alpha = 0.1f))
+                    .background(if (feedbackState.isError) OmnixColors.ErrorContainer else OmnixNavy.copy(alpha = 0.1f))
                     .padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
                 Row(
@@ -132,7 +134,7 @@ fun AuditAndSettingsScreen(
                 ) {
                     Text(
                         text = feedbackState.feedbackMessage ?: "",
-                        color = if (feedbackState.isError) Color(0xFFC62828) else OmnixNavy,
+                        color = if (feedbackState.isError) OmnixColors.Error else OmnixNavy,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp,
                         maxLines = 4,

@@ -18,6 +18,8 @@
 package org.edranor.omnix.backoffice.ui.fulfillment
 
 import androidx.compose.foundation.background
+import org.edranor.omnix.backoffice.storefront.domain.InquiryStatus
+import org.edranor.omnix.backoffice.theme.OmnixColors
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -462,7 +464,7 @@ private fun InquiryDetailPanel(
                             Text(
                                 text = "Held for ${activeHold.buyer_name} (Expires ${activeHold.hold_expires_at.take(10)})",
                                 fontSize = 11.sp,
-                                color = Color(0xFFE65100),
+                                color = OmnixColors.Warning,
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
@@ -657,8 +659,8 @@ private fun InquiryDetailPanel(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = OmnixNavy,
-                        disabledContainerColor = Color(0xFFE65100).copy(alpha = 0.15f),
-                        disabledContentColor = Color(0xFFE65100),
+                        disabledContainerColor = OmnixColors.Warning.copy(alpha = 0.15f),
+                        disabledContentColor = OmnixColors.Warning,
                     ),
                 ) {
                     Icon(

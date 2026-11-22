@@ -1,5 +1,7 @@
 package org.edranor.omnix.backoffice.ui.settings
 
+import org.edranor.omnix.backoffice.theme.OmnixColors
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -130,7 +132,7 @@ internal fun BackupEncryptionSetupDialog(
                             "Ready"
                         },
                         fontSize = 11.sp,
-                        color = if (phraseValid) Color(0xFF1B5E20) else Color(0xFFC62828),
+                        color = if (phraseValid) OmnixColors.SuccessDark else OmnixColors.Error,
                     )
                 }
 
@@ -211,7 +213,7 @@ internal fun UnencryptedExportWarningDialog(
     AlertDialog(
         onDismissRequest = { viewModel.dismissUnencryptedExportWarning() },
         icon = {
-            Icon(Icons.Outlined.Warning, contentDescription = null, tint = Color(0xFFE65100), modifier = Modifier.size(28.dp))
+            Icon(Icons.Outlined.Warning, contentDescription = null, tint = OmnixColors.Warning, modifier = Modifier.size(28.dp))
         },
         title = {
             Text("Unencrypted Export to Off-Device Storage?", fontWeight = FontWeight.Bold, color = OmnixNavy)

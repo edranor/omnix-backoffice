@@ -1,5 +1,7 @@
 package org.edranor.omnix.backoffice.storefront.domain
 
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeListingStatus
+
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -413,10 +415,11 @@ internal class StorefrontMasterMirrorService(
             var reservedCount = 0
             var soldCount = 0
             for (listing in listings) {
-                when (listing.listing_status.uppercase()) {
-                    "ACTIVE" -> activeCount++
-                    "RESERVED" -> reservedCount++
-                    "SOLD" -> soldCount++
+                when (BackofficeListingStatus.fromRaw(listing.listing_status)) {
+                    BackofficeListingStatus.ACTIVE -> activeCount++
+                    BackofficeListingStatus.RESERVED -> reservedCount++
+                    BackofficeListingStatus.SOLD -> soldCount++
+                    else -> Unit
                 }
             }
             val customersCount = repository.getAllStorefrontCustomers().size

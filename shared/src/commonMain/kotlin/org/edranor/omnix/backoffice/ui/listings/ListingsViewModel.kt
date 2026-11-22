@@ -17,13 +17,15 @@
 
 package org.edranor.omnix.backoffice.ui.listings
 
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeListingStatus
 import org.edranor.omnix.backoffice.storefront.domain.WarehouseItemStatus
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,6 +36,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.database.Storefront_listing
+import org.edranor.omnix.backoffice.platform.BackofficeCloseable
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import kotlinx.serialization.json.contentOrNull
@@ -82,7 +85,8 @@ class ListingsViewModel(
     private val warehouseGateway: WarehouseGateway,
     private val apiClient: StorefrontApiClient,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-) : ViewModel() {
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
+) : BackofficeCloseable {
 
     private val json = org.edranor.omnix.backoffice.util.BackofficeJson.Default
     internal val lifecycleCoordinator = ListingLifecycleCoordinator(
@@ -97,8 +101,8 @@ class ListingsViewModel(
     private val publishMutex = Mutex()
     private val attemptedWarehouseEnrichmentIds = org.edranor.omnix.backoffice.platform.PlatformCollections.createConcurrentSet<String>()
 
-    fun close() {
-        viewModelScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    override fun close() {
+        scope.cancel()
     }
 
     companion object {
@@ -169,7 +173,7 @@ class ListingsViewModel(
     }
 
     fun loadData() {
-        viewModelScope.launch(ioDispatcher) {
+        scope.launch(ioDispatcher) {
             _uiState.update { it.copy(isLoading = true) }
             attemptedWarehouseEnrichmentIds.clear()
 
@@ -177,7 +181,7 @@ class ListingsViewModel(
                 existingListings = repository.getAllListings(),
             )
             val boActiveItemIds = boListings
-                .filter { it.listing_status == "ACTIVE" }
+                .filter { it.listing_status == BackofficeListingStatus.ACTIVE.name }
                 .map { it.inventory_item_id }
                 .toSet()
             val warehouseAvailable = warehouseGateway.isAvailable()
@@ -194,8 +198,8 @@ class ListingsViewModel(
 
             val exceptions = warehouseItems.filter {
                 val isFatalIssue = it.images.isEmpty() || (it.askingPrice ?: it.purchasePrice ?: 0.0) <= 0.0
-                (it.status == WarehouseItemStatus.FOR_SALE_INVALID.name || it.images.isEmpty() || it.storefrontStatus == "ERROR") &&
-                    (isFatalIssue || (!boActiveItemIds.contains(it.inventoryItemId) && it.storefrontStatus != "ACTIVE"))
+                (it.status == WarehouseItemStatus.FOR_SALE_INVALID.name || it.images.isEmpty() || it.storefrontStatus == BackofficeListingStatus.ERROR.name) &&
+                    (isFatalIssue || (!boActiveItemIds.contains(it.inventoryItemId) && it.storefrontStatus != BackofficeListingStatus.ACTIVE.name))
             }
 
             val descriptions = mutableMapOf<String, String>()
@@ -207,11 +211,14 @@ class ListingsViewModel(
             var archiveWin = configuredArchiveWin ?: "90"
 
             val activeCandidates = boListings.filter {
-                it.listing_status != "SOLD" &&
-                    it.listing_status != "ENDED" &&
-                    it.listing_status != "ERROR"
+                it.listing_status != BackofficeListingStatus.SOLD.name &&
+                    it.listing_status != BackofficeListingStatus.ENDED.name &&
+                    it.listing_status != BackofficeListingStatus.ERROR.name
             }
-            val soldAndEnded = boListings.filter { it.listing_status == "SOLD" || it.listing_status == "ENDED" }
+            val soldAndEnded = boListings.filter {
+                it.listing_status == BackofficeListingStatus.SOLD.name ||
+                    it.listing_status == BackofficeListingStatus.ENDED.name
+            }
 
             fun filterByWindow(windowCode: String): List<Storefront_listing> {
                 if (windowCode.equals("ALL", ignoreCase = true)) return soldAndEnded
@@ -349,7 +356,7 @@ class ListingsViewModel(
      */
     fun ensureListingsEnriched(visibleListings: List<Storefront_listing>) {
         if (visibleListings.isEmpty()) return
-        viewModelScope.launch(ioDispatcher) {
+        scope.launch(ioDispatcher) {
             val currentState = _uiState.value
             val newDescriptions = mutableMapOf<String, String>()
             val newPrices = mutableMapOf<String, Double>()
@@ -411,7 +418,7 @@ class ListingsViewModel(
         item: WarehouseItemSummary,
         askingPrice: Double? = item.askingPrice ?: item.purchasePrice,
     ) {
-        viewModelScope.launch(ioDispatcher) {
+        scope.launch(ioDispatcher) {
             publishSingleItemInternal(item, askingPrice, reloadAfter = true)
         }
     }
@@ -514,7 +521,7 @@ class ListingsViewModel(
         fix: WarehouseValidationFix,
         publishAfterFix: Boolean = false,
     ) {
-        viewModelScope.launch(ioDispatcher) {
+        scope.launch(ioDispatcher) {
             _uiState.update { it.copy(isLoading = true) }
             warehouseGateway.applyValidationFixes(fix)
             val refreshed = warehouseGateway.getItemById(item.inventoryItemId)
@@ -544,7 +551,7 @@ class ListingsViewModel(
     }
 
     fun dismissToOwned(inventoryItemId: String) {
-        viewModelScope.launch(ioDispatcher) {
+        scope.launch(ioDispatcher) {
             _uiState.update { it.copy(isLoading = true) }
             warehouseGateway.markItemStatus(inventoryItemId, "OWNED")
             warehouseGateway.addProvenanceNote(
@@ -564,7 +571,7 @@ class ListingsViewModel(
     }
 
     fun dismissSelectedToOwned() {
-        viewModelScope.launch(ioDispatcher) {
+        scope.launch(ioDispatcher) {
             val ids = _uiState.value.selectedItemIds
             if (ids.isEmpty()) return@launch
             _uiState.update { it.copy(isLoading = true) }
@@ -590,7 +597,7 @@ class ListingsViewModel(
     fun bulkPublish(
         skipZeroPrice: Boolean = true,
     ) {
-        viewModelScope.launch(ioDispatcher) {
+        scope.launch(ioDispatcher) {
             _uiState.update { it.copy(isLoading = true) }
 
             val stateSnapshot = _uiState.value
@@ -634,7 +641,7 @@ class ListingsViewModel(
     }
 
     fun markSold(inventoryItemId: String, price: Double?) {
-        viewModelScope.launch(ioDispatcher) {
+        scope.launch(ioDispatcher) {
             val nowStr = BackofficeRepository.currentIsoTimestamp()
             val listing = repository.getListing(inventoryItemId)
             val whItem = if (warehouseGateway.isAvailable()) {
@@ -683,7 +690,7 @@ class ListingsViewModel(
     }
 
     fun markReserved(inventoryItemId: String) {
-        viewModelScope.launch(ioDispatcher) {
+        scope.launch(ioDispatcher) {
             val nowStr = BackofficeRepository.currentIsoTimestamp()
             var remoteWarning: String? = null
             val listing = lifecycleCoordinator.transitionToReserved(
@@ -718,7 +725,7 @@ class ListingsViewModel(
     fun releaseHold(inventoryItemId: String) = unreserveItem(inventoryItemId)
 
     fun unreserveItem(inventoryItemId: String) {
-        viewModelScope.launch(ioDispatcher) {
+        scope.launch(ioDispatcher) {
             _uiState.update { it.copy(isLoading = true) }
             val nowStr = BackofficeRepository.currentIsoTimestamp()
 
@@ -758,7 +765,7 @@ class ListingsViewModel(
     }
 
     fun relistItem(inventoryItemId: String) {
-        viewModelScope.launch(ioDispatcher) {
+        scope.launch(ioDispatcher) {
             _uiState.update { it.copy(isLoading = true) }
             val nowStr = BackofficeRepository.currentIsoTimestamp()
 
@@ -797,7 +804,7 @@ class ListingsViewModel(
     }
 
     fun endListing(inventoryItemId: String) {
-        viewModelScope.launch(ioDispatcher) {
+        scope.launch(ioDispatcher) {
             val nowStr = BackofficeRepository.currentIsoTimestamp()
             var remoteWarning: String? = null
             val listing = lifecycleCoordinator.transitionToEnded(
@@ -824,7 +831,7 @@ class ListingsViewModel(
     }
 
     fun clearSystemNotes(inventoryItemId: String? = null) {
-        viewModelScope.launch(ioDispatcher) {
+        scope.launch(ioDispatcher) {
             val cleared = warehouseGateway.clearSystemNotes(inventoryItemId)
             val msg = if (!inventoryItemId.isNullOrBlank()) {
                 "Cleared $cleared system note(s) for item."
