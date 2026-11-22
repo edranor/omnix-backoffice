@@ -143,18 +143,20 @@ class FulfillmentViewModelTest {
         assertTrue(viewModel.uiState.value.showHoldDialog)
 
         viewModel.createReservation(
-            inventoryItemId = "item_1",
-            itemTitle = "1887 Double Florin",
-            sku = "COIN-10001",
-            agreedPrice = 115.0,
-            postageAmount = 5.0,
-            paymentMethod = "CHEQUE",
-            holdDurationDays = 14,
-            buyerName = "Lord Sterling",
-            buyerEmail = "sterling@numis.org",
-            buyerPostalAddress = "Sterling Manor, Yorkshire",
-            notes = "Cheque incoming",
-            sourceInquiryId = "inq_1001",
+            CreateReservationRequest(
+                inventoryItemId = "item_1",
+                itemTitle = "1887 Double Florin",
+                sku = "COIN-10001",
+                agreedPrice = 115.0,
+                postageAmount = 5.0,
+                paymentMethod = "CHEQUE",
+                holdDurationDays = 14,
+                buyerName = "Lord Sterling",
+                buyerEmail = "sterling@numis.org",
+                buyerPostalAddress = "Sterling Manor, Yorkshire",
+                notes = "Cheque incoming",
+                sourceInquiryId = "inq_1001",
+            ),
         )
         advanceUntilIdle()
 
@@ -224,18 +226,16 @@ class FulfillmentViewModelTest {
         advanceUntilIdle()
 
         viewModel.createReservation(
-            inventoryItemId = "item_1",
-            itemTitle = "1887 Double Florin",
-            sku = "COIN-10001",
-            agreedPrice = 120.0,
-            postageAmount = 0.0,
-            paymentMethod = "BACS",
-            holdDurationDays = 7,
-            buyerName = "Arthur Pendelton",
-            buyerEmail = null,
-            buyerPostalAddress = null,
-            notes = null,
-            sourceInquiryId = null,
+            CreateReservationRequest(
+                inventoryItemId = "item_1",
+                itemTitle = "1887 Double Florin",
+                sku = "COIN-10001",
+                agreedPrice = 120.0,
+                postageAmount = 0.0,
+                paymentMethod = "BACS",
+                holdDurationDays = 7,
+                buyerName = "Arthur Pendelton",
+            ),
         )
         advanceUntilIdle()
 
@@ -256,18 +256,16 @@ class FulfillmentViewModelTest {
         advanceUntilIdle()
 
         viewModel.createReservation(
-            inventoryItemId = "item_1",
-            itemTitle = "1887 Double Florin",
-            sku = "COIN-10001",
-            agreedPrice = 120.0,
-            postageAmount = 0.0,
-            paymentMethod = "CHEQUE",
-            holdDurationDays = 7,
-            buyerName = "Arthur Pendelton",
-            buyerEmail = null,
-            buyerPostalAddress = null,
-            notes = null,
-            sourceInquiryId = null,
+            CreateReservationRequest(
+                inventoryItemId = "item_1",
+                itemTitle = "1887 Double Florin",
+                sku = "COIN-10001",
+                agreedPrice = 120.0,
+                postageAmount = 0.0,
+                paymentMethod = "CHEQUE",
+                holdDurationDays = 7,
+                buyerName = "Arthur Pendelton",
+            ),
         )
         advanceUntilIdle()
 
@@ -302,18 +300,18 @@ class FulfillmentViewModelTest {
 
         // 4. Reserve inquiry
         viewModel.createReservation(
-            inventoryItemId = "item_1",
-            itemTitle = "1887 Double Florin",
-            sku = "COIN-10001",
-            agreedPrice = 115.0,
-            postageAmount = 5.0,
-            paymentMethod = "CHEQUE",
-            holdDurationDays = 14,
-            buyerName = "Lord Sterling",
-            buyerEmail = "sterling@numis.org",
-            buyerPostalAddress = null,
-            notes = null,
-            sourceInquiryId = "inq_1001",
+            CreateReservationRequest(
+                inventoryItemId = "item_1",
+                itemTitle = "1887 Double Florin",
+                sku = "COIN-10001",
+                agreedPrice = 115.0,
+                postageAmount = 5.0,
+                paymentMethod = "CHEQUE",
+                holdDurationDays = 14,
+                buyerName = "Lord Sterling",
+                buyerEmail = "sterling@numis.org",
+                sourceInquiryId = "inq_1001",
+            ),
         )
         advanceUntilIdle()
 

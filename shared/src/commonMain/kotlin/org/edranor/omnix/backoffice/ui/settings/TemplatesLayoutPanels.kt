@@ -314,7 +314,7 @@ private fun InvoiceLivePreviewCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(4.dp))
-                    .background(Color(0xFFEFF6FF))
+                    .background(OmnixColors.InfoContainer)
                     .padding(8.dp),
             ) {
                 Column {
@@ -507,7 +507,7 @@ internal fun EmailTemplatesPanel(
                             text = previewBody,
                             fontSize = 11.sp,
                             lineHeight = 16.sp,
-                            color = Color(0xFF212121),
+                            color = OmnixColors.InkDark,
                         )
                     }
                 }

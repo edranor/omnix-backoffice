@@ -374,6 +374,8 @@ internal class SettingsBackupVaultCoordinator(
                 intervalHours = cleanHours,
                 maxRetained = cleanRetained,
             )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             e.message ?: "Invalid auto-backup folder."
         }

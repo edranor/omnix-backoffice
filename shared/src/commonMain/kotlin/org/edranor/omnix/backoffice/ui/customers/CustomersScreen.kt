@@ -129,8 +129,8 @@ fun CustomersScreen(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFFFFF8E1))
-                            .border(1.dp, Color(0xFFFFE082), RoundedCornerShape(8.dp))
+                            .background(OmnixColors.WarningContainerSoft)
+                            .border(1.dp, OmnixColors.WarningBorder, RoundedCornerShape(8.dp))
                             .clickable { viewModel.setFilter("INVOICE_REQUESTED") }
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                     ) {
@@ -172,7 +172,7 @@ fun CustomersScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
-                    .background(if (state.isError) Color(0xFFFFEBEE) else OmnixNavy.copy(alpha = 0.1f))
+                    .background(if (state.isError) OmnixColors.ErrorContainer else OmnixNavy.copy(alpha = 0.1f))
                     .padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
                 Row(
@@ -360,19 +360,19 @@ private fun CustomerListRow(
         Spacer(modifier = Modifier.height(6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             if (isBlocked) {
-                SmallBadge("BLOCKED", OmnixColors.Error, Color(0xFFFFEBEE))
+                SmallBadge("BLOCKED", OmnixColors.Error, OmnixColors.ErrorContainer)
             } else if (customer.status.equals("LEGACY_UNCLAIMED", ignoreCase = true)) {
-                SmallBadge("UNCLAIMED", OmnixColors.Warning, Color(0xFFFFF3E0))
+                SmallBadge("UNCLAIMED", OmnixColors.Warning, OmnixColors.WarningContainer)
             } else if (customer.emailVerified) {
-                SmallBadge("VERIFIED", OmnixColors.Success, Color(0xFFE8F5E9))
+                SmallBadge("VERIFIED", OmnixColors.Success, OmnixColors.SuccessContainer)
             } else {
-                SmallBadge("UNVERIFIED", Color(0xFF757575), Color(0xFFEEEEEE))
+                SmallBadge("UNVERIFIED", OmnixColors.NeutralMuted, OmnixColors.NeutralPillBg)
             }
 
             if (customer.invoiceApproved) {
                 SmallBadge("INVOICE APPROVED", OmnixNavy, OmnixNavy.copy(alpha = 0.1f))
             } else if (customer.invoiceRequested) {
-                SmallBadge("INVOICE REQUESTED", OmnixColors.Warning, Color(0xFFFFF3E0))
+                SmallBadge("INVOICE REQUESTED", OmnixColors.Warning, OmnixColors.WarningContainer)
             }
         }
     }

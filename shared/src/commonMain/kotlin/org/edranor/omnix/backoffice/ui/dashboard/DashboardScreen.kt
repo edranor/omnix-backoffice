@@ -347,7 +347,7 @@ private fun DashboardKpiRow(
             value = "${state.pendingReservationsCount}",
             subtitle = "Active holds / orders",
             icon = Icons.Outlined.HourglassEmpty,
-            iconTint = Color(0xFFF57C00),
+            iconTint = OmnixColors.WarningAccent,
             warning = ordersWarning,
             modifier = Modifier.weight(1f),
             onClick = onNavigateToFulfillment,
@@ -358,7 +358,7 @@ private fun DashboardKpiRow(
             value = "${state.unreadInquiriesCount}",
             subtitle = "Unread messages",
             icon = Icons.Outlined.Mail,
-            iconTint = Color(0xFF7B1FA2),
+            iconTint = OmnixColors.PurpleText,
             warning = if (state.unreadInquiriesCount > 0) "${state.unreadInquiriesCount} unread" else null,
             modifier = Modifier.weight(1f),
             onClick = onNavigateToInquiries,
@@ -381,7 +381,7 @@ private fun DashboardKpiRow(
             value = recentSalesValue,
             subtitle = revenueSubtitle,
             icon = Icons.Outlined.Paid,
-            iconTint = Color(0xFF00796B),
+            iconTint = OmnixColors.TealAccent,
             modifier = Modifier.weight(1f),
             onClick = onNavigateToRecentSales,
         )
@@ -397,8 +397,8 @@ private fun OffPcBackupWarningBanner(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
-            .background(Color(0xFFFFF8E1))
-            .border(1.dp, Color(0xFFFFE082), RoundedCornerShape(8.dp))
+            .background(OmnixColors.WarningContainerSoft)
+            .border(1.dp, OmnixColors.WarningBorder, RoundedCornerShape(8.dp))
             .clickable { onNavigateToSettings() }
             .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -426,7 +426,7 @@ private fun OffPcBackupWarningBanner(
                     "Auto-backups are currently only on this drive. Configure an encrypted off-PC target in Settings."
                 },
                 fontSize = 12.sp,
-                color = Color(0xFFBF360C),
+                color = OmnixColors.WarningDark,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -703,7 +703,7 @@ private fun StorefrontPulseBanner(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(OmnixColors.ErrorContainer, RoundedCornerShape(6.dp))
-                        .border(1.dp, Color(0xFFEF9A9A), RoundedCornerShape(6.dp))
+                        .border(1.dp, OmnixColors.ErrorBorder, RoundedCornerShape(6.dp))
                         .padding(horizontal = 10.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -716,7 +716,7 @@ private fun StorefrontPulseBanner(
                     Text(
                         text = (sync.driftSummary?.takeIf { it.isNotBlank() } ?: "Entity count mismatch") + countsText,
                         fontSize = 11.sp,
-                        color = Color(0xFFB71C1C),
+                        color = OmnixColors.ErrorDark,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -756,7 +756,7 @@ private fun PulseChip(
 ) {
     val bgColor = when {
         isWarning -> OmnixColors.ErrorContainer
-        isAlert -> Color(0xFFFFF8E1)
+        isAlert -> OmnixColors.WarningContainerSoft
         else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
     }
     val valueColor = when {

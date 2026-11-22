@@ -263,6 +263,8 @@ class SqliteWarehouseGateway(
                             uStmt.executeBatch()
                             updatedCount += invalidatedIds.size
                         }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         BackofficeLogger.warn("SqliteWarehouseGateway", "Failed to mark FOR_SALE_INVALID batch: ${e.message}", e)
                     }
@@ -277,6 +279,8 @@ class SqliteWarehouseGateway(
                             sStmt.executeBatch()
                             updatedCount += missingImageStorefrontIds.size
                         }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         BackofficeLogger.warn("SqliteWarehouseGateway", "Failed to mark missing-image storefront errors: ${e.message}", e)
                     }
@@ -291,6 +295,8 @@ class SqliteWarehouseGateway(
                             uStmt.executeBatch()
                             updatedCount += healedIds.size
                         }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         BackofficeLogger.warn("SqliteWarehouseGateway", "Failed to heal FOR_SALE batch: ${e.message}", e)
                     }

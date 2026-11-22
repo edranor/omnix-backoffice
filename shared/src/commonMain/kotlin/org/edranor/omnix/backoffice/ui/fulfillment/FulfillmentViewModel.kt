@@ -421,33 +421,8 @@ class FulfillmentViewModel(
         }
     }
 
-    fun createReservation(
-        inventoryItemId: String,
-        itemTitle: String,
-        sku: String,
-        agreedPrice: Double,
-        postageAmount: Double,
-        paymentMethod: String,
-        holdDurationDays: Int,
-        buyerName: String,
-        buyerEmail: String?,
-        buyerPostalAddress: String?,
-        notes: String?,
-        sourceInquiryId: String?,
-    ) = reservationCoordinator.createReservation(
-        inventoryItemId = inventoryItemId,
-        itemTitle = itemTitle,
-        sku = sku,
-        agreedPrice = agreedPrice,
-        postageAmount = postageAmount,
-        paymentMethod = paymentMethod,
-        holdDurationDays = holdDurationDays,
-        buyerName = buyerName,
-        buyerEmail = buyerEmail,
-        buyerPostalAddress = buyerPostalAddress,
-        notes = notes,
-        sourceInquiryId = sourceInquiryId,
-    )
+    fun createReservation(request: CreateReservationRequest) =
+        reservationCoordinator.createReservation(request)
 
     private fun getRelatedOrderReservations(reservation: Storefront_reservation): List<Storefront_reservation> =
         reservationCoordinator.getRelatedOrderReservations(reservation)

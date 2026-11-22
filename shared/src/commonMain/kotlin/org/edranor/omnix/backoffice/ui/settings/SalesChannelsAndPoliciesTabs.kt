@@ -264,7 +264,7 @@ internal fun PublishingPoliciesTab(
                 Spacer(modifier = Modifier.height(2.dp))
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Security, contentDescription = null, tint = Color(0xFF1565C0), modifier = Modifier.size(16.dp))
+                    Icon(Icons.Outlined.Security, contentDescription = null, tint = OmnixColors.Info, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "Jurisdiction & Sanctions Compliance",

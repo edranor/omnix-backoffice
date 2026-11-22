@@ -184,31 +184,33 @@ internal class WarehouseCatalogPushService(
                 )
 
                 val outcome = lifecycleCoordinator.updateListingPayload(
-                    payload = updatedPayload,
-                    storefrontListingIdHint = listing.storefront_listing_id,
-                    validateInput = false,
-                    syncImages = imagesDiffer,
-                    failOnRemoteError = true,
-                    listingTitleOverride = listing.listing_title_override,
-                    baseUrlOverride = baseUrl,
-                    tokenOverride = token,
-                    eventType = "LISTING_REVISED",
-                    eventId = "evt_wh_rev_${listing.inventory_item_id}",
-                    eventSummaryBuilder = { _, _, payloadJson ->
-                        when {
-                            priceDiffers && imagesDiffer -> {
-                                val itemRef = listing.sku.takeIf { it.isNotBlank() }
-                                    ?: resolveHumanItemLabel(listing.inventory_item_id, payloadJson, listing.sku)
-                                "Revised asking price (£${listing.asking_price} -> £${whItem.askingPrice}) and synced ${currentImageHashes.size} image(s) for $itemRef."
+                    UpdateListingPayloadRequest(
+                        payload = updatedPayload,
+                        storefrontListingIdHint = listing.storefront_listing_id,
+                        validateInput = false,
+                        syncImages = imagesDiffer,
+                        failOnRemoteError = true,
+                        listingTitleOverride = listing.listing_title_override,
+                        baseUrlOverride = baseUrl,
+                        tokenOverride = token,
+                        eventType = "LISTING_REVISED",
+                        eventId = "evt_wh_rev_${listing.inventory_item_id}",
+                        eventSummaryBuilder = { _, _, payloadJson ->
+                            when {
+                                priceDiffers && imagesDiffer -> {
+                                    val itemRef = listing.sku.takeIf { it.isNotBlank() }
+                                        ?: resolveHumanItemLabel(listing.inventory_item_id, payloadJson, listing.sku)
+                                    "Revised asking price (£${listing.asking_price} -> £${whItem.askingPrice}) and synced ${currentImageHashes.size} image(s) for $itemRef."
+                                }
+                                imagesDiffer -> {
+                                    val itemRef = listing.sku.takeIf { it.isNotBlank() }
+                                        ?: resolveHumanItemLabel(listing.inventory_item_id, payloadJson, listing.sku)
+                                    "Synced ${currentImageHashes.size} image(s) for $itemRef."
+                                }
+                                else -> "Revised asking price for ${listing.sku} from £${listing.asking_price} to £${whItem.askingPrice}."
                             }
-                            imagesDiffer -> {
-                                val itemRef = listing.sku.takeIf { it.isNotBlank() }
-                                    ?: resolveHumanItemLabel(listing.inventory_item_id, payloadJson, listing.sku)
-                                "Synced ${currentImageHashes.size} image(s) for $itemRef."
-                            }
-                            else -> "Revised asking price for ${listing.sku} from £${listing.asking_price} to £${whItem.askingPrice}."
-                        }
-                    },
+                        },
+                    ),
                 )
                 if (outcome is ListingUpdateOutcome.Updated) {
                     revisionsCount++

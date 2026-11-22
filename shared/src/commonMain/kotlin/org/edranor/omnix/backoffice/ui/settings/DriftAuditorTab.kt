@@ -147,8 +147,8 @@ internal fun AuditIssueCard(
 ) {
     val (badgeBg, badgeText, _) = when (issue.issueType) {
         AuditIssueType.ORPHAN_LISTING -> Triple(OmnixColors.ErrorContainer, OmnixColors.Error, OmnixColors.Error)
-        AuditIssueType.PRICE_DRIFT -> Triple(Color(0xFFFFF8E1), Color(0xFFF57F17), Color(0xFFF57F17))
-        AuditIssueType.GHOST_HOLD -> Triple(Color(0xFFEDE7F6), Color(0xFF512DA8), Color(0xFF512DA8))
+        AuditIssueType.PRICE_DRIFT -> Triple(OmnixColors.WarningContainerSoft, OmnixColors.WarningAmber, OmnixColors.WarningAmber)
+        AuditIssueType.GHOST_HOLD -> Triple(OmnixColors.DeepPurpleContainer, OmnixColors.DeepPurple, OmnixColors.DeepPurple)
     }
 
     Card(

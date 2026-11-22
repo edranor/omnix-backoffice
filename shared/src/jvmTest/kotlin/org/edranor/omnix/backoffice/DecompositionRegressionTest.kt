@@ -586,12 +586,14 @@ class DecompositionRegressionTest {
 
         // 3. Transition to SOLD -> verifies both backoffice.db and omnix.db (item + storefront + financial) are synchronized
         coordinator.transitionToSold(
-            inventoryItemId = "inv_sync_1",
-            soldPrice = 135.0,
-            soldDate = "2026-11-19T09:00:00Z",
-            soldTo = "Collector Jane",
-            updateListingAskingPrice = true,
-            syncRemote = false,
+            org.edranor.omnix.backoffice.storefront.domain.TransitionToSoldRequest(
+                inventoryItemId = "inv_sync_1",
+                soldPrice = 135.0,
+                soldDate = "2026-11-19T09:00:00Z",
+                soldTo = "Collector Jane",
+                updateListingAskingPrice = true,
+                syncRemote = false,
+            ),
         )
         assertEquals("SOLD", repository.getListing("inv_sync_1")?.listing_status)
         assertEquals(135.0, repository.getListing("inv_sync_1")?.asking_price)
@@ -613,10 +615,12 @@ class DecompositionRegressionTest {
 
         // 4. Transition back to ACTIVE with pending reservation expiration
         coordinator.transitionToActive(
-            inventoryItemId = "inv_sync_1",
-            timestamp = "2026-11-19T09:30:00Z",
-            expirePendingReservationNotesSuffix = "[Hold Released]",
-            syncRemote = false,
+            org.edranor.omnix.backoffice.storefront.domain.TransitionToActiveRequest(
+                inventoryItemId = "inv_sync_1",
+                timestamp = "2026-11-19T09:30:00Z",
+                expirePendingReservationNotesSuffix = "[Hold Released]",
+                syncRemote = false,
+            ),
         )
         assertEquals("ACTIVE", repository.getListing("inv_sync_1")?.listing_status)
         assertEquals("EXPIRED_RELEASED", repository.getReservation("res_sync_1")?.status)
@@ -973,11 +977,13 @@ class DecompositionRegressionTest {
                 apiClient = apiClient,
             )
             coordinator.transitionToSold(
-                inventoryItemId = "inv_warn_1",
-                soldPrice = 150.0,
-                soldDate = "2026-11-19T10:00:00Z",
-                soldTo = "Warning Buyer",
-                onRemoteWarning = { warnings += it },
+                org.edranor.omnix.backoffice.storefront.domain.TransitionToSoldRequest(
+                    inventoryItemId = "inv_warn_1",
+                    soldPrice = 150.0,
+                    soldDate = "2026-11-19T10:00:00Z",
+                    soldTo = "Warning Buyer",
+                    onRemoteWarning = { warnings += it },
+                ),
             )
             assertTrue(warnings.isNotEmpty(), "Expected remote sync failure warning to be reported instead of swallowed")
 
@@ -1585,6 +1591,66 @@ class DecompositionRegressionTest {
         assertTrue(
             deprecatedComposeOffenders.isEmpty(),
             "commonMain must not use deprecated Compose APIs:\n${deprecatedComposeOffenders.joinToString("\n")}",
+        )
+
+        val hardcodedColorOffenders = mutableListOf<String>()
+        File(sharedRoot, "commonMain/kotlin").walkTopDown()
+            .filter { it.isFile && it.extension == "kt" && it.name != "OmnixBackofficeTheme.kt" }
+            .forEach { file ->
+                val text = file.readText()
+                if (text.contains("Color(0x")) {
+                    hardcodedColorOffenders += file.relativeTo(sharedRoot).path
+                }
+            }
+        assertTrue(
+            hardcodedColorOffenders.isEmpty(),
+            "commonMain UI must use OmnixColors / StorefrontThemeSwatches tokens instead of raw Color(0x...) literals:\n${hardcodedColorOffenders.joinToString("\n")}",
+        )
+        assertEquals(7, org.edranor.omnix.backoffice.theme.StorefrontThemeSwatches.presets.size)
+        assertEquals(7, org.edranor.omnix.backoffice.theme.StorefrontThemeSwatches.presets.map { it.code }.toSet().size)
+
+        // Ensure every suspend function catching Exception/Throwable explicitly handles CancellationException
+        val suspendDeclRegex = Regex("""^\s*(?:(?:public|private|internal|protected|override|inline|actual|expect)\s+)*suspend\s+fun\s+([A-Za-z0-9_.<>]+)""")
+        val catchGenericRegex = Regex("""catch\s*\([^)]*(?:Exception|Throwable)""")
+        val cancellationOffenders = mutableListOf<String>()
+        for (root in listOf(File(sharedRoot, "commonMain/kotlin"), File(sharedRoot, "jvmMain/kotlin"))) {
+            root.walkTopDown()
+                .filter { it.isFile && it.extension == "kt" }
+                .forEach { file ->
+                    val lines = file.readLines()
+                    var idx = 0
+                    while (idx < lines.size) {
+                        val match = suspendDeclRegex.find(lines[idx])
+                        if (match != null) {
+                            val fnName = match.groupValues[1]
+                            var brace = 0
+                            var started = false
+                            var k = idx
+                            while (k < lines.size) {
+                                for (ch in lines[k]) {
+                                    if (ch == '{') {
+                                        brace++
+                                        started = true
+                                    } else if (ch == '}') {
+                                        brace--
+                                    }
+                                }
+                                if (started && brace <= 0) break
+                                k++
+                            }
+                            val body = lines.subList(idx, (k + 1).coerceAtMost(lines.size)).joinToString("\n")
+                            if (catchGenericRegex.containsMatchIn(body) && !body.contains("CancellationException")) {
+                                cancellationOffenders += "${file.relativeTo(sharedRoot).path}:${idx + 1} ($fnName)"
+                            }
+                            idx = k
+                        }
+                        idx++
+                    }
+                }
+        }
+        assertTrue(
+            cancellationOffenders.isEmpty(),
+            "suspend functions catching Exception/Throwable must rethrow CancellationException:\n${cancellationOffenders.joinToString("\n")}",
         )
     }
 

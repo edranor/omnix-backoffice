@@ -56,25 +56,27 @@ internal class StorefrontEventProcessor(
             )
 
             val outcome = lifecycleCoordinator.updateListingPayload(
-                payload = payload,
-                storefrontListingIdHint = remote.storefrontListingId,
-                validateInput = false,
-                syncImages = true,
-                failOnRemoteError = true,
-                listingTitleOverride = null,
-                fallbackShowcaseUrl = remote.showcaseUrl,
-                baseUrlOverride = baseUrl,
-                tokenOverride = token,
-                eventType = "QUEUE_DRAINED",
-                eventId = "evt_drain_${remote.storefrontListingId}",
-                eventSummaryBuilder = { _, sku, payloadJson ->
-                    val drainedLabel = resolveHumanItemLabel(
-                        inventoryItemId = inventoryItemId,
-                        payloadJson = payloadJson,
-                        sku = sku,
-                    )
-                    "Drained queued listing $drainedLabel, assigned SKU $sku and activated."
-                },
+                UpdateListingPayloadRequest(
+                    payload = payload,
+                    storefrontListingIdHint = remote.storefrontListingId,
+                    validateInput = false,
+                    syncImages = true,
+                    failOnRemoteError = true,
+                    listingTitleOverride = null,
+                    fallbackShowcaseUrl = remote.showcaseUrl,
+                    baseUrlOverride = baseUrl,
+                    tokenOverride = token,
+                    eventType = "QUEUE_DRAINED",
+                    eventId = "evt_drain_${remote.storefrontListingId}",
+                    eventSummaryBuilder = { _, sku, payloadJson ->
+                        val drainedLabel = resolveHumanItemLabel(
+                            inventoryItemId = inventoryItemId,
+                            payloadJson = payloadJson,
+                            sku = sku,
+                        )
+                        "Drained queued listing $drainedLabel, assigned SKU $sku and activated."
+                    },
+                ),
             )
             if (outcome is ListingUpdateOutcome.Updated) {
                 activatedCount++
@@ -101,11 +103,13 @@ internal class StorefrontEventProcessor(
                 "ITEM_SOLD" -> {
                     if (!itemId.isNullOrBlank()) {
                         lifecycleCoordinator.transitionToSold(
-                            inventoryItemId = itemId,
-                            soldPrice = event.saleDetails?.soldPrice,
-                            soldDate = event.timestamp,
-                            soldTo = event.saleDetails?.buyerHandle,
-                            syncRemote = false,
+                            TransitionToSoldRequest(
+                                inventoryItemId = itemId,
+                                soldPrice = event.saleDetails?.soldPrice,
+                                soldDate = event.timestamp,
+                                soldTo = event.saleDetails?.buyerHandle,
+                                syncRemote = false,
+                            ),
                         )
                     }
                     val soldLabel = resolveHumanItemLabel(itemId)
@@ -336,16 +340,18 @@ internal class StorefrontEventProcessor(
 
             if (isOnlinePaid) {
                 lifecycleCoordinator.transitionToSold(
-                    inventoryItemId = resolvedItemId,
-                    soldPrice = itemPrice,
-                    soldDate = event.timestamp,
-                    soldTo = buyerName,
-                    fallbackSku = resolvedSku,
-                    fallbackTitle = itemTitle,
-                    currency = itemListing?.currency ?: "GBP",
-                    syncRemote = !itemListing?.storefront_listing_id.isNullOrBlank(),
-                    baseUrlOverride = baseUrl,
-                    tokenOverride = token,
+                    TransitionToSoldRequest(
+                        inventoryItemId = resolvedItemId,
+                        soldPrice = itemPrice,
+                        soldDate = event.timestamp,
+                        soldTo = buyerName,
+                        fallbackSku = resolvedSku,
+                        fallbackTitle = itemTitle,
+                        currency = itemListing?.currency ?: "GBP",
+                        syncRemote = !itemListing?.storefront_listing_id.isNullOrBlank(),
+                        baseUrlOverride = baseUrl,
+                        tokenOverride = token,
+                    ),
                 )
             } else {
                 lifecycleCoordinator.transitionToReserved(

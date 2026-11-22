@@ -200,9 +200,9 @@ private fun BackupHealthStatusCards(state: BackupAndVaultState) {
     ) {
         val localOk = state.backupHealth.localSnapshotStatus == "OK"
         val localBg = when (state.backupHealth.localSnapshotStatus) {
-            "OK" -> Color(0xFFE8F5E9)
-            "STALE" -> Color(0xFFFFF8E1)
-            else -> Color(0xFFFFEBEE)
+            "OK" -> OmnixColors.SuccessContainer
+            "STALE" -> OmnixColors.WarningContainerSoft
+            else -> OmnixColors.ErrorContainer
         }
         val localAccent = when (state.backupHealth.localSnapshotStatus) {
             "OK" -> OmnixColors.SuccessDark
@@ -252,7 +252,7 @@ private fun BackupHealthStatusCards(state: BackupAndVaultState) {
         }
 
         val offPcGreen = state.backupHealth.offPcStatus == "GREEN"
-        val offPcBg = if (offPcGreen) Color(0xFFE8F5E9) else Color(0xFFFFF8E1)
+        val offPcBg = if (offPcGreen) OmnixColors.SuccessContainer else OmnixColors.WarningContainerSoft
         val offPcAccent = if (offPcGreen) OmnixColors.SuccessDark else OmnixColors.Warning
         val offPcLabel = when (state.backupHealth.offPcStatus) {
             "GREEN" -> "Protected (Encrypted)"

@@ -77,6 +77,23 @@ sealed class ListingUpdateOutcome {
     ) : ListingUpdateOutcome()
 }
 
+data class UpdateListingPayloadRequest(
+    val payload: ListingPayload,
+    val storefrontListingIdHint: String? = null,
+    val validateInput: Boolean = true,
+    val syncImages: Boolean = true,
+    val failOnRemoteError: Boolean = true,
+    val listingTitleOverride: String? = payload.item.title,
+    val fallbackShowcaseUrl: String? = null,
+    val baseUrlOverride: String? = null,
+    val tokenOverride: String? = null,
+    val timestamp: String = BackofficeRepository.currentIsoTimestamp(),
+    val validationNotePrefix: String = "Listing update validation failed",
+    val eventType: String? = "LISTING_REVISED",
+    val eventId: String? = null,
+    val eventSummaryBuilder: (suspend (effectivePayload: ListingPayload, immutableSku: String, payloadJson: String) -> String)? = null,
+)
+
 /**
  * Single source of truth for 3-way listing lifecycle operations (publish, revise/update, and status transitions) across:
  *  1. Local BackOffice database (`backoffice.db` -> `storefront_listing` + `sync_event_log`)
@@ -302,22 +319,21 @@ class ListingLifecycleCoordinator(
      * Validates (optional), syncs missing images, updates remote Storefront listing, and persists
      * 3-way state + sync log for an existing listing revision/update.
      */
-    suspend fun updateListingPayload(
-        payload: ListingPayload,
-        storefrontListingIdHint: String? = null,
-        validateInput: Boolean = true,
-        syncImages: Boolean = true,
-        failOnRemoteError: Boolean = true,
-        listingTitleOverride: String? = payload.item.title,
-        fallbackShowcaseUrl: String? = null,
-        baseUrlOverride: String? = null,
-        tokenOverride: String? = null,
-        timestamp: String = BackofficeRepository.currentIsoTimestamp(),
-        validationNotePrefix: String = "Listing update validation failed",
-        eventType: String? = "LISTING_REVISED",
-        eventId: String? = null,
-        eventSummaryBuilder: (suspend (effectivePayload: ListingPayload, immutableSku: String, payloadJson: String) -> String)? = null,
-    ): ListingUpdateOutcome {
+    suspend fun updateListingPayload(request: UpdateListingPayloadRequest): ListingUpdateOutcome {
+        val payload = request.payload
+        val storefrontListingIdHint = request.storefrontListingIdHint
+        val validateInput = request.validateInput
+        val syncImages = request.syncImages
+        val failOnRemoteError = request.failOnRemoteError
+        val listingTitleOverride = request.listingTitleOverride
+        val fallbackShowcaseUrl = request.fallbackShowcaseUrl
+        val baseUrlOverride = request.baseUrlOverride
+        val tokenOverride = request.tokenOverride
+        val timestamp = request.timestamp
+        val validationNotePrefix = request.validationNotePrefix
+        val eventType = request.eventType
+        val eventId = request.eventId
+        val eventSummaryBuilder = request.eventSummaryBuilder
         if (validateInput) {
             val validationFailure = validateListingInput(
                 inventoryItemId = payload.inventoryItemId,
@@ -506,61 +522,11 @@ class ListingLifecycleCoordinator(
         onRemoteWarning = onRemoteWarning,
     )
 
-    suspend fun transitionToSold(
-        inventoryItemId: String,
-        soldPrice: Double?,
-        soldDate: String = BackofficeRepository.currentIsoTimestamp(),
-        soldTo: String?,
-        fallbackSku: String? = null,
-        fallbackTitle: String? = null,
-        currency: String? = null,
-        updateListingAskingPrice: Boolean = false,
-        syncRemote: Boolean = true,
-        baseUrlOverride: String? = null,
-        tokenOverride: String? = null,
-        onRemoteWarning: ((String) -> Unit)? = null,
-    ): Storefront_listing? = statusTransitionService.transitionToSold(
-        inventoryItemId = inventoryItemId,
-        soldPrice = soldPrice,
-        soldDate = soldDate,
-        soldTo = soldTo,
-        fallbackSku = fallbackSku,
-        fallbackTitle = fallbackTitle,
-        currency = currency,
-        updateListingAskingPrice = updateListingAskingPrice,
-        syncRemote = syncRemote,
-        baseUrlOverride = baseUrlOverride,
-        tokenOverride = tokenOverride,
-        onRemoteWarning = onRemoteWarning,
-    )
+    suspend fun transitionToSold(request: TransitionToSoldRequest): Storefront_listing? =
+        statusTransitionService.transitionToSold(request)
 
-    suspend fun transitionToActive(
-        inventoryItemId: String,
-        timestamp: String = BackofficeRepository.currentIsoTimestamp(),
-        fallbackStorefrontId: String? = null,
-        fallbackSku: String? = null,
-        fallbackTitle: String? = null,
-        fallbackPrice: Double? = null,
-        currency: String? = null,
-        expirePendingReservationNotesSuffix: String? = null,
-        syncRemote: Boolean = true,
-        baseUrlOverride: String? = null,
-        tokenOverride: String? = null,
-        onRemoteWarning: ((String) -> Unit)? = null,
-    ): Storefront_listing? = statusTransitionService.transitionToActive(
-        inventoryItemId = inventoryItemId,
-        timestamp = timestamp,
-        fallbackStorefrontId = fallbackStorefrontId,
-        fallbackSku = fallbackSku,
-        fallbackTitle = fallbackTitle,
-        fallbackPrice = fallbackPrice,
-        currency = currency,
-        expirePendingReservationNotesSuffix = expirePendingReservationNotesSuffix,
-        syncRemote = syncRemote,
-        baseUrlOverride = baseUrlOverride,
-        tokenOverride = tokenOverride,
-        onRemoteWarning = onRemoteWarning,
-    )
+    suspend fun transitionToActive(request: TransitionToActiveRequest): Storefront_listing? =
+        statusTransitionService.transitionToActive(request)
 
     suspend fun transitionToEnded(
         inventoryItemId: String?,

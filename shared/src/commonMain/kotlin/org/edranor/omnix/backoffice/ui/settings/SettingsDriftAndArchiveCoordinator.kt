@@ -274,12 +274,14 @@ internal class SettingsDriftAndArchiveCoordinator(
                     if (res?.isSuccess == true) {
                         if (!itemId.isNullOrBlank()) {
                             lifecycleCoordinator.transitionToActive(
-                                inventoryItemId = itemId,
-                                fallbackStorefrontId = issue.storefrontListingId,
-                                fallbackSku = issue.sku,
-                                fallbackTitle = issue.title,
-                                fallbackPrice = issue.localPrice ?: issue.remotePrice,
-                                syncRemote = false,
+                                org.edranor.omnix.backoffice.storefront.domain.TransitionToActiveRequest(
+                                    inventoryItemId = itemId,
+                                    fallbackStorefrontId = issue.storefrontListingId,
+                                    fallbackSku = issue.sku,
+                                    fallbackTitle = issue.title,
+                                    fallbackPrice = issue.localPrice ?: issue.remotePrice,
+                                    syncRemote = false,
+                                ),
                             )
                         }
                         state.update { current ->

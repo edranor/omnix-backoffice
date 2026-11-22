@@ -669,7 +669,7 @@ private fun MarkdownImageFigure(
         modifier = Modifier
             .widthIn(max = 180.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(Color(0xFFFAFAFA))
+            .background(OmnixColors.SurfaceTint)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp))
             .padding(6.dp),
     ) {

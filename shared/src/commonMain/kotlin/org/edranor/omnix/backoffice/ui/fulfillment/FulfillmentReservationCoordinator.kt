@@ -35,6 +35,21 @@ import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontOrderReque
 import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
 import kotlin.random.Random
 
+data class CreateReservationRequest(
+    val inventoryItemId: String,
+    val itemTitle: String,
+    val sku: String,
+    val agreedPrice: Double,
+    val postageAmount: Double,
+    val paymentMethod: String,
+    val holdDurationDays: Int,
+    val buyerName: String,
+    val buyerEmail: String? = null,
+    val buyerPostalAddress: String? = null,
+    val notes: String? = null,
+    val sourceInquiryId: String? = null,
+)
+
 internal class FulfillmentReservationCoordinator(
     private val repository: BackofficeRepository,
     private val apiClient: StorefrontApiClient,
@@ -45,20 +60,19 @@ internal class FulfillmentReservationCoordinator(
     private val onCloseReservationDialog: () -> Unit,
     private val onReloadData: () -> Unit,
 ) {
-    fun createReservation(
-        inventoryItemId: String,
-        itemTitle: String,
-        sku: String,
-        agreedPrice: Double,
-        postageAmount: Double,
-        paymentMethod: String,
-        holdDurationDays: Int,
-        buyerName: String,
-        buyerEmail: String?,
-        buyerPostalAddress: String?,
-        notes: String?,
-        sourceInquiryId: String?,
-    ) {
+    fun createReservation(request: CreateReservationRequest) {
+        val inventoryItemId = request.inventoryItemId
+        val itemTitle = request.itemTitle
+        val sku = request.sku
+        val agreedPrice = request.agreedPrice
+        val postageAmount = request.postageAmount
+        val paymentMethod = request.paymentMethod
+        val holdDurationDays = request.holdDurationDays
+        val buyerName = request.buyerName
+        val buyerEmail = request.buyerEmail
+        val buyerPostalAddress = request.buyerPostalAddress
+        val notes = request.notes
+        val sourceInquiryId = request.sourceInquiryId
         scope.launch {
             val resId = "res_${Random.nextInt(100000, 999999)}"
             val nowStr = BackofficeRepository.currentIsoTimestamp()
@@ -171,16 +185,18 @@ internal class FulfillmentReservationCoordinator(
 
                 // 2. Synchronize SOLD status across BackOffice DB, Omnix Warehouse DB, and remote Storefront
                 val listing = lifecycleCoordinator.transitionToSold(
-                    inventoryItemId = item.inventory_item_id,
-                    soldPrice = item.agreed_price,
-                    soldDate = nowStr,
-                    soldTo = item.buyer_name,
-                    fallbackSku = item.sku,
-                    fallbackTitle = item.item_title,
-                    currency = item.currency,
-                    baseUrlOverride = sfUrl,
-                    tokenOverride = sfToken,
-                    onRemoteWarning = { remoteWarnings += it },
+                    org.edranor.omnix.backoffice.storefront.domain.TransitionToSoldRequest(
+                        inventoryItemId = item.inventory_item_id,
+                        soldPrice = item.agreed_price,
+                        soldDate = nowStr,
+                        soldTo = item.buyer_name,
+                        fallbackSku = item.sku,
+                        fallbackTitle = item.item_title,
+                        currency = item.currency,
+                        baseUrlOverride = sfUrl,
+                        tokenOverride = sfToken,
+                        onRemoteWarning = { remoteWarnings += it },
+                    ),
                 )
 
                 repository.logSyncEvent(
@@ -490,15 +506,17 @@ internal class FulfillmentReservationCoordinator(
 
             // 2. Synchronize ACTIVE status across BackOffice DB, Omnix Warehouse DB, and remote Storefront
             val listing = lifecycleCoordinator.transitionToActive(
-                inventoryItemId = item.inventory_item_id,
-                timestamp = nowStr,
-                fallbackSku = item.sku,
-                fallbackTitle = item.item_title,
-                fallbackPrice = item.agreed_price,
-                currency = item.currency,
-                baseUrlOverride = sfUrl,
-                tokenOverride = sfToken,
-                onRemoteWarning = { remoteWarnings += it },
+                org.edranor.omnix.backoffice.storefront.domain.TransitionToActiveRequest(
+                    inventoryItemId = item.inventory_item_id,
+                    timestamp = nowStr,
+                    fallbackSku = item.sku,
+                    fallbackTitle = item.item_title,
+                    fallbackPrice = item.agreed_price,
+                    currency = item.currency,
+                    baseUrlOverride = sfUrl,
+                    tokenOverride = sfToken,
+                    onRemoteWarning = { remoteWarnings += it },
+                ),
             )
 
             repository.logSyncEvent(

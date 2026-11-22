@@ -167,7 +167,7 @@ fun HealthIndicatorBar(
                             AmbientActionBadge(
                                 text = driftBadgeText,
                                 bgColor = OmnixColors.ErrorContainer,
-                                borderColor = Color(0xFFEF9A9A),
+                                borderColor = OmnixColors.ErrorBorder,
                                 textColor = OmnixColors.Error,
                                 onClick = { pulseExpanded = true },
                             )
@@ -175,8 +175,8 @@ fun HealthIndicatorBar(
                         if (metrics.shopFloor.activeCheckoutLocks > 0) {
                             AmbientActionBadge(
                                 text = "🔒 ${metrics.shopFloor.activeCheckoutLocks} in checkout",
-                                bgColor = Color(0xFFFFF8E1),
-                                borderColor = Color(0xFFFFE082),
+                                bgColor = OmnixColors.WarningContainerSoft,
+                                borderColor = OmnixColors.WarningBorder,
                                 textColor = OmnixColors.Warning,
                                 onClick = { pulseExpanded = true },
                             )
@@ -184,26 +184,26 @@ fun HealthIndicatorBar(
                         if (metrics.actionQueue.ordersReadyToDispatch > 0) {
                             AmbientActionBadge(
                                 text = "📦 ${metrics.actionQueue.ordersReadyToDispatch} to dispatch",
-                                bgColor = Color(0xFFE8F5E9),
-                                borderColor = Color(0xFFA5D6A7),
-                                textColor = Color(0xFF1B5E20),
+                                bgColor = OmnixColors.SuccessContainer,
+                                borderColor = OmnixColors.SuccessBorder,
+                                textColor = OmnixColors.SuccessDark,
                                 onClick = onNavigateToFulfillment ?: { pulseExpanded = true },
                             )
                         }
                         if (metrics.actionQueue.unreadInquiries > 0) {
                             AmbientActionBadge(
                                 text = "✉️ ${metrics.actionQueue.unreadInquiries} enquiry",
-                                bgColor = Color(0xFFF3E5F5),
-                                borderColor = Color(0xFFCE93D8),
-                                textColor = Color(0xFF6A1B9A),
+                                bgColor = OmnixColors.PurpleContainer,
+                                borderColor = OmnixColors.PurpleBorder,
+                                textColor = OmnixColors.PurpleAccent,
                                 onClick = onNavigateToInquiries ?: { pulseExpanded = true },
                             )
                         }
                         if (metrics.actionQueue.pendingInvoiceRequests > 0) {
                             AmbientActionBadge(
                                 text = "🧾 ${metrics.actionQueue.pendingInvoiceRequests} invoice req",
-                                bgColor = Color(0xFFE3F2FD),
-                                borderColor = Color(0xFF90CAF9),
+                                bgColor = OmnixColors.InfoContainerStrong,
+                                borderColor = OmnixColors.InfoBorder,
                                 textColor = OmnixNavy,
                                 onClick = onNavigateToCustomers ?: { pulseExpanded = true },
                             )
@@ -266,7 +266,7 @@ private fun StorefrontPulseDrawer(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color(0xFFF8FAFC))
+            .background(OmnixColors.SurfaceCanvas)
             .padding(horizontal = Dimens.paddingLarge, vertical = 12.dp),
     ) {
         Row(
@@ -457,7 +457,7 @@ private fun StorefrontPulseDrawer(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(6.dp))
                     .background(OmnixColors.ErrorContainer)
-                    .border(1.dp, Color(0xFFEF9A9A), RoundedCornerShape(6.dp))
+                    .border(1.dp, OmnixColors.ErrorBorder, RoundedCornerShape(6.dp))
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -470,7 +470,7 @@ private fun StorefrontPulseDrawer(
                 Text(
                     text = syncMetrics.driftSummary?.takeIf { it.isNotBlank() } ?: syncMetrics.lastError.orEmpty(),
                     fontSize = 11.sp,
-                    color = Color(0xFFB71C1C),
+                    color = OmnixColors.ErrorDark,
                 )
             }
         }
@@ -482,7 +482,7 @@ private fun StorefrontPulseDrawer(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(6.dp))
                     .background(Color.White)
-                    .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(6.dp))
+                    .border(1.dp, OmnixColors.SurfaceBorderSubtle, RoundedCornerShape(6.dp))
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -495,7 +495,7 @@ private fun StorefrontPulseDrawer(
                 Text(
                     text = metrics.topZeroSearches.joinToString("  •  ") { "\"${it.query}\" (${it.count}x)" },
                     fontSize = 11.sp,
-                    color = Color(0xFF475569),
+                    color = OmnixColors.SlateMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -514,7 +514,7 @@ private fun PulseSectionCard(
         modifier = modifier
             .clip(RoundedCornerShape(8.dp))
             .background(Color.White)
-            .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(8.dp))
+            .border(1.dp, OmnixColors.SurfaceBorderSubtle, RoundedCornerShape(8.dp))
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -522,7 +522,7 @@ private fun PulseSectionCard(
             text = title,
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
-            color = Color(0xFF64748B),
+            color = OmnixColors.SlateMuted,
         )
         Spacer(modifier = Modifier.height(2.dp))
         content()
@@ -548,7 +548,7 @@ private fun PulseMetricRow(
         Text(
             text = label,
             fontSize = 11.sp,
-            color = Color(0xFF334155),
+            color = OmnixColors.SlateDark,
         )
         Text(
             text = value,
@@ -598,18 +598,18 @@ private fun StatusPill(
 ) {
     val bgColor = when {
         !active -> OmnixColors.ErrorContainer
-        warning -> Color(0xFFFFF8E1)
-        else -> Color(0xFFE8F5E9)
+        warning -> OmnixColors.WarningContainerSoft
+        else -> OmnixColors.SuccessContainer
     }
     val borderCol = when {
-        !active -> Color(0xFFEF9A9A)
-        warning -> Color(0xFFFFE082)
-        else -> Color(0xFFA5D6A7)
+        !active -> OmnixColors.ErrorBorder
+        warning -> OmnixColors.WarningBorder
+        else -> OmnixColors.SuccessBorder
     }
     val textCol = when {
-        !active -> Color(0xFFB71C1C)
+        !active -> OmnixColors.ErrorDark
         warning -> OmnixColors.Warning
-        else -> Color(0xFF1B5E20)
+        else -> OmnixColors.SuccessDark
     }
 
     Row(
@@ -645,7 +645,7 @@ private fun StatusDot(active: Boolean, warning: Boolean = false) {
             .background(
                 when {
                     !active -> OmnixColors.Error
-                    warning -> Color(0xFFF57C00)
+                    warning -> OmnixColors.WarningAccent
                     else -> OmnixColors.Success
                 },
             ),

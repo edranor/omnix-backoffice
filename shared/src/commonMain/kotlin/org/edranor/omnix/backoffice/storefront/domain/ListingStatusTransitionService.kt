@@ -25,6 +25,36 @@ import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 
+data class TransitionToSoldRequest(
+    val inventoryItemId: String,
+    val soldPrice: Double?,
+    val soldDate: String = BackofficeRepository.currentIsoTimestamp(),
+    val soldTo: String?,
+    val fallbackSku: String? = null,
+    val fallbackTitle: String? = null,
+    val currency: String? = null,
+    val updateListingAskingPrice: Boolean = false,
+    val syncRemote: Boolean = true,
+    val baseUrlOverride: String? = null,
+    val tokenOverride: String? = null,
+    val onRemoteWarning: ((String) -> Unit)? = null,
+)
+
+data class TransitionToActiveRequest(
+    val inventoryItemId: String,
+    val timestamp: String = BackofficeRepository.currentIsoTimestamp(),
+    val fallbackStorefrontId: String? = null,
+    val fallbackSku: String? = null,
+    val fallbackTitle: String? = null,
+    val fallbackPrice: Double? = null,
+    val currency: String? = null,
+    val expirePendingReservationNotesSuffix: String? = null,
+    val syncRemote: Boolean = true,
+    val baseUrlOverride: String? = null,
+    val tokenOverride: String? = null,
+    val onRemoteWarning: ((String) -> Unit)? = null,
+)
+
 internal class ListingStatusTransitionService(
     private val repository: BackofficeRepository,
     private val warehouseGateway: WarehouseGateway,
@@ -151,20 +181,19 @@ internal class ListingStatusTransitionService(
     /**
      * Transitions an item across all 3 stores to `SOLD`.
      */
-    suspend fun transitionToSold(
-        inventoryItemId: String,
-        soldPrice: Double?,
-        soldDate: String = BackofficeRepository.currentIsoTimestamp(),
-        soldTo: String?,
-        fallbackSku: String? = null,
-        fallbackTitle: String? = null,
-        currency: String? = null,
-        updateListingAskingPrice: Boolean = false,
-        syncRemote: Boolean = true,
-        baseUrlOverride: String? = null,
-        tokenOverride: String? = null,
-        onRemoteWarning: ((String) -> Unit)? = null,
-    ): Storefront_listing? {
+    suspend fun transitionToSold(request: TransitionToSoldRequest): Storefront_listing? {
+        val inventoryItemId = request.inventoryItemId
+        val soldPrice = request.soldPrice
+        val soldDate = request.soldDate
+        val soldTo = request.soldTo
+        val fallbackSku = request.fallbackSku
+        val fallbackTitle = request.fallbackTitle
+        val currency = request.currency
+        val updateListingAskingPrice = request.updateListingAskingPrice
+        val syncRemote = request.syncRemote
+        val baseUrlOverride = request.baseUrlOverride
+        val tokenOverride = request.tokenOverride
+        val onRemoteWarning = request.onRemoteWarning
         val listing = repository.getListing(inventoryItemId)
         repository.updateListingStatus(
             inventoryItemId = inventoryItemId,
@@ -212,20 +241,19 @@ internal class ListingStatusTransitionService(
     /**
      * Transitions an item across all 3 stores back to `ACTIVE` (for sale), e.g., when releasing a hold or relisting.
      */
-    suspend fun transitionToActive(
-        inventoryItemId: String,
-        timestamp: String = BackofficeRepository.currentIsoTimestamp(),
-        fallbackStorefrontId: String? = null,
-        fallbackSku: String? = null,
-        fallbackTitle: String? = null,
-        fallbackPrice: Double? = null,
-        currency: String? = null,
-        expirePendingReservationNotesSuffix: String? = null,
-        syncRemote: Boolean = true,
-        baseUrlOverride: String? = null,
-        tokenOverride: String? = null,
-        onRemoteWarning: ((String) -> Unit)? = null,
-    ): Storefront_listing? {
+    suspend fun transitionToActive(request: TransitionToActiveRequest): Storefront_listing? {
+        val inventoryItemId = request.inventoryItemId
+        val timestamp = request.timestamp
+        val fallbackStorefrontId = request.fallbackStorefrontId
+        val fallbackSku = request.fallbackSku
+        val fallbackTitle = request.fallbackTitle
+        val fallbackPrice = request.fallbackPrice
+        val currency = request.currency
+        val expirePendingReservationNotesSuffix = request.expirePendingReservationNotesSuffix
+        val syncRemote = request.syncRemote
+        val baseUrlOverride = request.baseUrlOverride
+        val tokenOverride = request.tokenOverride
+        val onRemoteWarning = request.onRemoteWarning
         val listing = repository.getListing(inventoryItemId)
         repository.updateListingStatus(
             inventoryItemId = inventoryItemId,

@@ -470,14 +470,16 @@ class ListingsViewModel(
 
             var remoteWarning: String? = null
             lifecycleCoordinator.transitionToSold(
-                inventoryItemId = inventoryItemId,
-                soldPrice = effectivePrice,
-                soldDate = nowStr,
-                soldTo = "BackOffice Manual Sale",
-                fallbackSku = listing?.sku ?: whItem?.sku,
-                fallbackTitle = listing?.listing_title_override ?: whItem?.title,
-                updateListingAskingPrice = true,
-                onRemoteWarning = { remoteWarning = it },
+                org.edranor.omnix.backoffice.storefront.domain.TransitionToSoldRequest(
+                    inventoryItemId = inventoryItemId,
+                    soldPrice = effectivePrice,
+                    soldDate = nowStr,
+                    soldTo = "BackOffice Manual Sale",
+                    fallbackSku = listing?.sku ?: whItem?.sku,
+                    fallbackTitle = listing?.listing_title_override ?: whItem?.title,
+                    updateListingAskingPrice = true,
+                    onRemoteWarning = { remoteWarning = it },
+                ),
             )
             val displayRef = resolveListingDisplayRef(inventoryItemId, listing)
             repository.logSyncEvent(
@@ -540,10 +542,12 @@ class ListingsViewModel(
 
             var remoteWarning: String? = null
             val listing = lifecycleCoordinator.transitionToActive(
-                inventoryItemId = inventoryItemId,
-                timestamp = nowStr,
-                expirePendingReservationNotesSuffix = "[Hold Released from Listings]",
-                onRemoteWarning = { remoteWarning = it },
+                org.edranor.omnix.backoffice.storefront.domain.TransitionToActiveRequest(
+                    inventoryItemId = inventoryItemId,
+                    timestamp = nowStr,
+                    expirePendingReservationNotesSuffix = "[Hold Released from Listings]",
+                    onRemoteWarning = { remoteWarning = it },
+                ),
             )
 
             warehouseGateway.addProvenanceNote(
@@ -580,9 +584,11 @@ class ListingsViewModel(
 
             var remoteWarning: String? = null
             val listing = lifecycleCoordinator.transitionToActive(
-                inventoryItemId = inventoryItemId,
-                timestamp = nowStr,
-                onRemoteWarning = { remoteWarning = it },
+                org.edranor.omnix.backoffice.storefront.domain.TransitionToActiveRequest(
+                    inventoryItemId = inventoryItemId,
+                    timestamp = nowStr,
+                    onRemoteWarning = { remoteWarning = it },
+                ),
             )
 
             warehouseGateway.addProvenanceNote(

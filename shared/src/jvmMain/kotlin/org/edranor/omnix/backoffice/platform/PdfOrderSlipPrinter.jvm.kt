@@ -188,7 +188,7 @@ class PdfOrderSlipPrinter : DocumentPrinter {
                     printPdfFile(targetFile, printerName)
                 } finally {
                     if (isTemp) {
-                        try { targetFile.delete() } catch (e: Exception) { org.edranor.omnix.backoffice.util.BackofficeLogger.warn("PdfOrderSlipPrinter", "Failed to delete temp PDF '${targetFile.name}': ${e.message ?: e::class.simpleName}", e) }
+                        try { targetFile.delete() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { org.edranor.omnix.backoffice.util.BackofficeLogger.warn("PdfOrderSlipPrinter", "Failed to delete temp PDF '${targetFile.name}': ${e.message ?: e::class.simpleName}", e) }
                     }
                 }
             } else {
@@ -259,7 +259,7 @@ class PdfOrderSlipPrinter : DocumentPrinter {
                     printPdfFile(targetFile, printerName)
                 } finally {
                     if (isTemp) {
-                        try { targetFile.delete() } catch (e: Exception) { org.edranor.omnix.backoffice.util.BackofficeLogger.warn("PdfOrderSlipPrinter", "Failed to delete temp PDF '${targetFile.name}': ${e.message ?: e::class.simpleName}", e) }
+                        try { targetFile.delete() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { org.edranor.omnix.backoffice.util.BackofficeLogger.warn("PdfOrderSlipPrinter", "Failed to delete temp PDF '${targetFile.name}': ${e.message ?: e::class.simpleName}", e) }
                     }
                 }
             } else {

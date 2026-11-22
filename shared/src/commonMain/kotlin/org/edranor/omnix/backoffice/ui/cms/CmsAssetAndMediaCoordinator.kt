@@ -116,6 +116,8 @@ internal class CmsAssetAndMediaCoordinator(
                         imageCache[key] = bytes
                         return bytes
                     }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     BackofficeLogger.warn("CmsAssetAndMediaCoordinator", "Failed to read local CMS static image '$key': ${e.message ?: e::class.simpleName}", e)
                     return null

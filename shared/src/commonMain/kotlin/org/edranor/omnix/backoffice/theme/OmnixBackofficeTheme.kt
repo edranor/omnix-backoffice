@@ -64,7 +64,9 @@ object OmnixColors {
     val SuccessBorder = Color(0xFFA5D6A7)
 
     val Warning = Color(0xFFE65100)
+    val WarningDark = Color(0xFFBF360C)
     val WarningAccent = Color(0xFFF57C00)
+    val WarningAmber = Color(0xFFF57F17)
     val WarningContainer = Color(0xFFFFF3E0)
     val WarningContainerSoft = Color(0xFFFFF8E1)
     val WarningBorder = Color(0xFFFFE082)
@@ -77,17 +79,54 @@ object OmnixColors {
 
     val Info = Color(0xFF1565C0)
     val InfoContainer = Color(0xFFEFF6FF)
+    val InfoContainerStrong = Color(0xFFE3F2FD)
+    val InfoBorder = Color(0xFF90CAF9)
     val TealDark = Color(0xFF00695C)
+    val TealAccent = Color(0xFF00796B)
     val PurpleAccent = Color(0xFF6A1B9A)
+    val PurpleText = Color(0xFF7B1FA2)
+    val PurpleContainer = Color(0xFFF3E5F5)
+    val PurpleBorder = Color(0xFFCE93D8)
+    val DeepPurple = Color(0xFF512DA8)
+    val DeepPurpleContainer = Color(0xFFEDE7F6)
     val Slate = Color(0xFF546E7A)
+    val SlateDark = Color(0xFF334155)
+    val SlateMedium = Color(0xFF475569)
+    val SlateMuted = Color(0xFF64748B)
 
     // Neutral surfaces & text
+    val SurfaceBackground = Color(0xFFF8FAFD)
+    val SurfaceCanvas = Color(0xFFF8FAFC)
     val SurfaceMuted = Color(0xFFF0F4FA)
     val SurfaceSubtle = Color(0xFFF1F5F9)
     val SurfaceTint = Color(0xFFFAFAFA)
+    val SurfaceBorderSubtle = Color(0xFFE2E8F0)
     val NeutralPillBg = EndedPillBg
     val NeutralText = Color(0xFF424242)
+    val NeutralMuted = Color(0xFF757575)
     val InkDark = Color(0xFF212121)
+}
+
+/**
+ * Storefront CMS theme preset color swatches centralized in the theme layer.
+ */
+data class StorefrontThemeSwatch(
+    val code: String,
+    val title: String,
+    val primary: Color,
+    val secondary: Color,
+)
+
+object StorefrontThemeSwatches {
+    val presets: List<StorefrontThemeSwatch> = listOf(
+        StorefrontThemeSwatch("OMNIX_CLASSIC", "Omnix Classic", OmnixNavy, OmnixBlue),
+        StorefrontThemeSwatch("DARK_VELVET", "Dark Velvet", Color(0xFF1B4D3E), OmnixColors.Success),
+        StorefrontThemeSwatch("ROYAL_GOLD", "Royal Gold", Color(0xFF8B0000), Color(0xFFDAA520)),
+        StorefrontThemeSwatch("HERITAGE_GOLD", "Heritage Gold", Color(0xFF78350F), Color(0xFFB45309)),
+        StorefrontThemeSwatch("ROYAL_NAVY", "Royal Navy", Color(0xFF1E3A8A), Color(0xFF1D4ED8)),
+        StorefrontThemeSwatch("PHILATELIC_CRIMSON", "Philatelic Crimson", Color(0xFF881337), Color(0xFF9F1239)),
+        StorefrontThemeSwatch("SLATE_MODERN", "Slate Modern", Color(0xFF1E293B), OmnixColors.SlateDark),
+    )
 }
 
 private val LightColorScheme = lightColorScheme(

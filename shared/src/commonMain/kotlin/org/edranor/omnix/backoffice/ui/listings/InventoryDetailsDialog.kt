@@ -644,8 +644,8 @@ internal fun InventoryImageLightboxDialog(
                         ) {
                             StatusBadge(
                                 label = if (currentImage.isPrimary) "Primary" else "Additional",
-                                containerColor = if (currentImage.isPrimary) OmnixNavy.copy(alpha = 0.12f) else Color(0xFFEEEEEE),
-                                contentColor = if (currentImage.isPrimary) OmnixNavy else Color(0xFF424242),
+                                containerColor = if (currentImage.isPrimary) OmnixNavy.copy(alpha = 0.12f) else OmnixColors.NeutralPillBg,
+                                contentColor = if (currentImage.isPrimary) OmnixNavy else OmnixColors.NeutralText,
                             )
                             Text(
                                 text = itemTitle,
@@ -704,7 +704,7 @@ internal fun InventoryImageLightboxDialog(
                         Text(
                             text = currentImage.caption,
                             fontSize = 12.sp,
-                            color = Color(0xFF424242),
+                            color = OmnixColors.NeutralText,
                             textAlign = TextAlign.Center,
                             modifier = Modifier
                                 .fillMaxWidth()

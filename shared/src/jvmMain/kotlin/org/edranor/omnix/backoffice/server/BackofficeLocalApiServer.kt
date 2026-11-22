@@ -264,13 +264,15 @@ class BackofficeLocalApiServer(
             }
 
             val outcome = lifecycleCoordinator.updateListingPayload(
-                payload = payload,
-                storefrontListingIdHint = id,
-                validateInput = true,
-                syncImages = true,
-                failOnRemoteError = true,
-                baseUrlOverride = storefrontBaseUrlProvider(),
-                tokenOverride = storefrontTokenProvider(),
+                org.edranor.omnix.backoffice.storefront.domain.UpdateListingPayloadRequest(
+                    payload = payload,
+                    storefrontListingIdHint = id,
+                    validateInput = true,
+                    syncImages = true,
+                    failOnRemoteError = true,
+                    baseUrlOverride = storefrontBaseUrlProvider(),
+                    tokenOverride = storefrontTokenProvider(),
+                ),
             )
             when (outcome) {
                 is ListingUpdateOutcome.Updated -> {

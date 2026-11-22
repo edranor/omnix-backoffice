@@ -486,6 +486,8 @@ class StorefrontApiClient(
         if (response.status == HttpStatusCode.OK) {
             val msg = try {
                 json.parseToJsonElement(body).jsonObject["message"]?.jsonPrimitive?.content ?: body
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 org.edranor.omnix.backoffice.util.BackofficeLogger.debug("StorefrontApiClient", "Non-JSON test-email response body: ${e.message ?: e::class.simpleName}")
                 body

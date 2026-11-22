@@ -592,7 +592,7 @@ private fun PackingSlipTemplatePanel(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(4.dp))
-                            .background(Color(0xFFF8FAFD))
+                            .background(OmnixColors.SurfaceBackground)
                             .padding(8.dp),
                     ) {
                         Column {

@@ -18,6 +18,7 @@
 package org.edranor.omnix.backoffice.ui.cms
 
 import org.edranor.omnix.backoffice.theme.OmnixColors
+import org.edranor.omnix.backoffice.theme.StorefrontThemeSwatches
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -188,15 +189,9 @@ private fun ThemePresetsSection(
     Text(text = "Theme Preset & Color Scheme", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
     Spacer(modifier = Modifier.height(Dimens.spacingMedium))
 
-    val themePresets = listOf(
-        Triple("OMNIX_CLASSIC", "Omnix Classic", Pair(Color(0xFF041E49), Color(0xFF1976D2))),
-        Triple("DARK_VELVET", "Dark Velvet", Pair(Color(0xFF1B4D3E), Color(0xFF2E7D32))),
-        Triple("ROYAL_GOLD", "Royal Gold", Pair(Color(0xFF8B0000), Color(0xFFDAA520))),
-        Triple("HERITAGE_GOLD", "Heritage Gold", Pair(Color(0xFF78350F), Color(0xFFB45309))),
-        Triple("ROYAL_NAVY", "Royal Navy", Pair(Color(0xFF1E3A8A), Color(0xFF1D4ED8))),
-        Triple("PHILATELIC_CRIMSON", "Philatelic Crimson", Pair(Color(0xFF881337), Color(0xFF9F1239))),
-        Triple("SLATE_MODERN", "Slate Modern", Pair(Color(0xFF1E293B), Color(0xFF334155))),
-    )
+    val themePresets = StorefrontThemeSwatches.presets.map {
+        Triple(it.code, it.title, Pair(it.primary, it.secondary))
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(Dimens.spacingSmall)) {
         themePresets.chunked(4).forEach { rowPresets ->

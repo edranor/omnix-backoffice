@@ -390,7 +390,7 @@ private fun WarehouseDatabaseSection(
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(8.dp))
-                .background(if (state.isWarehouseConnected) Color(0xFFE8F5E9) else Color(0xFFFFEBEE))
+                .background(if (state.isWarehouseConnected) OmnixColors.SuccessContainer else OmnixColors.ErrorContainer)
                 .padding(horizontal = 14.dp, vertical = 12.dp),
         ) {
             Text(
