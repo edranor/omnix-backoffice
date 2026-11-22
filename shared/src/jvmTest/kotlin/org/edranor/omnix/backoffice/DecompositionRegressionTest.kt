@@ -1264,6 +1264,11 @@ class DecompositionRegressionTest {
             "jvmMain/kotlin/org/edranor/omnix/backoffice/platform/SqliteDatabaseBackupManager.jvm.kt" to 850,
             "jvmMain/kotlin/org/edranor/omnix/backoffice/warehouse/SqliteWarehouseGateway.jvm.kt" to 500,
             "commonMain/kotlin/org/edranor/omnix/backoffice/ui/settings/TemplatesLayoutTab.kt" to 700,
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/cms/StorefrontCmsViewModel.kt" to 720,
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/fulfillment/FulfillmentViewModel.kt" to 560,
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/settings/ConnectivitySettingsTab.kt" to 680,
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/customers/CustomersScreen.kt" to 420,
+            "commonMain/kotlin/org/edranor/omnix/backoffice/storefront/domain/ListingLifecycleCoordinator.kt" to 880,
         )
         for ((relPath, maxLines) in boundedFiles) {
             val file = File(sharedRoot, relPath)

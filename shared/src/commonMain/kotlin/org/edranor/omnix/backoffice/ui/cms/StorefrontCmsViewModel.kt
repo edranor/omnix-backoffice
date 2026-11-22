@@ -46,116 +46,6 @@ import org.edranor.omnix.backoffice.platform.PlatformCrypto
 import org.edranor.omnix.backoffice.platform.PlatformFiles
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontTermsPage
 
-data class StorefrontCmsUiState(
-    val selectedTab: Int = 0, // 0 = Branding, 1 = Pages (Markdown), 2 = Price Bands
-    val selectedPageTab: Int = 0, // 0 = About Us, 1 = Terms, 2 = Contact
-
-    // Branding
-    val storeName: String = "Omnix Collectibles",
-    val tagline: String = "Curated Rare Collectibles, Historical Artifacts & Ephemera",
-    val publicUrl: String = "",
-    val themePreset: String = "OMNIX_CLASSIC",
-    val accentColorHex: String = "#041E49",
-    val logoImageHash: String = "",
-    val heroBannerImageHash: String = "",
-
-    // About Us
-    val aboutHeadline: String = "About Our Collection",
-    val aboutMarkdown: String = """
-# Welcome to Omnix Collectibles
-
-We specialise in curated historical collectibles, rare items, and philatelic, numismatic, card, and ephemera collections.
-
-### Authentication & Standards
-Every piece in our inventory has been carefully inspected for authenticity, condition, and provenance.
-
-- Lifetime guarantee of authenticity.
-- High-resolution photographic provenance archive.
-- Dedicated specialist handling across coins, stamps, cards, and ephemera.
-    """.trimIndent(),
-
-    // Terms
-    val termsHeadline: String = "Terms of Sale & Guarantee",
-    val termsMarkdown: String = """
-### Authenticity Guarantee
-All items offered are unconditional lifetime guaranteed authentic without time limit.
-
-### Payment Directives
-- **Cheques & Postal Orders**: Please allow 3-5 banking days for clearance prior to dispatch.
-- **BACS Wire**: Same-day dispatch upon settlement confirmation.
-    """.trimIndent(),
-    val shippingAndReturnsMarkdown: String = """
-### Flat-Rate Postage & Packaging
-- **£1.25**: Royal Mail 1st Class (UK only)
-- **£2.95**: Royal Mail Signed For (UK only)
-- **£4.00**: Royal Mail (Europe)
-- **£6.00**: Royal Mail (Rest of the World)
-
-### Postal Risk Notice (Russia)
-Unfortunately I can no longer, because of losses in the post, send items to Russia unless it is clearly understood that the buyer stands all losses.
-
-### 14-Day Inspection Return Window
-Items may be returned in original unaltered state within 14 days for full refund less shipping.
-    """.trimIndent(),
-    val requireTermsAcknowledgement: Boolean = true,
-    val shippingRateOptions: List<ShippingRateOption> = ShippingRateConfig.defaultShippingRateOptions(),
-    val shippingUkRate: Double = 1.25,
-    val shippingEuropeRate: Double = 4.00,
-    val shippingRowRate: Double = 6.00,
-    val restrictedDestinationNotice: String = "Unfortunately I can no longer because of losses in the post send items to Russia unless it is clearly understood that the buyer stands all losses.",
-    val enableStripe: Boolean = true,
-    val enablePaypal: Boolean = true,
-    val enableInvoice: Boolean = true,
-
-    // Online Payments & Gateway Credentials
-    val paypalEnvironment: String = "sandbox", // "sandbox" or "production"
-    val paypalClientId: String = "",
-    val paypalClientSecret: String = "",
-    val stripePublishableKey: String = "",
-    val stripeSecretKey: String = "",
-
-    // Email (SMTP) Configuration
-    val smtpHost: String = "",
-    val smtpPort: String = "465",
-    val smtpSecure: Boolean = true,
-    val smtpUser: String = "",
-    val smtpPass: String = "",
-    val smtpFrom: String = "",
-
-    // Contact
-    val contactHeadline: String = "Enquiries & Physical Remittance",
-    val contactMarkdown: String = """
-### Physical Remittance Address
-Cheques, Postal Orders, and postal correspondence should be remitted to:
-
-**Omnix Collectibles**
-Suite 42, St. George's House
-London, WC2N 5DU, United Kingdom
-
-*Please note: Public visits to our security vaults are by advance appointment only.*
-    """.trimIndent(),
-    val publicEmail: String = "curator@omnix.store",
-    val locationSummary: String = "London, United Kingdom",
-    val enableInquiryForm: Boolean = true,
-
-    // Price Bands
-    val priceBands: List<PriceBandConfig> = listOf(
-        PriceBandConfig(label = "Entry / Budget (< £50)", min = 0.0, max = 50.0),
-        PriceBandConfig(label = "Mid-Tier (£50 - £250)", min = 50.0, max = 250.0),
-        PriceBandConfig(label = "Premium Cabinet (£250 - £1,000)", min = 250.0, max = 1000.0),
-        PriceBandConfig(label = "Rarities & Museum Tier (£1,000+)", min = 1000.0, max = null),
-    ),
-
-    val isLoading: Boolean = false,
-    val isSaving: Boolean = false,
-    val isUploadingImage: Boolean = false,
-    val feedbackMessage: String? = null,
-    val isError: Boolean = false,
-    val isSendingTestEmail: Boolean = false,
-    val testEmailFeedback: String? = null,
-    val isTestEmailError: Boolean = false,
-)
-
 class StorefrontCmsViewModel(
     private val repository: BackofficeRepository,
     private val apiClient: StorefrontApiClient,
@@ -166,8 +56,13 @@ class StorefrontCmsViewModel(
     }
     private val _uiState = MutableStateFlow(StorefrontCmsUiState())
     val uiState: StateFlow<StorefrontCmsUiState> = _uiState.asStateFlow()
-    private val imageCache = PlatformCollections.createConcurrentMap<String, ByteArray>()
     private val saveMutex = Mutex()
+    internal val mediaCoordinator = CmsAssetAndMediaCoordinator(
+        repository = repository,
+        apiClient = apiClient,
+        uiState = _uiState,
+        scope = scope,
+    )
 
     init {
         loadConfig()
@@ -525,38 +420,7 @@ class StorefrontCmsViewModel(
     private suspend fun cacheMissingCmsAssets(
         baseUrl: String,
         payload: StorefrontConfigPayload,
-    ) {
-        val hashes = linkedSetOf<String>()
-        fun addHash(raw: String?) {
-            val cleaned = raw?.trim()
-                ?.removePrefix("/api/v1/images/")
-                ?.substringBefore("?")
-                ?.trim()
-                ?: return
-            if (cleaned.length >= 16 && !cleaned.contains('/')) {
-                hashes.add(cleaned)
-            }
-        }
-        addHash(payload.branding.logoImageHash)
-        addHash(payload.branding.heroBannerImageHash)
-        val regex = Regex("/api/v1/images/([A-Za-z0-9_-]{16,128})")
-        listOf(
-            payload.aboutPage.bodyMarkdown,
-            payload.termsPage.termsMarkdown,
-            payload.termsPage.shippingAndReturnsMarkdown,
-            payload.contactPage.bodyMarkdown,
-        ).forEach { md ->
-            regex.findAll(md).forEach { addHash(it.groupValues[1]) }
-        }
-        for (hash in hashes) {
-            if (repository.getCmsAssetBytes(hash) == null) {
-                val bytes = apiClient.fetchImageBytes(baseUrl, hash).getOrNull()
-                if (bytes != null && bytes.isNotEmpty()) {
-                    repository.saveCmsAsset(hash = hash, data = bytes)
-                }
-            }
-        }
-    }
+    ) = mediaCoordinator.cacheMissingCmsAssets(baseUrl, payload)
 
     fun saveAndPublish() {
         scope.launch {
@@ -778,306 +642,28 @@ class StorefrontCmsViewModel(
         _uiState.update { it.copy(testEmailFeedback = null, isTestEmailError = false) }
     }
 
-    suspend fun loadPreviewImageBytes(pathOrUrl: String): ByteArray? {
-        val key = pathOrUrl.trim()
-        if (key.isEmpty()) return null
-        imageCache[key]?.let { return it }
-
-        val cleanHash = key.removePrefix("/api/v1/images/").substringBefore("?").trim()
-        if (cleanHash.isNotEmpty()) {
-            val localAsset = repository.getCmsAssetBytes(cleanHash)
-            if (localAsset != null && localAsset.isNotEmpty()) {
-                imageCache[key] = localAsset
-                imageCache[cleanHash] = localAsset
-                imageCache["/api/v1/images/$cleanHash"] = localAsset
-                return localAsset
-            }
-        }
-
-        val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)?.takeIf { it.isNotBlank() } ?: "http://localhost:5173"
-        val fetched = apiClient.fetchImageBytes(baseUrl, key).getOrNull()
-        if (fetched != null && fetched.isNotEmpty()) {
-            imageCache[key] = fetched
-            if (cleanHash.length >= 16 && !cleanHash.contains('/')) {
-                repository.saveCmsAsset(hash = cleanHash, data = fetched)
-            }
-            return fetched
-        }
-
-        // Local static fallback if path starts with "/" (confined to sibling static directory)
-        if (key.startsWith("/")) {
-            val staticRoot = "../omnix-storefront/static"
-            if (PlatformFiles.exists(staticRoot) && PlatformFiles.isDirectory(staticRoot)) {
-                try {
-                    val canonicalRoot = PlatformFiles.canonicalPath(staticRoot)
-                    val candidatePath = PlatformFiles.canonicalPath(PlatformFiles.resolveChild(staticRoot, key.removePrefix("/")))
-                    val isInsideRoot = candidatePath == canonicalRoot ||
-                        candidatePath.startsWith("$canonicalRoot/") ||
-                        candidatePath.startsWith("$canonicalRoot\\")
-                    if (isInsideRoot && PlatformFiles.exists(candidatePath) && PlatformFiles.isFile(candidatePath)) {
-                        val bytes = PlatformFiles.readBytes(candidatePath)
-                        imageCache[key] = bytes
-                        return bytes
-                    }
-                } catch (e: Exception) {
-                    org.edranor.omnix.backoffice.util.BackofficeLogger.warn("StorefrontCmsViewModel", "Failed to read local CMS static image '$key': ${e.message ?: e::class.simpleName}", e)
-                    return null
-                }
-            }
-        }
-        return null
-    }
-
-    private fun computeSha256Hex(bytes: ByteArray): String =
-        PlatformCrypto.sha256Hex(bytes)
-
-    private fun detectMimeType(fileName: String): String {
-        val lower = fileName.lowercase()
-        return when {
-            lower.endsWith(".png") -> "image/png"
-            lower.endsWith(".webp") -> "image/webp"
-            lower.endsWith(".gif") -> "image/gif"
-            else -> "image/jpeg"
-        }
-    }
+    suspend fun loadPreviewImageBytes(pathOrUrl: String): ByteArray? =
+        mediaCoordinator.loadPreviewImageBytes(pathOrUrl)
 
     fun uploadAndInsertMarkdownImage(
         filePath: String,
         caption: String = "",
         floatRight: Boolean = true,
-    ) {
-        scope.launch {
-            val cleanPath = filePath.trim()
-            if (!PlatformFiles.exists(cleanPath) || !PlatformFiles.isFile(cleanPath)) {
-                _uiState.update {
-                    it.copy(
-                        feedbackMessage = "Selected image file not found: $filePath",
-                        isError = true,
-                    )
-                }
-                return@launch
-            }
-
-            _uiState.update {
-                it.copy(
-                    isUploadingImage = true,
-                    feedbackMessage = "Uploading image to Storefront...",
-                    isError = false,
-                )
-            }
-
-            try {
-                val bytes = PlatformFiles.readBytes(cleanPath)
-                val hash = computeSha256Hex(bytes)
-                val fileName = cleanPath.substringAfterLast('/').substringAfterLast('\\')
-                val mimeType = detectMimeType(fileName)
-                val imagePath = "/api/v1/images/$hash"
-
-                // Persist locally in BackOffice DB + memory cache immediately
-                repository.saveCmsAsset(hash = hash, contentType = mimeType, data = bytes)
-                imageCache[imagePath] = bytes
-                imageCache[hash] = bytes
-
-                val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
-                val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
-                if (!baseUrl.isNullOrBlank() && !token.isNullOrBlank()) {
-                    val uploadRes = apiClient.uploadImage(baseUrl, token, hash, bytes, mimeType)
-                    if (uploadRes.isFailure) {
-                        _uiState.update {
-                            it.copy(
-                                isUploadingImage = false,
-                                feedbackMessage = "Failed to upload image to Storefront: ${uploadRes.exceptionOrNull()?.message}",
-                                isError = true,
-                            )
-                        }
-                        return@launch
-                    }
-                }
-
-                val cleanCaption = caption.trim().ifBlank {
-                    fileName.substringBeforeLast('.').replace('-', ' ').replace('_', ' ')
-                }
-                val altSpec = if (floatRight) "$cleanCaption|float" else cleanCaption
-                val markdownTag = "![$altSpec]($imagePath)"
-
-                _uiState.update { current ->
-                    when (current.selectedPageTab) {
-                        0 -> {
-                            val updatedMd = if (current.aboutMarkdown.isBlank()) {
-                                markdownTag
-                            } else {
-                                "$markdownTag\n\n${current.aboutMarkdown.trimStart()}"
-                            }
-                            current.copy(
-                                aboutMarkdown = updatedMd,
-                                isUploadingImage = false,
-                                feedbackMessage = "Image uploaded and inserted into About Us page. Click 'Save & Publish' to publish.",
-                                isError = false,
-                            )
-                        }
-                        1 -> {
-                            val updatedMd = if (current.termsMarkdown.isBlank()) {
-                                markdownTag
-                            } else {
-                                "${current.termsMarkdown.trimEnd()}\n\n$markdownTag"
-                            }
-                            current.copy(
-                                termsMarkdown = updatedMd,
-                                isUploadingImage = false,
-                                feedbackMessage = "Image uploaded and inserted into Terms page. Click 'Save & Publish' to publish.",
-                                isError = false,
-                            )
-                        }
-                        else -> {
-                            val updatedMd = if (current.contactMarkdown.isBlank()) {
-                                markdownTag
-                            } else {
-                                "${current.contactMarkdown.trimEnd()}\n\n$markdownTag"
-                            }
-                            current.copy(
-                                contactMarkdown = updatedMd,
-                                isUploadingImage = false,
-                                feedbackMessage = "Image uploaded and inserted into Contact page. Click 'Save & Publish' to publish.",
-                                isError = false,
-                            )
-                        }
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isUploadingImage = false,
-                        feedbackMessage = "Error reading or uploading image: ${e.message}",
-                        isError = true,
-                    )
-                }
-            }
-        }
-    }
+    ) = mediaCoordinator.uploadAndInsertMarkdownImage(
+        filePath = filePath,
+        caption = caption,
+        floatRight = floatRight,
+    )
 
     fun uploadBrandingImage(
         filePath: String,
         isHeroBanner: Boolean,
-    ) {
-        scope.launch {
-            val cleanPath = filePath.trim()
-            if (!PlatformFiles.exists(cleanPath) || !PlatformFiles.isFile(cleanPath)) {
-                _uiState.update {
-                    it.copy(
-                        feedbackMessage = "Selected image file not found: $filePath",
-                        isError = true,
-                    )
-                }
-                return@launch
-            }
-
-            _uiState.update {
-                it.copy(
-                    isUploadingImage = true,
-                    feedbackMessage = "Uploading ${if (isHeroBanner) "hero banner" else "logo"} image to Storefront...",
-                    isError = false,
-                )
-            }
-
-            try {
-                val bytes = PlatformFiles.readBytes(cleanPath)
-                val hash = computeSha256Hex(bytes)
-                val fileName = cleanPath.substringAfterLast('/').substringAfterLast('\\')
-                val mimeType = detectMimeType(fileName)
-                repository.saveCmsAsset(hash = hash, contentType = mimeType, data = bytes)
-                imageCache[hash] = bytes
-                imageCache["/api/v1/images/$hash"] = bytes
-
-                val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
-                val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
-                if (!baseUrl.isNullOrBlank() && !token.isNullOrBlank()) {
-                    val uploadRes = apiClient.uploadImage(baseUrl, token, hash, bytes, mimeType)
-                    if (uploadRes.isFailure) {
-                        _uiState.update {
-                            it.copy(
-                                isUploadingImage = false,
-                                feedbackMessage = "Failed to upload image to Storefront: ${uploadRes.exceptionOrNull()?.message}",
-                                isError = true,
-                            )
-                        }
-                        return@launch
-                    }
-                }
-
-                _uiState.update { current ->
-                    if (isHeroBanner) {
-                        current.copy(
-                            heroBannerImageHash = hash,
-                            isUploadingImage = false,
-                            feedbackMessage = "Hero Banner uploaded (Hash: ${hash.take(12)}...). Click 'Save & Publish' to apply.",
-                            isError = false,
-                        )
-                    } else {
-                        current.copy(
-                            logoImageHash = hash,
-                            isUploadingImage = false,
-                            feedbackMessage = "Logo uploaded (Hash: ${hash.take(12)}...). Click 'Save & Publish' to apply.",
-                            isError = false,
-                        )
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        isUploadingImage = false,
-                        feedbackMessage = "Error reading or uploading image: ${e.message}",
-                        isError = true,
-                    )
-                }
-            }
-        }
-    }
+    ) = mediaCoordinator.uploadBrandingImage(
+        filePath = filePath,
+        isHeroBanner = isHeroBanner,
+    )
 
     fun dismissFeedback() {
         _uiState.update { it.copy(feedbackMessage = null) }
     }
-}
-
-internal data class MarkdownImageMeta(
-    val caption: String,
-    val floatRight: Boolean,
-    val url: String,
-)
-
-private val markdownImageLineRegex = Regex("""^!\[(.*?)\]\((.*?)\)$""")
-
-internal fun extractFirstMarkdownImageMeta(markdown: String): MarkdownImageMeta? {
-    for (line in markdown.lineSequence()) {
-        val match = markdownImageLineRegex.matchEntire(line.trim()) ?: continue
-        val rawAlt = match.groupValues[1]
-        val url = match.groupValues[2].trim()
-        val altParts = rawAlt.split("|")
-        val caption = altParts.firstOrNull()?.trim() ?: ""
-        val modifier = altParts.getOrNull(1)?.trim()?.lowercase()
-        val floatRight = modifier == "float" || modifier == "right"
-        return MarkdownImageMeta(caption = caption, floatRight = floatRight, url = url)
-    }
-    return null
-}
-
-internal fun updateFirstMarkdownImageMeta(
-    markdown: String,
-    caption: String,
-    floatRight: Boolean,
-): String {
-    val lines = markdown.split("\n").toMutableList()
-    for (i in lines.indices) {
-        val trimmed = lines[i].trim()
-        val match = markdownImageLineRegex.matchEntire(trimmed) ?: continue
-        val url = match.groupValues[2].trim()
-        val cleanCaption = caption.trim()
-        val altSpec = if (floatRight) "$cleanCaption|float" else cleanCaption
-        lines[i] = "![$altSpec]($url)"
-        return lines.joinToString("\n")
-    }
-    return markdown
 }

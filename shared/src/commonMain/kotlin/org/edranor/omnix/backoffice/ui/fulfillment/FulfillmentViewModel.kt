@@ -74,6 +74,17 @@ class FulfillmentViewModel(
     private val _uiState = MutableStateFlow(FulfillmentUiState())
     val uiState: StateFlow<FulfillmentUiState> = _uiState.asStateFlow()
 
+    internal val reservationCoordinator = FulfillmentReservationCoordinator(
+        repository = repository,
+        apiClient = apiClient,
+        lifecycleCoordinator = lifecycleCoordinator,
+        json = json,
+        uiState = _uiState,
+        scope = scope,
+        onCloseReservationDialog = ::closeReservationDialog,
+        onReloadData = ::loadData,
+    )
+
     internal val documentCoordinator = FulfillmentDocumentCoordinator(
         repository = repository,
         warehouseGateway = warehouseGateway,
@@ -423,463 +434,51 @@ class FulfillmentViewModel(
         buyerPostalAddress: String?,
         notes: String?,
         sourceInquiryId: String?,
-    ) {
-        scope.launch {
-            val resId = "res_${Random.nextInt(100000, 999999)}"
-            val nowStr = BackofficeRepository.currentIsoTimestamp()
-            val expireStr = PlatformTime.addDaysToNowLocalDateTimeIso(holdDurationDays.toLong())
+    ) = reservationCoordinator.createReservation(
+        inventoryItemId = inventoryItemId,
+        itemTitle = itemTitle,
+        sku = sku,
+        agreedPrice = agreedPrice,
+        postageAmount = postageAmount,
+        paymentMethod = paymentMethod,
+        holdDurationDays = holdDurationDays,
+        buyerName = buyerName,
+        buyerEmail = buyerEmail,
+        buyerPostalAddress = buyerPostalAddress,
+        notes = notes,
+        sourceInquiryId = sourceInquiryId,
+    )
 
-            val listing = repository.getListing(inventoryItemId)
-            val effectiveSourceInquiryId = if (!sourceInquiryId.isNullOrBlank() && repository.getInquiry(sourceInquiryId) != null) {
-                sourceInquiryId
-            } else null
+    private fun getRelatedOrderReservations(reservation: Storefront_reservation): List<Storefront_reservation> =
+        reservationCoordinator.getRelatedOrderReservations(reservation)
 
-            repository.saveReservation(
-                SaveReservationParams(
-                    reservationId = resId,
-                    inventoryItemId = inventoryItemId,
-                    storefrontListingId = listing?.storefront_listing_id,
-                    sku = sku.ifBlank { listing?.sku ?: "SKU-PENDING" },
-                    itemTitle = itemTitle,
-                    buyerName = buyerName,
-                    buyerEmail = buyerEmail,
-                    buyerPostalAddress = buyerPostalAddress,
-                    paymentMethod = paymentMethod,
-                    agreedPrice = agreedPrice,
-                    postageAmount = postageAmount,
-                    currency = listing?.currency ?: "GBP",
-                    paymentReference = "REF-$resId",
-                    status = ReservationStatus.PENDING_PAYMENT.name,
-                    reservedAt = nowStr,
-                    holdExpiresAt = expireStr,
-                    notes = notes,
-                    sourceInquiryId = effectiveSourceInquiryId,
-                ),
-            )
-
-            // Synchronize RESERVED status across BackOffice DB, Omnix Warehouse DB, and remote Storefront
-            var remoteWarning: String? = null
-            lifecycleCoordinator.transitionToReserved(
-                inventoryItemId = inventoryItemId,
-                timestamp = nowStr,
-                fallbackSku = sku,
-                fallbackTitle = itemTitle,
-                agreedPrice = agreedPrice,
-                currency = listing?.currency ?: "GBP",
-                onRemoteWarning = { remoteWarning = it },
-            )
-
-            // If converted from inquiry, mark inquiry CONVERTED_TO_HOLD
-            if (effectiveSourceInquiryId != null) {
-                val currentInq = repository.getInquiry(effectiveSourceInquiryId)
-                repository.updateInquiryStatus(
-                    inquiryId = effectiveSourceInquiryId,
-                    status = "CONVERTED_TO_HOLD",
-                    sellerReplyNotes = currentInq?.seller_reply_notes ?: "Converted to reservation",
-                )
-            }
-
-            val resolvedSku = sku.ifBlank {
-                listing?.sku?.takeIf { it.isNotBlank() }
-                    ?: listing?.toDerivedDescription(json)
-                    ?: "SKU-PENDING"
-            }
-            repository.logSyncEvent(
-                eventId = "evt_hold_$resId",
-                timestamp = nowStr,
-                eventType = "ITEM_RESERVED",
-                inventoryItemId = inventoryItemId,
-                channel = listing?.target_channel ?: "DIRECT",
-                summary = "Placed $resolvedSku on hold for $buyerName (£%.2f).".format(agreedPrice),
-            )
-
-            closeReservationDialog()
-            loadData()
-            val warnSuffix = remoteWarning?.let { " (Storefront sync warning: $it)" }.orEmpty()
-            _uiState.update { it.copy(feedbackMessage = "Hold confirmed for $buyerName ($resolvedSku).$warnSuffix") }
-        }
-    }
-
-    private fun getRelatedOrderReservations(reservation: Storefront_reservation): List<Storefront_reservation> {
-        val targetRef = resolveOrderReference(reservation)
-        val targetStatus = reservation.status.uppercase()
-        val matching = repository.getAllReservations().filter {
-            resolveOrderReference(it).equals(targetRef, ignoreCase = true) &&
-                it.status.uppercase() == targetStatus
-        }
-        return if (matching.isNotEmpty()) {
-            matching.sortedWith(
-                compareBy<Storefront_reservation> { reservationItemSequenceIndex(it.reservation_id) }
-                    .thenBy { it.reservation_id },
-            )
-        } else {
-            listOf(reservation)
-        }
-    }
-
-    fun markReservationSold(reservation: Storefront_reservation) {
-        scope.launch {
-            val nowStr = BackofficeRepository.currentIsoTimestamp()
-            val groupItems = getRelatedOrderReservations(reservation)
-            val sfUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
-            val sfToken = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
-
-            val remoteWarnings = mutableListOf<String>()
-            for (item in groupItems) {
-                // 1. Mark sold in repository reservation
-                repository.updateReservationStatus(
-                    reservationId = item.reservation_id,
-                    status = "PAID_SOLD",
-                    completedAt = nowStr,
-                    notes = (item.notes ?: "") + " [Payment Cleared - Item Sold]",
-                )
-
-                // 2. Synchronize SOLD status across BackOffice DB, Omnix Warehouse DB, and remote Storefront
-                val listing = lifecycleCoordinator.transitionToSold(
-                    inventoryItemId = item.inventory_item_id,
-                    soldPrice = item.agreed_price,
-                    soldDate = nowStr,
-                    soldTo = item.buyer_name,
-                    fallbackSku = item.sku,
-                    fallbackTitle = item.item_title,
-                    currency = item.currency,
-                    baseUrlOverride = sfUrl,
-                    tokenOverride = sfToken,
-                    onRemoteWarning = { remoteWarnings += it },
-                )
-
-                repository.logSyncEvent(
-                    eventId = "evt_sold_${item.reservation_id}",
-                    timestamp = nowStr,
-                    eventType = "ITEM_SOLD",
-                    inventoryItemId = item.inventory_item_id,
-                    channel = listing?.target_channel ?: "DIRECT",
-                    summary = "Payment cleared (${item.sku}): sold to ${item.buyer_name} for £%.2f.".format(item.agreed_price),
-                )
-            }
-
-            // 5. Sync PAID status back to Storefront order if linked to an ORD- number
-            val orderRef = resolveOrderReference(reservation).removePrefix("REF-")
-            if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && orderRef.startsWith("ORD-", ignoreCase = true)) {
-                try {
-                    val ordRes = apiClient.updateOrder(
-                        baseUrl = sfUrl,
-                        token = sfToken,
-                        request = UpdateStorefrontOrderRequest(
-                            orderNumber = orderRef,
-                            status = "PAID",
-                        ),
-                    )
-                    if (ordRes.isFailure) {
-                        remoteWarnings += ordRes.exceptionOrNull()?.message ?: "Storefront order sync failed"
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    remoteWarnings += e.message ?: "Storefront order sync failed"
-                }
-            }
-
-            loadData()
-            val warnSuffix = remoteWarnings.distinct().takeIf { it.isNotEmpty() }
-                ?.let { " (Storefront sync warning: ${it.joinToString("; ")})" }
-                .orEmpty()
-            val msg = if (groupItems.size > 1) {
-                "Payment cleared! All ${groupItems.size} items in order marked as SOLD.$warnSuffix"
-            } else {
-                "Payment cleared! Item marked as SOLD.$warnSuffix"
-            }
-            _uiState.update { it.copy(feedbackMessage = msg) }
-        }
-    }
+    fun markReservationSold(reservation: Storefront_reservation) =
+        reservationCoordinator.markReservationSold(reservation)
 
     fun markOrderDispatched(
         reservation: Storefront_reservation,
         trackingNumber: String? = null,
         trackingCarrier: String? = null,
-    ) {
-        scope.launch {
-            _uiState.update { it.copy(dispatchingReservationId = reservation.reservation_id) }
-            try {
-                val nowStr = BackofficeRepository.currentIsoTimestamp()
-                val groupItems = getRelatedOrderReservations(reservation)
-                val sfUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
-                val sfToken = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
-                val cleanTracking = trackingNumber?.trim()?.takeIf { it.isNotBlank() }
-                val cleanCarrier = trackingCarrier?.trim()?.takeIf { it.isNotBlank() }
-                val trackingSuffix = if (cleanTracking != null) {
-                    val carrier = cleanCarrier?.let { "$it: " } ?: ""
-                    " [Dispatched - $carrier$cleanTracking]"
-                } else {
-                    " [Dispatched]"
-                }
+    ) = reservationCoordinator.markOrderDispatched(
+        reservation = reservation,
+        trackingNumber = trackingNumber,
+        trackingCarrier = trackingCarrier,
+    )
 
-                for (item in groupItems) {
-                    val baseNotes = stripDispatchedNotesMarker(item.notes).orEmpty()
-                    val updatedNotes = (baseNotes + trackingSuffix).trim()
-                    repository.updateReservationDispatch(
-                        reservationId = item.reservation_id,
-                        status = "PAID_SOLD",
-                        completedAt = item.completed_at ?: nowStr,
-                        dispatchedAt = nowStr,
-                        trackingNumber = cleanTracking,
-                        trackingCarrier = cleanCarrier,
-                        notes = updatedNotes,
-                    )
-                }
+    fun undoOrderDispatched(reservation: Storefront_reservation) =
+        reservationCoordinator.undoOrderDispatched(reservation)
 
-                val orderRef = resolveOrderReference(reservation).removePrefix("REF-")
-                var remoteWarning: String? = null
-                if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && orderRef.startsWith("ORD-", ignoreCase = true)) {
-                    try {
-                        val ordRes = apiClient.updateOrder(
-                            baseUrl = sfUrl,
-                            token = sfToken,
-                            request = UpdateStorefrontOrderRequest(
-                                orderNumber = orderRef,
-                                status = "DISPATCHED",
-                                trackingNumber = cleanTracking,
-                                trackingCarrier = cleanCarrier,
-                            ),
-                        )
-                        if (ordRes.isFailure) {
-                            remoteWarning = ordRes.exceptionOrNull()?.message ?: "Storefront dispatch sync failed"
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        remoteWarning = e.message ?: "Storefront dispatch sync failed"
-                    }
-                }
+    fun extendHold(reservation: Storefront_reservation, daysToAdd: Int = 7) =
+        reservationCoordinator.extendHold(reservation, daysToAdd)
 
-                loadData()
-                val warnSuffix = remoteWarning?.let { " (Storefront sync warning: $it)" }.orEmpty()
-                _uiState.update {
-                    it.copy(
-                        dispatchingReservationId = null,
-                        feedbackMessage = "Order $orderRef marked as Dispatched${if (cleanTracking != null) " ($cleanTracking)" else ""}.$warnSuffix",
-                    )
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        dispatchingReservationId = null,
-                        feedbackMessage = "Failed to mark order as dispatched: ${e.message}",
-                    )
-                }
-            }
-        }
-    }
+    fun updateReservationPostage(reservation: Storefront_reservation, postageAmount: Double) =
+        reservationCoordinator.updateReservationPostage(reservation, postageAmount)
 
-    fun undoOrderDispatched(reservation: Storefront_reservation) {
-        scope.launch {
-            _uiState.update { it.copy(dispatchingReservationId = reservation.reservation_id) }
-            try {
-                val groupItems = getRelatedOrderReservations(reservation)
-                val sfUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
-                val sfToken = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
-                val orderRef = resolveOrderReference(reservation).removePrefix("REF-")
+    fun releaseHold(reservation: Storefront_reservation) =
+        reservationCoordinator.releaseHold(reservation)
 
-                for (item in groupItems) {
-                    val cleanedNotes = stripDispatchedNotesMarker(item.notes)
-                    repository.updateReservationDispatch(
-                        reservationId = item.reservation_id,
-                        status = "PAID_SOLD",
-                        completedAt = item.completed_at,
-                        dispatchedAt = null,
-                        trackingNumber = null,
-                        trackingCarrier = null,
-                        notes = cleanedNotes,
-                    )
-                }
-
-                var remoteWarning: String? = null
-                if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && orderRef.startsWith("ORD-", ignoreCase = true)) {
-                    try {
-                        val ordRes = apiClient.updateOrder(
-                            baseUrl = sfUrl,
-                            token = sfToken,
-                            request = UpdateStorefrontOrderRequest(
-                                orderNumber = orderRef,
-                                status = "PAID",
-                                trackingNumber = null,
-                                trackingCarrier = null,
-                            ),
-                        )
-                        if (ordRes.isFailure) {
-                            remoteWarning = ordRes.exceptionOrNull()?.message ?: "Storefront order sync failed"
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        remoteWarning = e.message ?: "Storefront order sync failed"
-                    }
-                }
-
-                loadData()
-                val warnSuffix = remoteWarning?.let { " (Storefront sync warning: $it)" }.orEmpty()
-                _uiState.update {
-                    it.copy(
-                        dispatchingReservationId = null,
-                        feedbackMessage = "Dispatch status undone for order $orderRef. Status restored to Paid.$warnSuffix",
-                    )
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _uiState.update {
-                    it.copy(
-                        dispatchingReservationId = null,
-                        feedbackMessage = "Failed to undo dispatch: ${e.message}",
-                    )
-                }
-            }
-        }
-    }
-
-    fun extendHold(reservation: Storefront_reservation, daysToAdd: Int = 7) {
-        scope.launch {
-            val groupItems = getRelatedOrderReservations(reservation)
-            val currentExp = reservation.hold_expires_at
-            val suffix = currentExp.drop(10).ifBlank { "T12:00:00" }
-            val extendedExp = PlatformTime.addDaysToLocalDateIso(currentExp.take(10), daysToAdd.toLong()) + suffix
-
-            for (item in groupItems) {
-                repository.extendReservationHold(item.reservation_id, extendedExp)
-            }
-            loadData()
-            val label = if (groupItems.size > 1) "order (${groupItems.size} items)" else reservation.sku
-            _uiState.update { it.copy(feedbackMessage = "Hold for $label extended by $daysToAdd days.") }
-        }
-    }
-
-    fun updateReservationPostage(reservation: Storefront_reservation, postageAmount: Double) {
-        scope.launch {
-            val groupItems = getRelatedOrderReservations(reservation)
-            groupItems.forEachIndexed { idx, item ->
-                val itemPostage = if (idx == 0) postageAmount else 0.0
-                repository.updateReservationPostage(item.reservation_id, itemPostage)
-            }
-            val subtotal = groupItems.sumOf { it.agreed_price }
-            val label = if (groupItems.size > 1) "order (${groupItems.size} items)" else reservation.sku
-            loadData()
-            _uiState.update {
-                it.copy(
-                    feedbackMessage = "Postage updated to £%.2f for $label (Total: £%.2f).".format(
-                        postageAmount,
-                        subtotal + postageAmount,
-                    ),
-                )
-            }
-        }
-    }
-
-    fun releaseHold(reservation: Storefront_reservation) {
-        scope.launch {
-            val groupItems = getRelatedOrderReservations(reservation)
-            val remoteWarnings = releaseReservationsInternal(groupItems).toMutableList()
-            val orderRef = resolveOrderReference(reservation).removePrefix("REF-")
-            val sfUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
-            val sfToken = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
-            if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && orderRef.startsWith("ORD-", ignoreCase = true)) {
-                try {
-                    val ordRes = apiClient.updateOrder(
-                        baseUrl = sfUrl,
-                        token = sfToken,
-                        request = UpdateStorefrontOrderRequest(
-                            orderNumber = orderRef,
-                            status = "CANCELLED",
-                        ),
-                    )
-                    if (ordRes.isFailure) {
-                        remoteWarnings += ordRes.exceptionOrNull()?.message ?: "Storefront order sync failed"
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    remoteWarnings += e.message ?: "Storefront order sync failed"
-                }
-            }
-            loadData()
-            val warnSuffix = remoteWarnings.distinct().takeIf { it.isNotEmpty() }
-                ?.let { " (Storefront sync warning: ${it.joinToString("; ")})" }
-                .orEmpty()
-            val msg = if (groupItems.size > 1) {
-                "Order hold released. All ${groupItems.size} items restored to AVAILABLE status.$warnSuffix"
-            } else {
-                "Hold released. Item restored to AVAILABLE status.$warnSuffix"
-            }
-            _uiState.update { it.copy(feedbackMessage = msg) }
-        }
-    }
-
-    fun releaseSingleItemHold(reservation: Storefront_reservation) {
-        scope.launch {
-            val groupItems = getRelatedOrderReservations(reservation)
-            val remaining = groupItems.filter { it.reservation_id != reservation.reservation_id }
-            if (reservation.postage_amount > 0.0 && remaining.isNotEmpty()) {
-                val nextPrimary = remaining.first()
-                repository.updateReservationPostage(
-                    reservationId = nextPrimary.reservation_id,
-                    postageAmount = nextPrimary.postage_amount + reservation.postage_amount,
-                )
-                repository.updateReservationPostage(
-                    reservationId = reservation.reservation_id,
-                    postageAmount = 0.0,
-                )
-            }
-            val remoteWarnings = releaseReservationsInternal(listOf(reservation))
-            loadData()
-            val warnSuffix = remoteWarnings.distinct().takeIf { it.isNotEmpty() }
-                ?.let { " (Storefront sync warning: ${it.joinToString("; ")})" }
-                .orEmpty()
-            _uiState.update {
-                it.copy(feedbackMessage = "Released ${reservation.sku} from order. Item restored to AVAILABLE status.$warnSuffix")
-            }
-        }
-    }
-
-    private suspend fun releaseReservationsInternal(itemsToRelease: List<Storefront_reservation>): List<String> {
-        val nowStr = BackofficeRepository.currentIsoTimestamp()
-        val sfUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
-        val sfToken = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
-        val remoteWarnings = mutableListOf<String>()
-
-        for (item in itemsToRelease) {
-            // 1. Mark reservation expired/released
-            repository.updateReservationStatus(
-                reservationId = item.reservation_id,
-                status = "EXPIRED_RELEASED",
-                completedAt = nowStr,
-                notes = (item.notes ?: "") + " [Hold Released / Item Restored]",
-            )
-
-            // 2. Synchronize ACTIVE status across BackOffice DB, Omnix Warehouse DB, and remote Storefront
-            val listing = lifecycleCoordinator.transitionToActive(
-                inventoryItemId = item.inventory_item_id,
-                timestamp = nowStr,
-                fallbackSku = item.sku,
-                fallbackTitle = item.item_title,
-                fallbackPrice = item.agreed_price,
-                currency = item.currency,
-                baseUrlOverride = sfUrl,
-                tokenOverride = sfToken,
-                onRemoteWarning = { remoteWarnings += it },
-            )
-
-            repository.logSyncEvent(
-                eventId = "evt_rel_${item.reservation_id}",
-                timestamp = nowStr,
-                eventType = "HOLD_RELEASED",
-                inventoryItemId = item.inventory_item_id,
-                channel = listing?.target_channel ?: "DIRECT",
-                summary = "Released hold (${item.sku}); restored to Active listing.",
-            )
-        }
-        return remoteWarnings
-    }
+    fun releaseSingleItemHold(reservation: Storefront_reservation) =
+        reservationCoordinator.releaseSingleItemHold(reservation)
 
     fun printOrderSlip(reservation: Storefront_reservation) =
         documentCoordinator.printOrderSlip(reservation)
