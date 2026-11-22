@@ -102,425 +102,492 @@ internal fun CustomerDetailPane(
             .padding(Dimens.paddingLarge)
             .verticalScroll(rememberScrollState()),
     ) {
-        // Top Header
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top,
-        ) {
-            SelectionContainer(modifier = Modifier.weight(1f)) {
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Outlined.Person, contentDescription = null, tint = OmnixNavy, modifier = Modifier.size(22.dp))
-                        Text(
-                            text = customer.fullName,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = OmnixNavy,
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = customer.email + (customer.phone?.takeIf { it.isNotBlank() }?.let { "  •  Tel: $it" } ?: ""),
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = "Registered: ${customer.createdAt.take(19).replace('T', ' ')}",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.outline,
-                    )
+        CustomerDetailHeader(
+            customer = customer,
+            isBlocked = isBlocked,
+            onTogglePasswordReset = {
+                showPasswordReset = !showPasswordReset
+                if (showPasswordReset && newPasswordInput.isBlank()) {
+                    val rand = (1000..9999).random()
+                    newPasswordInput = "Coins-$rand!"
                 }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(
-                    onClick = {
-                        showPasswordReset = !showPasswordReset
-                        if (showPasswordReset && newPasswordInput.isBlank()) {
-                            val rand = (1000..9999).random()
-                            newPasswordInput = "Coins-$rand!"
-                        }
-                    },
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.LockReset,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Reset Password", fontSize = 12.sp)
-                }
-
-                OutlinedButton(
-                    onClick = { onSetBlocked(!isBlocked) },
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = if (isBlocked) OmnixColors.Success else OmnixColors.Error,
-                    ),
-                ) {
-                    Icon(
-                        imageVector = if (isBlocked) Icons.Outlined.CheckCircle else Icons.Outlined.Block,
-                        contentDescription = null,
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (isBlocked) "Unblock Account" else "Block Account", fontSize = 12.sp)
-                }
-            }
-        }
+            },
+            onToggleBlocked = { onSetBlocked(!isBlocked) },
+        )
 
         if (showPasswordReset) {
             Spacer(modifier = Modifier.height(12.dp))
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, OmnixNavy.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
-                shape = RoundedCornerShape(10.dp),
-                colors = CardDefaults.cardColors(containerColor = OmnixNavy.copy(alpha = 0.05f)),
-            ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Outlined.LockReset, contentDescription = null, tint = OmnixNavy, modifier = Modifier.size(18.dp))
-                            Text(
-                                text = "Reset Storefront Password for ${customer.fullName}",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = OmnixNavy,
-                            )
-                        }
-                        IconButton(onClick = { showPasswordReset = false }, modifier = Modifier.size(22.dp)) {
-                            Icon(Icons.Outlined.Close, contentDescription = "Close", modifier = Modifier.size(15.dp))
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "Set a temporary password (minimum 8 characters) to share with ${customer.email}.",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        OutlinedTextField(
-                            value = newPasswordInput,
-                            onValueChange = { newPasswordInput = it },
-                            label = { Text("New / Temporary Password", fontSize = 12.sp) },
-                            singleLine = true,
-                            textStyle = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium),
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedButton(
-                            onClick = {
-                                val rand = (1000..9999).random()
-                                newPasswordInput = "Coins-$rand!"
-                            },
-                        ) {
-                            Text("Generate", fontSize = 12.sp)
-                        }
-                        Button(
-                            onClick = {
-                                onResetPassword(newPasswordInput)
-                                showPasswordReset = false
-                            },
-                            enabled = newPasswordInput.trim().length >= 8,
-                            colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
-                        ) {
-                            Text("Set Password", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
+            CustomerPasswordResetCard(
+                customer = customer,
+                newPasswordInput = newPasswordInput,
+                onPasswordInputChange = { newPasswordInput = it },
+                onGeneratePassword = {
+                    val rand = (1000..9999).random()
+                    newPasswordInput = "Coins-$rand!"
+                },
+                onSubmitPassword = {
+                    onResetPassword(newPasswordInput)
+                    showPasswordReset = false
+                },
+                onDismiss = { showPasswordReset = false },
+            )
         }
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Summary Stats Row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            StatPill(
-                label = "Email Status",
-                value = if (customer.emailVerified) "Verified" else "Pending Code",
-                valueColor = if (customer.emailVerified) OmnixColors.Success else OmnixColors.Warning,
-                modifier = Modifier.weight(1f),
-            )
-            StatPill(
-                label = "Orders Placed",
-                value = "${customer.orderCount} (${CurrencyFormatter.formatMoney(customer.totalSpentGbp)})",
-                valueColor = OmnixNavy,
-                modifier = Modifier.weight(1f),
-            )
-            StatPill(
-                label = "Abandoned Checkouts",
-                value = customer.abandonedLockCount.toString(),
-                valueColor = if (customer.abandonedLockCount >= 3) OmnixColors.Error else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
-        }
+        CustomerSummaryStatsRow(customer = customer)
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Pay by Invoice Approval Card
-        val highlightRequest = customer.invoiceRequested && !customer.invoiceApproved
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(
-                    width = 1.dp,
-                    color = if (highlightRequest) OmnixColors.WarningBorder else MaterialTheme.colorScheme.outlineVariant,
-                    shape = RoundedCornerShape(10.dp),
-                ),
-            shape = RoundedCornerShape(10.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = if (highlightRequest) OmnixColors.WarningContainerSoft else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
-            ),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Icon(
-                            Icons.Outlined.VerifiedUser,
-                            contentDescription = null,
-                            tint = if (highlightRequest) OmnixColors.Warning else OmnixNavy,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = "Pay by Invoice Privilege (Bank Transfer / Cheque / Postal Order)",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            color = if (highlightRequest) OmnixColors.Warning else OmnixNavy,
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = when {
-                            customer.invoiceApproved -> "Approved (${customer.invoiceApprovedAt?.take(10) ?: "active"}). Customer can place 14-day invoice holds at checkout."
-                            customer.invoiceRequested -> "Customer has requested approval to Pay by Invoice (${customer.invoiceRequestedAt?.take(16)?.replace('T', ' ') ?: "pending"})."
-                            else -> "Standard online-only checkout (PayPal / Stripe). Toggle to grant Pay by Invoice privilege."
-                        },
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(12.dp))
-
-                if (highlightRequest) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = { onSetInvoiceApproval(false) },
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = OmnixColors.Error),
-                            border = BorderStroke(1.dp, OmnixColors.Error.copy(alpha = 0.5f)),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                        ) {
-                            Text("Deny", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                        Button(
-                            onClick = { onSetInvoiceApproval(true) },
-                            colors = ButtonDefaults.buttonColors(containerColor = OmnixColors.Success),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                        ) {
-                            Text("Approve Request", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                } else {
-                    Switch(
-                        checked = customer.invoiceApproved,
-                        onCheckedChange = { onSetInvoiceApproval(it) },
-                    )
-                }
-            }
-        }
+        CustomerInvoicePrivilegeCard(
+            customer = customer,
+            onSetInvoiceApproval = onSetInvoiceApproval,
+        )
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Saved Delivery Addresses
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Icon(Icons.Outlined.Home, contentDescription = null, tint = OmnixNavy, modifier = Modifier.size(18.dp))
-            Text(
-                text = "Saved Delivery Addresses (${customer.addresses.size})",
-                fontWeight = FontWeight.Bold,
-                fontSize = 14.sp,
-                color = OmnixNavy,
-            )
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-
-        if (customer.addresses.isEmpty()) {
-            Text(
-                text = "No saved delivery addresses yet.",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.outline,
-            )
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                customer.addresses.forEach { addr ->
-                    SelectionContainer {
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp)),
-                            shape = RoundedCornerShape(8.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = "${addr.label} — ${addr.recipientName}",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp,
-                                        color = OmnixNavy,
-                                    )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        if (addr.isDefault) {
-                                            SmallBadge("DEFAULT", OmnixNavy, OmnixNavy.copy(alpha = 0.1f))
-                                        }
-                                        SmallBadge(addr.countryCode, OmnixColors.Slate, OmnixColors.SurfaceSubtle)
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                val formattedLines = listOfNotNull(
-                                    addr.line1,
-                                    addr.line2?.takeIf { it.isNotBlank() },
-                                    listOfNotNull(addr.city, addr.county?.takeIf { it.isNotBlank() }, addr.postcode).joinToString(", "),
-                                    addr.countryName,
-                                ).joinToString("\n")
-                                Text(
-                                    text = formattedLines,
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    lineHeight = 17.sp,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        CustomerAddressesSection(customer = customer)
 
         Spacer(modifier = Modifier.height(16.dp))
         HorizontalDivider()
         Spacer(modifier = Modifier.height(12.dp))
 
-        // Customer Order History (Live + Imported/Archived Orders)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Icon(Icons.AutoMirrored.Outlined.ReceiptLong, contentDescription = null, tint = OmnixNavy, modifier = Modifier.size(18.dp))
-            Text(
-                text = "Order History (${customerOrders.size})",
-                fontWeight = FontWeight.Bold,
-                fontSize = 14.sp,
-                color = OmnixNavy,
-            )
-        }
-        Spacer(modifier = Modifier.height(8.dp))
+        CustomerOrderHistorySection(
+            customerId = customer.id,
+            customerOrders = customerOrders,
+        )
 
-        if (customerOrders.isEmpty()) {
+        Spacer(modifier = Modifier.height(16.dp))
+        HorizontalDivider()
+        Spacer(modifier = Modifier.height(12.dp))
+
+        CustomerSellerNotesSection(
+            notesInput = notesInput,
+            onNotesInputChange = { notesInput = it },
+            onSaveNotes = { onSaveNotes(notesInput) },
+        )
+    }
+}
+
+@Composable
+private fun CustomerDetailHeader(
+    customer: StorefrontCustomerDto,
+    isBlocked: Boolean,
+    onTogglePasswordReset: () -> Unit,
+    onToggleBlocked: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top,
+    ) {
+        SelectionContainer(modifier = Modifier.weight(1f)) {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Outlined.Person, contentDescription = null, tint = OmnixNavy, modifier = Modifier.size(22.dp))
+                    Text(
+                        text = customer.fullName,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = OmnixNavy,
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = customer.email + (customer.phone?.takeIf { it.isNotBlank() }?.let { "  •  Tel: $it" } ?: ""),
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "Registered: ${customer.createdAt.take(19).replace('T', ' ')}",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.outline,
+                )
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(onClick = onTogglePasswordReset) {
+                Icon(
+                    imageVector = Icons.Outlined.LockReset,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Reset Password", fontSize = 12.sp)
+            }
+
+            OutlinedButton(
+                onClick = onToggleBlocked,
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = if (isBlocked) OmnixColors.Success else OmnixColors.Error,
+                ),
+            ) {
+                Icon(
+                    imageVector = if (isBlocked) Icons.Outlined.CheckCircle else Icons.Outlined.Block,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(if (isBlocked) "Unblock Account" else "Block Account", fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomerPasswordResetCard(
+    customer: StorefrontCustomerDto,
+    newPasswordInput: String,
+    onPasswordInputChange: (String) -> Unit,
+    onGeneratePassword: () -> Unit,
+    onSubmitPassword: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, OmnixNavy.copy(alpha = 0.35f), RoundedCornerShape(10.dp)),
+        shape = RoundedCornerShape(10.dp),
+        colors = CardDefaults.cardColors(containerColor = OmnixNavy.copy(alpha = 0.05f)),
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Outlined.LockReset, contentDescription = null, tint = OmnixNavy, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = "Reset Storefront Password for ${customer.fullName}",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = OmnixNavy,
+                    )
+                }
+                IconButton(onClick = onDismiss, modifier = Modifier.size(22.dp)) {
+                    Icon(Icons.Outlined.Close, contentDescription = "Close", modifier = Modifier.size(15.dp))
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "No orders recorded for this customer yet.",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.outline,
+                text = "Set a temporary password (minimum 8 characters) to share with ${customer.email}.",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        } else {
-            var expandedOrderId by remember(customer.id) { mutableStateOf<String?>(null) }
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                customerOrders.forEach { ord ->
-                    val isExp = expandedOrderId == ord.id
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = newPasswordInput,
+                    onValueChange = onPasswordInputChange,
+                    label = { Text("New / Temporary Password", fontSize = 12.sp) },
+                    singleLine = true,
+                    textStyle = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.Medium),
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedButton(onClick = onGeneratePassword) {
+                    Text("Generate", fontSize = 12.sp)
+                }
+                Button(
+                    onClick = onSubmitPassword,
+                    enabled = newPasswordInput.trim().length >= 8,
+                    colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                ) {
+                    Text("Set Password", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomerSummaryStatsRow(customer: StorefrontCustomerDto) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        StatPill(
+            label = "Email Status",
+            value = if (customer.emailVerified) "Verified" else "Pending Code",
+            valueColor = if (customer.emailVerified) OmnixColors.Success else OmnixColors.Warning,
+            modifier = Modifier.weight(1f),
+        )
+        StatPill(
+            label = "Orders Placed",
+            value = "${customer.orderCount} (${CurrencyFormatter.formatMoney(customer.totalSpentGbp)})",
+            valueColor = OmnixNavy,
+            modifier = Modifier.weight(1f),
+        )
+        StatPill(
+            label = "Abandoned Checkouts",
+            value = customer.abandonedLockCount.toString(),
+            valueColor = if (customer.abandonedLockCount >= 3) OmnixColors.Error else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun CustomerInvoicePrivilegeCard(
+    customer: StorefrontCustomerDto,
+    onSetInvoiceApproval: (Boolean) -> Unit,
+) {
+    val highlightRequest = customer.invoiceRequested && !customer.invoiceApproved
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                width = 1.dp,
+                color = if (highlightRequest) OmnixColors.WarningBorder else MaterialTheme.colorScheme.outlineVariant,
+                shape = RoundedCornerShape(10.dp),
+            ),
+        shape = RoundedCornerShape(10.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (highlightRequest) OmnixColors.WarningContainerSoft else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+        ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(
+                        Icons.Outlined.VerifiedUser,
+                        contentDescription = null,
+                        tint = if (highlightRequest) OmnixColors.Warning else OmnixNavy,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = "Pay by Invoice Privilege (Bank Transfer / Cheque / Postal Order)",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = if (highlightRequest) OmnixColors.Warning else OmnixNavy,
+                    )
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = when {
+                        customer.invoiceApproved -> "Approved (${customer.invoiceApprovedAt?.take(10) ?: "active"}). Customer can place 14-day invoice holds at checkout."
+                        customer.invoiceRequested -> "Customer has requested approval to Pay by Invoice (${customer.invoiceRequestedAt?.take(16)?.replace('T', ' ') ?: "pending"})."
+                        else -> "Standard online-only checkout (PayPal / Stripe). Toggle to grant Pay by Invoice privilege."
+                    },
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            if (highlightRequest) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { onSetInvoiceApproval(false) },
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = OmnixColors.Error),
+                        border = BorderStroke(1.dp, OmnixColors.Error.copy(alpha = 0.5f)),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    ) {
+                        Text("Deny", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Button(
+                        onClick = { onSetInvoiceApproval(true) },
+                        colors = ButtonDefaults.buttonColors(containerColor = OmnixColors.Success),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    ) {
+                        Text("Approve Request", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            } else {
+                Switch(
+                    checked = customer.invoiceApproved,
+                    onCheckedChange = { onSetInvoiceApproval(it) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomerAddressesSection(customer: StorefrontCustomerDto) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Icon(Icons.Outlined.Home, contentDescription = null, tint = OmnixNavy, modifier = Modifier.size(18.dp))
+        Text(
+            text = "Saved Delivery Addresses (${customer.addresses.size})",
+            fontWeight = FontWeight.Bold,
+            fontSize = 14.sp,
+            color = OmnixNavy,
+        )
+    }
+    Spacer(modifier = Modifier.height(8.dp))
+
+    if (customer.addresses.isEmpty()) {
+        Text(
+            text = "No saved delivery addresses yet.",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.outline,
+        )
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            customer.addresses.forEach { addr ->
+                SelectionContainer {
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
-                            .clickable { expandedOrderId = if (isExp) null else ord.id },
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp)),
                         shape = RoundedCornerShape(8.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (isExp) OmnixNavy.copy(alpha = 0.04f) else MaterialTheme.colorScheme.surface,
-                        ),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
+                        Column(modifier = Modifier.padding(12.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(
-                                        text = ord.orderNumber,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp,
-                                        color = OmnixNavy,
-                                    )
-                                    Text(
-                                        text = ord.createdAt.take(10),
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.outline,
-                                    )
-                                    SmallBadge(
-                                        text = ord.status,
-                                        textColor = if (ord.status in listOf("PAID", "DISPATCHED")) OmnixColors.Success else OmnixColors.Warning,
-                                        bgColor = if (ord.status in listOf("PAID", "DISPATCHED")) OmnixColors.SuccessContainer else OmnixColors.WarningContainer,
-                                    )
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(
-                                        text = "${ord.items.size} item(s) • ${CurrencyFormatter.formatMoney(ord.totalAmount, ord.currency)}",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp,
-                                        color = OmnixNavy,
-                                    )
-                                    Icon(
-                                        imageVector = if (isExp) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.outline,
-                                        modifier = Modifier.size(16.dp),
-                                    )
+                                Text(
+                                    text = "${addr.label} — ${addr.recipientName}",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = OmnixNavy,
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (addr.isDefault) {
+                                        SmallBadge("DEFAULT", OmnixNavy, OmnixNavy.copy(alpha = 0.1f))
+                                    }
+                                    SmallBadge(addr.countryCode, OmnixColors.Slate, OmnixColors.SurfaceSubtle)
                                 }
                             }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            val formattedLines = listOfNotNull(
+                                addr.line1,
+                                addr.line2?.takeIf { it.isNotBlank() },
+                                listOfNotNull(addr.city, addr.county?.takeIf { it.isNotBlank() }, addr.postcode).joinToString(", "),
+                                addr.countryName,
+                            ).joinToString("\n")
+                            Text(
+                                text = formattedLines,
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                lineHeight = 17.sp,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
-                            if (isExp && ord.items.isNotEmpty()) {
-                                Spacer(modifier = Modifier.height(6.dp))
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    ord.items.forEach { li ->
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                text = (li.sku?.let { "[$it] " } ?: "") + formatNumismaticTitle(li.title),
-                                                fontSize = 11.sp,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f),
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text(
-                                                text = CurrencyFormatter.formatMoney(li.price, li.currency),
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = OmnixNavy,
-                                            )
-                                        }
+@Composable
+private fun CustomerOrderHistorySection(
+    customerId: String,
+    customerOrders: List<StorefrontOrderDto>,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Icon(Icons.AutoMirrored.Outlined.ReceiptLong, contentDescription = null, tint = OmnixNavy, modifier = Modifier.size(18.dp))
+        Text(
+            text = "Order History (${customerOrders.size})",
+            fontWeight = FontWeight.Bold,
+            fontSize = 14.sp,
+            color = OmnixNavy,
+        )
+    }
+    Spacer(modifier = Modifier.height(8.dp))
+
+    if (customerOrders.isEmpty()) {
+        Text(
+            text = "No orders recorded for this customer yet.",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.outline,
+        )
+    } else {
+        var expandedOrderId by remember(customerId) { mutableStateOf<String?>(null) }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            customerOrders.forEach { ord ->
+                val isExp = expandedOrderId == ord.id
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                        .clickable { expandedOrderId = if (isExp) null else ord.id },
+                    shape = RoundedCornerShape(8.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isExp) OmnixNavy.copy(alpha = 0.04f) else MaterialTheme.colorScheme.surface,
+                    ),
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = ord.orderNumber,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = OmnixNavy,
+                                )
+                                Text(
+                                    text = ord.createdAt.take(10),
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.outline,
+                                )
+                                SmallBadge(
+                                    text = ord.status,
+                                    textColor = if (ord.status in listOf("PAID", "DISPATCHED")) OmnixColors.Success else OmnixColors.Warning,
+                                    bgColor = if (ord.status in listOf("PAID", "DISPATCHED")) OmnixColors.SuccessContainer else OmnixColors.WarningContainer,
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "${ord.items.size} item(s) • ${CurrencyFormatter.formatMoney(ord.totalAmount, ord.currency)}",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = OmnixNavy,
+                                )
+                                Icon(
+                                    imageVector = if (isExp) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.outline,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+
+                        if (isExp && ord.items.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                ord.items.forEach { li ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = (li.sku?.let { "[$it] " } ?: "") + formatNumismaticTitle(li.title),
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = CurrencyFormatter.formatMoney(li.price, li.currency),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = OmnixNavy,
+                                        )
                                     }
                                 }
                             }
@@ -529,41 +596,43 @@ internal fun CustomerDetailPane(
                 }
             }
         }
-
-        Spacer(modifier = Modifier.height(16.dp))
-        HorizontalDivider()
-        Spacer(modifier = Modifier.height(12.dp))
-
-        // Internal Seller Notes
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "Internal Seller Notes",
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
-                color = OmnixNavy,
-            )
-            OutlinedButton(
-                onClick = { onSaveNotes(notesInput) },
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                modifier = Modifier.height(28.dp),
-            ) {
-                Text("Save Notes", fontSize = 11.sp)
-            }
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        OutlinedTextField(
-            value = notesInput,
-            onValueChange = { notesInput = it },
-            placeholder = { Text("Add private seller notes regarding this customer...", fontSize = 12.sp) },
-            modifier = Modifier.fillMaxWidth().height(90.dp),
-            maxLines = 4,
-            shape = RoundedCornerShape(8.dp),
-        )
     }
+}
+
+@Composable
+private fun CustomerSellerNotesSection(
+    notesInput: String,
+    onNotesInputChange: (String) -> Unit,
+    onSaveNotes: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "Internal Seller Notes",
+            fontWeight = FontWeight.Bold,
+            fontSize = 13.sp,
+            color = OmnixNavy,
+        )
+        OutlinedButton(
+            onClick = onSaveNotes,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            modifier = Modifier.height(28.dp),
+        ) {
+            Text("Save Notes", fontSize = 11.sp)
+        }
+    }
+    Spacer(modifier = Modifier.height(6.dp))
+    OutlinedTextField(
+        value = notesInput,
+        onValueChange = onNotesInputChange,
+        placeholder = { Text("Add private seller notes regarding this customer...", fontSize = 12.sp) },
+        modifier = Modifier.fillMaxWidth().height(90.dp),
+        maxLines = 4,
+        shape = RoundedCornerShape(8.dp),
+    )
 }
 
 @Composable

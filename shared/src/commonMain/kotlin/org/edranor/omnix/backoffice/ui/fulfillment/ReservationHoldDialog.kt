@@ -58,6 +58,41 @@ import org.edranor.omnix.backoffice.storefront.domain.ShippingRateOption
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixNavy
 
+internal data class ValidatedReservationHoldForm(
+    val agreedPrice: Double,
+    val postageAmount: Double,
+    val buyerName: String,
+    val buyerEmail: String?,
+    val buyerPostalAddress: String?,
+    val notes: String?,
+)
+
+internal fun validateReservationHoldForm(
+    buyerName: String,
+    agreedPriceText: String,
+    postageText: String,
+    buyerEmail: String,
+    buyerPostalAddress: String,
+    reservationNotes: String,
+): Pair<ValidatedReservationHoldForm?, String?> {
+    if (buyerName.isBlank()) {
+        return null to "Buyer Name is required."
+    }
+    val price = agreedPriceText.toDoubleOrNull()
+    if (price == null || price < 0.0) {
+        return null to "Please enter a valid agreed price."
+    }
+    val postage = postageText.toDoubleOrNull() ?: 0.0
+    return ValidatedReservationHoldForm(
+        agreedPrice = price,
+        postageAmount = postage,
+        buyerName = buyerName.trim(),
+        buyerEmail = buyerEmail.trim().ifBlank { null },
+        buyerPostalAddress = buyerPostalAddress.trim().ifBlank { null },
+        notes = reservationNotes.trim().ifBlank { null },
+    ) to null
+}
+
 @Composable
 fun ReservationHoldDialog(
     inventoryItemId: String,
@@ -137,279 +172,56 @@ fun ReservationHoldDialog(
 
                 Spacer(modifier = Modifier.height(Dimens.spacingMedium))
 
-                // Item Summary Box
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                        .padding(12.dp),
-                ) {
-                    Column {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = sku.ifBlank { "SKU PENDING" },
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                                color = OmnixNavy,
-                            )
-                            if (initialPrice > 0.0) {
-                                Text(
-                                    text = "Asking: ${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(initialPrice)}",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = OmnixNavy,
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = itemTitle,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp,
-                        )
-                        if (!itemDescription.isNullOrBlank() && itemDescription != itemTitle) {
-                            Text(
-                                text = itemDescription,
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
+                ReservationItemSummaryBox(
+                    sku = sku,
+                    initialPrice = initialPrice,
+                    itemTitle = itemTitle,
+                    itemDescription = itemDescription,
+                )
 
                 Spacer(modifier = Modifier.height(Dimens.spacingMedium))
 
-                // Hold Duration Options
-                Text(
-                    text = "Hold Expiration Duration",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
+                HoldDurationSelector(
+                    holdPeriodDays = holdPeriodDays,
+                    isCustomDays = isCustomDays,
+                    customDaysText = customDaysText,
+                    onSelectPresetDays = { days ->
+                        isCustomDays = false
+                        holdPeriodDays = days
+                    },
+                    onSelectCustom = { isCustomDays = true },
+                    onCustomDaysChange = { customDaysText = it },
                 )
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    listOf(7, 14, 30).forEach { days ->
-                        val isSelected = !isCustomDays && holdPeriodDays == days
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (isSelected) OmnixNavy else MaterialTheme.colorScheme.surfaceVariant)
-                                .clickable {
-                                    isCustomDays = false
-                                    holdPeriodDays = days
-                                }
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                        ) {
-                            Text(
-                                text = "$days Days",
-                                color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                fontSize = 12.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                            )
-                        }
-                    }
-
-                    // Custom Days
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (isCustomDays) OmnixNavy else MaterialTheme.colorScheme.surfaceVariant)
-                            .clickable { isCustomDays = true }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                    ) {
-                        Text(
-                            text = "Custom",
-                            color = if (isCustomDays) Color.White else MaterialTheme.colorScheme.onSurface,
-                            fontSize = 12.sp,
-                            fontWeight = if (isCustomDays) FontWeight.Bold else FontWeight.Normal,
-                        )
-                    }
-
-                    if (isCustomDays) {
-                        OutlinedTextField(
-                            value = customDaysText,
-                            onValueChange = { customDaysText = it },
-                            label = { Text("Days") },
-                            modifier = Modifier.width(90.dp).height(50.dp),
-                            singleLine = true,
-                        )
-                    }
-                }
 
                 Spacer(modifier = Modifier.height(Dimens.spacingMedium))
 
-                // Agreed Price, Postage & Live Total Row
-                Text(
-                    text = "Postage Rate Presets",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
+                PostageAndPriceSection(
+                    shippingRateOptions = shippingRateOptions,
+                    agreedPriceText = agreedPriceText,
+                    onAgreedPriceChange = { agreedPriceText = it },
+                    postageText = postageText,
+                    onPostageChange = { postageText = it },
+                    totalPayable = totalPayable,
                 )
-                Spacer(modifier = Modifier.height(6.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val allPresets = shippingRateOptions.map {
-                        "${it.label} (${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(it.amount)})" to
-                            org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(it.amount)
-                    } +
-                        ("Free (£0.00)" to "0.00")
-                    allPresets.chunked(2).forEach { rowPresets ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            rowPresets.forEach { (label, rateStr) ->
-                                val isSelected = postageText.toDoubleOrNull() == rateStr.toDoubleOrNull()
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (isSelected) OmnixNavy else MaterialTheme.colorScheme.surfaceVariant)
-                                        .clickable { postageText = rateStr }
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                                ) {
-                                    Text(
-                                        text = label,
-                                        color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                        fontSize = 11.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(Dimens.spacingSmall))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(Dimens.spacingMedium),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OutlinedTextField(
-                        value = agreedPriceText,
-                        onValueChange = { agreedPriceText = it },
-                        label = { Text("Agreed Price (£)") },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                    )
-                    OutlinedTextField(
-                        value = postageText,
-                        onValueChange = { postageText = it },
-                        label = { Text("Postage (£)") },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                    )
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(OmnixNavy.copy(alpha = 0.08f))
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                    ) {
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = "Total Payable",
-                                fontSize = 10.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(totalPayable),
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = OmnixNavy,
-                            )
-                        }
-                    }
-                }
 
                 Spacer(modifier = Modifier.height(Dimens.spacingMedium))
 
-                // Payment Method Selector
-                Text(
-                    text = "Expected Payment Method",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
+                PaymentMethodSelector(
+                    selectedPaymentMethod = selectedPaymentMethod,
+                    onSelectPaymentMethod = { selectedPaymentMethod = it },
                 )
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    listOf(
-                        "CHEQUE" to "Cheque",
-                        "POSTAL_ORDER" to "Postal Order",
-                        "PAYPAL_INVOICE" to "PayPal",
-                        "BACS" to "BACS Transfer",
-                    ).forEach { (code, label) ->
-                        val isSelected = selectedPaymentMethod == code
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (isSelected) OmnixNavy else MaterialTheme.colorScheme.surfaceVariant)
-                                .clickable { selectedPaymentMethod = code }
-                                .padding(vertical = 8.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                fontSize = 11.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                            )
-                        }
-                    }
-                }
 
                 Spacer(modifier = Modifier.height(Dimens.spacingMedium))
 
-                // Buyer Information (2-Column Name + Email)
-                Text(
-                    text = "Buyer Contact & Delivery Address",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(Dimens.spacingMedium),
-                ) {
-                    OutlinedTextField(
-                        value = buyerName,
-                        onValueChange = { buyerName = it },
-                        label = { Text("Buyer Name *") },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                    )
-                    OutlinedTextField(
-                        value = buyerEmail,
-                        onValueChange = { buyerEmail = it },
-                        label = { Text("Buyer Email") },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                    )
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = buyerPostalAddress,
-                    onValueChange = { buyerPostalAddress = it },
-                    label = { Text("Buyer Postal Address (for order slip & shipping)") },
-                    modifier = Modifier.fillMaxWidth(),
-                    maxLines = 2,
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = reservationNotes,
-                    onValueChange = { reservationNotes = it },
-                    label = { Text("Internal Hold Notes") },
-                    modifier = Modifier.fillMaxWidth(),
-                    maxLines = 2,
+                BuyerContactAndNotesSection(
+                    buyerName = buyerName,
+                    onBuyerNameChange = { buyerName = it },
+                    buyerEmail = buyerEmail,
+                    onBuyerEmailChange = { buyerEmail = it },
+                    buyerPostalAddress = buyerPostalAddress,
+                    onBuyerPostalAddressChange = { buyerPostalAddress = it },
+                    reservationNotes = reservationNotes,
+                    onReservationNotesChange = { reservationNotes = it },
                 )
 
                 if (errorMessage != null) {
@@ -436,27 +248,28 @@ fun ReservationHoldDialog(
                     Spacer(modifier = Modifier.width(Dimens.spacingMedium))
                     Button(
                         onClick = {
-                            if (buyerName.isBlank()) {
-                                errorMessage = "Buyer Name is required."
+                            val (validated, error) = validateReservationHoldForm(
+                                buyerName = buyerName,
+                                agreedPriceText = agreedPriceText,
+                                postageText = postageText,
+                                buyerEmail = buyerEmail,
+                                buyerPostalAddress = buyerPostalAddress,
+                                reservationNotes = reservationNotes,
+                            )
+                            if (validated == null) {
+                                errorMessage = error
                                 return@Button
                             }
-                            val price = agreedPriceText.toDoubleOrNull()
-                            if (price == null || price < 0.0) {
-                                errorMessage = "Please enter a valid agreed price."
-                                return@Button
-                            }
-                            val postage = postageText.toDoubleOrNull() ?: 0.0
-
                             errorMessage = null
                             onConfirmReservation(
                                 effectiveDays,
-                                price,
-                                postage,
+                                validated.agreedPrice,
+                                validated.postageAmount,
                                 selectedPaymentMethod,
-                                buyerName.trim(),
-                                buyerEmail.trim().ifBlank { null },
-                                buyerPostalAddress.trim().ifBlank { null },
-                                reservationNotes.trim().ifBlank { null },
+                                validated.buyerName,
+                                validated.buyerEmail,
+                                validated.buyerPostalAddress,
+                                validated.notes,
                             )
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
@@ -467,4 +280,307 @@ fun ReservationHoldDialog(
             }
         }
     }
+}
+
+@Composable
+private fun ReservationItemSummaryBox(
+    sku: String,
+    initialPrice: Double,
+    itemTitle: String,
+    itemDescription: String?,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+            .padding(12.dp),
+    ) {
+        Column {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = sku.ifBlank { "SKU PENDING" },
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    color = OmnixNavy,
+                )
+                if (initialPrice > 0.0) {
+                    Text(
+                        text = "Asking: ${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(initialPrice)}",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = OmnixNavy,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = itemTitle,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp,
+            )
+            if (!itemDescription.isNullOrBlank() && itemDescription != itemTitle) {
+                Text(
+                    text = itemDescription,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HoldDurationSelector(
+    holdPeriodDays: Int,
+    isCustomDays: Boolean,
+    customDaysText: String,
+    onSelectPresetDays: (Int) -> Unit,
+    onSelectCustom: () -> Unit,
+    onCustomDaysChange: (String) -> Unit,
+) {
+    Text(
+        text = "Hold Expiration Duration",
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+    )
+    Spacer(modifier = Modifier.height(6.dp))
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        listOf(7, 14, 30).forEach { days ->
+            val isSelected = !isCustomDays && holdPeriodDays == days
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (isSelected) OmnixNavy else MaterialTheme.colorScheme.surfaceVariant)
+                    .clickable { onSelectPresetDays(days) }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text = "$days Days",
+                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                    fontSize = 12.sp,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(if (isCustomDays) OmnixNavy else MaterialTheme.colorScheme.surfaceVariant)
+                .clickable { onSelectCustom() }
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+        ) {
+            Text(
+                text = "Custom",
+                color = if (isCustomDays) Color.White else MaterialTheme.colorScheme.onSurface,
+                fontSize = 12.sp,
+                fontWeight = if (isCustomDays) FontWeight.Bold else FontWeight.Normal,
+            )
+        }
+
+        if (isCustomDays) {
+            OutlinedTextField(
+                value = customDaysText,
+                onValueChange = onCustomDaysChange,
+                label = { Text("Days") },
+                modifier = Modifier.width(90.dp).height(50.dp),
+                singleLine = true,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PostageAndPriceSection(
+    shippingRateOptions: List<ShippingRateOption>,
+    agreedPriceText: String,
+    onAgreedPriceChange: (String) -> Unit,
+    postageText: String,
+    onPostageChange: (String) -> Unit,
+    totalPayable: Double,
+) {
+    Text(
+        text = "Postage Rate Presets",
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+    )
+    Spacer(modifier = Modifier.height(6.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val allPresets = shippingRateOptions.map {
+            "${it.label} (${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(it.amount)})" to
+                org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(it.amount)
+        } + ("Free (£0.00)" to "0.00")
+        allPresets.chunked(2).forEach { rowPresets ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                rowPresets.forEach { (label, rateStr) ->
+                    val isSelected = postageText.toDoubleOrNull() == rateStr.toDoubleOrNull()
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isSelected) OmnixNavy else MaterialTheme.colorScheme.surfaceVariant)
+                            .clickable { onPostageChange(rateStr) }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                            fontSize = 11.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    Spacer(modifier = Modifier.height(Dimens.spacingSmall))
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Dimens.spacingMedium),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OutlinedTextField(
+            value = agreedPriceText,
+            onValueChange = onAgreedPriceChange,
+            label = { Text("Agreed Price (£)") },
+            modifier = Modifier.weight(1f),
+            singleLine = true,
+        )
+        OutlinedTextField(
+            value = postageText,
+            onValueChange = onPostageChange,
+            label = { Text("Postage (£)") },
+            modifier = Modifier.weight(1f),
+            singleLine = true,
+        )
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .background(OmnixNavy.copy(alpha = 0.08f))
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+        ) {
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = "Total Payable",
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(totalPayable),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = OmnixNavy,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PaymentMethodSelector(
+    selectedPaymentMethod: String,
+    onSelectPaymentMethod: (String) -> Unit,
+) {
+    Text(
+        text = "Expected Payment Method",
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+    )
+    Spacer(modifier = Modifier.height(6.dp))
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        listOf(
+            "CHEQUE" to "Cheque",
+            "POSTAL_ORDER" to "Postal Order",
+            "PAYPAL_INVOICE" to "PayPal",
+            "BACS" to "BACS Transfer",
+        ).forEach { (code, label) ->
+            val isSelected = selectedPaymentMethod == code
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (isSelected) OmnixNavy else MaterialTheme.colorScheme.surfaceVariant)
+                    .clickable { onSelectPaymentMethod(code) }
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                    fontSize = 11.sp,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BuyerContactAndNotesSection(
+    buyerName: String,
+    onBuyerNameChange: (String) -> Unit,
+    buyerEmail: String,
+    onBuyerEmailChange: (String) -> Unit,
+    buyerPostalAddress: String,
+    onBuyerPostalAddressChange: (String) -> Unit,
+    reservationNotes: String,
+    onReservationNotesChange: (String) -> Unit,
+) {
+    Text(
+        text = "Buyer Contact & Delivery Address",
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+    )
+    Spacer(modifier = Modifier.height(6.dp))
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(Dimens.spacingMedium),
+    ) {
+        OutlinedTextField(
+            value = buyerName,
+            onValueChange = onBuyerNameChange,
+            label = { Text("Buyer Name *") },
+            modifier = Modifier.weight(1f),
+            singleLine = true,
+        )
+        OutlinedTextField(
+            value = buyerEmail,
+            onValueChange = onBuyerEmailChange,
+            label = { Text("Buyer Email") },
+            modifier = Modifier.weight(1f),
+            singleLine = true,
+        )
+    }
+    Spacer(modifier = Modifier.height(8.dp))
+    OutlinedTextField(
+        value = buyerPostalAddress,
+        onValueChange = onBuyerPostalAddressChange,
+        label = { Text("Buyer Postal Address (for order slip & shipping)") },
+        modifier = Modifier.fillMaxWidth(),
+        maxLines = 2,
+    )
+
+    Spacer(modifier = Modifier.height(8.dp))
+    OutlinedTextField(
+        value = reservationNotes,
+        onValueChange = onReservationNotesChange,
+        label = { Text("Internal Hold Notes") },
+        modifier = Modifier.fillMaxWidth(),
+        maxLines = 2,
+    )
 }

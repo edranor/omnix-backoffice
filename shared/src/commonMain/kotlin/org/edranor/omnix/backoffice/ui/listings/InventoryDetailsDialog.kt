@@ -142,305 +142,338 @@ fun InventoryDetailsDialog(
                     .fillMaxWidth()
                     .padding(Dimens.paddingLarge),
             ) {
-                // Header with primary image thumbnail, title, badges, and close button
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    val bmp = primaryBitmap
-                    Box(
-                        modifier = Modifier
-                            .size(72.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                            .border(
-                                1.dp,
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                                RoundedCornerShape(8.dp),
-                            )
-                            .then(
-                                if (bmp != null) {
-                                    Modifier.clickable { showLightbox = true }
-                                } else {
-                                    Modifier
-                                },
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (bmp != null) {
-                            Image(
-                                bitmap = bmp,
-                                contentDescription = item.title,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(4.dp),
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(3.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Color.Black.copy(alpha = 0.55f))
-                                    .padding(horizontal = 3.dp, vertical = 2.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.ZoomIn,
-                                        contentDescription = "Enlarge Image",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(11.dp),
-                                    )
-                                    if (orderedImages.size > 1) {
-                                        Text(
-                                            text = "${orderedImages.size}",
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White,
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            Icon(
-                                imageVector = Icons.Outlined.Image,
-                                contentDescription = "No Primary Image",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                                modifier = Modifier.size(28.dp),
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.width(Dimens.spacingMedium))
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Outlined.Inventory2,
-                                contentDescription = null,
-                                tint = OmnixNavy,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Spacer(modifier = Modifier.width(Dimens.spacingSmall))
-                            Text(
-                                text = "Omnix Inventory Record",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = OmnixNavy,
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = item.title,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Spacer(modifier = Modifier.height(Dimens.spacingSmall))
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(Dimens.spacingSmall),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            StatusBadge(label = item.status, containerColor = OmnixNavy.copy(alpha = 0.1f), contentColor = OmnixNavy)
-                            if (item.categoryName != null) {
-                                StatusBadge(label = item.categoryName, containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            if (item.countryName != null) {
-                                StatusBadge(label = item.countryName, containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            StatusBadge(
-                                label = "Channel: Direct",
-                                containerColor = OmnixColors.SuccessContainer,
-                                contentColor = OmnixColors.Success,
-                            )
-                        }
-                    }
-
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Outlined.Close, contentDescription = "Close", modifier = Modifier.size(18.dp))
-                    }
-                }
+                InventoryDetailsHeader(
+                    item = item,
+                    primaryBitmap = primaryBitmap,
+                    imageCount = orderedImages.size,
+                    onOpenLightbox = { showLightbox = true },
+                    onDismiss = onDismiss,
+                )
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = Dimens.paddingMedium))
 
-                // Scrollable details body
-                Column(
+                InventoryDetailsBody(
+                    item = item,
                     modifier = Modifier
                         .weight(1f)
                         .verticalScroll(scrollState),
-                    verticalArrangement = Arrangement.spacedBy(Dimens.spacingMedium),
-                ) {
-                    val issues = item.validationIssues()
-                    if (item.status == WarehouseItemStatus.FOR_SALE_INVALID.name || issues.isNotEmpty()) {
-                        DetailSection(title = "Validation Issues") {
-                            val displayIssues = if (issues.isNotEmpty()) {
-                                issues
-                            } else {
-                                listOf(item.sellerNotes?.takeIf { it.isNotBlank() } ?: "Validation Failed")
-                            }
-                            displayIssues.forEach { issue ->
-                                Text(
-                                    text = "• $issue",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = OmnixColors.Warning,
-                                    modifier = Modifier.padding(vertical = 2.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    // 1. Item Specifications (Category-Agnostic)
-                    val specTitle = if (!item.categoryName.isNullOrBlank()) "${item.categoryName} Specifications" else "Item Specifications"
-                    DetailSection(title = specTitle) {
-                        if (!item.countryName.isNullOrBlank() || !item.countryCode.isNullOrBlank()) {
-                            DetailRow("Country / Origin", item.countryName ?: item.countryCode ?: "—")
-                        }
-                        if (!item.categoryName.isNullOrBlank() || !item.categoryCode.isNullOrBlank()) {
-                            DetailRow("Category", item.categoryName ?: item.categoryCode ?: "—")
-                        }
-                        if (item.issueYear != null) {
-                            DetailRow("Year / Period", item.issueYear.toString())
-                        }
-                        if (!item.faceValue.isNullOrBlank() || !item.faceValueInscription.isNullOrBlank()) {
-                            DetailRow("Face Value / Denomination", item.faceValue ?: item.faceValueInscription ?: "—")
-                        }
-                        if (!item.section.isNullOrBlank()) {
-                            DetailRow("Section / Series", item.section)
-                        }
-                        if (!item.set.isNullOrBlank()) {
-                            DetailRow("Set", item.set)
-                        }
-                        if (!item.theme.isNullOrBlank()) {
-                            DetailRow("Theme / Subject", item.theme)
-                        }
-                        if (!item.additionalText.isNullOrBlank()) {
-                            DetailRow("Additional Description", item.additionalText)
-                        }
-                    }
-
-                    // 2. Condition & Grading
-                    DetailSection(title = "Condition & Grading") {
-                        val gradeCode = item.conditionCode ?: item.details["Grade"] ?: "—"
-                        DetailRow("Grade Code", gradeCode)
-                        if (!item.conditionName.isNullOrBlank()) {
-                            DetailRow("Grade Description", item.conditionName)
-                        }
-                        if (!item.certificationService.isNullOrBlank() || !item.certificationNumber.isNullOrBlank()) {
-                            val cert = listOfNotNull(item.certificationService, item.certificationGrade, item.certificationNumber?.let { "#$it" }).joinToString(" ")
-                            DetailRow("Third-Party Certification", cert)
-                        }
-                    }
-
-                    // 3. Inventory & Valuation
-                    DetailSection(title = "Valuation & Acquisition") {
-                        DetailRow("Asking Price", item.askingPrice?.let { "£$it" } ?: "Not set")
-                        if (item.purchasePrice != null) {
-                            DetailRow("Purchase Cost", "£${item.purchasePrice}")
-                        }
-                        if (!item.acquisitionDate.isNullOrBlank()) {
-                            DetailRow("Acquisition Date", item.acquisitionDate.take(10))
-                        }
-                        if (!item.acquiredFrom.isNullOrBlank()) {
-                            DetailRow("Acquired From", item.acquiredFrom)
-                        }
-                        if (!item.storageLocation.isNullOrBlank()) {
-                            DetailRow("Storage Location", item.storageLocation)
-                        }
-                    }
-
-                    // 4. Extended Details & Catalog Metadata
-                    val filteredDetails = item.details.filterKeys {
-                        it !in setOf("sold_price", "buyer_email", "Grade", "Status", "Price", "Images")
-                    }
-                    if (filteredDetails.isNotEmpty()) {
-                        val attrTitle = if (!item.categoryName.isNullOrBlank()) "${item.categoryName} Attributes" else "Catalog Attributes"
-                        DetailSection(title = attrTitle) {
-                            filteredDetails.forEach { (key, value) ->
-                                DetailRow(key, value)
-                            }
-                        }
-                    }
-
-                    // 5. Notes & Provenance
-                    val notes = item.sellerNotes ?: item.details["Notes"]
-                    if (!notes.isNullOrBlank()) {
-                        DetailSection(title = "Provenance & Notes") {
-                            Text(
-                                text = notes,
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                                    .padding(Dimens.paddingSmall),
-                            )
-                        }
-                    }
-
-                    // 6. Database Tracing Identifiers
-                    DetailSection(title = "Omnix Database Identifiers") {
-                        DetailRow("Inventory Item ID", item.inventoryItemId)
-                        if (!item.referenceItemId.isNullOrBlank()) {
-                            DetailRow("Reference Item ID", item.referenceItemId)
-                        }
-                        if (!item.sku.isNullOrBlank()) {
-                            DetailRow("Assigned SKU", item.sku)
-                        }
-                    }
-                }
+                )
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = Dimens.paddingMedium))
 
-                // Bottom actions
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(Dimens.spacingSmall)) {
-                        OutlinedButton(
-                            onClick = onDismiss,
-                            shape = RoundedCornerShape(8.dp),
-                        ) {
-                            Text("Close")
-                        }
-                        if (onClearSystemNotes != null) {
-                            OutlinedButton(
-                                onClick = onClearSystemNotes,
-                                shape = RoundedCornerShape(8.dp),
-                            ) {
-                                Text("Clear System Notes")
-                            }
-                        }
-                    }
+                InventoryDetailsFooter(
+                    item = item,
+                    onClearSystemNotes = onClearSystemNotes,
+                    onPublish = onPublish,
+                    onDismiss = onDismiss,
+                )
+            }
+        }
+    }
+}
 
-                    if (onPublish != null) {
-                        Button(
-                            onClick = {
-                                onDismiss()
-                                onPublish(item)
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
-                            shape = RoundedCornerShape(8.dp),
-                        ) {
-                            Icon(Icons.Outlined.Publish, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(Dimens.spacingSmall))
-                            val label = if (item.hasFixableValidationIssues()) {
-                                "Fix Validation Issues"
-                            } else {
-                                "Publish to Storefront"
-                            }
-                            Text(label)
+@Composable
+private fun InventoryDetailsHeader(
+    item: WarehouseItemSummary,
+    primaryBitmap: ImageBitmap?,
+    imageCount: Int,
+    onOpenLightbox: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(72.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                .border(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    RoundedCornerShape(8.dp),
+                )
+                .then(
+                    if (primaryBitmap != null) {
+                        Modifier.clickable(onClick = onOpenLightbox)
+                    } else {
+                        Modifier
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (primaryBitmap != null) {
+                Image(
+                    bitmap = primaryBitmap,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(4.dp),
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(3.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .padding(horizontal = 3.dp, vertical = 2.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ZoomIn,
+                            contentDescription = "Enlarge Image",
+                            tint = Color.White,
+                            modifier = Modifier.size(11.dp),
+                        )
+                        if (imageCount > 1) {
+                            Text(
+                                text = "$imageCount",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                            )
                         }
                     }
                 }
+            } else {
+                Icon(
+                    imageVector = Icons.Outlined.Image,
+                    contentDescription = "No Primary Image",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.size(28.dp),
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.width(Dimens.spacingMedium))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Outlined.Inventory2,
+                    contentDescription = null,
+                    tint = OmnixNavy,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(Dimens.spacingSmall))
+                Text(
+                    text = "Omnix Inventory Record",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = OmnixNavy,
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = item.title,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(Dimens.spacingSmall))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(Dimens.spacingSmall),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StatusBadge(label = item.status, containerColor = OmnixNavy.copy(alpha = 0.1f), contentColor = OmnixNavy)
+                if (item.categoryName != null) {
+                    StatusBadge(label = item.categoryName, containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (item.countryName != null) {
+                    StatusBadge(label = item.countryName, containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                StatusBadge(
+                    label = "Channel: Direct",
+                    containerColor = OmnixColors.SuccessContainer,
+                    contentColor = OmnixColors.Success,
+                )
+            }
+        }
+
+        IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+            Icon(Icons.Outlined.Close, contentDescription = "Close", modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
+private fun InventoryDetailsBody(
+    item: WarehouseItemSummary,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(Dimens.spacingMedium),
+    ) {
+        val issues = item.validationIssues()
+        if (item.status == WarehouseItemStatus.FOR_SALE_INVALID.name || issues.isNotEmpty()) {
+            DetailSection(title = "Validation Issues") {
+                val displayIssues = if (issues.isNotEmpty()) {
+                    issues
+                } else {
+                    listOf(item.sellerNotes?.takeIf { it.isNotBlank() } ?: "Validation Failed")
+                }
+                displayIssues.forEach { issue ->
+                    Text(
+                        text = "• $issue",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = OmnixColors.Warning,
+                        modifier = Modifier.padding(vertical = 2.dp),
+                    )
+                }
+            }
+        }
+
+        val specTitle = if (!item.categoryName.isNullOrBlank()) "${item.categoryName} Specifications" else "Item Specifications"
+        DetailSection(title = specTitle) {
+            if (!item.countryName.isNullOrBlank() || !item.countryCode.isNullOrBlank()) {
+                DetailRow("Country / Origin", item.countryName ?: item.countryCode ?: "—")
+            }
+            if (!item.categoryName.isNullOrBlank() || !item.categoryCode.isNullOrBlank()) {
+                DetailRow("Category", item.categoryName ?: item.categoryCode ?: "—")
+            }
+            if (item.issueYear != null) {
+                DetailRow("Year / Period", item.issueYear.toString())
+            }
+            if (!item.faceValue.isNullOrBlank() || !item.faceValueInscription.isNullOrBlank()) {
+                DetailRow("Face Value / Denomination", item.faceValue ?: item.faceValueInscription ?: "—")
+            }
+            if (!item.section.isNullOrBlank()) {
+                DetailRow("Section / Series", item.section)
+            }
+            if (!item.set.isNullOrBlank()) {
+                DetailRow("Set", item.set)
+            }
+            if (!item.theme.isNullOrBlank()) {
+                DetailRow("Theme / Subject", item.theme)
+            }
+            if (!item.additionalText.isNullOrBlank()) {
+                DetailRow("Additional Description", item.additionalText)
+            }
+        }
+
+        DetailSection(title = "Condition & Grading") {
+            val gradeCode = item.conditionCode ?: item.details["Grade"] ?: "—"
+            DetailRow("Grade Code", gradeCode)
+            if (!item.conditionName.isNullOrBlank()) {
+                DetailRow("Grade Description", item.conditionName)
+            }
+            if (!item.certificationService.isNullOrBlank() || !item.certificationNumber.isNullOrBlank()) {
+                val cert = listOfNotNull(item.certificationService, item.certificationGrade, item.certificationNumber?.let { "#$it" }).joinToString(" ")
+                DetailRow("Third-Party Certification", cert)
+            }
+        }
+
+        DetailSection(title = "Valuation & Acquisition") {
+            DetailRow("Asking Price", item.askingPrice?.let { "£$it" } ?: "Not set")
+            if (item.purchasePrice != null) {
+                DetailRow("Purchase Cost", "£${item.purchasePrice}")
+            }
+            if (!item.acquisitionDate.isNullOrBlank()) {
+                DetailRow("Acquisition Date", item.acquisitionDate.take(10))
+            }
+            if (!item.acquiredFrom.isNullOrBlank()) {
+                DetailRow("Acquired From", item.acquiredFrom)
+            }
+            if (!item.storageLocation.isNullOrBlank()) {
+                DetailRow("Storage Location", item.storageLocation)
+            }
+        }
+
+        val filteredDetails = item.details.filterKeys {
+            it !in setOf("sold_price", "buyer_email", "Grade", "Status", "Price", "Images")
+        }
+        if (filteredDetails.isNotEmpty()) {
+            val attrTitle = if (!item.categoryName.isNullOrBlank()) "${item.categoryName} Attributes" else "Catalog Attributes"
+            DetailSection(title = attrTitle) {
+                filteredDetails.forEach { (key, value) ->
+                    DetailRow(key, value)
+                }
+            }
+        }
+
+        val notes = item.sellerNotes ?: item.details["Notes"]
+        if (!notes.isNullOrBlank()) {
+            DetailSection(title = "Provenance & Notes") {
+                Text(
+                    text = notes,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                        .padding(Dimens.paddingSmall),
+                )
+            }
+        }
+
+        DetailSection(title = "Omnix Database Identifiers") {
+            DetailRow("Inventory Item ID", item.inventoryItemId)
+            if (!item.referenceItemId.isNullOrBlank()) {
+                DetailRow("Reference Item ID", item.referenceItemId)
+            }
+            if (!item.sku.isNullOrBlank()) {
+                DetailRow("Assigned SKU", item.sku)
+            }
+        }
+    }
+}
+
+@Composable
+private fun InventoryDetailsFooter(
+    item: WarehouseItemSummary,
+    onClearSystemNotes: (() -> Unit)?,
+    onPublish: ((WarehouseItemSummary) -> Unit)?,
+    onDismiss: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Dimens.spacingSmall)) {
+            OutlinedButton(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(8.dp),
+            ) {
+                Text("Close")
+            }
+            if (onClearSystemNotes != null) {
+                OutlinedButton(
+                    onClick = onClearSystemNotes,
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Text("Clear System Notes")
+                }
+            }
+        }
+
+        if (onPublish != null) {
+            Button(
+                onClick = {
+                    onDismiss()
+                    onPublish(item)
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                shape = RoundedCornerShape(8.dp),
+            ) {
+                Icon(Icons.Outlined.Publish, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(Dimens.spacingSmall))
+                val label = if (item.hasFixableValidationIssues()) {
+                    "Fix Validation Issues"
+                } else {
+                    "Publish to Storefront"
+                }
+                Text(label)
             }
         }
     }

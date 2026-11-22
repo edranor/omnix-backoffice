@@ -112,6 +112,89 @@ enum class AppNavigationDestination {
     SETTINGS,
 }
 
+private data class AppViewModels(
+    val dashboard: DashboardViewModel?,
+    val listings: ListingsViewModel?,
+    val fulfillment: FulfillmentViewModel?,
+    val customers: CustomersViewModel?,
+    val reports: ReportsViewModel?,
+    val cms: StorefrontCmsViewModel?,
+    val settings: SettingsViewModel?,
+)
+
+@Composable
+private fun rememberAppViewModels(
+    repository: BackofficeRepository?,
+    warehouseGateway: WarehouseGateway?,
+    apiClient: StorefrontApiClient?,
+    orchestrator: StorefrontSyncOrchestrator?,
+    documentPrinter: DocumentPrinter?,
+    autostartController: BackgroundServiceController?,
+    backupController: DatabaseBackupController?,
+): AppViewModels {
+    val dashboardViewModel = remember(repository, warehouseGateway, apiClient, orchestrator, backupController) {
+        if (repository != null && warehouseGateway != null && apiClient != null && orchestrator != null) {
+            DashboardViewModel(repository, warehouseGateway, apiClient, orchestrator, backupController)
+        } else null
+    }
+    val listingsViewModel = remember(repository, warehouseGateway, apiClient) {
+        if (repository != null && warehouseGateway != null && apiClient != null) {
+            ListingsViewModel(repository, warehouseGateway, apiClient)
+        } else null
+    }
+    val fulfillmentViewModel = remember(repository, warehouseGateway, apiClient, documentPrinter, orchestrator) {
+        if (repository != null && warehouseGateway != null && apiClient != null) {
+            FulfillmentViewModel(repository, warehouseGateway, apiClient, documentPrinter, orchestrator)
+        } else null
+    }
+    val customersViewModel = remember(repository, apiClient, orchestrator) {
+        if (repository != null && apiClient != null) {
+            CustomersViewModel(repository, apiClient, orchestrator)
+        } else null
+    }
+    val reportsViewModel = remember(repository, warehouseGateway, apiClient, documentPrinter) {
+        if (repository != null && warehouseGateway != null && apiClient != null) {
+            ReportsViewModel(repository, warehouseGateway, apiClient, documentPrinter)
+        } else null
+    }
+    val cmsViewModel = remember(repository, apiClient) {
+        if (repository != null && apiClient != null) {
+            StorefrontCmsViewModel(repository, apiClient)
+        } else null
+    }
+    val settingsViewModel = remember(repository, warehouseGateway, apiClient, orchestrator, autostartController, documentPrinter, backupController) {
+        if (repository != null && warehouseGateway != null && apiClient != null) {
+            SettingsViewModel(
+                repository = repository,
+                warehouseGateway = warehouseGateway,
+                apiClient = apiClient,
+                orchestrator = orchestrator,
+                autostartController = autostartController,
+                documentPrinter = documentPrinter,
+                backupController = backupController,
+            )
+        } else null
+    }
+
+    androidx.compose.runtime.DisposableEffect(dashboardViewModel) { onDispose { dashboardViewModel?.close() } }
+    androidx.compose.runtime.DisposableEffect(listingsViewModel) { onDispose { listingsViewModel?.close() } }
+    androidx.compose.runtime.DisposableEffect(fulfillmentViewModel) { onDispose { fulfillmentViewModel?.close() } }
+    androidx.compose.runtime.DisposableEffect(customersViewModel) { onDispose { customersViewModel?.close() } }
+    androidx.compose.runtime.DisposableEffect(reportsViewModel) { onDispose { reportsViewModel?.close() } }
+    androidx.compose.runtime.DisposableEffect(cmsViewModel) { onDispose { cmsViewModel?.close() } }
+    androidx.compose.runtime.DisposableEffect(settingsViewModel) { onDispose { settingsViewModel?.close() } }
+
+    return AppViewModels(
+        dashboard = dashboardViewModel,
+        listings = listingsViewModel,
+        fulfillment = fulfillmentViewModel,
+        customers = customersViewModel,
+        reports = reportsViewModel,
+        cms = cmsViewModel,
+        settings = settingsViewModel,
+    )
+}
+
 @Composable
 fun App(
     repository: BackofficeRepository? = null,
@@ -126,397 +209,354 @@ fun App(
 ) {
     OmnixBackofficeTheme {
         var currentDestination by remember { mutableStateOf(AppNavigationDestination.DASHBOARD) }
+        val viewModels = rememberAppViewModels(
+            repository = repository,
+            warehouseGateway = warehouseGateway,
+            apiClient = apiClient,
+            orchestrator = orchestrator,
+            documentPrinter = documentPrinter,
+            autostartController = autostartController,
+            backupController = backupController,
+        )
 
-        // Instantiate ViewModels if dependencies provided
-        val dashboardViewModel = remember(repository, warehouseGateway, apiClient, orchestrator, backupController) {
-            if (repository != null && warehouseGateway != null && apiClient != null && orchestrator != null) {
-                DashboardViewModel(repository, warehouseGateway, apiClient, orchestrator, backupController)
-            } else null
-        }
-
-        val listingsViewModel = remember(repository, warehouseGateway, apiClient) {
-            if (repository != null && warehouseGateway != null && apiClient != null) {
-                ListingsViewModel(repository, warehouseGateway, apiClient)
-            } else null
-        }
-
-        val fulfillmentViewModel = remember(repository, warehouseGateway, apiClient, documentPrinter, orchestrator) {
-            if (repository != null && warehouseGateway != null && apiClient != null) {
-                FulfillmentViewModel(repository, warehouseGateway, apiClient, documentPrinter, orchestrator)
-            } else null
-        }
-
-        val customersViewModel = remember(repository, apiClient, orchestrator) {
-            if (repository != null && apiClient != null) {
-                CustomersViewModel(repository, apiClient, orchestrator)
-            } else null
-        }
-
-        val reportsViewModel = remember(repository, warehouseGateway, apiClient, documentPrinter) {
-            if (repository != null && warehouseGateway != null && apiClient != null) {
-                ReportsViewModel(repository, warehouseGateway, apiClient, documentPrinter)
-            } else null
-        }
-
-        val cmsViewModel = remember(repository, apiClient) {
-            if (repository != null && apiClient != null) {
-                StorefrontCmsViewModel(repository, apiClient)
-            } else null
-        }
-
-        val settingsViewModel = remember(repository, warehouseGateway, apiClient, orchestrator, autostartController, documentPrinter, backupController) {
-            if (repository != null && warehouseGateway != null && apiClient != null) {
-                SettingsViewModel(
-                    repository = repository,
-                    warehouseGateway = warehouseGateway,
-                    apiClient = apiClient,
-                    orchestrator = orchestrator,
-                    autostartController = autostartController,
-                    documentPrinter = documentPrinter,
-                    backupController = backupController,
-                )
-            } else null
-        }
-
-        androidx.compose.runtime.DisposableEffect(dashboardViewModel) {
-            onDispose { dashboardViewModel?.close() }
-        }
-        androidx.compose.runtime.DisposableEffect(listingsViewModel) {
-            onDispose { listingsViewModel?.close() }
-        }
-        androidx.compose.runtime.DisposableEffect(fulfillmentViewModel) {
-            onDispose { fulfillmentViewModel?.close() }
-        }
-        androidx.compose.runtime.DisposableEffect(customersViewModel) {
-            onDispose { customersViewModel?.close() }
-        }
-        androidx.compose.runtime.DisposableEffect(reportsViewModel) {
-            onDispose { reportsViewModel?.close() }
-        }
-        androidx.compose.runtime.DisposableEffect(cmsViewModel) {
-            onDispose { cmsViewModel?.close() }
-        }
-        androidx.compose.runtime.DisposableEffect(settingsViewModel) {
-            onDispose { settingsViewModel?.close() }
-        }
-
-        androidx.compose.runtime.LaunchedEffect(orchestrator, dashboardViewModel, fulfillmentViewModel, listingsViewModel, customersViewModel) {
+        androidx.compose.runtime.LaunchedEffect(orchestrator, viewModels.dashboard, viewModels.fulfillment, viewModels.listings, viewModels.customers) {
             orchestrator?.syncGeneration?.collect { gen ->
                 if (gen > 0L) {
-                    dashboardViewModel?.refresh()
-                    fulfillmentViewModel?.loadData()
-                    listingsViewModel?.loadData()
+                    viewModels.dashboard?.refresh()
+                    viewModels.fulfillment?.loadData()
+                    viewModels.listings?.loadData()
                 }
             }
         }
 
         // Visibility- and destination-aware status refresh:
         // Zero background polling while minimized to tray; gentle 15s lightweight refresh when visible.
-        androidx.compose.runtime.LaunchedEffect(isWindowVisible, currentDestination, dashboardViewModel, settingsViewModel) {
+        androidx.compose.runtime.LaunchedEffect(isWindowVisible, currentDestination, viewModels.dashboard, viewModels.settings) {
             if (!isWindowVisible) return@LaunchedEffect
             when (currentDestination) {
-                AppNavigationDestination.DASHBOARD -> dashboardViewModel?.refreshLocalStatus(includeBackupHealth = false)
-                AppNavigationDestination.SETTINGS -> settingsViewModel?.refreshLocalStatus(includeHeavyDiskScan = true)
+                AppNavigationDestination.DASHBOARD -> viewModels.dashboard?.refreshLocalStatus(includeBackupHealth = false)
+                AppNavigationDestination.SETTINGS -> viewModels.settings?.refreshLocalStatus(includeHeavyDiskScan = true)
                 else -> {}
             }
             while (true) {
                 kotlinx.coroutines.delay(15_000L)
                 when (currentDestination) {
-                    AppNavigationDestination.DASHBOARD -> dashboardViewModel?.refreshLocalStatus(includeBackupHealth = false)
-                    AppNavigationDestination.SETTINGS -> settingsViewModel?.refreshLocalStatus(includeHeavyDiskScan = false)
+                    AppNavigationDestination.DASHBOARD -> viewModels.dashboard?.refreshLocalStatus(includeBackupHealth = false)
+                    AppNavigationDestination.SETTINGS -> viewModels.settings?.refreshLocalStatus(includeHeavyDiskScan = false)
                     else -> {}
                 }
             }
         }
 
         Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            // Main Layout: NavigationRail + Workspace Content
             Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                NavigationRail(
-                    modifier = Modifier.fillMaxHeight().width(Dimens.navRailWidth),
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    header = {
-                        Box(
-                            modifier = Modifier.padding(top = 16.dp, bottom = 12.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Image(
-                                painter = painterResource(Res.drawable.omnix_logo),
-                                contentDescription = "Omnix Logo",
-                                modifier = Modifier.size(38.dp),
-                            )
-                        }
-                    },
-                ) {
-                    Spacer(modifier = Modifier.height(Dimens.spacingSmall))
+                AppNavigationRail(
+                    currentDestination = currentDestination,
+                    viewModels = viewModels,
+                    onSelectDestination = { currentDestination = it },
+                )
 
-                    NavigationRailItem(
-                        selected = currentDestination == AppNavigationDestination.DASHBOARD,
-                        onClick = {
-                            dashboardViewModel?.refresh()
-                            currentDestination = AppNavigationDestination.DASHBOARD
-                        },
-                        icon = { Icon(Icons.Outlined.Dashboard, contentDescription = "Dashboard") },
-                        label = { Text("Dashboard", fontSize = 10.sp) },
-                        colors = NavigationRailItemDefaults.colors(
-                            selectedIconColor = OmnixNavy,
-                            selectedTextColor = OmnixNavy,
-                            indicatorColor = GradientStart,
-                        ),
-                    )
-
-                    ListingsNavRailItem(
-                        selected = currentDestination == AppNavigationDestination.LISTINGS,
-                        listingsViewModel = listingsViewModel,
-                        onClick = {
-                            listingsViewModel?.loadData()
-                            dashboardViewModel?.refreshLocalStatus()
-                            currentDestination = AppNavigationDestination.LISTINGS
-                        },
-                    )
-
-                    OrdersNavRailItem(
-                        selected = currentDestination == AppNavigationDestination.FULFILLMENT,
-                        fulfillmentViewModel = fulfillmentViewModel,
-                        onClick = {
-                            val currentFulfillment = fulfillmentViewModel?.uiState?.value
-                            val unreadInquiriesCount = currentFulfillment?.unreadInquiriesCount ?: 0
-                            val actionableOrdersCount = currentFulfillment?.actionableOrdersCount ?: 0
-                            if (unreadInquiriesCount > 0 && actionableOrdersCount == 0) {
-                                fulfillmentViewModel?.selectTab(0)
-                            } else {
-                                fulfillmentViewModel?.selectTab(1)
-                                if (actionableOrdersCount > 0) {
-                                    fulfillmentViewModel?.setReservationFilter("ACTIVE")
-                                } else {
-                                    fulfillmentViewModel?.setReservationFilter("ALL")
-                                }
-                            }
-                            fulfillmentViewModel?.syncAndLoad()
-                            dashboardViewModel?.refreshLocalStatus()
-                            currentDestination = AppNavigationDestination.FULFILLMENT
-                        },
-                    )
-
-                    CustomersNavRailItem(
-                        selected = currentDestination == AppNavigationDestination.CUSTOMERS,
-                        customersViewModel = customersViewModel,
-                        onClick = {
-                            customersViewModel?.loadCustomers()
-                            dashboardViewModel?.refreshLocalStatus()
-                            currentDestination = AppNavigationDestination.CUSTOMERS
-                        },
-                    )
-
-                    NavigationRailItem(
-                        selected = currentDestination == AppNavigationDestination.REPORTS,
-                        onClick = {
-                            reportsViewModel?.refreshReports()
-                            dashboardViewModel?.refreshLocalStatus()
-                            currentDestination = AppNavigationDestination.REPORTS
-                        },
-                        icon = { Icon(Icons.Outlined.Assessment, contentDescription = "Reports") },
-                        label = { Text("Reports", fontSize = 10.sp) },
-                        colors = NavigationRailItemDefaults.colors(
-                            selectedIconColor = OmnixNavy,
-                            selectedTextColor = OmnixNavy,
-                            indicatorColor = GradientStart,
-                        ),
-                    )
-
-                    NavigationRailItem(
-                        selected = currentDestination == AppNavigationDestination.STOREFRONT_CMS,
-                        onClick = {
-                            dashboardViewModel?.refreshLocalStatus()
-                            currentDestination = AppNavigationDestination.STOREFRONT_CMS
-                        },
-                        icon = { Icon(Icons.Outlined.Palette, contentDescription = "Storefront") },
-                        label = { Text("Storefront", fontSize = 10.sp) },
-                        colors = NavigationRailItemDefaults.colors(
-                            selectedIconColor = OmnixNavy,
-                            selectedTextColor = OmnixNavy,
-                            indicatorColor = GradientStart,
-                        ),
-                    )
-
-                    Spacer(modifier = Modifier.weight(1f))
-
-                    NavigationRailItem(
-                        selected = currentDestination == AppNavigationDestination.SETTINGS,
-                        onClick = {
-                            settingsViewModel?.loadSettings()
-                            dashboardViewModel?.refreshLocalStatus()
-                            currentDestination = AppNavigationDestination.SETTINGS
-                        },
-                        icon = { Icon(Icons.Outlined.Settings, contentDescription = "Settings") },
-                        label = { Text("Settings", fontSize = 10.sp) },
-                        colors = NavigationRailItemDefaults.colors(
-                            selectedIconColor = OmnixNavy,
-                            selectedTextColor = OmnixNavy,
-                            indicatorColor = GradientStart,
-                        ),
-                    )
-
-                    Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-                }
-
-                // Workspace Content Screen
                 Box(modifier = Modifier.fillMaxSize().weight(1f)) {
-                    when (currentDestination) {
-                        AppNavigationDestination.DASHBOARD -> {
-                            if (dashboardViewModel != null) {
-                                DashboardScreen(
-                                    viewModel = dashboardViewModel,
-                                    onNavigateToListings = {
-                                        listingsViewModel?.setTab(org.edranor.omnix.backoffice.ui.listings.ListingsTab.ACTIVE)
-                                        listingsViewModel?.setStatusFilter(BackofficeListingStatus.ACTIVE.name)
-                                        listingsViewModel?.loadData()
-                                        currentDestination = AppNavigationDestination.LISTINGS
-                                    },
-                                    onNavigateToRecentSales = {
-                                        listingsViewModel?.setTab(org.edranor.omnix.backoffice.ui.listings.ListingsTab.SOLD_ARCHIVE)
-                                        listingsViewModel?.setStatusFilter(BackofficeListingStatus.SOLD.name)
-                                        listingsViewModel?.loadData()
-                                        currentDestination = AppNavigationDestination.LISTINGS
-                                    },
-                                    onNavigateToExceptions = {
-                                        listingsViewModel?.setTab(org.edranor.omnix.backoffice.ui.listings.ListingsTab.EXCEPTIONS)
-                                        listingsViewModel?.setSearchQuery("")
-                                        listingsViewModel?.loadData()
-                                        currentDestination = AppNavigationDestination.LISTINGS
-                                    },
-                                    onNavigateToFulfillment = {
-                                        fulfillmentViewModel?.selectTab(1)
-                                        if ((fulfillmentViewModel?.uiState?.value?.actionableOrdersCount ?: 0) == 0) {
-                                            fulfillmentViewModel?.setReservationFilter("ALL")
-                                        }
-                                        fulfillmentViewModel?.syncAndLoad()
-                                        currentDestination = AppNavigationDestination.FULFILLMENT
-                                    },
-                                    onNavigateToInquiries = {
-                                        fulfillmentViewModel?.selectTab(0)
-                                        fulfillmentViewModel?.syncAndLoad()
-                                        currentDestination = AppNavigationDestination.FULFILLMENT
-                                    },
-                                    onNavigateToSettings = {
-                                        settingsViewModel?.loadSettings()
-                                        dashboardViewModel.refreshLocalStatus()
-                                        currentDestination = AppNavigationDestination.SETTINGS
-                                    },
-                                )
-                            } else {
-                                DashboardScreenPlaceholder()
-                            }
-                        }
-                        AppNavigationDestination.LISTINGS -> {
-                            if (listingsViewModel != null) {
-                                ListingsManagerScreen(
-                                    viewModel = listingsViewModel,
-                                    onNavigateToOrder = { orderRef ->
-                                        fulfillmentViewModel?.selectTab(1)
-                                        fulfillmentViewModel?.setReservationFilter("ALL")
-                                        fulfillmentViewModel?.setSearchQuery(orderRef)
-                                        fulfillmentViewModel?.loadData()
-                                        currentDestination = AppNavigationDestination.FULFILLMENT
-                                    },
-                                )
-                            } else {
-                                ListingsManagerPlaceholder()
-                            }
-                        }
-                        AppNavigationDestination.FULFILLMENT -> {
-                            if (fulfillmentViewModel != null) {
-                                FulfillmentScreen(viewModel = fulfillmentViewModel)
-                            } else {
-                                PlaceholderWorkspaceScreen(
-                                    title = "Enquiries & Orders",
-                                    subtitle = "Manage buyer enquiries, Cheque/Postal Order customer holds, and print order slips.",
-                                )
-                            }
-                        }
-                        AppNavigationDestination.CUSTOMERS -> {
-                            if (customersViewModel != null) {
-                                CustomersScreen(viewModel = customersViewModel)
-                            } else {
-                                PlaceholderWorkspaceScreen(
-                                    title = "Storefront Customers",
-                                    subtitle = "Manage customer accounts, saved addresses, Pay by Invoice approvals, and account access.",
-                                )
-                            }
-                        }
-                        AppNavigationDestination.REPORTS -> {
-                            if (reportsViewModel != null) {
-                                ReportsScreen(viewModel = reportsViewModel)
-                            } else {
-                                PlaceholderWorkspaceScreen(
-                                    title = "Sales & Profit Reports",
-                                    subtitle = "Generate user sales ledgers, calculate net profit vs. purchase cost, and export CSV reports.",
-                                )
-                            }
-                        }
-                        AppNavigationDestination.STOREFRONT_CMS -> {
-                            if (cmsViewModel != null) {
-                                StorefrontCmsScreen(
-                                    viewModel = cmsViewModel,
-                                    filePicker = filePicker,
-                                )
-                            } else {
-                                PlaceholderWorkspaceScreen(
-                                    title = "Storefront & Branding",
-                                    subtitle = "Configure Store identity, logo/banner assets, About/Terms/Contact Markdown, and price bands.",
-                                )
-                            }
-                        }
-                        AppNavigationDestination.SETTINGS -> {
-                            if (settingsViewModel != null) {
-                                AuditAndSettingsScreen(
-                                    viewModel = settingsViewModel,
-                                    filePicker = filePicker,
-                                    onDatabaseRestored = {
-                                        dashboardViewModel?.refresh()
-                                        fulfillmentViewModel?.loadData()
-                                        listingsViewModel?.loadData()
-                                        customersViewModel?.loadCustomers()
-                                        reportsViewModel?.refreshReports()
-                                        cmsViewModel?.loadConfig()
-                                        settingsViewModel.loadSettings(preserveFeedback = true)
-                                    },
-                                )
-                            } else {
-                                PlaceholderWorkspaceScreen(
-                                    title = "Remote Audit & BackOffice Settings",
-                                    subtitle = "Manage background daemon autostart, database connections, and sync intervals.",
-                                )
-                            }
-                        }
-                    }
+                    AppWorkspaceContent(
+                        currentDestination = currentDestination,
+                        viewModels = viewModels,
+                        filePicker = filePicker,
+                        onSelectDestination = { currentDestination = it },
+                    )
                 }
             }
 
-            // Docked Bottom Health & Status Bar across all screens
-            if (dashboardViewModel != null) {
+            viewModels.dashboard?.let { dashboardVm ->
                 DockedHealthBar(
                     currentDestination = currentDestination,
-                    dashboardViewModel = dashboardViewModel,
-                    settingsViewModel = settingsViewModel,
+                    dashboardViewModel = dashboardVm,
+                    settingsViewModel = viewModels.settings,
                     onNavigateToFulfillment = {
-                        fulfillmentViewModel?.selectTab(1)
-                        fulfillmentViewModel?.syncAndLoad()
+                        viewModels.fulfillment?.selectTab(1)
+                        viewModels.fulfillment?.syncAndLoad()
                         currentDestination = AppNavigationDestination.FULFILLMENT
                     },
                     onNavigateToInquiries = {
-                        fulfillmentViewModel?.selectTab(0)
-                        fulfillmentViewModel?.syncAndLoad()
+                        viewModels.fulfillment?.selectTab(0)
+                        viewModels.fulfillment?.syncAndLoad()
                         currentDestination = AppNavigationDestination.FULFILLMENT
                     },
                     onNavigateToCustomers = {
-                        customersViewModel?.loadCustomers()
+                        viewModels.customers?.loadCustomers()
                         currentDestination = AppNavigationDestination.CUSTOMERS
                     },
                     onNavigateToSettings = {
-                        settingsViewModel?.refreshLocalStatus()
+                        viewModels.settings?.refreshLocalStatus()
                         currentDestination = AppNavigationDestination.SETTINGS
                     },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppNavigationRail(
+    currentDestination: AppNavigationDestination,
+    viewModels: AppViewModels,
+    onSelectDestination: (AppNavigationDestination) -> Unit,
+) {
+    val navColors = NavigationRailItemDefaults.colors(
+        selectedIconColor = OmnixNavy,
+        selectedTextColor = OmnixNavy,
+        indicatorColor = GradientStart,
+    )
+    NavigationRail(
+        modifier = Modifier.fillMaxHeight().width(Dimens.navRailWidth),
+        containerColor = MaterialTheme.colorScheme.surface,
+        header = {
+            Box(
+                modifier = Modifier.padding(top = 16.dp, bottom = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    painter = painterResource(Res.drawable.omnix_logo),
+                    contentDescription = "Omnix Logo",
+                    modifier = Modifier.size(38.dp),
+                )
+            }
+        },
+    ) {
+        Spacer(modifier = Modifier.height(Dimens.spacingSmall))
+
+        NavigationRailItem(
+            selected = currentDestination == AppNavigationDestination.DASHBOARD,
+            onClick = {
+                viewModels.dashboard?.refresh()
+                onSelectDestination(AppNavigationDestination.DASHBOARD)
+            },
+            icon = { Icon(Icons.Outlined.Dashboard, contentDescription = "Dashboard") },
+            label = { Text("Dashboard", fontSize = 10.sp) },
+            colors = navColors,
+        )
+
+        ListingsNavRailItem(
+            selected = currentDestination == AppNavigationDestination.LISTINGS,
+            listingsViewModel = viewModels.listings,
+            onClick = {
+                viewModels.listings?.loadData()
+                viewModels.dashboard?.refreshLocalStatus()
+                onSelectDestination(AppNavigationDestination.LISTINGS)
+            },
+        )
+
+        OrdersNavRailItem(
+            selected = currentDestination == AppNavigationDestination.FULFILLMENT,
+            fulfillmentViewModel = viewModels.fulfillment,
+            onClick = {
+                val currentFulfillment = viewModels.fulfillment?.uiState?.value
+                val unreadInquiriesCount = currentFulfillment?.unreadInquiriesCount ?: 0
+                val actionableOrdersCount = currentFulfillment?.actionableOrdersCount ?: 0
+                if (unreadInquiriesCount > 0 && actionableOrdersCount == 0) {
+                    viewModels.fulfillment?.selectTab(0)
+                } else {
+                    viewModels.fulfillment?.selectTab(1)
+                    if (actionableOrdersCount > 0) {
+                        viewModels.fulfillment?.setReservationFilter("ACTIVE")
+                    } else {
+                        viewModels.fulfillment?.setReservationFilter("ALL")
+                    }
+                }
+                viewModels.fulfillment?.syncAndLoad()
+                viewModels.dashboard?.refreshLocalStatus()
+                onSelectDestination(AppNavigationDestination.FULFILLMENT)
+            },
+        )
+
+        CustomersNavRailItem(
+            selected = currentDestination == AppNavigationDestination.CUSTOMERS,
+            customersViewModel = viewModels.customers,
+            onClick = {
+                viewModels.customers?.loadCustomers()
+                viewModels.dashboard?.refreshLocalStatus()
+                onSelectDestination(AppNavigationDestination.CUSTOMERS)
+            },
+        )
+
+        NavigationRailItem(
+            selected = currentDestination == AppNavigationDestination.REPORTS,
+            onClick = {
+                viewModels.reports?.refreshReports()
+                viewModels.dashboard?.refreshLocalStatus()
+                onSelectDestination(AppNavigationDestination.REPORTS)
+            },
+            icon = { Icon(Icons.Outlined.Assessment, contentDescription = "Reports") },
+            label = { Text("Reports", fontSize = 10.sp) },
+            colors = navColors,
+        )
+
+        NavigationRailItem(
+            selected = currentDestination == AppNavigationDestination.STOREFRONT_CMS,
+            onClick = {
+                viewModels.dashboard?.refreshLocalStatus()
+                onSelectDestination(AppNavigationDestination.STOREFRONT_CMS)
+            },
+            icon = { Icon(Icons.Outlined.Palette, contentDescription = "Storefront") },
+            label = { Text("Storefront", fontSize = 10.sp) },
+            colors = navColors,
+        )
+
+        Spacer(modifier = Modifier.weight(1f))
+
+        NavigationRailItem(
+            selected = currentDestination == AppNavigationDestination.SETTINGS,
+            onClick = {
+                viewModels.settings?.loadSettings()
+                viewModels.dashboard?.refreshLocalStatus()
+                onSelectDestination(AppNavigationDestination.SETTINGS)
+            },
+            icon = { Icon(Icons.Outlined.Settings, contentDescription = "Settings") },
+            label = { Text("Settings", fontSize = 10.sp) },
+            colors = navColors,
+        )
+
+        Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+    }
+}
+
+@Composable
+private fun AppWorkspaceContent(
+    currentDestination: AppNavigationDestination,
+    viewModels: AppViewModels,
+    filePicker: PlatformFilePicker?,
+    onSelectDestination: (AppNavigationDestination) -> Unit,
+) {
+    when (currentDestination) {
+        AppNavigationDestination.DASHBOARD -> {
+            val dashboardVm = viewModels.dashboard
+            if (dashboardVm != null) {
+                DashboardScreen(
+                    viewModel = dashboardVm,
+                    onNavigateToListings = {
+                        viewModels.listings?.setTab(org.edranor.omnix.backoffice.ui.listings.ListingsTab.ACTIVE)
+                        viewModels.listings?.setStatusFilter(BackofficeListingStatus.ACTIVE.name)
+                        viewModels.listings?.loadData()
+                        onSelectDestination(AppNavigationDestination.LISTINGS)
+                    },
+                    onNavigateToRecentSales = {
+                        viewModels.listings?.setTab(org.edranor.omnix.backoffice.ui.listings.ListingsTab.SOLD_ARCHIVE)
+                        viewModels.listings?.setStatusFilter(BackofficeListingStatus.SOLD.name)
+                        viewModels.listings?.loadData()
+                        onSelectDestination(AppNavigationDestination.LISTINGS)
+                    },
+                    onNavigateToExceptions = {
+                        viewModels.listings?.setTab(org.edranor.omnix.backoffice.ui.listings.ListingsTab.EXCEPTIONS)
+                        viewModels.listings?.setSearchQuery("")
+                        viewModels.listings?.loadData()
+                        onSelectDestination(AppNavigationDestination.LISTINGS)
+                    },
+                    onNavigateToFulfillment = {
+                        viewModels.fulfillment?.selectTab(1)
+                        if ((viewModels.fulfillment?.uiState?.value?.actionableOrdersCount ?: 0) == 0) {
+                            viewModels.fulfillment?.setReservationFilter("ALL")
+                        }
+                        viewModels.fulfillment?.syncAndLoad()
+                        onSelectDestination(AppNavigationDestination.FULFILLMENT)
+                    },
+                    onNavigateToInquiries = {
+                        viewModels.fulfillment?.selectTab(0)
+                        viewModels.fulfillment?.syncAndLoad()
+                        onSelectDestination(AppNavigationDestination.FULFILLMENT)
+                    },
+                    onNavigateToSettings = {
+                        viewModels.settings?.loadSettings()
+                        dashboardVm.refreshLocalStatus()
+                        onSelectDestination(AppNavigationDestination.SETTINGS)
+                    },
+                )
+            } else {
+                DashboardScreenPlaceholder()
+            }
+        }
+        AppNavigationDestination.LISTINGS -> {
+            val listingsVm = viewModels.listings
+            if (listingsVm != null) {
+                ListingsManagerScreen(
+                    viewModel = listingsVm,
+                    onNavigateToOrder = { orderRef ->
+                        viewModels.fulfillment?.selectTab(1)
+                        viewModels.fulfillment?.setReservationFilter("ALL")
+                        viewModels.fulfillment?.setSearchQuery(orderRef)
+                        viewModels.fulfillment?.loadData()
+                        onSelectDestination(AppNavigationDestination.FULFILLMENT)
+                    },
+                )
+            } else {
+                ListingsManagerPlaceholder()
+            }
+        }
+        AppNavigationDestination.FULFILLMENT -> {
+            val fulfillmentVm = viewModels.fulfillment
+            if (fulfillmentVm != null) {
+                FulfillmentScreen(viewModel = fulfillmentVm)
+            } else {
+                PlaceholderWorkspaceScreen(
+                    title = "Enquiries & Orders",
+                    subtitle = "Manage buyer enquiries, Cheque/Postal Order customer holds, and print order slips.",
+                )
+            }
+        }
+        AppNavigationDestination.CUSTOMERS -> {
+            val customersVm = viewModels.customers
+            if (customersVm != null) {
+                CustomersScreen(viewModel = customersVm)
+            } else {
+                PlaceholderWorkspaceScreen(
+                    title = "Storefront Customers",
+                    subtitle = "Manage customer accounts, saved addresses, Pay by Invoice approvals, and account access.",
+                )
+            }
+        }
+        AppNavigationDestination.REPORTS -> {
+            val reportsVm = viewModels.reports
+            if (reportsVm != null) {
+                ReportsScreen(viewModel = reportsVm)
+            } else {
+                PlaceholderWorkspaceScreen(
+                    title = "Sales & Profit Reports",
+                    subtitle = "Generate user sales ledgers, calculate net profit vs. purchase cost, and export CSV reports.",
+                )
+            }
+        }
+        AppNavigationDestination.STOREFRONT_CMS -> {
+            val cmsVm = viewModels.cms
+            if (cmsVm != null) {
+                StorefrontCmsScreen(
+                    viewModel = cmsVm,
+                    filePicker = filePicker,
+                )
+            } else {
+                PlaceholderWorkspaceScreen(
+                    title = "Storefront & Branding",
+                    subtitle = "Configure Store identity, logo/banner assets, About/Terms/Contact Markdown, and price bands.",
+                )
+            }
+        }
+        AppNavigationDestination.SETTINGS -> {
+            val settingsVm = viewModels.settings
+            if (settingsVm != null) {
+                AuditAndSettingsScreen(
+                    viewModel = settingsVm,
+                    filePicker = filePicker,
+                    onDatabaseRestored = {
+                        viewModels.dashboard?.refresh()
+                        viewModels.fulfillment?.loadData()
+                        viewModels.listings?.loadData()
+                        viewModels.customers?.loadCustomers()
+                        viewModels.reports?.refreshReports()
+                        viewModels.cms?.loadConfig()
+                        settingsVm.loadSettings(preserveFeedback = true)
+                    },
+                )
+            } else {
+                PlaceholderWorkspaceScreen(
+                    title = "Remote Audit & BackOffice Settings",
+                    subtitle = "Manage background daemon autostart, database connections, and sync intervals.",
                 )
             }
         }
