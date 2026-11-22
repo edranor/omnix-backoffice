@@ -486,12 +486,12 @@ class ListingsViewModel(
                 eventType = "ITEM_SOLD",
                 inventoryItemId = inventoryItemId,
                 channel = listing?.target_channel ?: "DIRECT",
-                summary = "Marked $displayRef as SOLD (£%.2f).".format(effectivePrice),
+                summary = "Marked $displayRef as SOLD (${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(effectivePrice, listing?.currency)}).",
             )
             val warnSuffix = remoteWarning?.let { " (Storefront sync warning: $it)" }.orEmpty()
             _uiState.update {
                 it.copy(
-                    statusMessage = "Marked $displayRef as SOLD (£%.2f).$warnSuffix".format(effectivePrice),
+                    statusMessage = "Marked $displayRef as SOLD (${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(effectivePrice, listing?.currency)}).$warnSuffix",
                 )
             }
             loadData()

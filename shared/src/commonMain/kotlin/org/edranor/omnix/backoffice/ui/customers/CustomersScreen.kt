@@ -341,7 +341,7 @@ private fun CustomerListRow(
                 modifier = Modifier.weight(1f),
             )
             Text(
-                text = "${customer.orderCount} order(s) • £%.2f".format(customer.totalSpentGbp),
+                text = "${customer.orderCount} order(s) • ${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(customer.totalSpentGbp)}",
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -69,6 +69,7 @@ import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixColors
 import org.edranor.omnix.backoffice.theme.OmnixNavy
 import org.edranor.omnix.backoffice.ui.components.StatusBadge
+import org.edranor.omnix.backoffice.util.CurrencyFormatter
 
 @Composable
 internal fun ReservationOrderGroupRow(
@@ -90,7 +91,7 @@ internal fun ReservationOrderGroupRow(
     onUndoDispatch: (Storefront_reservation) -> Unit,
 ) {
     val res = group.primaryReservation
-    val sym = if (group.currency == "GBP") "£" else if (group.currency == "EUR") "€" else "$"
+    val sym = CurrencyFormatter.symbolFor(group.currency)
 
     Column(
         modifier = Modifier
@@ -201,13 +202,13 @@ internal fun ReservationOrderGroupRow(
             // Amount
             Column(modifier = Modifier.weight(0.95f).padding(end = 8.dp)) {
                 Text(
-                    text = "$sym%.2f".format(group.totalAmount),
+                    text = "$sym${CurrencyFormatter.formatDecimal(group.totalAmount)}",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = OmnixNavy,
                 )
                 Text(
-                    text = "$sym%.2f + $sym%.2f P&P".format(group.itemsSubtotal, group.postageAmount),
+                    text = "$sym${CurrencyFormatter.formatDecimal(group.itemsSubtotal)} + $sym${CurrencyFormatter.formatDecimal(group.postageAmount)} P&P",
                     fontSize = 9.sp,
                     color = MaterialTheme.colorScheme.outline,
                     maxLines = 1,
@@ -431,8 +432,8 @@ private fun ReservationOrderExpandedDrawer(
                             color = OmnixNavy,
                         )
                         val rateChoices = shippingRateOptions.map {
-                            "${it.label} (£%.2f)".format(it.amount) to it.amount
-                        } + ("Free (£0.00)" to 0.0)
+                            "${it.label} (${CurrencyFormatter.formatMoney(it.amount, group.currency)})" to it.amount
+                        } + ("Free (${CurrencyFormatter.formatMoney(0.0, group.currency)})" to 0.0)
                         rateChoices.forEach { (label, rate) ->
                             val isCurrentRate = kotlin.math.abs(group.postageAmount - rate) < 0.005
                             Box(
@@ -558,7 +559,7 @@ private fun ReservationOrderExpandedDrawer(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Basket Line Items (${group.itemCount} items — Subtotal $sym%.2f):".format(group.itemsSubtotal),
+                    text = "Basket Line Items (${group.itemCount} items — Subtotal $sym${CurrencyFormatter.formatDecimal(group.itemsSubtotal)}):",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = OmnixNavy,
@@ -607,7 +608,7 @@ private fun ReservationOrderExpandedDrawer(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Text(
-                                    text = "$sym%.2f".format(lineItem.agreed_price),
+                                    text = "$sym${CurrencyFormatter.formatDecimal(lineItem.agreed_price)}",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = OmnixNavy,

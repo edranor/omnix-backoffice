@@ -125,7 +125,7 @@ internal class FulfillmentReservationCoordinator(
                 eventType = "ITEM_RESERVED",
                 inventoryItemId = inventoryItemId,
                 channel = listing?.target_channel ?: "DIRECT",
-                summary = "Placed $resolvedSku on hold for $buyerName (£%.2f).".format(agreedPrice),
+                summary = "Placed $resolvedSku on hold for $buyerName (${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(agreedPrice, listing?.currency)}).",
             )
 
             onCloseReservationDialog()
@@ -189,7 +189,7 @@ internal class FulfillmentReservationCoordinator(
                     eventType = "ITEM_SOLD",
                     inventoryItemId = item.inventory_item_id,
                     channel = listing?.target_channel ?: "DIRECT",
-                    summary = "Payment cleared (${item.sku}): sold to ${item.buyer_name} for £%.2f.".format(item.agreed_price),
+                    summary = "Payment cleared (${item.sku}): sold to ${item.buyer_name} for ${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(item.agreed_price, item.currency)}.",
                 )
             }
 
@@ -402,10 +402,7 @@ internal class FulfillmentReservationCoordinator(
             onReloadData()
             uiState.update {
                 it.copy(
-                    feedbackMessage = "Postage updated to £%.2f for $label (Total: £%.2f).".format(
-                        postageAmount,
-                        subtotal + postageAmount,
-                    ),
+                    feedbackMessage = "Postage updated to ${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(postageAmount, reservation.currency)} for $label (Total: ${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(subtotal + postageAmount, reservation.currency)}).",
                 )
             }
         }

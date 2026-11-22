@@ -402,16 +402,17 @@ internal class StorefrontEventProcessor(
         }
 
         val orderNumberTag = inquiry?.orderNumber?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
+        val formattedTotal = org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(totalAgreedPrice)
         val summaryDesc = if (isOnlinePaid) {
-            "Order$orderNumberTag (${targetItems.size} item(s)) paid online by $buyerName (£%.2f).".format(totalAgreedPrice)
+            "Order$orderNumberTag (${targetItems.size} item(s)) paid online by $buyerName ($formattedTotal)."
         } else if (targetItems.size > 1) {
-            "Basket order placed on hold$orderNumberTag (${targetItems.size} items) for $buyerName (£%.2f).".format(totalAgreedPrice)
+            "Basket order placed on hold$orderNumberTag (${targetItems.size} items) for $buyerName ($formattedTotal)."
         } else {
             val primaryLabel = resolveHumanItemLabel(
                 inventoryItemId = primaryListing?.inventory_item_id ?: resolvedPrimaryId,
                 sku = primaryListing?.sku ?: primaryBundleItem.sku,
             )
-            "Order placed on hold$orderNumberTag for $buyerName ($primaryLabel, £%.2f).".format(totalAgreedPrice)
+            "Order placed on hold$orderNumberTag for $buyerName ($primaryLabel, $formattedTotal)."
         }
 
         repository.logSyncEvent(

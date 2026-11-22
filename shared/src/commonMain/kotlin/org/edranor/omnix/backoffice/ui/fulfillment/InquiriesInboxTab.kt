@@ -408,7 +408,7 @@ private fun InquiryDetailPanel(
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (itemSummary?.askingPrice != null) {
                                 Text(
-                                    text = "Price: £%.2f".format(itemSummary.askingPrice),
+                                    text = "Price: ${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(itemSummary.askingPrice)}",
                                     fontWeight = FontWeight.Bold,
                                     color = OmnixNavy,
                                     fontSize = 13.sp,

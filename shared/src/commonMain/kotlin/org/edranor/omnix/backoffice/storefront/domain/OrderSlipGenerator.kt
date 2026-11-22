@@ -107,10 +107,10 @@ object OrderSlipGenerator {
         if (template == null) return null
         val sym = data.currencySymbol
         return template
-            .replace("{taxAmount}", "$sym%.2f".format(data.taxAmount))
+            .replace("{taxAmount}", "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(data.taxAmount)}")
             .replace("{taxLabel}", data.taxLabel ?: "Exempt")
-            .replace("{totalAmount}", "$sym%.2f".format(data.totalAmount))
-            .replace("{postageAmount}", "$sym%.2f".format(data.postageAmount))
+            .replace("{totalAmount}", "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(data.totalAmount)}")
+            .replace("{postageAmount}", "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(data.postageAmount)}")
             .replace("{orderRef}", data.orderRef)
             .replace("{orderNumber}", data.orderRef)
             .replace("{buyerName}", data.buyerName)
@@ -119,13 +119,13 @@ object OrderSlipGenerator {
     }
 
     fun generateOrderSlipHtml(data: OrderSlipData): String {
-        val totalFormatted = "%.2f".format(data.totalAmount)
-        val priceFormatted = "%.2f".format(data.effectiveItemsTotal)
-        val postageFormatted = "%.2f".format(data.postageAmount)
-        val taxFormatted = "%.2f".format(data.taxAmount)
+        val totalFormatted = org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(data.totalAmount)
+        val priceFormatted = org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(data.effectiveItemsTotal)
+        val postageFormatted = org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(data.postageAmount)
+        val taxFormatted = org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(data.taxAmount)
         val sym = data.currencySymbol
         val rowsHtml = data.effectiveLineItems.joinToString("\n") { li ->
-            val liPrice = "%.2f".format(li.price)
+            val liPrice = org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(li.price)
             """
                 <tr>
                     <td><strong>${escapeHtml(li.sku)}</strong></td>

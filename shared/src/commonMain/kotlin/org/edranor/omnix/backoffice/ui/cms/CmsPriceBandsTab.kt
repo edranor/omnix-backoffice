@@ -200,9 +200,9 @@ internal fun PriceBandsTab(
                         Column {
                             Text(text = band.label, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
                             val rangeText = when {
-                                band.min != null && band.max != null -> "£%.2f to £%.2f".format(band.min, band.max)
-                                band.min != null -> "From £%.2f+".format(band.min)
-                                band.max != null -> "Up to £%.2f".format(band.max)
+                                band.min != null && band.max != null -> "${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(band.min)} to ${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(band.max)}"
+                                band.min != null -> "From ${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(band.min)}+"
+                                band.max != null -> "Up to ${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(band.max)}"
                                 else -> "Any price / Dynamic"
                             }
                             Text(text = "Range: $rangeText", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)

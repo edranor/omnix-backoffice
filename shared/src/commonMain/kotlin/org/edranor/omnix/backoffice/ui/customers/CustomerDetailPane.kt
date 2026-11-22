@@ -80,6 +80,7 @@ import org.edranor.omnix.backoffice.storefront.domain.formatNumismaticTitle
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixColors
 import org.edranor.omnix.backoffice.theme.OmnixNavy
+import org.edranor.omnix.backoffice.util.CurrencyFormatter
 
 @Composable
 internal fun CustomerDetailPane(
@@ -254,7 +255,7 @@ internal fun CustomerDetailPane(
             )
             StatPill(
                 label = "Orders Placed",
-                value = "${customer.orderCount} (£%.2f)".format(customer.totalSpentGbp),
+                value = "${customer.orderCount} (${CurrencyFormatter.formatMoney(customer.totalSpentGbp)})",
                 valueColor = OmnixNavy,
                 modifier = Modifier.weight(1f),
             )
@@ -479,7 +480,7 @@ internal fun CustomerDetailPane(
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(
-                                        text = "${ord.items.size} item(s) • £%.2f".format(ord.totalAmount),
+                                        text = "${ord.items.size} item(s) • ${CurrencyFormatter.formatMoney(ord.totalAmount, ord.currency)}",
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 12.sp,
                                         color = OmnixNavy,
@@ -514,7 +515,7 @@ internal fun CustomerDetailPane(
                                             )
                                             Spacer(modifier = Modifier.width(8.dp))
                                             Text(
-                                                text = "£%.2f".format(li.price),
+                                                text = CurrencyFormatter.formatMoney(li.price, li.currency),
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = OmnixNavy,

@@ -1544,5 +1544,37 @@ class DecompositionRegressionTest {
             settingsDeprecatedOffenders.isEmpty(),
             "Deprecated telescoping settings overloads should stay removed:\n${settingsDeprecatedOffenders.joinToString("\n")}",
         )
+
+        val jvmFormatOffenders = File(sharedRoot, "commonMain/kotlin")
+            .walkTopDown()
+            .filter { it.isFile && it.extension == "kt" && it.readText().contains(".format(") }
+            .map { it.relativeTo(sharedRoot).path }
+            .toList()
+        assertTrue(
+            jvmFormatOffenders.isEmpty(),
+            "commonMain must use KMP-safe CurrencyFormatter instead of JVM String.format:\n${jvmFormatOffenders.joinToString("\n")}",
+        )
+    }
+
+    @Test
+    fun `CurrencyFormatter formats decimals, currencies, compact amounts, and percentages safely`() {
+        assertEquals("£", org.edranor.omnix.backoffice.util.CurrencyFormatter.symbolFor("GBP"))
+        assertEquals("£", org.edranor.omnix.backoffice.util.CurrencyFormatter.symbolFor(null))
+        assertEquals("€", org.edranor.omnix.backoffice.util.CurrencyFormatter.symbolFor("eur"))
+        assertEquals("$", org.edranor.omnix.backoffice.util.CurrencyFormatter.symbolFor("USD"))
+        assertEquals("CHF ", org.edranor.omnix.backoffice.util.CurrencyFormatter.symbolFor("CHF"))
+
+        assertEquals("0.00", org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(0.0))
+        assertEquals("0.00", org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(-0.001))
+        assertEquals("12.50", org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(12.5))
+        assertEquals("-4.75", org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(-4.75))
+        assertEquals("0.00", org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(Double.NaN))
+
+        assertEquals("£12.50", org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(12.5, "GBP"))
+        assertEquals("-€5.25", org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(-5.25, "EUR"))
+        assertEquals("£12", org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoneyCompact(12.0, "GBP"))
+        assertEquals("£12.50", org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoneyCompact(12.5, "GBP"))
+        assertEquals("42.5%", org.edranor.omnix.backoffice.util.CurrencyFormatter.formatPercent(42.54, decimals = 1))
+        assertEquals("43%", org.edranor.omnix.backoffice.util.CurrencyFormatter.formatPercent(42.6, decimals = 0))
     }
 }

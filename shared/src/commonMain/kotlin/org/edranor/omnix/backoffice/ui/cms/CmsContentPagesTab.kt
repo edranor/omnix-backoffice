@@ -199,7 +199,7 @@ internal fun ContentPagesTab(
                             Spacer(modifier = Modifier.height(6.dp))
                             state.shippingRateOptions.forEachIndexed { idx, option ->
                                 var labelText by remember(option.id, option.label) { mutableStateOf(option.label) }
-                                var amountText by remember(option.id, option.amount) { mutableStateOf("%.2f".format(option.amount)) }
+                                var amountText by remember(option.id, option.amount) { mutableStateOf(org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(option.amount)) }
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),

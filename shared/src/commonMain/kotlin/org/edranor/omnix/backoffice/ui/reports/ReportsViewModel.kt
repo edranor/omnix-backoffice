@@ -58,11 +58,7 @@ data class ReportsUiState(
     val isError: Boolean = false,
 ) {
     val currencySymbol: String
-        get() = when (summary.currency.uppercase()) {
-            "GBP" -> "£"
-            "EUR" -> "€"
-            else -> "$"
-        }
+        get() = org.edranor.omnix.backoffice.util.CurrencyFormatter.symbolFor(summary.currency)
 
     val isTaxVisible: Boolean
         get() = ReportColumn.TAX_AMOUNT in visibleColumns
@@ -402,17 +398,18 @@ class ReportsViewModel(
             ReportColumn.COUNTRY -> item.countryName
             ReportColumn.SKU -> item.sku
             ReportColumn.ITEM_TITLE -> item.itemTitle
-            ReportColumn.SALE_PRICE -> "$sym%.2f".format(item.salePrice)
-            ReportColumn.PURCHASE_COST -> if (item.purchaseCost != null) "$sym%.2f".format(item.purchaseCost) else "—"
+            ReportColumn.SALE_PRICE -> "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(item.salePrice)}"
+            ReportColumn.PURCHASE_COST -> if (item.purchaseCost != null) "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(item.purchaseCost)}" else "—"
             ReportColumn.GROSS_PROFIT -> {
                 val p = item.grossProfit
-                if (p >= 0.0) "$sym%.2f".format(p) else "-$sym%.2f".format(abs(p))
+                val absStr = org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(abs(p))
+                if (p < 0.0 && absStr != "0.00") "-$sym$absStr" else "$sym$absStr"
             }
-            ReportColumn.MARGIN_PERCENT -> "%.1f%%".format(item.marginPercent)
-            ReportColumn.POSTAGE -> "$sym%.2f".format(item.allocatedPostage)
-            ReportColumn.TAX_AMOUNT -> "$sym%.2f".format(item.allocatedTax)
-            ReportColumn.MARGIN_VAT -> "$sym%.2f".format(item.marginSchemeVat)
-            ReportColumn.TOTAL_AMOUNT -> "$sym%.2f".format(item.totalCollected)
+            ReportColumn.MARGIN_PERCENT -> org.edranor.omnix.backoffice.util.CurrencyFormatter.formatPercent(item.marginPercent, decimals = 1)
+            ReportColumn.POSTAGE -> "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(item.allocatedPostage)}"
+            ReportColumn.TAX_AMOUNT -> "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(item.allocatedTax)}"
+            ReportColumn.MARGIN_VAT -> "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(item.marginSchemeVat)}"
+            ReportColumn.TOTAL_AMOUNT -> "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(item.totalCollected)}"
         }
     }
 
@@ -426,14 +423,14 @@ class ReportsViewModel(
             ReportColumn.COUNTRY -> item.countryName
             ReportColumn.SKU -> item.sku
             ReportColumn.ITEM_TITLE -> item.itemTitle
-            ReportColumn.SALE_PRICE -> "%.2f".format(item.salePrice)
-            ReportColumn.PURCHASE_COST -> if (item.purchaseCost != null) "%.2f".format(item.purchaseCost) else "0.00"
-            ReportColumn.GROSS_PROFIT -> "%.2f".format(item.grossProfit)
-            ReportColumn.MARGIN_PERCENT -> "%.1f".format(item.marginPercent)
-            ReportColumn.POSTAGE -> "%.2f".format(item.allocatedPostage)
-            ReportColumn.TAX_AMOUNT -> "%.2f".format(item.allocatedTax)
-            ReportColumn.MARGIN_VAT -> "%.2f".format(item.marginSchemeVat)
-            ReportColumn.TOTAL_AMOUNT -> "%.2f".format(item.totalCollected)
+            ReportColumn.SALE_PRICE -> org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(item.salePrice)
+            ReportColumn.PURCHASE_COST -> if (item.purchaseCost != null) org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(item.purchaseCost) else "0.00"
+            ReportColumn.GROSS_PROFIT -> org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(item.grossProfit)
+            ReportColumn.MARGIN_PERCENT -> org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(item.marginPercent, decimals = 1)
+            ReportColumn.POSTAGE -> org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(item.allocatedPostage)
+            ReportColumn.TAX_AMOUNT -> org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(item.allocatedTax)
+            ReportColumn.MARGIN_VAT -> org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(item.marginSchemeVat)
+            ReportColumn.TOTAL_AMOUNT -> org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(item.totalCollected)
         }
     }
 
@@ -552,7 +549,7 @@ class ReportsViewModel(
             """
             <div class="kpi">
                 <div class="kpi-label">Tax / VAT</div>
-                <div class="kpi-val">$safeSym${"%.2f".format(sum.totalTax)}</div>
+                <div class="kpi-val">$safeSym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(sum.totalTax)}</div>
             </div>
             """.trimIndent()
         } else ""
@@ -561,7 +558,7 @@ class ReportsViewModel(
             """
             <div class="kpi">
                 <div class="kpi-label">Margin Scheme VAT (1/6)</div>
-                <div class="kpi-val">$safeSym${"%.2f".format(sum.totalMarginSchemeVat)}</div>
+                <div class="kpi-val">$safeSym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(sum.totalMarginSchemeVat)}</div>
             </div>
             """.trimIndent()
         } else ""
@@ -592,19 +589,19 @@ class ReportsViewModel(
                 <div class="kpis">
                     <div class="kpi">
                         <div class="kpi-label">Net Item Sales</div>
-                        <div class="kpi-val">$safeSym${"%.2f".format(sum.totalNetSales)}</div>
+                        <div class="kpi-val">$safeSym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(sum.totalNetSales)}</div>
                     </div>
                     <div class="kpi">
                         <div class="kpi-label">Purchase Cost (COGS)</div>
-                        <div class="kpi-val">$safeSym${"%.2f".format(sum.totalCogs)}</div>
+                        <div class="kpi-val">$safeSym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(sum.totalCogs)}</div>
                     </div>
                     <div class="kpi">
-                        <div class="kpi-label">Gross Profit (${"%.1f".format(sum.grossMarginPercent)}%)</div>
-                        <div class="kpi-val">$safeSym${"%.2f".format(sum.totalGrossProfit)}</div>
+                        <div class="kpi-label">Gross Profit (${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatPercent(sum.grossMarginPercent, decimals = 1)})</div>
+                        <div class="kpi-val">$safeSym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(sum.totalGrossProfit)}</div>
                     </div>
                     <div class="kpi">
                         <div class="kpi-label">Postage Collected</div>
-                        <div class="kpi-val">$safeSym${"%.2f".format(sum.totalPostage)}</div>
+                        <div class="kpi-val">$safeSym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(sum.totalPostage)}</div>
                     </div>
                     $taxKpiHtml
                     $marginVatKpiHtml

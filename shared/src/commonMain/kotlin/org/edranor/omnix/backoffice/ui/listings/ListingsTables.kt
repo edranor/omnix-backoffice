@@ -403,7 +403,7 @@ internal fun HistoricalTable(
 
                 val p = listing.asking_price?.takeIf { it > 0.0 } ?: itemPrices[listing.inventory_item_id] ?: 0.0
                 Text(
-                    text = if (p % 1.0 == 0.0) "£${p.toInt()}" else "£%.2f".format(p),
+                    text = org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoneyCompact(p, listing.currency),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1.0f),

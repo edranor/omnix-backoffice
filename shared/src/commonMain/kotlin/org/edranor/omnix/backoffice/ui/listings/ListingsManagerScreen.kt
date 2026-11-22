@@ -431,7 +431,7 @@ fun ListingsManagerScreen(
                                 ?: state.itemPrices[listing.inventory_item_id]
                                 ?: 0.0
                             sellPriceInput = if (p > 0.0) {
-                                if (p % 1.0 == 0.0) p.toInt().toString() else "%.2f".format(p)
+                                if (p % 1.0 == 0.0) p.toInt().toString() else org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(p)
                             } else ""
                             itemToSell = listing
                         },
@@ -477,7 +477,7 @@ fun ListingsManagerScreen(
                                 ?: state.itemPrices[listing.inventory_item_id]
                                 ?: 0.0
                             sellPriceInput = if (p > 0.0) {
-                                if (p % 1.0 == 0.0) p.toInt().toString() else "%.2f".format(p)
+                                if (p % 1.0 == 0.0) p.toInt().toString() else org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(p)
                             } else ""
                             itemToSell = listing
                         },

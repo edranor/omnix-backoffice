@@ -84,8 +84,8 @@ fun ReservationHoldDialog(
     var isCustomDays by remember { mutableStateOf(false) }
 
     val defaultPostage = shippingRateOptions.firstOrNull()?.amount ?: 1.25
-    var agreedPriceText by remember { mutableStateOf(if (initialPrice > 0.0) "%.2f".format(initialPrice) else "0.00") }
-    var postageText by remember { mutableStateOf("%.2f".format(defaultPostage)) }
+    var agreedPriceText by remember { mutableStateOf(if (initialPrice > 0.0) org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(initialPrice) else "0.00") }
+    var postageText by remember { mutableStateOf(org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(defaultPostage)) }
     var selectedPaymentMethod by remember { mutableStateOf("CHEQUE") }
 
     var buyerName by remember { mutableStateOf(sourceInquiry?.sender_name ?: "") }
@@ -159,7 +159,7 @@ fun ReservationHoldDialog(
                             )
                             if (initialPrice > 0.0) {
                                 Text(
-                                    text = "Asking: £%.2f".format(initialPrice),
+                                    text = "Asking: ${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(initialPrice)}",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = OmnixNavy,
@@ -253,7 +253,10 @@ fun ReservationHoldDialog(
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val allPresets = shippingRateOptions.map { "${it.label} (£%.2f)".format(it.amount) to "%.2f".format(it.amount) } +
+                    val allPresets = shippingRateOptions.map {
+                        "${it.label} (${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(it.amount)})" to
+                            org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(it.amount)
+                    } +
                         ("Free (£0.00)" to "0.00")
                     allPresets.chunked(2).forEach { rowPresets ->
                         Row(
@@ -315,7 +318,7 @@ fun ReservationHoldDialog(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Text(
-                                text = "£%.2f".format(totalPayable),
+                                text = org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(totalPayable),
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = OmnixNavy,

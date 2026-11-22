@@ -324,11 +324,7 @@ private fun ReportsFilterBar(
                     ) {
                         state.availableCurrencies.forEach { curr ->
                             val isSel = activeCurrency.equals(curr, ignoreCase = true)
-                            val currSym = when (curr.uppercase()) {
-                                "GBP" -> "£"
-                                "EUR" -> "€"
-                                else -> "$"
-                            }
+                            val currSym = org.edranor.omnix.backoffice.util.CurrencyFormatter.symbolFor(curr)
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
@@ -398,7 +394,7 @@ private fun ReportsKpiRow(
     ) {
         KpiCard(
             title = "Net Item Sales",
-            value = "$sym${"%.2f".format(sum.totalNetSales)}",
+            value = "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(sum.totalNetSales)}",
             subtitle = "${sum.orderCount} Orders • ${sum.itemsSoldCount} Items",
             icon = Icons.Outlined.ReceiptLong,
             iconTint = OmnixBlue,
@@ -406,7 +402,7 @@ private fun ReportsKpiRow(
         )
         KpiCard(
             title = "Cost of Goods (COGS)",
-            value = "$sym${"%.2f".format(sum.totalCogs)}",
+            value = "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(sum.totalCogs)}",
             subtitle = "Warehouse Acquisition Cost",
             icon = Icons.Outlined.AccountBalanceWallet,
             iconTint = OmnixColors.Slate,
@@ -414,16 +410,16 @@ private fun ReportsKpiRow(
         )
         KpiCard(
             title = "Gross Profit",
-            value = "$sym${"%.2f".format(sum.totalGrossProfit)}",
-            subtitle = "Margin: ${"%.1f".format(sum.grossMarginPercent)}%",
+            value = "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(sum.totalGrossProfit)}",
+            subtitle = "Margin: ${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatPercent(sum.grossMarginPercent, decimals = 1)}",
             icon = Icons.Outlined.TrendingUp,
             iconTint = if (sum.totalGrossProfit >= 0.0) OmnixColors.Success else OmnixColors.Error,
             modifier = Modifier.weight(1f),
         )
         KpiCard(
             title = "Postage Collected",
-            value = "$sym${"%.2f".format(sum.totalPostage)}",
-            subtitle = "Avg Order: $sym${"%.2f".format(sum.averageOrderValue)}",
+            value = "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(sum.totalPostage)}",
+            subtitle = "Avg Order: $sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(sum.averageOrderValue)}",
             icon = Icons.Outlined.LocalShipping,
             iconTint = OmnixColors.TealDark,
             modifier = Modifier.weight(1f),
@@ -431,7 +427,7 @@ private fun ReportsKpiRow(
         if (state.isTaxVisible) {
             KpiCard(
                 title = "Tax / VAT Collected",
-                value = "$sym${"%.2f".format(sum.totalTax)}",
+                value = "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(sum.totalTax)}",
                 subtitle = "Opt-in Tax Column",
                 icon = Icons.Outlined.Assessment,
                 iconTint = OmnixColors.PurpleAccent,
@@ -441,7 +437,7 @@ private fun ReportsKpiRow(
         if (state.isMarginVatVisible) {
             KpiCard(
                 title = "Margin Scheme VAT",
-                value = "$sym${"%.2f".format(sum.totalMarginSchemeVat)}",
+                value = "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(sum.totalMarginSchemeVat)}",
                 subtitle = "1/6 of Positive Margin",
                 icon = Icons.Outlined.Assessment,
                 iconTint = OmnixColors.Warning,
@@ -476,7 +472,7 @@ private fun ReportsBreakdownStrip(
                     ) {
                         Text("${ch.channel} (${ch.orderCount} ord / ${ch.itemCount} items)", fontSize = 12.sp)
                         Text(
-                            "$sym${"%.2f".format(ch.netSales)} (${"%.0f".format(ch.sharePercent)}%)",
+                            "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(ch.netSales)} (${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatPercent(ch.sharePercent, decimals = 0)})",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = OmnixNavy,
@@ -502,7 +498,7 @@ private fun ReportsBreakdownStrip(
                     ) {
                         Text("${cat.categoryName} (${cat.itemCount} items)", fontSize = 12.sp)
                         Text(
-                            "Sales: $sym${"%.2f".format(cat.netSales)} • Profit: $sym${"%.2f".format(cat.grossProfit)}",
+                            "Sales: $sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(cat.netSales)} • Profit: $sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(cat.grossProfit)}",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = OmnixNavy,

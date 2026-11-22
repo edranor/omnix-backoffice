@@ -122,7 +122,7 @@ internal class SettingsDriftAndArchiveCoordinator(
                             remotePrice = remPrice,
                             localPrice = locPrice,
                             remoteStatus = remote.status,
-                            description = "Price mismatch: Remote £%.2f vs Local £%.2f".format(remPrice, locPrice),
+                            description = "Price mismatch: Remote ${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(remPrice)} vs Local ${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(locPrice)}",
                         ),
                     )
                 }
@@ -223,7 +223,7 @@ internal class SettingsDriftAndArchiveCoordinator(
                                 )
                             }
                             feedbackState.value = SettingsFeedbackState(
-                                feedbackMessage = "Price re-synced to £%.2f for ${issue.title}.".format(issue.localPrice),
+                                feedbackMessage = "Price re-synced to ${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(issue.localPrice)} for ${issue.title}.",
                                 isError = false,
                             )
                         }

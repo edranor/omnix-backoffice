@@ -289,7 +289,7 @@ internal fun ConfirmRelistDialog(
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("Asking Price:", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(
-                                "£${if (effectivePrice % 1.0 == 0.0) effectivePrice.toInt() else "%.2f".format(effectivePrice)}",
+                                org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoneyCompact(effectivePrice),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )

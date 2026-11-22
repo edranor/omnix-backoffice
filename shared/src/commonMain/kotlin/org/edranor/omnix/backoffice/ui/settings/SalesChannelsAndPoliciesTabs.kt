@@ -63,7 +63,7 @@ internal fun PublishingPoliciesTab(
     onPoliciesSaved: (() -> Unit)? = null,
 ) {
     val state by viewModel.policiesState.collectAsState()
-    var minBundleValueText by remember(state.minimumBundleValue) { mutableStateOf("%.2f".format(state.minimumBundleValue)) }
+    var minBundleValueText by remember(state.minimumBundleValue) { mutableStateOf(org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(state.minimumBundleValue)) }
 
     Card(
         modifier = Modifier.fillMaxSize(),
