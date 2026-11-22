@@ -46,7 +46,7 @@ class PdfOrderSlipPrinter : DocumentPrinter {
         } catch (e: Exception) {
             val detail = "${e.javaClass.simpleName}: ${e.message ?: "unknown error"}"
             lastErrorMessage = "$operation failed ($detail)"
-            System.err.println("[PdfOrderSlipPrinter] $operation failed: $detail")
+            org.edranor.omnix.backoffice.util.BackofficeLogger.warn("PdfOrderSlipPrinter", "$operation failed: $detail", e)
             false
         }
     }
@@ -65,7 +65,8 @@ class PdfOrderSlipPrinter : DocumentPrinter {
                 if (isTempFile) {
                     try {
                         file.delete()
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        org.edranor.omnix.backoffice.util.BackofficeLogger.warn("PdfOrderSlipPrinter", "Failed to delete temp print file '${file.name}': ${e.message ?: e::class.simpleName}", e)
                     }
                 }
             }
@@ -187,7 +188,7 @@ class PdfOrderSlipPrinter : DocumentPrinter {
                     printPdfFile(targetFile, printerName)
                 } finally {
                     if (isTemp) {
-                        try { targetFile.delete() } catch (_: Exception) {}
+                        try { targetFile.delete() } catch (e: Exception) { org.edranor.omnix.backoffice.util.BackofficeLogger.warn("PdfOrderSlipPrinter", "Failed to delete temp PDF '${targetFile.name}': ${e.message ?: e::class.simpleName}", e) }
                     }
                 }
             } else {
@@ -258,7 +259,7 @@ class PdfOrderSlipPrinter : DocumentPrinter {
                     printPdfFile(targetFile, printerName)
                 } finally {
                     if (isTemp) {
-                        try { targetFile.delete() } catch (_: Exception) {}
+                        try { targetFile.delete() } catch (e: Exception) { org.edranor.omnix.backoffice.util.BackofficeLogger.warn("PdfOrderSlipPrinter", "Failed to delete temp PDF '${targetFile.name}': ${e.message ?: e::class.simpleName}", e) }
                     }
                 }
             } else {
@@ -424,7 +425,7 @@ class PdfOrderSlipPrinter : DocumentPrinter {
                 openFileInDesktop(file)
             }
         } catch (e: Exception) {
-            System.err.println("[PdfOrderSlipPrinter] Direct print failed (${e.message}), falling back to viewer.")
+            org.edranor.omnix.backoffice.util.BackofficeLogger.warn("PdfOrderSlipPrinter", "Direct print failed (${e.message ?: e::class.simpleName}), falling back to viewer.", e)
             openFileInDesktop(file)
         }
     }
@@ -443,7 +444,7 @@ class PdfOrderSlipPrinter : DocumentPrinter {
                 true
             }
         } catch (e: Exception) {
-            System.err.println("[PdfOrderSlipPrinter] Desktop.open failed (${e.message}), trying xdg-open.")
+            org.edranor.omnix.backoffice.util.BackofficeLogger.warn("PdfOrderSlipPrinter", "Desktop.open failed (${e.message ?: e::class.simpleName}), trying xdg-open.", e)
             try {
                 ProcessBuilder("xdg-open", file.absolutePath)
                     .redirectOutput(ProcessBuilder.Redirect.DISCARD)

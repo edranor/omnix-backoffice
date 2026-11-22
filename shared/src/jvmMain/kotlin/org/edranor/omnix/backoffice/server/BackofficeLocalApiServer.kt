@@ -143,7 +143,8 @@ class BackofficeLocalApiServer(
         } catch (e: Exception) {
             try {
                 server?.stop(50L, 100L)
-            } catch (_: Exception) {
+            } catch (stopErr: Exception) {
+                org.edranor.omnix.backoffice.util.BackofficeLogger.warn("BackofficeLocalApiServer", "Failed to stop local API server after startup error: ${stopErr.message ?: stopErr::class.simpleName}", stopErr)
             }
             server = null
             Result.failure(e)

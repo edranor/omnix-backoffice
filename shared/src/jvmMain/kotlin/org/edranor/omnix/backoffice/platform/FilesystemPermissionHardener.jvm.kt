@@ -106,9 +106,12 @@ object FilesystemPermissionHardener {
             }
 
             aclView.acl = entries
-        } catch (_: UnsupportedOperationException) {
-        } catch (_: IOException) {
-        } catch (_: SecurityException) {
+        } catch (e: UnsupportedOperationException) {
+            org.edranor.omnix.backoffice.util.BackofficeLogger.debug("FilesystemPermissionHardener", "ACL view not supported on filesystem for '$path': ${e.message ?: e::class.simpleName}")
+        } catch (e: IOException) {
+            org.edranor.omnix.backoffice.util.BackofficeLogger.warn("FilesystemPermissionHardener", "Failed to apply ACL permissions to '$path': ${e.message ?: e::class.simpleName}", e)
+        } catch (e: SecurityException) {
+            org.edranor.omnix.backoffice.util.BackofficeLogger.warn("FilesystemPermissionHardener", "Security policy prevented ACL hardening for '$path': ${e.message ?: e::class.simpleName}", e)
         }
     }
 }

@@ -258,13 +258,12 @@ private fun ThemePresetsSection(
             singleLine = true,
         )
         Spacer(modifier = Modifier.width(Dimens.spacingMedium))
-        val swatchColor = try {
-            val cleanHex = state.accentColorHex.removePrefix("#")
-            val colorLong = cleanHex.toLong(16) or 0xFF000000L
-            Color(colorLong)
-        } catch (_: Exception) {
-            OmnixNavy
-        }
+        val swatchColor = state.accentColorHex
+            .removePrefix("#")
+            .trim()
+            .toLongOrNull(16)
+            ?.let { Color(it or 0xFF000000L) }
+            ?: OmnixNavy
         Box(
             modifier = Modifier
                 .size(48.dp)

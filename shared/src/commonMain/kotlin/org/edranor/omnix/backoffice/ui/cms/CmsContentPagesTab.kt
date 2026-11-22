@@ -654,7 +654,10 @@ private fun MarkdownImageFigure(
         bitmap = if (onLoadImageBytes != null) {
             try {
                 onLoadImageBytes(url)?.decodeToImageBitmap()
-            } catch (_: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                org.edranor.omnix.backoffice.util.BackofficeLogger.warn("CmsContentPagesTab", "Failed to decode preview image '$url': ${e.message ?: e::class.simpleName}", e)
                 null
             }
         } else null

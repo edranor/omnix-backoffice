@@ -111,7 +111,8 @@ fun Storefront_listing.toDerivedDescription(json: Json = org.edranor.omnix.backo
                 countryName = payload.item.countryName,
                 faceValue = payload.item.faceValue,
             )
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            org.edranor.omnix.backoffice.util.BackofficeLogger.debug("SpecimenDescriptionFormatter", "Failed to decode listing payload for derived description: ${e.message ?: e::class.simpleName}")
         }
     }
     return listing_title_override?.takeIf { it.isNotBlank() }?.let { formatNumismaticTitle(it) }
@@ -288,7 +289,8 @@ fun extractPayloadDescription(
             countryName = payload.item.countryName,
             faceValue = payload.item.faceValue,
         ).takeIf { it.isNotBlank() }
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        org.edranor.omnix.backoffice.util.BackofficeLogger.debug("SpecimenDescriptionFormatter", "Failed to extract description from payload JSON: ${e.message ?: e::class.simpleName}")
         null
     }
 }
@@ -304,7 +306,8 @@ fun extractPayloadSku(
     return try {
         val payload = json.decodeFromString(ListingPayload.serializer(), payloadJson)
         payload.sku?.takeIf { it.isNotBlank() }
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        org.edranor.omnix.backoffice.util.BackofficeLogger.debug("SpecimenDescriptionFormatter", "Failed to extract SKU from payload JSON: ${e.message ?: e::class.simpleName}")
         null
     }
 }

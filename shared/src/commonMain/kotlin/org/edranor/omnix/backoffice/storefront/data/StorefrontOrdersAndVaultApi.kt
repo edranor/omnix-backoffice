@@ -251,7 +251,8 @@ internal suspend fun StorefrontApiClient.importOcfArchiveImpl(
             } else {
                 null
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            org.edranor.omnix.backoffice.util.BackofficeLogger.warn("StorefrontOrdersApi", "Failed to pre-parse large OCF archive for chunked upload; sending raw payload: ${e.message ?: e::class.simpleName}", e)
             null
         }
         val allOrders = parsed?.orders.orEmpty()

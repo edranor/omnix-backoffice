@@ -1494,5 +1494,21 @@ class DecompositionRegressionTest {
                 "Expected $relPath to use BackofficeListingStatus instead of raw status string literals",
             )
         }
+
+        val ignoredCatchPattern = Regex("""catch\s*\(\s*_""")
+        val ignoredCatchOffenders = mutableListOf<String>()
+        for (root in listOf(File(sharedRoot, "commonMain/kotlin"), File(sharedRoot, "jvmMain/kotlin"))) {
+            root.walkTopDown()
+                .filter { it.isFile && it.extension == "kt" }
+                .forEach { file ->
+                    if (ignoredCatchPattern.containsMatchIn(file.readText())) {
+                        ignoredCatchOffenders += file.relativeTo(sharedRoot).path
+                    }
+                }
+        }
+        assertTrue(
+            ignoredCatchOffenders.isEmpty(),
+            "Production code must not use ignored catch (_: ...) blocks:\n${ignoredCatchOffenders.joinToString("\n")}",
+        )
     }
 }

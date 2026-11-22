@@ -205,7 +205,8 @@ internal object PdfTempFileManager {
         val created = try {
             val attrs = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))
             Files.createFile(path, attrs).toFile()
-        } catch (_: UnsupportedOperationException) {
+        } catch (e: UnsupportedOperationException) {
+            org.edranor.omnix.backoffice.util.BackofficeLogger.debug("PdfTempFileManager", "POSIX file attributes unavailable on this filesystem; falling back to owner-only hardening: ${e.message ?: e::class.simpleName}")
             val f = path.toFile()
             f.createNewFile()
             FilesystemPermissionHardener.hardenFileOwnerOnly(f)

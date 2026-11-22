@@ -222,7 +222,8 @@ object OmnixBackupCrypto {
             )
             destroyPrivateKeyQuietly(key)
             true
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            org.edranor.omnix.backoffice.util.BackofficeLogger.debug("OmnixBackupCrypto", "Backup passphrase verification failed: ${e.message ?: e::class.simpleName}")
             false
         }
     }
@@ -438,7 +439,8 @@ object OmnixBackupCrypto {
             if (!key.isDestroyed) {
                 key.destroy()
             }
-        } catch (_: Throwable) {
+        } catch (e: Exception) {
+            org.edranor.omnix.backoffice.util.BackofficeLogger.debug("OmnixBackupCrypto", "PrivateKey.destroy() not supported or failed: ${e.message ?: e::class.simpleName}")
         }
     }
 

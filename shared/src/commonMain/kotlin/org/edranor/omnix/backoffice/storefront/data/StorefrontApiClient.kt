@@ -207,7 +207,8 @@ class StorefrontApiClient(
             response.bodyAsText()
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            org.edranor.omnix.backoffice.util.BackofficeLogger.warn("StorefrontApiClient", "Failed to read HTTP response body: ${e.message ?: e::class.simpleName}", e)
             ""
         }
     }
@@ -225,7 +226,8 @@ class StorefrontApiClient(
             elem["message"]?.jsonPrimitive?.content
                 ?: elem["error"]?.jsonPrimitive?.content
                 ?: "HTTP ${status.value}: ${body.take(200)}"
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            org.edranor.omnix.backoffice.util.BackofficeLogger.debug("StorefrontApiClient", "Non-JSON error response body for HTTP ${status.value}: ${e.message ?: e::class.simpleName}")
             if (body.isBlank()) {
                 "HTTP ${status.value}: ${status.description}"
             } else {
@@ -484,7 +486,8 @@ class StorefrontApiClient(
         if (response.status == HttpStatusCode.OK) {
             val msg = try {
                 json.parseToJsonElement(body).jsonObject["message"]?.jsonPrimitive?.content ?: body
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                org.edranor.omnix.backoffice.util.BackofficeLogger.debug("StorefrontApiClient", "Non-JSON test-email response body: ${e.message ?: e::class.simpleName}")
                 body
             }
             Result.success(msg)

@@ -344,7 +344,10 @@ object OcfArchiveParser {
         val now = PlatformTime.currentIsoTimestamp()
         val whAvailable = try {
             warehouseGateway?.isAvailable() == true
-        } catch (_: Exception) {
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            org.edranor.omnix.backoffice.util.BackofficeLogger.warn("OcfArchiveParser", "Warehouse availability check failed during OCF resolution: ${e.message ?: e::class.simpleName}", e)
             false
         }
         val normalizedListingsBySku = existingListingsBySku.entries
@@ -392,7 +395,10 @@ object OcfArchiveParser {
                             ?: li.listingId?.takeIf { it.isNotBlank() }?.let {
                                 warehouseGateway?.findItemIdByStorefrontOrSku(it)
                             }
-                    } catch (_: Exception) {
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        org.edranor.omnix.backoffice.util.BackofficeLogger.warn("OcfArchiveParser", "Warehouse SKU lookup failed for '${cleanSku ?: li.listingId}': ${e.message ?: e::class.simpleName}", e)
                         null
                     }
                 } else {

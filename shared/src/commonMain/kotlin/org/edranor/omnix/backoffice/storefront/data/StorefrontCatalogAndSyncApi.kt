@@ -104,7 +104,8 @@ internal suspend fun StorefrontApiClient.uploadImageImpl(
     ): Result<Unit> {
         val parsedMime = try {
             ContentType.parse(mimeType)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            org.edranor.omnix.backoffice.util.BackofficeLogger.warn("StorefrontCatalogApi", "Invalid MIME type '$mimeType', falling back to octet-stream: ${e.message ?: e::class.simpleName}", e)
             ContentType.Application.OctetStream
         }
         return requestUnit(
@@ -255,7 +256,8 @@ internal suspend fun StorefrontApiClient.purgeAllOrdersImpl(
             val cleared = if (bodyText.isNotBlank()) {
                 try {
                     json.decodeFromString(PurgeListingsResponse.serializer(), bodyText).clearedOrdersCount
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    org.edranor.omnix.backoffice.util.BackofficeLogger.warn("StorefrontCatalogApi", "Failed to decode purge orders response count: ${e.message ?: e::class.simpleName}", e)
                     0
                 }
             } else {
@@ -284,7 +286,8 @@ internal suspend fun StorefrontApiClient.purgeAllCustomersImpl(
             val cleared = if (bodyText.isNotBlank()) {
                 try {
                     json.decodeFromString(PurgeListingsResponse.serializer(), bodyText).clearedCustomersCount
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    org.edranor.omnix.backoffice.util.BackofficeLogger.warn("StorefrontCatalogApi", "Failed to decode purge customers response count: ${e.message ?: e::class.simpleName}", e)
                     0
                 }
             } else {

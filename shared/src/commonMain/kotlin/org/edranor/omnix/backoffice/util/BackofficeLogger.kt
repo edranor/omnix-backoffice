@@ -22,6 +22,7 @@ import org.edranor.omnix.backoffice.platform.logToPlatformStderr
 import kotlin.concurrent.Volatile
 
 enum class BackofficeLogLevel {
+    DEBUG,
     WARN,
     ERROR,
 }
@@ -45,6 +46,10 @@ object BackofficeLogger {
         if (listener == null) {
             listener = { entry -> logToPlatformStderr(entry) }
         }
+    }
+
+    fun debug(tag: String, message: String, throwable: Throwable? = null) {
+        emit(BackofficeLogLevel.DEBUG, tag, message, throwable)
     }
 
     fun warn(tag: String, message: String, throwable: Throwable? = null) {
