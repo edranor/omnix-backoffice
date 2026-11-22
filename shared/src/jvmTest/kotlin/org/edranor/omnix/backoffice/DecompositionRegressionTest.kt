@@ -60,7 +60,10 @@ import org.edranor.omnix.backoffice.ui.fulfillment.reservationItemSequenceIndex
 import org.edranor.omnix.backoffice.ui.fulfillment.reservationStatus
 import org.edranor.omnix.backoffice.ui.fulfillment.resolveOrderReference
 import org.edranor.omnix.backoffice.ui.fulfillment.resolvedDeliveryMethod
+import org.edranor.omnix.backoffice.ui.settings.SaveConnectivitySettingsParams
+import org.edranor.omnix.backoffice.ui.settings.SaveTemplateSettingsParams
 import org.edranor.omnix.backoffice.ui.settings.SettingsViewModel
+import org.edranor.omnix.backoffice.ui.settings.toTemplateDraft
 import org.edranor.omnix.backoffice.ui.settings.buildPulsePairingUri
 import org.edranor.omnix.backoffice.ui.settings.formatBackupEpoch
 import org.edranor.omnix.backoffice.ui.settings.formatKeyFingerprint
@@ -1259,6 +1262,8 @@ class DecompositionRegressionTest {
         val boundedFiles = listOf(
             "commonMain/kotlin/org/edranor/omnix/backoffice/storefront/data/BackofficeRepository.kt" to 700,
             "jvmMain/kotlin/org/edranor/omnix/backoffice/platform/SqliteDatabaseBackupManager.jvm.kt" to 850,
+            "jvmMain/kotlin/org/edranor/omnix/backoffice/warehouse/SqliteWarehouseGateway.jvm.kt" to 500,
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/settings/TemplatesLayoutTab.kt" to 700,
         )
         for ((relPath, maxLines) in boundedFiles) {
             val file = File(sharedRoot, relPath)
@@ -1274,6 +1279,8 @@ class DecompositionRegressionTest {
             Triple("commonMain/kotlin/org/edranor/omnix/backoffice/storefront/domain/StorefrontCatalogSyncService.kt", "fun reconcileCatalog(", 80),
             Triple("commonMain/kotlin/org/edranor/omnix/backoffice/ui/settings/ConnectivitySettingsTab.kt", "fun ConnectivitySettingsTab(", 180),
             Triple("commonMain/kotlin/org/edranor/omnix/backoffice/ui/cms/CmsBrandingTab.kt", "fun BrandingTab(", 60),
+            Triple("commonMain/kotlin/org/edranor/omnix/backoffice/ui/listings/ZeroPriceWarningDialog.kt", "fun ValidationFixDialog(", 350),
+            Triple("commonMain/kotlin/org/edranor/omnix/backoffice/ui/reports/ReportsScreen.kt", "fun ReportsScreen(", 60),
         )
         for ((relPath, signaturePrefix, maxFunLines) in boundedFunctions) {
             val lines = File(sharedRoot, relPath).readLines()
@@ -1308,20 +1315,103 @@ class DecompositionRegressionTest {
             File(sharedRoot, "jvmMain/kotlin"),
         )
         val directCallPattern = Regex("""repository\.(saveListing|saveReservation|saveInquiry)\(\s*+(?!Save(Listing|Reservation|Inquiry)Params)""")
+        val settingsCallPattern = Regex("""\.(saveTemplateSettings|saveConnectivitySettings)\(\s*+(?!Save(Template|Connectivity)SettingsParams\b|(params|templateDraft)\s*[,)]|params\s*=)""")
         val offending = mutableListOf<String>()
         for (root in prodRoots) {
             root.walkTopDown()
                 .filter { it.isFile && it.extension == "kt" }
                 .forEach { file ->
                     val text = file.readText()
-                    if (directCallPattern.containsMatchIn(text)) {
+                    if (directCallPattern.containsMatchIn(text) || settingsCallPattern.containsMatchIn(text)) {
                         offending += file.relativeTo(sharedRoot).path
                     }
                 }
         }
         assertTrue(
             offending.isEmpty(),
-            "Production code must use Save*Params instead of telescoping repository overloads:\n${offending.joinToString("\n")}",
+            "Production code must use parameter objects instead of telescoping overloads:\n${offending.joinToString("\n")}",
         )
+    }
+
+    @Test
+    fun `SettingsViewModel saveTemplateSettings and saveConnectivitySettings accept parameter objects and persist all fields`() = runTest {
+        val testJob = SupervisorJob()
+        val testScope = CoroutineScope(testJob + UnconfinedTestDispatcher(testScheduler))
+        val orchestrator = StorefrontSyncOrchestrator(
+            apiClient = apiClient,
+            repository = repository,
+            warehouseGateway = warehouseGateway,
+            scope = testScope,
+        )
+        val vm = SettingsViewModel(
+            repository = repository,
+            warehouseGateway = warehouseGateway,
+            apiClient = apiClient,
+            orchestrator = null,
+            scope = testScope,
+        )
+
+        try {
+            var templateSaved = false
+            val templateParams = SaveTemplateSettingsParams(
+                shippingLabelReturnEnabled = false,
+                shippingLabelReturnName = "Example Coin Vault",
+                shippingLabelReturnAddress = "10 Mint Lane, London",
+                shippingLabelFooterNote = "Handle with care",
+                shippingLabelPrintOrderRef = false,
+                packingSlipHeader = "Example Slip Header",
+                packingSlipTagline = "Rare Numismatics",
+                packingSlipInstructions = "Check seal on arrival",
+                packingSlipFooterNote = "Thank you for collecting",
+                packingSlipRemittanceForHoldsOnly = false,
+                packingSlipShowTax = true,
+                emailDispatchedSubject = "Shipped: {orderNumber}",
+                emailDispatchedBody = "Dispatched body",
+                emailInvoiceSubject = "Invoice: {orderNumber}",
+                emailInvoiceBody = "Invoice body",
+                emailPaymentSubject = "Paid: {orderNumber}",
+                emailPaymentBody = "Payment body",
+                emailEnquirySubject = "Re: {sku}",
+                emailEnquiryBody = "Enquiry body",
+            )
+            vm.saveTemplateSettings(templateParams) { templateSaved = true }
+            assertTrue(templateSaved)
+            assertEquals(templateParams, vm.printersAndTemplatesState.value.toTemplateDraft())
+            assertEquals("Example Slip Header", repository.getSetting("packing_slip_header"))
+            assertEquals("Example Coin Vault", repository.getSetting("shipping_label_return_name"))
+            assertEquals("Shipped: {orderNumber}", repository.loadEmailTemplatesConfig().dispatchedSubject)
+
+            var connectivitySaved = false
+            val connectivityParams = SaveConnectivitySettingsParams(
+                url = "https://store.example.test",
+                token = "",
+                intervalSeconds = 60,
+                dbPath = tempWhDb.absolutePath,
+                minimumBundleValue = 12.50,
+                autoBackupEnabled = false,
+                customAutoBackupDir = "",
+                autoBackupIntervalHours = 12,
+                autoBackupMaxRetained = 7,
+            )
+            vm.saveConnectivitySettings(connectivityParams) { connectivitySaved = true }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                kotlinx.coroutines.withTimeout(5_000) {
+                    while (!connectivitySaved) {
+                        kotlinx.coroutines.delay(10)
+                    }
+                }
+            }
+            assertTrue(connectivitySaved, "Expected onSaved; feedback=${vm.feedbackState.value}")
+            assertEquals("https://store.example.test", vm.connectivityState.value.storefrontUrl)
+            assertEquals(60, vm.connectivityState.value.syncIntervalSeconds)
+            assertEquals(tempWhDb.absolutePath, vm.connectivityState.value.warehouseDbPath)
+            assertEquals(12.50, vm.policiesState.value.minimumBundleValue)
+            assertFalse(vm.backupVaultState.value.autoBackupEnabled)
+            assertEquals(12, vm.backupVaultState.value.autoBackupIntervalHours)
+            assertEquals(7, vm.backupVaultState.value.autoBackupMaxRetained)
+        } finally {
+            vm.close()
+            testJob.cancelAndJoin()
+        }
     }
 }

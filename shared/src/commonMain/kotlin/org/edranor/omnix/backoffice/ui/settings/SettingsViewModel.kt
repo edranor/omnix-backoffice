@@ -479,6 +479,12 @@ class SettingsViewModel(
         templatesAndPrintCoordinator.testPrint(printerName, isLabel)
 
     fun saveTemplateSettings(
+        params: SaveTemplateSettingsParams,
+        onSaved: (() -> Unit)? = null,
+    ) = templatesAndPrintCoordinator.saveTemplateSettings(params, onSaved)
+
+    @Deprecated("Use saveTemplateSettings(SaveTemplateSettingsParams, onSaved) instead.")
+    fun saveTemplateSettings(
         shippingLabelReturnEnabled: Boolean,
         shippingLabelReturnName: String,
         shippingLabelReturnAddress: String,
@@ -500,10 +506,28 @@ class SettingsViewModel(
         emailEnquiryBody: String,
         onSaved: (() -> Unit)? = null,
     ) = templatesAndPrintCoordinator.saveTemplateSettings(
-        shippingLabelReturnEnabled, shippingLabelReturnName, shippingLabelReturnAddress, shippingLabelFooterNote,
-        shippingLabelPrintOrderRef, packingSlipHeader, packingSlipTagline, packingSlipInstructions, packingSlipFooterNote,
-        packingSlipRemittanceForHoldsOnly, packingSlipShowTax, emailDispatchedSubject, emailDispatchedBody,
-        emailInvoiceSubject, emailInvoiceBody, emailPaymentSubject, emailPaymentBody, emailEnquirySubject, emailEnquiryBody, onSaved,
+        params = SaveTemplateSettingsParams(
+            shippingLabelReturnEnabled = shippingLabelReturnEnabled,
+            shippingLabelReturnName = shippingLabelReturnName,
+            shippingLabelReturnAddress = shippingLabelReturnAddress,
+            shippingLabelFooterNote = shippingLabelFooterNote,
+            shippingLabelPrintOrderRef = shippingLabelPrintOrderRef,
+            packingSlipHeader = packingSlipHeader,
+            packingSlipTagline = packingSlipTagline,
+            packingSlipInstructions = packingSlipInstructions,
+            packingSlipFooterNote = packingSlipFooterNote,
+            packingSlipRemittanceForHoldsOnly = packingSlipRemittanceForHoldsOnly,
+            packingSlipShowTax = packingSlipShowTax,
+            emailDispatchedSubject = emailDispatchedSubject,
+            emailDispatchedBody = emailDispatchedBody,
+            emailInvoiceSubject = emailInvoiceSubject,
+            emailInvoiceBody = emailInvoiceBody,
+            emailPaymentSubject = emailPaymentSubject,
+            emailPaymentBody = emailPaymentBody,
+            emailEnquirySubject = emailEnquirySubject,
+            emailEnquiryBody = emailEnquiryBody,
+        ),
+        onSaved = onSaved,
     )
 
     fun resetTemplatesToDefaults(onReset: (() -> Unit)? = null) =
@@ -544,6 +568,12 @@ class SettingsViewModel(
     ) = policiesCoordinator.savePublishingPolicies(minimumBundleValue, onSaved)
 
     fun saveConnectivitySettings(
+        params: SaveConnectivitySettingsParams,
+        onSaved: (() -> Unit)? = null,
+    ) = connectivityCoordinator.saveConnectivitySettings(params, onSaved)
+
+    @Deprecated("Use saveConnectivitySettings(SaveConnectivitySettingsParams, onSaved) instead.")
+    fun saveConnectivitySettings(
         url: String,
         token: String,
         intervalSeconds: Int,
@@ -555,8 +585,18 @@ class SettingsViewModel(
         autoBackupMaxRetained: Int = _backupVaultState.value.autoBackupMaxRetained,
         onSaved: (() -> Unit)? = null,
     ) = connectivityCoordinator.saveConnectivitySettings(
-        url, token, intervalSeconds, dbPath, minimumBundleValue,
-        autoBackupEnabled, customAutoBackupDir, autoBackupIntervalHours, autoBackupMaxRetained, onSaved,
+        params = SaveConnectivitySettingsParams(
+            url = url,
+            token = token,
+            intervalSeconds = intervalSeconds,
+            dbPath = dbPath,
+            minimumBundleValue = minimumBundleValue,
+            autoBackupEnabled = autoBackupEnabled,
+            customAutoBackupDir = customAutoBackupDir,
+            autoBackupIntervalHours = autoBackupIntervalHours,
+            autoBackupMaxRetained = autoBackupMaxRetained,
+        ),
+        onSaved = onSaved,
     )
 
     fun resetStorefrontAndBackoffice(

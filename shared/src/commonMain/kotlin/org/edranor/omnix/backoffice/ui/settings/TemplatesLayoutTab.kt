@@ -60,37 +60,8 @@ internal fun TemplatesLayoutTab(
     var templateSubTab by remember { mutableStateOf(0) } // 0: Shipping Label, 1: Packing Slip, 2: Invoices, 3: Emails
     var emailTypeIndex by remember { mutableStateOf(0) } // 0: Dispatched, 1: Invoice, 2: Payment, 3: Enquiry
 
-    var returnEnabled by remember(state.shippingLabelReturnEnabled) { mutableStateOf(state.shippingLabelReturnEnabled) }
-    var returnName by remember(state.shippingLabelReturnName) { mutableStateOf(state.shippingLabelReturnName) }
-    var returnAddress by remember(state.shippingLabelReturnAddress) { mutableStateOf(state.shippingLabelReturnAddress) }
-    var labelFooterNote by remember(state.shippingLabelFooterNote) { mutableStateOf(state.shippingLabelFooterNote) }
-    var printOrderRef by remember(state.shippingLabelPrintOrderRef) { mutableStateOf(state.shippingLabelPrintOrderRef) }
-
-    var slipHeader by remember(state.packingSlipHeader) { mutableStateOf(state.packingSlipHeader) }
-    var slipTagline by remember(state.packingSlipTagline) { mutableStateOf(state.packingSlipTagline) }
-    var slipInstructions by remember(state.packingSlipInstructions) { mutableStateOf(state.packingSlipInstructions) }
-    var slipFooterNote by remember(state.packingSlipFooterNote) { mutableStateOf(state.packingSlipFooterNote) }
-    var remitHoldsOnly by remember(state.packingSlipRemittanceForHoldsOnly) { mutableStateOf(state.packingSlipRemittanceForHoldsOnly) }
-    var showTaxOnSlip by remember(state.packingSlipShowTax) { mutableStateOf(state.packingSlipShowTax) }
-
-    var invPrefix by remember(state.invoicePrefix) { mutableStateOf(state.invoicePrefix) }
-    var invDueDays by remember(state.invoiceDueDays) { mutableStateOf(state.invoiceDueDays.toString()) }
-    var invVatNumber by remember(state.invoiceVatNumber) { mutableStateOf(state.invoiceVatNumber) }
-    var invBankName by remember(state.invoiceBankName) { mutableStateOf(state.invoiceBankName) }
-    var invAccName by remember(state.invoiceBankAccountName) { mutableStateOf(state.invoiceBankAccountName) }
-    var invSortCode by remember(state.invoiceBankSortCode) { mutableStateOf(state.invoiceBankSortCode) }
-    var invAccNum by remember(state.invoiceBankAccountNumber) { mutableStateOf(state.invoiceBankAccountNumber) }
-    var invIban by remember(state.invoiceBankIban) { mutableStateOf(state.invoiceBankIban) }
-    var invFooterNote by remember(state.invoiceFooterNote) { mutableStateOf(state.invoiceFooterNote) }
-
-    var emDispSub by remember(state.emailDispatchedSubject) { mutableStateOf(state.emailDispatchedSubject) }
-    var emDispBody by remember(state.emailDispatchedBody) { mutableStateOf(state.emailDispatchedBody) }
-    var emInvSub by remember(state.emailInvoiceSubject) { mutableStateOf(state.emailInvoiceSubject) }
-    var emInvBody by remember(state.emailInvoiceBody) { mutableStateOf(state.emailInvoiceBody) }
-    var emPaySub by remember(state.emailPaymentSubject) { mutableStateOf(state.emailPaymentSubject) }
-    var emPayBody by remember(state.emailPaymentBody) { mutableStateOf(state.emailPaymentBody) }
-    var emEnqSub by remember(state.emailEnquirySubject) { mutableStateOf(state.emailEnquirySubject) }
-    var emEnqBody by remember(state.emailEnquiryBody) { mutableStateOf(state.emailEnquiryBody) }
+    var templateDraft by remember(state) { mutableStateOf(state.toTemplateDraft()) }
+    var invoiceDraft by remember(state) { mutableStateOf(state.toInvoiceDraft()) }
 
     Card(
         modifier = Modifier.fillMaxSize(),
@@ -128,34 +99,30 @@ internal fun TemplatesLayoutTab(
                         onClick = {
                             viewModel.resetTemplatesToDefaults {
                                 val defaultEmails = MerchantDefaults.EMAIL_TEMPLATES
-                                returnEnabled = true
-                                returnName = MerchantDefaults.STORE_NAME
-                                returnAddress = MerchantDefaults.RETURN_ADDRESS
-                                labelFooterNote = MerchantDefaults.SHIPPING_LABEL_FOOTER_NOTE
-                                printOrderRef = true
-                                slipHeader = MerchantDefaults.STORE_NAME
-                                slipTagline = MerchantDefaults.STORE_TAGLINE
-                                slipInstructions = MerchantDefaults.PACKING_SLIP_INSTRUCTIONS
-                                slipFooterNote = MerchantDefaults.PACKING_SLIP_FOOTER_NOTE
-                                remitHoldsOnly = true
-                                showTaxOnSlip = false
-                                invPrefix = "INV-"
-                                invDueDays = "7"
-                                invVatNumber = ""
-                                invBankName = ""
-                                invAccName = ""
-                                invSortCode = ""
-                                invAccNum = ""
-                                invIban = ""
-                                invFooterNote = MerchantDefaults.INVOICE_FOOTER_NOTE
-                                emDispSub = defaultEmails.dispatchedSubject
-                                emDispBody = defaultEmails.dispatchedBody
-                                emInvSub = defaultEmails.invoiceSubject
-                                emInvBody = defaultEmails.invoiceBody
-                                emPaySub = defaultEmails.paymentSubject
-                                emPayBody = defaultEmails.paymentBody
-                                emEnqSub = defaultEmails.enquiryReplySubject
-                                emEnqBody = defaultEmails.enquiryReplyBody
+                                templateDraft = SaveTemplateSettingsParams(
+                                    shippingLabelReturnEnabled = true,
+                                    shippingLabelReturnName = MerchantDefaults.STORE_NAME,
+                                    shippingLabelReturnAddress = MerchantDefaults.RETURN_ADDRESS,
+                                    shippingLabelFooterNote = MerchantDefaults.SHIPPING_LABEL_FOOTER_NOTE,
+                                    shippingLabelPrintOrderRef = true,
+                                    packingSlipHeader = MerchantDefaults.STORE_NAME,
+                                    packingSlipTagline = MerchantDefaults.STORE_TAGLINE,
+                                    packingSlipInstructions = MerchantDefaults.PACKING_SLIP_INSTRUCTIONS,
+                                    packingSlipFooterNote = MerchantDefaults.PACKING_SLIP_FOOTER_NOTE,
+                                    packingSlipRemittanceForHoldsOnly = true,
+                                    packingSlipShowTax = false,
+                                    emailDispatchedSubject = defaultEmails.dispatchedSubject,
+                                    emailDispatchedBody = defaultEmails.dispatchedBody,
+                                    emailInvoiceSubject = defaultEmails.invoiceSubject,
+                                    emailInvoiceBody = defaultEmails.invoiceBody,
+                                    emailPaymentSubject = defaultEmails.paymentSubject,
+                                    emailPaymentBody = defaultEmails.paymentBody,
+                                    emailEnquirySubject = defaultEmails.enquiryReplySubject,
+                                    emailEnquiryBody = defaultEmails.enquiryReplyBody,
+                                )
+                                invoiceDraft = SaveInvoiceSettingsParams(
+                                    footerNote = MerchantDefaults.INVOICE_FOOTER_NOTE,
+                                )
                             }
                         },
                     ) {
@@ -166,37 +133,17 @@ internal fun TemplatesLayoutTab(
 
                     Button(
                         onClick = {
-                            viewModel.saveTemplateSettings(
-                                shippingLabelReturnEnabled = returnEnabled,
-                                shippingLabelReturnName = returnName,
-                                shippingLabelReturnAddress = returnAddress,
-                                shippingLabelFooterNote = labelFooterNote,
-                                shippingLabelPrintOrderRef = printOrderRef,
-                                packingSlipHeader = slipHeader,
-                                packingSlipTagline = slipTagline,
-                                packingSlipInstructions = slipInstructions,
-                                packingSlipFooterNote = slipFooterNote,
-                                packingSlipRemittanceForHoldsOnly = remitHoldsOnly,
-                                packingSlipShowTax = showTaxOnSlip,
-                                emailDispatchedSubject = emDispSub,
-                                emailDispatchedBody = emDispBody,
-                                emailInvoiceSubject = emInvSub,
-                                emailInvoiceBody = emInvBody,
-                                emailPaymentSubject = emPaySub,
-                                emailPaymentBody = emPayBody,
-                                emailEnquirySubject = emEnqSub,
-                                emailEnquiryBody = emEnqBody,
-                            )
+                            viewModel.saveTemplateSettings(templateDraft)
                             viewModel.saveInvoiceSettings(
-                                prefix = invPrefix,
-                                dueDays = invDueDays.toIntOrNull() ?: 7,
-                                vatNumber = invVatNumber,
-                                bankName = invBankName,
-                                accountName = invAccName,
-                                sortCode = invSortCode,
-                                accountNumber = invAccNum,
-                                iban = invIban,
-                                footerNote = invFooterNote,
+                                prefix = invoiceDraft.prefix,
+                                dueDays = invoiceDraft.dueDaysText.toIntOrNull() ?: 7,
+                                vatNumber = invoiceDraft.vatNumber,
+                                bankName = invoiceDraft.bankName,
+                                accountName = invoiceDraft.accountName,
+                                sortCode = invoiceDraft.sortCode,
+                                accountNumber = invoiceDraft.accountNumber,
+                                iban = invoiceDraft.iban,
+                                footerNote = invoiceDraft.footerNote,
                             )
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
@@ -256,90 +203,59 @@ internal fun TemplatesLayoutTab(
 
             when (templateSubTab) {
                 0 -> ShippingLabelTemplatePanel(
-                    returnEnabled = returnEnabled,
-                    onReturnEnabledChange = { returnEnabled = it },
-                    returnName = returnName,
-                    onReturnNameChange = { returnName = it },
-                    returnAddress = returnAddress,
-                    onReturnAddressChange = { returnAddress = it },
-                    labelFooterNote = labelFooterNote,
-                    onLabelFooterNoteChange = { labelFooterNote = it },
-                    printOrderRef = printOrderRef,
-                    onPrintOrderRefChange = { printOrderRef = it },
+                    returnEnabled = templateDraft.shippingLabelReturnEnabled,
+                    onReturnEnabledChange = { templateDraft = templateDraft.copy(shippingLabelReturnEnabled = it) },
+                    returnName = templateDraft.shippingLabelReturnName,
+                    onReturnNameChange = { templateDraft = templateDraft.copy(shippingLabelReturnName = it) },
+                    returnAddress = templateDraft.shippingLabelReturnAddress,
+                    onReturnAddressChange = { templateDraft = templateDraft.copy(shippingLabelReturnAddress = it) },
+                    labelFooterNote = templateDraft.shippingLabelFooterNote,
+                    onLabelFooterNoteChange = { templateDraft = templateDraft.copy(shippingLabelFooterNote = it) },
+                    printOrderRef = templateDraft.shippingLabelPrintOrderRef,
+                    onPrintOrderRefChange = { templateDraft = templateDraft.copy(shippingLabelPrintOrderRef = it) },
                     onPrintSample = { viewModel.printSampleShippingLabel() },
                 )
                 1 -> PackingSlipTemplatePanel(
-                    slipHeader = slipHeader,
-                    onSlipHeaderChange = { slipHeader = it },
-                    slipTagline = slipTagline,
-                    onSlipTaglineChange = { slipTagline = it },
-                    slipInstructions = slipInstructions,
-                    onSlipInstructionsChange = { slipInstructions = it },
-                    slipFooterNote = slipFooterNote,
-                    onSlipFooterNoteChange = { slipFooterNote = it },
-                    remitHoldsOnly = remitHoldsOnly,
-                    onRemitHoldsOnlyChange = { remitHoldsOnly = it },
-                    showTaxOnSlip = showTaxOnSlip,
-                    onShowTaxOnSlipChange = { showTaxOnSlip = it },
+                    slipHeader = templateDraft.packingSlipHeader,
+                    onSlipHeaderChange = { templateDraft = templateDraft.copy(packingSlipHeader = it) },
+                    slipTagline = templateDraft.packingSlipTagline,
+                    onSlipTaglineChange = { templateDraft = templateDraft.copy(packingSlipTagline = it) },
+                    slipInstructions = templateDraft.packingSlipInstructions,
+                    onSlipInstructionsChange = { templateDraft = templateDraft.copy(packingSlipInstructions = it) },
+                    slipFooterNote = templateDraft.packingSlipFooterNote,
+                    onSlipFooterNoteChange = { templateDraft = templateDraft.copy(packingSlipFooterNote = it) },
+                    remitHoldsOnly = templateDraft.packingSlipRemittanceForHoldsOnly,
+                    onRemitHoldsOnlyChange = { templateDraft = templateDraft.copy(packingSlipRemittanceForHoldsOnly = it) },
+                    showTaxOnSlip = templateDraft.packingSlipShowTax,
+                    onShowTaxOnSlipChange = { templateDraft = templateDraft.copy(packingSlipShowTax = it) },
                     onPrintSample = { viewModel.printSamplePackingSlip() },
                 )
                 2 -> CommercialInvoiceTemplatePanel(
-                    slipHeader = slipHeader,
-                    slipTagline = slipTagline,
-                    invPrefix = invPrefix,
-                    onInvPrefixChange = { invPrefix = it },
-                    invDueDays = invDueDays,
-                    onInvDueDaysChange = { invDueDays = it },
-                    invVatNumber = invVatNumber,
-                    onInvVatNumberChange = { invVatNumber = it },
-                    invBankName = invBankName,
-                    onInvBankNameChange = { invBankName = it },
-                    invAccName = invAccName,
-                    onInvAccNameChange = { invAccName = it },
-                    invSortCode = invSortCode,
-                    onInvSortCodeChange = { invSortCode = it },
-                    invAccNum = invAccNum,
-                    onInvAccNumChange = { invAccNum = it },
-                    invIban = invIban,
-                    onInvIbanChange = { invIban = it },
-                    invFooterNote = invFooterNote,
-                    onInvFooterNoteChange = { invFooterNote = it },
+                    slipHeader = templateDraft.packingSlipHeader,
+                    slipTagline = templateDraft.packingSlipTagline,
+                    draft = invoiceDraft,
+                    onDraftChange = { invoiceDraft = it },
                     isTestingPrinter = state.isTestingPrinter,
                     onPreviewInvoice = { viewModel.testPrintInvoice() },
                     onSaveInvoiceSettings = {
                         viewModel.saveInvoiceSettings(
-                            prefix = invPrefix,
-                            dueDays = invDueDays.toIntOrNull() ?: 7,
-                            vatNumber = invVatNumber,
-                            bankName = invBankName,
-                            accountName = invAccName,
-                            sortCode = invSortCode,
-                            accountNumber = invAccNum,
-                            iban = invIban,
-                            footerNote = invFooterNote,
+                            prefix = invoiceDraft.prefix,
+                            dueDays = invoiceDraft.dueDaysText.toIntOrNull() ?: 7,
+                            vatNumber = invoiceDraft.vatNumber,
+                            bankName = invoiceDraft.bankName,
+                            accountName = invoiceDraft.accountName,
+                            sortCode = invoiceDraft.sortCode,
+                            accountNumber = invoiceDraft.accountNumber,
+                            iban = invoiceDraft.iban,
+                            footerNote = invoiceDraft.footerNote,
                         )
                     },
                 )
                 else -> EmailTemplatesPanel(
                     emailTypeIndex = emailTypeIndex,
                     onEmailTypeIndexChange = { emailTypeIndex = it },
-                    slipHeader = slipHeader,
-                    emDispSub = emDispSub,
-                    onEmDispSubChange = { emDispSub = it },
-                    emDispBody = emDispBody,
-                    onEmDispBodyChange = { emDispBody = it },
-                    emInvSub = emInvSub,
-                    onEmInvSubChange = { emInvSub = it },
-                    emInvBody = emInvBody,
-                    onEmInvBodyChange = { emInvBody = it },
-                    emPaySub = emPaySub,
-                    onEmPaySubChange = { emPaySub = it },
-                    emPayBody = emPayBody,
-                    onEmPayBodyChange = { emPayBody = it },
-                    emEnqSub = emEnqSub,
-                    onEmEnqSubChange = { emEnqSub = it },
-                    emEnqBody = emEnqBody,
-                    onEmEnqBodyChange = { emEnqBody = it },
+                    draft = templateDraft,
+                    onDraftChange = { templateDraft = it },
                 )
             }
         }
@@ -686,479 +602,6 @@ private fun PackingSlipTemplatePanel(
 
                     Spacer(modifier = Modifier.height(10.dp))
                     Text("Thank you for your order with ${slipHeader.ifBlank { MerchantDefaults.STORE_NAME }}!", fontWeight = FontWeight.Bold, fontSize = 10.sp, color = OmnixNavy)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CommercialInvoiceTemplatePanel(
-    slipHeader: String,
-    slipTagline: String,
-    invPrefix: String,
-    onInvPrefixChange: (String) -> Unit,
-    invDueDays: String,
-    onInvDueDaysChange: (String) -> Unit,
-    invVatNumber: String,
-    onInvVatNumberChange: (String) -> Unit,
-    invBankName: String,
-    onInvBankNameChange: (String) -> Unit,
-    invAccName: String,
-    onInvAccNameChange: (String) -> Unit,
-    invSortCode: String,
-    onInvSortCodeChange: (String) -> Unit,
-    invAccNum: String,
-    onInvAccNumChange: (String) -> Unit,
-    invIban: String,
-    onInvIbanChange: (String) -> Unit,
-    invFooterNote: String,
-    onInvFooterNoteChange: (String) -> Unit,
-    isTestingPrinter: Boolean,
-    onPreviewInvoice: () -> Unit,
-    onSaveInvoiceSettings: () -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(24.dp),
-    ) {
-        Column(modifier = Modifier.weight(1.1f)) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
-                shape = RoundedCornerShape(8.dp),
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text("Invoice Numbering & Payment Terms", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedTextField(
-                            value = invPrefix,
-                            onValueChange = onInvPrefixChange,
-                            label = { Text("Invoice Prefix") },
-                            placeholder = { Text("INV-") },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                        )
-                        OutlinedTextField(
-                            value = invDueDays,
-                            onValueChange = { onInvDueDaysChange(it.filter { ch -> ch.isDigit() }) },
-                            label = { Text("Payment Due (Days)") },
-                            placeholder = { Text("7") },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = invVatNumber,
-                        onValueChange = onInvVatNumberChange,
-                        label = { Text("VAT / Tax Registration Number (Optional)") },
-                        placeholder = { Text("e.g. GB 123 4567 89 or leave blank") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
-                shape = RoundedCornerShape(8.dp),
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text("Bank Transfer & Remittance Details", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
-                    Text(
-                        "Printed in a prominent remittance box on customer invoices for BACS / wire payments.",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.outline,
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedTextField(
-                            value = invBankName,
-                            onValueChange = onInvBankNameChange,
-                            label = { Text("Bank Name") },
-                            placeholder = { Text("e.g. Barclays Bank UK") },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                        )
-                        OutlinedTextField(
-                            value = invAccName,
-                            onValueChange = onInvAccNameChange,
-                            label = { Text("Account Beneficiary Name") },
-                            placeholder = { Text("e.g. Your Store Name Ltd") },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedTextField(
-                            value = invSortCode,
-                            onValueChange = onInvSortCodeChange,
-                            label = { Text("Sort Code") },
-                            placeholder = { Text("20-00-00") },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                        )
-                        OutlinedTextField(
-                            value = invAccNum,
-                            onValueChange = onInvAccNumChange,
-                            label = { Text("Account Number") },
-                            placeholder = { Text("12345678") },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    OutlinedTextField(
-                        value = invIban,
-                        onValueChange = onInvIbanChange,
-                        label = { Text("IBAN / BIC / Swift Code (Optional for Overseas)") },
-                        placeholder = { Text("e.g. GB29 BARC 2000 0012 3456 78") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
-                shape = RoundedCornerShape(8.dp),
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text("Invoice Terms & Footer Policy", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = invFooterNote,
-                        onValueChange = onInvFooterNoteChange,
-                        label = { Text("Invoice Footer / Payment Terms Notice") },
-                        modifier = Modifier.fillMaxWidth(),
-                        minLines = 2,
-                        maxLines = 4,
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(
-                    onClick = onPreviewInvoice,
-                    modifier = Modifier.weight(1f),
-                    enabled = !isTestingPrinter,
-                ) {
-                    Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Preview Sample Invoice PDF")
-                }
-                Button(
-                    onClick = onSaveInvoiceSettings,
-                    colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
-                ) {
-                    Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Save Invoice Settings")
-                }
-            }
-        }
-
-        Column(modifier = Modifier.weight(0.9f)) {
-            Text("Live A4 Commercial Invoice Preview", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
-            Spacer(modifier = Modifier.height(8.dp))
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(8.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column {
-                            Text(slipHeader.ifBlank { MerchantDefaults.STORE_NAME }, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = OmnixNavy)
-                            if (slipTagline.isNotBlank()) {
-                                Text(slipTagline, fontSize = 10.sp, color = Color.Gray)
-                            }
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text("COMMERCIAL INVOICE", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = OmnixNavy)
-                            Text("Invoice No: ${invPrefix.ifBlank { "INV-" }}SAMPLE-1001", fontWeight = FontWeight.SemiBold, fontSize = 10.sp)
-                            Text("Date: 2026-11-12", fontSize = 9.sp, color = Color.DarkGray)
-                            val dueText = "Due in ${invDueDays.ifBlank { "7" }} days"
-                            Text("Terms: $dueText", fontSize = 9.sp, color = Color(0xFFC62828), fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    HorizontalDivider()
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column {
-                            Text("INVOICE TO (BUYER):", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.Gray)
-                            Text("Arthur Pendelton", fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                            Text("10 Downing Street, London", fontSize = 10.sp)
-                            Text("SW1A 2AA, United Kingdom", fontSize = 10.sp)
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            if (invVatNumber.isNotBlank()) {
-                                Text("VAT Reg: $invVatNumber", fontSize = 9.sp, color = Color.DarkGray)
-                            }
-                            Text("Payment: Direct Bank Transfer / BACS", fontSize = 9.sp, color = Color.DarkGray)
-                            Text("Status: UNPAID", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFC62828))
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color(0xFFF1F5F9))
-                            .padding(8.dp),
-                    ) {
-                        Column {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("1887 Victoria Double Florin Roman I", fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                                Text("£150.00", fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            }
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Postage & Packing (Royal Mail Tracked)", fontSize = 9.sp, color = Color.Gray)
-                                Text("£4.50", fontSize = 9.sp, color = Color.Gray)
-                            }
-                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("TOTAL DUE:", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = OmnixNavy)
-                                Text("£154.50", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = OmnixNavy)
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color(0xFFEFF6FF))
-                            .padding(8.dp),
-                    ) {
-                        Column {
-                            Text("REMITTANCE & BANK DETAILS FOR PAYMENT:", fontWeight = FontWeight.Bold, fontSize = 9.sp, color = OmnixNavy)
-                            if (invBankName.isNotBlank()) Text("Bank: $invBankName", fontSize = 9.sp)
-                            if (invAccName.isNotBlank()) Text("Account Name: $invAccName", fontSize = 9.sp)
-                            if (invSortCode.isNotBlank()) Text("Sort Code: $invSortCode", fontSize = 9.sp)
-                            if (invAccNum.isNotBlank()) Text("Account No: $invAccNum", fontSize = 9.sp)
-                            if (invIban.isNotBlank()) Text("IBAN: $invIban", fontSize = 9.sp)
-                            Text("Payment Reference: ${invPrefix.ifBlank { "INV-" }}SAMPLE-1001", fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = OmnixNavy)
-                        }
-                    }
-
-                    if (invFooterNote.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(invFooterNote, fontSize = 9.sp, color = Color.DarkGray)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun EmailTemplatesPanel(
-    emailTypeIndex: Int,
-    onEmailTypeIndexChange: (Int) -> Unit,
-    slipHeader: String,
-    emDispSub: String,
-    onEmDispSubChange: (String) -> Unit,
-    emDispBody: String,
-    onEmDispBodyChange: (String) -> Unit,
-    emInvSub: String,
-    onEmInvSubChange: (String) -> Unit,
-    emInvBody: String,
-    onEmInvBodyChange: (String) -> Unit,
-    emPaySub: String,
-    onEmPaySubChange: (String) -> Unit,
-    emPayBody: String,
-    onEmPayBodyChange: (String) -> Unit,
-    emEnqSub: String,
-    onEmEnqSubChange: (String) -> Unit,
-    emEnqBody: String,
-    onEmEnqBodyChange: (String) -> Unit,
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(6.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
-                .padding(3.dp),
-        ) {
-            listOf(
-                "Order Dispatched",
-                "Invoice / Hold Placed",
-                "Payment Confirmed",
-                "Enquiry Quick Reply",
-            ).forEachIndexed { idx, label ->
-                val isSel = emailTypeIndex == idx
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(if (isSel) OmnixNavy else Color.Transparent)
-                        .clickable { onEmailTypeIndexChange(idx) }
-                        .padding(vertical = 6.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = label,
-                        fontSize = 12.sp,
-                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
-                        color = if (isSel) Color.White else MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)),
-            shape = RoundedCornerShape(8.dp),
-        ) {
-            Column(modifier = Modifier.padding(12.dp)) {
-                Text("Available Dynamic Placeholders:", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = OmnixNavy)
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    listOf(
-                        "{customerName}", "{orderNumber}", "{storeName}", "{shippingMethod}",
-                        "{trackingInfo}", "{totalAmount}", "{taxAmount}", "{taxLabel}",
-                        "{paymentMethod}", "{shippingAddress}", "{itemCount}", "{sku}", "{itemTitle}",
-                    ).forEach { tag ->
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(MaterialTheme.colorScheme.surface)
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                        ) {
-                            Text(tag, fontSize = 10.sp, color = OmnixNavy, fontWeight = FontWeight.Medium)
-                        }
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        val curSubject = when (emailTypeIndex) {
-            0 -> emDispSub
-            1 -> emInvSub
-            2 -> emPaySub
-            else -> emEnqSub
-        }
-        val curBody = when (emailTypeIndex) {
-            0 -> emDispBody
-            1 -> emInvBody
-            2 -> emPayBody
-            else -> emEnqBody
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(24.dp),
-        ) {
-            Column(modifier = Modifier.weight(1.1f)) {
-                OutlinedTextField(
-                    value = curSubject,
-                    onValueChange = { updated ->
-                        when (emailTypeIndex) {
-                            0 -> onEmDispSubChange(updated)
-                            1 -> onEmInvSubChange(updated)
-                            2 -> onEmPaySubChange(updated)
-                            else -> onEmEnqSubChange(updated)
-                        }
-                    },
-                    label = { Text("Email Subject Line") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                OutlinedTextField(
-                    value = curBody,
-                    onValueChange = { updated ->
-                        when (emailTypeIndex) {
-                            0 -> onEmDispBodyChange(updated)
-                            1 -> onEmInvBodyChange(updated)
-                            2 -> onEmPayBodyChange(updated)
-                            else -> onEmEnqBodyChange(updated)
-                        }
-                    },
-                    label = { Text("Email Message Body") },
-                    modifier = Modifier.fillMaxWidth(),
-                    minLines = 8,
-                    maxLines = 12,
-                )
-            }
-
-            Column(modifier = Modifier.weight(0.9f)) {
-                Text("Rendered Email Preview", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
-                Spacer(modifier = Modifier.height(8.dp))
-
-                val sampleStore = slipHeader.ifBlank { MerchantDefaults.STORE_NAME }
-                val previewSubject = curSubject
-                    .replace("{storeName}", sampleStore)
-                    .replace("{orderNumber}", "ORD-2026-0272")
-                    .replace("{customerName}", MerchantDefaults.SAMPLE_BUYER_NAME)
-                    .replace("{sku}", "COIN-17060")
-                    .replace("{itemTitle}", "Czech 1991 Slovak Fed Rep 1 Koruna")
-
-                val previewBody = curBody
-                    .replace("{storeName}", sampleStore)
-                    .replace("{orderNumber}", "ORD-2026-0272")
-                    .replace("{customerName}", MerchantDefaults.SAMPLE_BUYER_NAME)
-                    .replace("{shippingMethod}", "Royal Mail 1st Class (UK only)")
-                    .replace("{trackingInfo}", "\nTracking Reference: RM123456789GB\n")
-                    .replace("{totalAmount}", "3.95")
-                    .replace("{paymentMethod}", "PayPal")
-                    .replace("{shippingAddress}", "${MerchantDefaults.SAMPLE_BUYER_NAME}\n${MerchantDefaults.SAMPLE_BUYER_ADDRESS}")
-                    .replace("{itemCount}", "10")
-                    .replace("{sku}", "COIN-17060")
-                    .replace("{itemTitle}", "Czech 1991 Slovak Fed Rep 1 Koruna")
-
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(8.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text("Subject: $previewSubject", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = OmnixNavy)
-                        Spacer(modifier = Modifier.height(6.dp))
-                        HorizontalDivider()
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Text(
-                            text = previewBody,
-                            fontSize = 11.sp,
-                            lineHeight = 16.sp,
-                            color = Color(0xFF212121),
-                        )
-                    }
                 }
             }
         }

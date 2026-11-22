@@ -166,57 +166,39 @@ internal class SettingsTemplatesAndPrintCoordinator(
     }
 
     fun saveTemplateSettings(
-        shippingLabelReturnEnabled: Boolean,
-        shippingLabelReturnName: String,
-        shippingLabelReturnAddress: String,
-        shippingLabelFooterNote: String,
-        shippingLabelPrintOrderRef: Boolean,
-        packingSlipHeader: String,
-        packingSlipTagline: String,
-        packingSlipInstructions: String,
-        packingSlipFooterNote: String,
-        packingSlipRemittanceForHoldsOnly: Boolean,
-        packingSlipShowTax: Boolean = false,
-        emailDispatchedSubject: String,
-        emailDispatchedBody: String,
-        emailInvoiceSubject: String,
-        emailInvoiceBody: String,
-        emailPaymentSubject: String,
-        emailPaymentBody: String,
-        emailEnquirySubject: String,
-        emailEnquiryBody: String,
+        params: SaveTemplateSettingsParams,
         onSaved: (() -> Unit)? = null,
     ) {
         scope.launch {
-            repository.setSetting(BackofficeSettingKeys.SHIPPING_LABEL_RETURN_ENABLED, shippingLabelReturnEnabled.toString())
-            repository.setSetting(BackofficeSettingKeys.SHIPPING_LABEL_RETURN_NAME, shippingLabelReturnName.trim())
-            repository.setSetting(BackofficeSettingKeys.SHIPPING_LABEL_RETURN_ADDRESS, shippingLabelReturnAddress.trim())
-            repository.setSetting(BackofficeSettingKeys.SHIPPING_LABEL_FOOTER_NOTE, shippingLabelFooterNote.trim())
-            repository.setSetting(BackofficeSettingKeys.SHIPPING_LABEL_PRINT_ORDER_REF, shippingLabelPrintOrderRef.toString())
+            repository.setSetting(BackofficeSettingKeys.SHIPPING_LABEL_RETURN_ENABLED, params.shippingLabelReturnEnabled.toString())
+            repository.setSetting(BackofficeSettingKeys.SHIPPING_LABEL_RETURN_NAME, params.shippingLabelReturnName.trim())
+            repository.setSetting(BackofficeSettingKeys.SHIPPING_LABEL_RETURN_ADDRESS, params.shippingLabelReturnAddress.trim())
+            repository.setSetting(BackofficeSettingKeys.SHIPPING_LABEL_FOOTER_NOTE, params.shippingLabelFooterNote.trim())
+            repository.setSetting(BackofficeSettingKeys.SHIPPING_LABEL_PRINT_ORDER_REF, params.shippingLabelPrintOrderRef.toString())
 
-            repository.setSetting(BackofficeSettingKeys.PACKING_SLIP_HEADER, packingSlipHeader.trim())
-            repository.setSetting(BackofficeSettingKeys.PACKING_SLIP_TAGLINE, packingSlipTagline.trim())
-            repository.setSetting(BackofficeSettingKeys.PACKING_SLIP_INSTRUCTIONS, packingSlipInstructions.trim())
-            repository.setSetting(BackofficeSettingKeys.PACKING_SLIP_FOOTER_NOTE, packingSlipFooterNote.trim())
-            repository.setSetting(BackofficeSettingKeys.PACKING_SLIP_REMITTANCE_HOLDS_ONLY, packingSlipRemittanceForHoldsOnly.toString())
-            repository.setSetting(BackofficeSettingKeys.PACKING_SLIP_SHOW_TAX, packingSlipShowTax.toString())
+            repository.setSetting(BackofficeSettingKeys.PACKING_SLIP_HEADER, params.packingSlipHeader.trim())
+            repository.setSetting(BackofficeSettingKeys.PACKING_SLIP_TAGLINE, params.packingSlipTagline.trim())
+            repository.setSetting(BackofficeSettingKeys.PACKING_SLIP_INSTRUCTIONS, params.packingSlipInstructions.trim())
+            repository.setSetting(BackofficeSettingKeys.PACKING_SLIP_FOOTER_NOTE, params.packingSlipFooterNote.trim())
+            repository.setSetting(BackofficeSettingKeys.PACKING_SLIP_REMITTANCE_HOLDS_ONLY, params.packingSlipRemittanceForHoldsOnly.toString())
+            repository.setSetting(BackofficeSettingKeys.PACKING_SLIP_SHOW_TAX, params.packingSlipShowTax.toString())
 
-            if (shippingLabelReturnAddress.isNotBlank()) {
-                repository.setSetting(BackofficeSettingKeys.SELLER_POSTAL_ADDRESS, shippingLabelReturnAddress.trim())
+            if (params.shippingLabelReturnAddress.isNotBlank()) {
+                repository.setSetting(BackofficeSettingKeys.SELLER_POSTAL_ADDRESS, params.shippingLabelReturnAddress.trim())
             }
-            if (packingSlipInstructions.isNotBlank()) {
-                repository.setSetting(BackofficeSettingKeys.SELLER_PAYMENT_INSTRUCTIONS, packingSlipInstructions.trim())
+            if (params.packingSlipInstructions.isNotBlank()) {
+                repository.setSetting(BackofficeSettingKeys.SELLER_PAYMENT_INSTRUCTIONS, params.packingSlipInstructions.trim())
             }
 
             val templates = EmailTemplatesConfig(
-                dispatchedSubject = emailDispatchedSubject.trim(),
-                dispatchedBody = emailDispatchedBody,
-                invoiceSubject = emailInvoiceSubject.trim(),
-                invoiceBody = emailInvoiceBody,
-                paymentSubject = emailPaymentSubject.trim(),
-                paymentBody = emailPaymentBody,
-                enquiryReplySubject = emailEnquirySubject.trim(),
-                enquiryReplyBody = emailEnquiryBody,
+                dispatchedSubject = params.emailDispatchedSubject.trim(),
+                dispatchedBody = params.emailDispatchedBody,
+                invoiceSubject = params.emailInvoiceSubject.trim(),
+                invoiceBody = params.emailInvoiceBody,
+                paymentSubject = params.emailPaymentSubject.trim(),
+                paymentBody = params.emailPaymentBody,
+                enquiryReplySubject = params.emailEnquirySubject.trim(),
+                enquiryReplyBody = params.emailEnquiryBody,
             )
             repository.saveEmailTemplatesConfig(templates)
             val localUpdated = repository.updateStorefrontConfigSnapshot { current ->
@@ -264,25 +246,25 @@ internal class SettingsTemplatesAndPrintCoordinator(
             val warnSuffix = remoteWarning?.takeIf { it.isNotBlank() }?.let { " (Storefront sync warning: $it)" }.orEmpty()
             state.update {
                 it.copy(
-                    shippingLabelReturnEnabled = shippingLabelReturnEnabled,
-                    shippingLabelReturnName = shippingLabelReturnName.trim(),
-                    shippingLabelReturnAddress = shippingLabelReturnAddress.trim(),
-                    shippingLabelFooterNote = shippingLabelFooterNote.trim(),
-                    shippingLabelPrintOrderRef = shippingLabelPrintOrderRef,
-                    packingSlipHeader = packingSlipHeader.trim(),
-                    packingSlipTagline = packingSlipTagline.trim(),
-                    packingSlipInstructions = packingSlipInstructions.trim(),
-                    packingSlipFooterNote = packingSlipFooterNote.trim(),
-                    packingSlipRemittanceForHoldsOnly = packingSlipRemittanceForHoldsOnly,
-                    packingSlipShowTax = packingSlipShowTax,
-                    emailDispatchedSubject = emailDispatchedSubject.trim(),
-                    emailDispatchedBody = emailDispatchedBody,
-                    emailInvoiceSubject = emailInvoiceSubject.trim(),
-                    emailInvoiceBody = emailInvoiceBody,
-                    emailPaymentSubject = emailPaymentSubject.trim(),
-                    emailPaymentBody = emailPaymentBody,
-                    emailEnquirySubject = emailEnquirySubject.trim(),
-                    emailEnquiryBody = emailEnquiryBody,
+                    shippingLabelReturnEnabled = params.shippingLabelReturnEnabled,
+                    shippingLabelReturnName = params.shippingLabelReturnName.trim(),
+                    shippingLabelReturnAddress = params.shippingLabelReturnAddress.trim(),
+                    shippingLabelFooterNote = params.shippingLabelFooterNote.trim(),
+                    shippingLabelPrintOrderRef = params.shippingLabelPrintOrderRef,
+                    packingSlipHeader = params.packingSlipHeader.trim(),
+                    packingSlipTagline = params.packingSlipTagline.trim(),
+                    packingSlipInstructions = params.packingSlipInstructions.trim(),
+                    packingSlipFooterNote = params.packingSlipFooterNote.trim(),
+                    packingSlipRemittanceForHoldsOnly = params.packingSlipRemittanceForHoldsOnly,
+                    packingSlipShowTax = params.packingSlipShowTax,
+                    emailDispatchedSubject = params.emailDispatchedSubject.trim(),
+                    emailDispatchedBody = params.emailDispatchedBody,
+                    emailInvoiceSubject = params.emailInvoiceSubject.trim(),
+                    emailInvoiceBody = params.emailInvoiceBody,
+                    emailPaymentSubject = params.emailPaymentSubject.trim(),
+                    emailPaymentBody = params.emailPaymentBody,
+                    emailEnquirySubject = params.emailEnquirySubject.trim(),
+                    emailEnquiryBody = params.emailEnquiryBody,
                 )
             }
             feedbackState.value = SettingsFeedbackState(
@@ -293,28 +275,77 @@ internal class SettingsTemplatesAndPrintCoordinator(
         }
     }
 
+    @Deprecated("Use saveTemplateSettings(SaveTemplateSettingsParams, onSaved) instead.")
+    fun saveTemplateSettings(
+        shippingLabelReturnEnabled: Boolean,
+        shippingLabelReturnName: String,
+        shippingLabelReturnAddress: String,
+        shippingLabelFooterNote: String,
+        shippingLabelPrintOrderRef: Boolean,
+        packingSlipHeader: String,
+        packingSlipTagline: String,
+        packingSlipInstructions: String,
+        packingSlipFooterNote: String,
+        packingSlipRemittanceForHoldsOnly: Boolean,
+        packingSlipShowTax: Boolean = false,
+        emailDispatchedSubject: String,
+        emailDispatchedBody: String,
+        emailInvoiceSubject: String,
+        emailInvoiceBody: String,
+        emailPaymentSubject: String,
+        emailPaymentBody: String,
+        emailEnquirySubject: String,
+        emailEnquiryBody: String,
+        onSaved: (() -> Unit)? = null,
+    ) = saveTemplateSettings(
+        params = SaveTemplateSettingsParams(
+            shippingLabelReturnEnabled = shippingLabelReturnEnabled,
+            shippingLabelReturnName = shippingLabelReturnName,
+            shippingLabelReturnAddress = shippingLabelReturnAddress,
+            shippingLabelFooterNote = shippingLabelFooterNote,
+            shippingLabelPrintOrderRef = shippingLabelPrintOrderRef,
+            packingSlipHeader = packingSlipHeader,
+            packingSlipTagline = packingSlipTagline,
+            packingSlipInstructions = packingSlipInstructions,
+            packingSlipFooterNote = packingSlipFooterNote,
+            packingSlipRemittanceForHoldsOnly = packingSlipRemittanceForHoldsOnly,
+            packingSlipShowTax = packingSlipShowTax,
+            emailDispatchedSubject = emailDispatchedSubject,
+            emailDispatchedBody = emailDispatchedBody,
+            emailInvoiceSubject = emailInvoiceSubject,
+            emailInvoiceBody = emailInvoiceBody,
+            emailPaymentSubject = emailPaymentSubject,
+            emailPaymentBody = emailPaymentBody,
+            emailEnquirySubject = emailEnquirySubject,
+            emailEnquiryBody = emailEnquiryBody,
+        ),
+        onSaved = onSaved,
+    )
+
     fun resetTemplatesToDefaults(onReset: (() -> Unit)? = null) {
         val defaultEmails = MerchantDefaults.EMAIL_TEMPLATES
         saveTemplateSettings(
-            shippingLabelReturnEnabled = true,
-            shippingLabelReturnName = MerchantDefaults.STORE_NAME,
-            shippingLabelReturnAddress = MerchantDefaults.RETURN_ADDRESS,
-            shippingLabelFooterNote = MerchantDefaults.SHIPPING_LABEL_FOOTER_NOTE,
-            shippingLabelPrintOrderRef = true,
-            packingSlipHeader = MerchantDefaults.STORE_NAME,
-            packingSlipTagline = MerchantDefaults.STORE_TAGLINE,
-            packingSlipInstructions = MerchantDefaults.PACKING_SLIP_INSTRUCTIONS,
-            packingSlipFooterNote = MerchantDefaults.PACKING_SLIP_FOOTER_NOTE,
-            packingSlipRemittanceForHoldsOnly = true,
-            packingSlipShowTax = false,
-            emailDispatchedSubject = defaultEmails.dispatchedSubject,
-            emailDispatchedBody = defaultEmails.dispatchedBody,
-            emailInvoiceSubject = defaultEmails.invoiceSubject,
-            emailInvoiceBody = defaultEmails.invoiceBody,
-            emailPaymentSubject = defaultEmails.paymentSubject,
-            emailPaymentBody = defaultEmails.paymentBody,
-            emailEnquirySubject = defaultEmails.enquiryReplySubject,
-            emailEnquiryBody = defaultEmails.enquiryReplyBody,
+            SaveTemplateSettingsParams(
+                shippingLabelReturnEnabled = true,
+                shippingLabelReturnName = MerchantDefaults.STORE_NAME,
+                shippingLabelReturnAddress = MerchantDefaults.RETURN_ADDRESS,
+                shippingLabelFooterNote = MerchantDefaults.SHIPPING_LABEL_FOOTER_NOTE,
+                shippingLabelPrintOrderRef = true,
+                packingSlipHeader = MerchantDefaults.STORE_NAME,
+                packingSlipTagline = MerchantDefaults.STORE_TAGLINE,
+                packingSlipInstructions = MerchantDefaults.PACKING_SLIP_INSTRUCTIONS,
+                packingSlipFooterNote = MerchantDefaults.PACKING_SLIP_FOOTER_NOTE,
+                packingSlipRemittanceForHoldsOnly = true,
+                packingSlipShowTax = false,
+                emailDispatchedSubject = defaultEmails.dispatchedSubject,
+                emailDispatchedBody = defaultEmails.dispatchedBody,
+                emailInvoiceSubject = defaultEmails.invoiceSubject,
+                emailInvoiceBody = defaultEmails.invoiceBody,
+                emailPaymentSubject = defaultEmails.paymentSubject,
+                emailPaymentBody = defaultEmails.paymentBody,
+                emailEnquirySubject = defaultEmails.enquiryReplySubject,
+                emailEnquiryBody = defaultEmails.enquiryReplyBody,
+            ),
             onSaved = onReset,
         )
     }

@@ -197,3 +197,85 @@ data class BackupAndVaultState(
     val isRestoringFromVault: Boolean = false,
     val storefrontVaultRemoteStatus: VaultSnapshotStatusDto? = null,
 )
+
+data class SaveTemplateSettingsParams(
+    val shippingLabelReturnEnabled: Boolean,
+    val shippingLabelReturnName: String,
+    val shippingLabelReturnAddress: String,
+    val shippingLabelFooterNote: String,
+    val shippingLabelPrintOrderRef: Boolean,
+    val packingSlipHeader: String,
+    val packingSlipTagline: String,
+    val packingSlipInstructions: String,
+    val packingSlipFooterNote: String,
+    val packingSlipRemittanceForHoldsOnly: Boolean,
+    val packingSlipShowTax: Boolean = false,
+    val emailDispatchedSubject: String,
+    val emailDispatchedBody: String,
+    val emailInvoiceSubject: String,
+    val emailInvoiceBody: String,
+    val emailPaymentSubject: String,
+    val emailPaymentBody: String,
+    val emailEnquirySubject: String,
+    val emailEnquiryBody: String,
+)
+
+data class SaveInvoiceSettingsParams(
+    val prefix: String = "INV-",
+    val dueDaysText: String = "7",
+    val vatNumber: String = "",
+    val bankName: String = "",
+    val accountName: String = "",
+    val sortCode: String = "",
+    val accountNumber: String = "",
+    val iban: String = "",
+    val footerNote: String = "",
+)
+
+data class SaveConnectivitySettingsParams(
+    val url: String,
+    val token: String,
+    val intervalSeconds: Int,
+    val dbPath: String,
+    val minimumBundleValue: Double? = null,
+    val autoBackupEnabled: Boolean? = null,
+    val customAutoBackupDir: String? = null,
+    val autoBackupIntervalHours: Int? = null,
+    val autoBackupMaxRetained: Int? = null,
+)
+
+internal fun PrintersAndTemplatesState.toTemplateDraft(): SaveTemplateSettingsParams =
+    SaveTemplateSettingsParams(
+        shippingLabelReturnEnabled = shippingLabelReturnEnabled,
+        shippingLabelReturnName = shippingLabelReturnName,
+        shippingLabelReturnAddress = shippingLabelReturnAddress,
+        shippingLabelFooterNote = shippingLabelFooterNote,
+        shippingLabelPrintOrderRef = shippingLabelPrintOrderRef,
+        packingSlipHeader = packingSlipHeader,
+        packingSlipTagline = packingSlipTagline,
+        packingSlipInstructions = packingSlipInstructions,
+        packingSlipFooterNote = packingSlipFooterNote,
+        packingSlipRemittanceForHoldsOnly = packingSlipRemittanceForHoldsOnly,
+        packingSlipShowTax = packingSlipShowTax,
+        emailDispatchedSubject = emailDispatchedSubject,
+        emailDispatchedBody = emailDispatchedBody,
+        emailInvoiceSubject = emailInvoiceSubject,
+        emailInvoiceBody = emailInvoiceBody,
+        emailPaymentSubject = emailPaymentSubject,
+        emailPaymentBody = emailPaymentBody,
+        emailEnquirySubject = emailEnquirySubject,
+        emailEnquiryBody = emailEnquiryBody,
+    )
+
+internal fun PrintersAndTemplatesState.toInvoiceDraft(): SaveInvoiceSettingsParams =
+    SaveInvoiceSettingsParams(
+        prefix = invoicePrefix,
+        dueDaysText = invoiceDueDays.toString(),
+        vatNumber = invoiceVatNumber,
+        bankName = invoiceBankName,
+        accountName = invoiceBankAccountName,
+        sortCode = invoiceBankSortCode,
+        accountNumber = invoiceBankAccountNumber,
+        iban = invoiceBankIban,
+        footerNote = invoiceFooterNote,
+    )

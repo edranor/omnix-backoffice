@@ -376,106 +376,13 @@ fun ValidationFixDialog(
                     .fillMaxWidth()
                     .padding(Dimens.paddingLarge),
             ) {
-                // Header with primary image thumbnail (clickable lightbox) and title
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val bmp = primaryBitmap
-                    Box(
-                        modifier = Modifier
-                            .size(64.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                            .border(
-                                1.dp,
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                                RoundedCornerShape(8.dp),
-                            )
-                            .then(
-                                if (bmp != null) {
-                                    Modifier.clickable { showLightbox = true }
-                                } else {
-                                    Modifier
-                                },
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (bmp != null) {
-                            Image(
-                                bitmap = bmp,
-                                contentDescription = item.title,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(4.dp),
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(3.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Color.Black.copy(alpha = 0.55f))
-                                    .padding(horizontal = 3.dp, vertical = 2.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.ZoomIn,
-                                        contentDescription = "Enlarge Image",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(11.dp),
-                                    )
-                                    if (orderedImages.size > 1) {
-                                        Text(
-                                            text = "${orderedImages.size}",
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White,
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            Icon(
-                                imageVector = Icons.Outlined.Image,
-                                contentDescription = "No Primary Image",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                                modifier = Modifier.size(26.dp),
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.width(Dimens.spacingMedium))
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Outlined.Warning,
-                                contentDescription = null,
-                                tint = Color(0xFFE65100),
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Fix Validation Issues",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = OmnixNavy,
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = if (issues.isNotEmpty()) issues.joinToString(" • ") else "Validation fields review",
-                            fontSize = 11.sp,
-                            color = Color(0xFFE65100),
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
+                ValidationFixHeader(
+                    itemTitle = item.title,
+                    primaryBitmap = primaryBitmap,
+                    imageCount = orderedImages.size,
+                    issues = issues,
+                    onOpenLightbox = { showLightbox = true },
+                )
 
                 Spacer(modifier = Modifier.height(Dimens.spacingSmall))
 
@@ -493,7 +400,6 @@ fun ValidationFixDialog(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(Dimens.spacingSmall),
                 ) {
-                    // 1. Title
                     OutlinedTextField(
                         value = titleInput,
                         onValueChange = { if (isTitleError) titleInput = it },
@@ -506,74 +412,33 @@ fun ValidationFixDialog(
                         modifier = Modifier.fillMaxWidth(),
                     )
 
-                    // 2. Country
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        OutlinedTextField(
-                            value = countryInput,
-                            onValueChange = {
-                                if (isCountryError) {
-                                    countryInput = it
-                                    isTypingCountry = true
-                                    countryMenuExpanded = true
-                                }
-                            },
-                            readOnly = !isCountryError,
-                            label = { Text(if (isCountryError) "Country (Required — e.g. Great Britain, Various)" else "Country") },
-                            trailingIcon = if (!isCountryError) {
-                                lockIcon
-                            } else {
-                                {
-                                    Icon(
-                                        imageVector = if (countryMenuExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                                        contentDescription = if (countryMenuExpanded) "Collapse countries" else "Expand countries",
-                                        modifier = Modifier
-                                            .size(18.dp)
-                                            .clickable {
-                                                isTypingCountry = false
-                                                countryMenuExpanded = !countryMenuExpanded
-                                            },
-                                    )
-                                }
-                            },
-                            isError = isCountryError && !validCountryFixed,
-                            singleLine = true,
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                    ValidationCountryDropdownField(
+                        countryInput = countryInput,
+                        isCountryError = isCountryError,
+                        validCountryFixed = validCountryFixed,
+                        countryMenuExpanded = countryMenuExpanded,
+                        filteredCountries = filteredCountries,
+                        lockIcon = lockIcon,
+                        onCountryInputChange = {
+                            countryInput = it
+                            isTypingCountry = true
+                            countryMenuExpanded = true
+                        },
+                        onToggleExpanded = {
+                            isTypingCountry = false
+                            countryMenuExpanded = !countryMenuExpanded
+                        },
+                        onDismissMenu = {
+                            countryMenuExpanded = false
+                            isTypingCountry = false
+                        },
+                        onSelectCountry = { option ->
+                            countryInput = option
+                            isTypingCountry = false
+                            countryMenuExpanded = false
+                        },
+                    )
 
-                        if (isCountryError) {
-                            DropdownMenu(
-                                expanded = countryMenuExpanded,
-                                onDismissRequest = {
-                                    countryMenuExpanded = false
-                                    isTypingCountry = false
-                                },
-                                properties = PopupProperties(focusable = false),
-                                modifier = Modifier.heightIn(max = 240.dp),
-                            ) {
-                                if (filteredCountries.isEmpty()) {
-                                    DropdownMenuItem(
-                                        text = { Text("No matching countries (press Save to create)", fontSize = 12.sp) },
-                                        onClick = {},
-                                        enabled = false,
-                                    )
-                                } else {
-                                    filteredCountries.forEach { option ->
-                                        DropdownMenuItem(
-                                            text = { Text(option, fontSize = 13.sp) },
-                                            onClick = {
-                                                countryInput = option
-                                                isTypingCountry = false
-                                                countryMenuExpanded = false
-                                            },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 3. Issue Year & 4. Denomination / Face Value side-by-side
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(Dimens.spacingSmall),
@@ -597,11 +462,7 @@ fun ValidationFixDialog(
 
                         OutlinedTextField(
                             value = faceValueInput,
-                            onValueChange = {
-                                if (isDenomError) {
-                                    faceValueInput = it
-                                }
-                            },
+                            onValueChange = { if (isDenomError) faceValueInput = it },
                             readOnly = !isDenomError,
                             label = { Text(if (isDenomError) "Denomination (Required)" else "Denomination / Face Value") },
                             placeholder = if (isDenomError) ({ Text("e.g. 1 Shilling") }) else null,
@@ -613,7 +474,6 @@ fun ValidationFixDialog(
                         )
                     }
 
-                    // 5. Asking Price
                     OutlinedTextField(
                         value = priceInput,
                         onValueChange = {
@@ -652,7 +512,6 @@ fun ValidationFixDialog(
                         }
                     }
 
-                    // 6. Images (Read-only validation status)
                     val hasImages = item.images.isNotEmpty()
                     OutlinedTextField(
                         value = if (hasImages) {
@@ -673,44 +532,217 @@ fun ValidationFixDialog(
 
                 Spacer(modifier = Modifier.height(Dimens.spacingLarge))
 
-                // Action Buttons
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                ValidationFixFooter(
+                    hasAnyEdit = hasAnyEdit,
+                    canSaveAndPublish = allErrorsResolved && item.images.isNotEmpty(),
+                    warnZeroPricePublish = allowZeroPrice && !validPriceFixed && isPriceError,
+                    onDismiss = onDismiss,
+                    onSaveFixes = { onSaveFixes(buildFixPayload(), false) },
+                    onSaveAndPublish = { onSaveFixes(buildFixPayload(), true) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ValidationFixHeader(
+    itemTitle: String,
+    primaryBitmap: ImageBitmap?,
+    imageCount: Int,
+    issues: List<String>,
+    onOpenLightbox: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(64.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                .border(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    RoundedCornerShape(8.dp),
+                )
+                .then(if (primaryBitmap != null) Modifier.clickable(onClick = onOpenLightbox) else Modifier),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (primaryBitmap != null) {
+                Image(
+                    bitmap = primaryBitmap,
+                    contentDescription = itemTitle,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize().padding(4.dp),
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(3.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .padding(horizontal = 3.dp, vertical = 2.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    OutlinedButton(
-                        onClick = onDismiss,
-                        shape = RoundedCornerShape(8.dp),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        Text("Cancel")
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(Dimens.spacingSmall)) {
-                        OutlinedButton(
-                            onClick = {
-                                onSaveFixes(buildFixPayload(), false)
-                            },
-                            enabled = hasAnyEdit,
-                            shape = RoundedCornerShape(8.dp),
-                        ) {
-                            Text("Save Fixes")
-                        }
-
-                        Button(
-                            onClick = {
-                                onSaveFixes(buildFixPayload(), true)
-                            },
-                            enabled = allErrorsResolved && item.images.isNotEmpty(),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (allowZeroPrice && !validPriceFixed && isPriceError) Color(0xFFC62828) else OmnixNavy,
-                            ),
-                            shape = RoundedCornerShape(8.dp),
-                        ) {
-                            Text("Save & Publish")
+                        Icon(
+                            imageVector = Icons.Outlined.ZoomIn,
+                            contentDescription = "Enlarge Image",
+                            tint = Color.White,
+                            modifier = Modifier.size(11.dp),
+                        )
+                        if (imageCount > 1) {
+                            Text(
+                                text = "$imageCount",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                            )
                         }
                     }
                 }
+            } else {
+                Icon(
+                    imageVector = Icons.Outlined.Image,
+                    contentDescription = "No Primary Image",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.width(Dimens.spacingMedium))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Outlined.Warning,
+                    contentDescription = null,
+                    tint = Color(0xFFE65100),
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Fix Validation Issues",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = OmnixNavy,
+                )
+            }
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = if (issues.isNotEmpty()) issues.joinToString(" • ") else "Validation fields review",
+                fontSize = 11.sp,
+                color = Color(0xFFE65100),
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ValidationCountryDropdownField(
+    countryInput: String,
+    isCountryError: Boolean,
+    validCountryFixed: Boolean,
+    countryMenuExpanded: Boolean,
+    filteredCountries: List<String>,
+    lockIcon: @Composable () -> Unit,
+    onCountryInputChange: (String) -> Unit,
+    onToggleExpanded: () -> Unit,
+    onDismissMenu: () -> Unit,
+    onSelectCountry: (String) -> Unit,
+) {
+    Box(modifier = Modifier.fillMaxWidth()) {
+        OutlinedTextField(
+            value = countryInput,
+            onValueChange = { if (isCountryError) onCountryInputChange(it) },
+            readOnly = !isCountryError,
+            label = { Text(if (isCountryError) "Country (Required — e.g. Great Britain, Various)" else "Country") },
+            trailingIcon = if (!isCountryError) {
+                lockIcon
+            } else {
+                {
+                    Icon(
+                        imageVector = if (countryMenuExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                        contentDescription = if (countryMenuExpanded) "Collapse countries" else "Expand countries",
+                        modifier = Modifier.size(18.dp).clickable(onClick = onToggleExpanded),
+                    )
+                }
+            },
+            isError = isCountryError && !validCountryFixed,
+            singleLine = true,
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        if (isCountryError) {
+            DropdownMenu(
+                expanded = countryMenuExpanded,
+                onDismissRequest = onDismissMenu,
+                properties = PopupProperties(focusable = false),
+                modifier = Modifier.heightIn(max = 240.dp),
+            ) {
+                if (filteredCountries.isEmpty()) {
+                    DropdownMenuItem(
+                        text = { Text("No matching countries (press Save to create)", fontSize = 12.sp) },
+                        onClick = {},
+                        enabled = false,
+                    )
+                } else {
+                    filteredCountries.forEach { option ->
+                        DropdownMenuItem(
+                            text = { Text(option, fontSize = 13.sp) },
+                            onClick = { onSelectCountry(option) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ValidationFixFooter(
+    hasAnyEdit: Boolean,
+    canSaveAndPublish: Boolean,
+    warnZeroPricePublish: Boolean,
+    onDismiss: () -> Unit,
+    onSaveFixes: () -> Unit,
+    onSaveAndPublish: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OutlinedButton(onClick = onDismiss, shape = RoundedCornerShape(8.dp)) {
+            Text("Cancel")
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(Dimens.spacingSmall)) {
+            OutlinedButton(
+                onClick = onSaveFixes,
+                enabled = hasAnyEdit,
+                shape = RoundedCornerShape(8.dp),
+            ) {
+                Text("Save Fixes")
+            }
+
+            Button(
+                onClick = onSaveAndPublish,
+                enabled = canSaveAndPublish,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (warnZeroPricePublish) Color(0xFFC62828) else OmnixNavy,
+                ),
+                shape = RoundedCornerShape(8.dp),
+            ) {
+                Text("Save & Publish")
             }
         }
     }

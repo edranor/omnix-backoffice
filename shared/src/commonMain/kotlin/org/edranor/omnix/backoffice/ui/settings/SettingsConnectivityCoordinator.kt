@@ -122,6 +122,23 @@ internal class SettingsConnectivityCoordinator(
     }
 
     fun saveConnectivitySettings(
+        params: SaveConnectivitySettingsParams,
+        onSaved: (() -> Unit)? = null,
+    ) = saveConnectivitySettings(
+        url = params.url,
+        token = params.token,
+        intervalSeconds = params.intervalSeconds,
+        dbPath = params.dbPath,
+        minimumBundleValue = params.minimumBundleValue ?: policiesState.value.minimumBundleValue,
+        autoBackupEnabled = params.autoBackupEnabled ?: backupVaultState.value.autoBackupEnabled,
+        customAutoBackupDir = params.customAutoBackupDir ?: backupVaultState.value.customAutoBackupDir,
+        autoBackupIntervalHours = params.autoBackupIntervalHours ?: backupVaultState.value.autoBackupIntervalHours,
+        autoBackupMaxRetained = params.autoBackupMaxRetained ?: backupVaultState.value.autoBackupMaxRetained,
+        onSaved = onSaved,
+    )
+
+    @Deprecated("Use saveConnectivitySettings(SaveConnectivitySettingsParams, onSaved) instead.")
+    fun saveConnectivitySettings(
         url: String,
         token: String,
         intervalSeconds: Int,

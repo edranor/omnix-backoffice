@@ -221,14 +221,16 @@ internal fun ConnectivitySettingsTab(
                 Button(
                     onClick = {
                         viewModel.saveConnectivitySettings(
-                            url = urlText,
-                            token = tokenText,
-                            intervalSeconds = intervalSec,
-                            dbPath = dbPathText,
-                            autoBackupEnabled = autoBackupEnabled,
-                            customAutoBackupDir = autoBackupDirText,
-                            autoBackupIntervalHours = autoBackupIntervalHours,
-                            autoBackupMaxRetained = autoBackupMaxRetained,
+                            SaveConnectivitySettingsParams(
+                                url = urlText,
+                                token = tokenText,
+                                intervalSeconds = intervalSec,
+                                dbPath = dbPathText,
+                                autoBackupEnabled = autoBackupEnabled,
+                                customAutoBackupDir = autoBackupDirText,
+                                autoBackupIntervalHours = autoBackupIntervalHours,
+                                autoBackupMaxRetained = autoBackupMaxRetained,
+                            ),
                             onSaved = onResetComplete,
                         )
                     },

@@ -207,23 +207,25 @@ class ListingLifecycleCoordinator(
         )
 
         return executePublishAndPersist(
-            inventoryItemId = item.inventoryItemId,
-            assignedSku = assignedSku,
-            payload = payload,
-            existingListing = existingListing,
-            listingTitleOverride = item.title,
-            sellerNotes = item.sellerNotes,
-            baseUrlOverride = baseUrlOverride,
-            tokenOverride = tokenOverride,
-            timestamp = timestamp,
-            rejectionNotePrefix = rejectionNotePrefix,
-            markInvalidOnConnectivityFailure = markInvalidOnConnectivityFailure,
-            eventId = eventId,
-            eventSummaryBuilder = eventSummaryBuilder ?: { builtPayload, sku, _ ->
-                "Published item ${item.title} with SKU $sku on ${builtPayload.targetChannel}."
-            },
-            onBeforeUploadImages = onBeforeUploadImages,
-            onBeforePublish = onBeforePublish,
+            ExecutePublishParams(
+                inventoryItemId = item.inventoryItemId,
+                assignedSku = assignedSku,
+                payload = payload,
+                existingListing = existingListing,
+                listingTitleOverride = item.title,
+                sellerNotes = item.sellerNotes,
+                baseUrlOverride = baseUrlOverride,
+                tokenOverride = tokenOverride,
+                timestamp = timestamp,
+                rejectionNotePrefix = rejectionNotePrefix,
+                markInvalidOnConnectivityFailure = markInvalidOnConnectivityFailure,
+                eventId = eventId,
+                eventSummaryBuilder = eventSummaryBuilder ?: { builtPayload, sku, _ ->
+                    "Published item ${item.title} with SKU $sku on ${builtPayload.targetChannel}."
+                },
+                onBeforeUploadImages = onBeforeUploadImages,
+                onBeforePublish = onBeforePublish,
+            ),
         )
     }
 
@@ -268,21 +270,23 @@ class ListingLifecycleCoordinator(
         )
 
         return executePublishAndPersist(
-            inventoryItemId = inventoryItemId,
-            assignedSku = assignedSku,
-            payload = effectivePayload,
-            existingListing = existingListing,
-            listingTitleOverride = effectivePayload.item.title,
-            sellerNotes = effectivePayload.item.sellerNotes,
-            baseUrlOverride = baseUrlOverride,
-            tokenOverride = tokenOverride,
-            timestamp = timestamp,
-            rejectionNotePrefix = rejectionNotePrefix,
-            markInvalidOnConnectivityFailure = markInvalidOnConnectivityFailure,
-            eventId = eventId,
-            eventSummaryBuilder = eventSummaryBuilder ?: { builtPayload, sku, _ ->
-                "Published item ${builtPayload.item.title} with SKU $sku on ${builtPayload.targetChannel}."
-            },
+            ExecutePublishParams(
+                inventoryItemId = inventoryItemId,
+                assignedSku = assignedSku,
+                payload = effectivePayload,
+                existingListing = existingListing,
+                listingTitleOverride = effectivePayload.item.title,
+                sellerNotes = effectivePayload.item.sellerNotes,
+                baseUrlOverride = baseUrlOverride,
+                tokenOverride = tokenOverride,
+                timestamp = timestamp,
+                rejectionNotePrefix = rejectionNotePrefix,
+                markInvalidOnConnectivityFailure = markInvalidOnConnectivityFailure,
+                eventId = eventId,
+                eventSummaryBuilder = eventSummaryBuilder ?: { builtPayload, sku, _ ->
+                    "Published item ${builtPayload.item.title} with SKU $sku on ${builtPayload.targetChannel}."
+                },
+            ),
         )
     }
 
@@ -878,23 +882,42 @@ class ListingLifecycleCoordinator(
         return null
     }
 
+    private data class ExecutePublishParams(
+        val inventoryItemId: String,
+        val assignedSku: String,
+        val payload: ListingPayload,
+        val existingListing: Storefront_listing?,
+        val listingTitleOverride: String?,
+        val sellerNotes: String?,
+        val baseUrlOverride: String?,
+        val tokenOverride: String?,
+        val timestamp: String,
+        val rejectionNotePrefix: String,
+        val markInvalidOnConnectivityFailure: Boolean,
+        val eventId: String?,
+        val eventSummaryBuilder: suspend (payload: ListingPayload, assignedSku: String, payloadJson: String) -> String,
+        val onBeforeUploadImages: ((assignedSku: String, missingCount: Int) -> Unit)? = null,
+        val onBeforePublish: ((assignedSku: String) -> Unit)? = null,
+    )
+
     private suspend fun executePublishAndPersist(
-        inventoryItemId: String,
-        assignedSku: String,
-        payload: ListingPayload,
-        existingListing: Storefront_listing?,
-        listingTitleOverride: String?,
-        sellerNotes: String?,
-        baseUrlOverride: String?,
-        tokenOverride: String?,
-        timestamp: String,
-        rejectionNotePrefix: String,
-        markInvalidOnConnectivityFailure: Boolean,
-        eventId: String?,
-        eventSummaryBuilder: suspend (payload: ListingPayload, assignedSku: String, payloadJson: String) -> String,
-        onBeforeUploadImages: ((assignedSku: String, missingCount: Int) -> Unit)? = null,
-        onBeforePublish: ((assignedSku: String) -> Unit)? = null,
+        params: ExecutePublishParams,
     ): ListingPublishOutcome {
+        val inventoryItemId = params.inventoryItemId
+        val assignedSku = params.assignedSku
+        val payload = params.payload
+        val existingListing = params.existingListing
+        val listingTitleOverride = params.listingTitleOverride
+        val sellerNotes = params.sellerNotes
+        val baseUrlOverride = params.baseUrlOverride
+        val tokenOverride = params.tokenOverride
+        val timestamp = params.timestamp
+        val rejectionNotePrefix = params.rejectionNotePrefix
+        val markInvalidOnConnectivityFailure = params.markInvalidOnConnectivityFailure
+        val eventId = params.eventId
+        val eventSummaryBuilder = params.eventSummaryBuilder
+        val onBeforeUploadImages = params.onBeforeUploadImages
+        val onBeforePublish = params.onBeforePublish
         val (sfUrl, sfToken) = resolveCredentials(baseUrlOverride, tokenOverride)
         var remoteId = existingListing?.storefront_listing_id?.takeIf { it.isNotBlank() }
             ?: payload.storefrontListingId?.takeIf { it.isNotBlank() }
