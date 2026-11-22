@@ -526,9 +526,9 @@ private fun ReservationsTable(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        if (!group.buyerPostalAddress.isNullOrBlank()) {
+                                        group.buyerPostalAddress?.takeIf { it.isNotBlank() }?.let { postalAddress ->
                                             Text(
-                                                text = "Postal Address: ${group.buyerPostalAddress!!.replace("\n", ", ")}",
+                                                text = "Postal Address: ${postalAddress.replace("\n", ", ")}",
                                                 fontSize = 11.sp,
                                                 color = MaterialTheme.colorScheme.onSurface,
                                             )

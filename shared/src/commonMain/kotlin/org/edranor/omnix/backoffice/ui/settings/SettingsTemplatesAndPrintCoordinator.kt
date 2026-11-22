@@ -275,53 +275,6 @@ internal class SettingsTemplatesAndPrintCoordinator(
         }
     }
 
-    @Deprecated("Use saveTemplateSettings(SaveTemplateSettingsParams, onSaved) instead.")
-    fun saveTemplateSettings(
-        shippingLabelReturnEnabled: Boolean,
-        shippingLabelReturnName: String,
-        shippingLabelReturnAddress: String,
-        shippingLabelFooterNote: String,
-        shippingLabelPrintOrderRef: Boolean,
-        packingSlipHeader: String,
-        packingSlipTagline: String,
-        packingSlipInstructions: String,
-        packingSlipFooterNote: String,
-        packingSlipRemittanceForHoldsOnly: Boolean,
-        packingSlipShowTax: Boolean = false,
-        emailDispatchedSubject: String,
-        emailDispatchedBody: String,
-        emailInvoiceSubject: String,
-        emailInvoiceBody: String,
-        emailPaymentSubject: String,
-        emailPaymentBody: String,
-        emailEnquirySubject: String,
-        emailEnquiryBody: String,
-        onSaved: (() -> Unit)? = null,
-    ) = saveTemplateSettings(
-        params = SaveTemplateSettingsParams(
-            shippingLabelReturnEnabled = shippingLabelReturnEnabled,
-            shippingLabelReturnName = shippingLabelReturnName,
-            shippingLabelReturnAddress = shippingLabelReturnAddress,
-            shippingLabelFooterNote = shippingLabelFooterNote,
-            shippingLabelPrintOrderRef = shippingLabelPrintOrderRef,
-            packingSlipHeader = packingSlipHeader,
-            packingSlipTagline = packingSlipTagline,
-            packingSlipInstructions = packingSlipInstructions,
-            packingSlipFooterNote = packingSlipFooterNote,
-            packingSlipRemittanceForHoldsOnly = packingSlipRemittanceForHoldsOnly,
-            packingSlipShowTax = packingSlipShowTax,
-            emailDispatchedSubject = emailDispatchedSubject,
-            emailDispatchedBody = emailDispatchedBody,
-            emailInvoiceSubject = emailInvoiceSubject,
-            emailInvoiceBody = emailInvoiceBody,
-            emailPaymentSubject = emailPaymentSubject,
-            emailPaymentBody = emailPaymentBody,
-            emailEnquirySubject = emailEnquirySubject,
-            emailEnquiryBody = emailEnquiryBody,
-        ),
-        onSaved = onSaved,
-    )
-
     fun resetTemplatesToDefaults(onReset: (() -> Unit)? = null) {
         val defaultEmails = MerchantDefaults.EMAIL_TEMPLATES
         saveTemplateSettings(

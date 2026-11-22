@@ -646,7 +646,7 @@ private fun StatusDot(active: Boolean, warning: Boolean = false) {
                 when {
                     !active -> OmnixColors.Error
                     warning -> Color(0xFFF57C00)
-                    else -> Color(0xFF2E7D32)
+                    else -> OmnixColors.Success
                 },
             ),
     )

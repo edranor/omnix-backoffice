@@ -124,32 +124,16 @@ internal class SettingsConnectivityCoordinator(
     fun saveConnectivitySettings(
         params: SaveConnectivitySettingsParams,
         onSaved: (() -> Unit)? = null,
-    ) = saveConnectivitySettings(
-        url = params.url,
-        token = params.token,
-        intervalSeconds = params.intervalSeconds,
-        dbPath = params.dbPath,
-        minimumBundleValue = params.minimumBundleValue ?: policiesState.value.minimumBundleValue,
-        autoBackupEnabled = params.autoBackupEnabled ?: backupVaultState.value.autoBackupEnabled,
-        customAutoBackupDir = params.customAutoBackupDir ?: backupVaultState.value.customAutoBackupDir,
-        autoBackupIntervalHours = params.autoBackupIntervalHours ?: backupVaultState.value.autoBackupIntervalHours,
-        autoBackupMaxRetained = params.autoBackupMaxRetained ?: backupVaultState.value.autoBackupMaxRetained,
-        onSaved = onSaved,
-    )
-
-    @Deprecated("Use saveConnectivitySettings(SaveConnectivitySettingsParams, onSaved) instead.")
-    fun saveConnectivitySettings(
-        url: String,
-        token: String,
-        intervalSeconds: Int,
-        dbPath: String,
-        minimumBundleValue: Double = policiesState.value.minimumBundleValue,
-        autoBackupEnabled: Boolean = backupVaultState.value.autoBackupEnabled,
-        customAutoBackupDir: String = backupVaultState.value.customAutoBackupDir,
-        autoBackupIntervalHours: Int = backupVaultState.value.autoBackupIntervalHours,
-        autoBackupMaxRetained: Int = backupVaultState.value.autoBackupMaxRetained,
-        onSaved: (() -> Unit)? = null,
     ) {
+        val url = params.url
+        val token = params.token
+        val intervalSeconds = params.intervalSeconds
+        val dbPath = params.dbPath
+        val minimumBundleValue = params.minimumBundleValue ?: policiesState.value.minimumBundleValue
+        val autoBackupEnabled = params.autoBackupEnabled ?: backupVaultState.value.autoBackupEnabled
+        val customAutoBackupDir = params.customAutoBackupDir ?: backupVaultState.value.customAutoBackupDir
+        val autoBackupIntervalHours = params.autoBackupIntervalHours ?: backupVaultState.value.autoBackupIntervalHours
+        val autoBackupMaxRetained = params.autoBackupMaxRetained ?: backupVaultState.value.autoBackupMaxRetained
         scope.launch {
             val cleanUrl = url.trim()
             val cleanToken = token.trim()

@@ -147,8 +147,8 @@ internal class StorefrontMasterMirrorService(
                         existing.aboutPage.bodyMarkdown.isNotBlank() ||
                         existing.termsPage.termsMarkdown.isNotBlank()
                     )
-                val activeCfg = if (isRemoteFactoryDefault && isLocalCustomized) {
-                    existing!!
+                val activeCfg = if (isRemoteFactoryDefault && isLocalCustomized && existing != null) {
+                    existing
                 } else {
                     repository.saveStorefrontConfigSnapshot(remoteCfg)
                     remoteCfg

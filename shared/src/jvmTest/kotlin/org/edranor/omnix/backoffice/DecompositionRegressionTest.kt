@@ -1510,5 +1510,30 @@ class DecompositionRegressionTest {
             ignoredCatchOffenders.isEmpty(),
             "Production code must not use ignored catch (_: ...) blocks:\n${ignoredCatchOffenders.joinToString("\n")}",
         )
+
+        val forceUnwrapOffenders = mutableListOf<String>()
+        for (root in listOf(File(sharedRoot, "commonMain/kotlin"), File(sharedRoot, "jvmMain/kotlin"))) {
+            root.walkTopDown()
+                .filter { it.isFile && it.extension == "kt" }
+                .forEach { file ->
+                    if (file.readText().contains("!!")) {
+                        forceUnwrapOffenders += file.relativeTo(sharedRoot).path
+                    }
+                }
+        }
+        assertTrue(
+            forceUnwrapOffenders.isEmpty(),
+            "Production code must not use unsafe force-unwraps (!!):\n${forceUnwrapOffenders.joinToString("\n")}",
+        )
+
+        val settingsDeprecatedOffenders = File(sharedRoot, "commonMain/kotlin/org/edranor/omnix/backoffice/ui/settings")
+            .walkTopDown()
+            .filter { it.isFile && it.extension == "kt" && it.readText().contains("@Deprecated") }
+            .map { it.relativeTo(sharedRoot).path }
+            .toList()
+        assertTrue(
+            settingsDeprecatedOffenders.isEmpty(),
+            "Deprecated telescoping settings overloads should stay removed:\n${settingsDeprecatedOffenders.joinToString("\n")}",
+        )
     }
 }

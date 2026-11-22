@@ -17,6 +17,8 @@
 
 package org.edranor.omnix.backoffice.ui.listings
 
+import org.edranor.omnix.backoffice.theme.OmnixColors
+
 import org.edranor.omnix.backoffice.storefront.domain.WarehouseItemStatus
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -253,8 +255,8 @@ fun InventoryDetailsDialog(
                             }
                             StatusBadge(
                                 label = "Channel: Direct",
-                                containerColor = Color(0xFFE8F5E9),
-                                contentColor = Color(0xFF2E7D32),
+                                containerColor = OmnixColors.SuccessContainer,
+                                contentColor = OmnixColors.Success,
                             )
                         }
                     }
@@ -286,7 +288,7 @@ fun InventoryDetailsDialog(
                                     text = "• $issue",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFFE65100),
+                                    color = OmnixColors.Warning,
                                     modifier = Modifier.padding(vertical = 2.dp),
                                 )
                             }

@@ -17,6 +17,8 @@
 
 package org.edranor.omnix.backoffice.ui.cms
 
+import org.edranor.omnix.backoffice.theme.OmnixColors
+
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -710,7 +712,7 @@ private fun SmtpSettingsCard(
                 Spacer(modifier = Modifier.height(8.dp))
                 val isErr = state.isTestEmailError
                 Surface(
-                    color = if (isErr) Color(0xFFFFEBEE) else Color(0xFFE8F5E9),
+                    color = if (isErr) OmnixColors.ErrorContainer else OmnixColors.SuccessContainer,
                     shape = RoundedCornerShape(6.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -723,14 +725,14 @@ private fun SmtpSettingsCard(
                             Icon(
                                 if (isErr) Icons.Outlined.ErrorOutline else Icons.Outlined.CheckCircle,
                                 contentDescription = null,
-                                tint = if (isErr) Color(0xFFC62828) else Color(0xFF2E7D32),
+                                tint = if (isErr) OmnixColors.Error else OmnixColors.Success,
                                 modifier = Modifier.size(16.dp),
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = state.testEmailFeedback,
                                 fontSize = 12.sp,
-                                color = if (isErr) Color(0xFFC62828) else Color(0xFF2E7D32),
+                                color = if (isErr) OmnixColors.Error else OmnixColors.Success,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 4,
                                 overflow = TextOverflow.Ellipsis,
@@ -743,7 +745,7 @@ private fun SmtpSettingsCard(
                             Icon(
                                 Icons.Outlined.Close,
                                 contentDescription = "Dismiss",
-                                tint = if (isErr) Color(0xFFC62828) else Color(0xFF2E7D32),
+                                tint = if (isErr) OmnixColors.Error else OmnixColors.Success,
                                 modifier = Modifier.size(13.dp),
                             )
                         }

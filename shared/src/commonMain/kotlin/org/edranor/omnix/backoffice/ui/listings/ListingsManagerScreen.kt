@@ -195,7 +195,7 @@ fun ListingsManagerScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = state.statusMessage!!,
+                            text = state.statusMessage.orEmpty(),
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                             fontWeight = FontWeight.Medium,

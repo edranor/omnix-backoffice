@@ -246,10 +246,12 @@ class SettingsViewModelTest {
         advanceUntilIdle()
 
         viewModel.saveConnectivitySettings(
-            url = "https://numismatics.store",
-            token = "secret-token-xyz",
-            intervalSeconds = 60,
-            dbPath = "/var/omnix/warehouse.db",
+            SaveConnectivitySettingsParams(
+                url = "https://numismatics.store",
+                token = "secret-token-xyz",
+                intervalSeconds = 60,
+                dbPath = "/var/omnix/warehouse.db",
+            ),
         )
         advanceUntilIdle()
 
@@ -423,24 +425,26 @@ class SettingsViewModelTest {
 
         var savedFired = false
         viewModel.saveTemplateSettings(
-            shippingLabelReturnEnabled = false,
-            shippingLabelReturnName = "Custom Coin Shop",
-            shippingLabelReturnAddress = "10 High Street, London",
-            shippingLabelFooterNote = "HANDLE WITH CARE",
-            shippingLabelPrintOrderRef = false,
-            packingSlipHeader = "Custom Numismatics Ltd",
-            packingSlipTagline = "Finest Ancient Coins",
-            packingSlipInstructions = "Bank transfer to IBAN GB99...",
-            packingSlipFooterNote = "All items guaranteed authentic.",
-            packingSlipRemittanceForHoldsOnly = false,
-            emailDispatchedSubject = "[{orderNumber}] Dispatched!",
-            emailDispatchedBody = "Hi {customerName}, your items were sent.",
-            emailInvoiceSubject = "Invoice for {orderNumber}",
-            emailInvoiceBody = "Hi {customerName}, invoice attached.",
-            emailPaymentSubject = "Paid: {orderNumber}",
-            emailPaymentBody = "Hi {customerName}, received {totalAmount}.",
-            emailEnquirySubject = "Enquiry: {sku}",
-            emailEnquiryBody = "Hi {customerName}, re: {itemTitle}.",
+            params = SaveTemplateSettingsParams(
+                shippingLabelReturnEnabled = false,
+                shippingLabelReturnName = "Custom Coin Shop",
+                shippingLabelReturnAddress = "10 High Street, London",
+                shippingLabelFooterNote = "HANDLE WITH CARE",
+                shippingLabelPrintOrderRef = false,
+                packingSlipHeader = "Custom Numismatics Ltd",
+                packingSlipTagline = "Finest Ancient Coins",
+                packingSlipInstructions = "Bank transfer to IBAN GB99...",
+                packingSlipFooterNote = "All items guaranteed authentic.",
+                packingSlipRemittanceForHoldsOnly = false,
+                emailDispatchedSubject = "[{orderNumber}] Dispatched!",
+                emailDispatchedBody = "Hi {customerName}, your items were sent.",
+                emailInvoiceSubject = "Invoice for {orderNumber}",
+                emailInvoiceBody = "Hi {customerName}, invoice attached.",
+                emailPaymentSubject = "Paid: {orderNumber}",
+                emailPaymentBody = "Hi {customerName}, received {totalAmount}.",
+                emailEnquirySubject = "Enquiry: {sku}",
+                emailEnquiryBody = "Hi {customerName}, re: {itemTitle}.",
+            ),
             onSaved = { savedFired = true },
         )
 

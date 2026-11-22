@@ -17,6 +17,8 @@
 
 package org.edranor.omnix.backoffice.ui.listings
 
+import org.edranor.omnix.backoffice.theme.OmnixColors
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -107,7 +109,7 @@ internal fun ConfirmSaleDialog(
                 Icon(
                     Icons.Outlined.CheckCircle,
                     contentDescription = null,
-                    tint = Color(0xFF2E7D32),
+                    tint = OmnixColors.Success,
                     modifier = Modifier.size(22.dp),
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -154,7 +156,7 @@ internal fun ConfirmSaleDialog(
                     val parsed = priceInput.trim().replace("£", "").toDoubleOrNull() ?: listing.asking_price ?: 0.0
                     onConfirm(parsed)
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
+                colors = ButtonDefaults.buttonColors(containerColor = OmnixColors.Success),
                 shape = RoundedCornerShape(8.dp),
             ) {
                 Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -187,7 +189,7 @@ internal fun ConfirmDelistDialog(
                 Icon(
                     Icons.Outlined.Close,
                     contentDescription = null,
-                    tint = Color(0xFFC62828),
+                    tint = OmnixColors.Error,
                     modifier = Modifier.size(22.dp),
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -222,7 +224,7 @@ internal fun ConfirmDelistDialog(
         confirmButton = {
             Button(
                 onClick = onConfirm,
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828)),
+                colors = ButtonDefaults.buttonColors(containerColor = OmnixColors.Error),
                 shape = RoundedCornerShape(8.dp),
             ) {
                 Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(16.dp))

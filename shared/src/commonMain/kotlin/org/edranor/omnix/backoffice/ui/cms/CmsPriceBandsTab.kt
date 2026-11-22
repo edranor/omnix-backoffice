@@ -17,6 +17,8 @@
 
 package org.edranor.omnix.backoffice.ui.cms
 
+import org.edranor.omnix.backoffice.theme.OmnixColors
+
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -207,7 +209,7 @@ internal fun PriceBandsTab(
                         }
 
                         IconButton(onClick = { viewModel.removePriceBand(index) }) {
-                            Icon(Icons.Outlined.Delete, contentDescription = "Delete", tint = Color(0xFFC62828))
+                            Icon(Icons.Outlined.Delete, contentDescription = "Delete", tint = OmnixColors.Error)
                         }
                     }
                     Spacer(modifier = Modifier.height(8.dp))

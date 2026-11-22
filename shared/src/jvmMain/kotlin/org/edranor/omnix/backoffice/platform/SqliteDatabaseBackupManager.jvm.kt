@@ -180,7 +180,11 @@ class SqliteDatabaseBackupManager(
                             encrypt = true,
                             includeWarehouseDatabases = includeWarehouseDatabases,
                         )
-                        if (res.isFailure) return@withContext Result.failure(res.exceptionOrNull()!!)
+                        if (res.isFailure) {
+                            return@withContext Result.failure(
+                                res.exceptionOrNull() ?: IllegalStateException("Encrypted auto-backup failed"),
+                            )
+                        }
                         res.getOrNull()
                     } else {
                         null
@@ -210,7 +214,11 @@ class SqliteDatabaseBackupManager(
                         encrypt = useEncryption,
                         includeWarehouseDatabases = effectiveIncludeWarehouse,
                     )
-                    if (res.isFailure) return@withContext Result.failure(res.exceptionOrNull()!!)
+                    if (res.isFailure) {
+                        return@withContext Result.failure(
+                            res.exceptionOrNull() ?: IllegalStateException("Auto-backup failed"),
+                        )
+                    }
                     res.getOrNull()
                 } else {
                     null
@@ -520,11 +528,13 @@ class SqliteDatabaseBackupManager(
             }
 
             if (encrypt) {
+                val activeEncCfg = encCfg
+                    ?: return Result.failure(IllegalStateException("Backup encryption is not configured."))
                 OmnixBackupCrypto.writeEncryptedArchive(
                     backofficeDbFile = boSnapshot,
                     warehouseDbFiles = warehouseSnapshots,
                     outputFile = destFile,
-                    encryptionConfig = encCfg!!,
+                    encryptionConfig = activeEncCfg,
                     listingCount = boValidation.listingCount,
                     customerCount = boValidation.customerCount,
                     orderCount = boValidation.orderCount,
