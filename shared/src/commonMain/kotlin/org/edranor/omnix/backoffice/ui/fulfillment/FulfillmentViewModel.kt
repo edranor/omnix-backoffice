@@ -34,6 +34,7 @@ import org.edranor.omnix.backoffice.database.Storefront_inquiry
 import org.edranor.omnix.backoffice.database.Storefront_reservation
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
+import org.edranor.omnix.backoffice.storefront.data.SaveReservationParams
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails
 import org.edranor.omnix.backoffice.storefront.domain.ListingLifecycleCoordinator
@@ -437,24 +438,26 @@ class FulfillmentViewModel(
             } else null
 
             repository.saveReservation(
-                reservationId = resId,
-                inventoryItemId = inventoryItemId,
-                storefrontListingId = listing?.storefront_listing_id,
-                sku = sku.ifBlank { listing?.sku ?: "SKU-PENDING" },
-                itemTitle = itemTitle,
-                buyerName = buyerName,
-                buyerEmail = buyerEmail,
-                buyerPostalAddress = buyerPostalAddress,
-                paymentMethod = paymentMethod,
-                agreedPrice = agreedPrice,
-                postageAmount = postageAmount,
-                currency = listing?.currency ?: "GBP",
-                paymentReference = "REF-$resId",
-                status = ReservationStatus.PENDING_PAYMENT.name,
-                reservedAt = nowStr,
-                holdExpiresAt = expireStr,
-                notes = notes,
-                sourceInquiryId = effectiveSourceInquiryId,
+                SaveReservationParams(
+                    reservationId = resId,
+                    inventoryItemId = inventoryItemId,
+                    storefrontListingId = listing?.storefront_listing_id,
+                    sku = sku.ifBlank { listing?.sku ?: "SKU-PENDING" },
+                    itemTitle = itemTitle,
+                    buyerName = buyerName,
+                    buyerEmail = buyerEmail,
+                    buyerPostalAddress = buyerPostalAddress,
+                    paymentMethod = paymentMethod,
+                    agreedPrice = agreedPrice,
+                    postageAmount = postageAmount,
+                    currency = listing?.currency ?: "GBP",
+                    paymentReference = "REF-$resId",
+                    status = ReservationStatus.PENDING_PAYMENT.name,
+                    reservedAt = nowStr,
+                    holdExpiresAt = expireStr,
+                    notes = notes,
+                    sourceInquiryId = effectiveSourceInquiryId,
+                ),
             )
 
             // Synchronize RESERVED status across BackOffice DB, Omnix Warehouse DB, and remote Storefront

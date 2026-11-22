@@ -42,12 +42,18 @@ class SqliteDatabaseBackupManager(
     private val driver: SqlDriver,
     private val backupDir: File = File(dbFile.parentFile ?: File("."), "backups"),
     private val warehouseGateway: WarehouseGateway? = null,
-    private val fileStoreIdProvider: (File) -> Any? = { defaultFileStoreId(it) },
-    private val directoryReachabilityProbe: (File) -> Boolean = { defaultIsDirectoryReachable(it) },
+    private val fileStoreIdProvider: (File) -> Any? = { BackupStorageTopologyClassifier.defaultFileStoreId(it) },
+    private val directoryReachabilityProbe: (File) -> Boolean = { BackupStorageTopologyClassifier.defaultIsDirectoryReachable(it) },
 ) : DatabaseBackupController {
 
     private val lock = Any()
     private val defaultBackupDir: File = backupDir
+    private val topologyClassifier = BackupStorageTopologyClassifier(
+        dbFile = dbFile,
+        defaultBackupDir = defaultBackupDir,
+        fileStoreIdProvider = fileStoreIdProvider,
+        directoryReachabilityProbe = directoryReachabilityProbe,
+    )
 
     @Volatile
     private var activeBackupDir: File = backupDir
@@ -90,39 +96,11 @@ class SqliteDatabaseBackupManager(
 
     override fun getEncryptionConfig(): BackupEncryptionConfig? = encryptionConfig
 
-    override fun classifyDirectoryTopology(directoryPath: String?): BackupStorageTopology {
-        val raw = directoryPath?.trim().orEmpty()
-        if (raw.isEmpty()) {
-            return if (matchesCloudSyncedFolder(defaultBackupDir)) {
-                BackupStorageTopology.CLOUD_SYNCED_FOLDER
-            } else {
-                BackupStorageTopology.DEFAULT_LOCAL_APPDATA
-            }
-        }
-        val target = File(expandUserHome(raw))
-        val isDefault = isSameCanonicalFile(target, defaultBackupDir)
-        if (isDefault && !matchesCloudSyncedFolder(target)) {
-            return BackupStorageTopology.DEFAULT_LOCAL_APPDATA
-        }
-        if (!isDefault && !directoryReachabilityProbe(target)) {
-            return BackupStorageTopology.DISCONNECTED_TARGET
-        }
-        return classifyReachableTarget(target)
-    }
+    override fun classifyDirectoryTopology(directoryPath: String?): BackupStorageTopology =
+        topologyClassifier.classifyDirectoryTopology(directoryPath)
 
-    override fun classifyExportPathTopology(destinationPath: String): BackupStorageTopology {
-        val raw = destinationPath.trim()
-        if (raw.isEmpty()) return BackupStorageTopology.SAME_VOLUME_LOCAL
-        val target = File(expandUserHome(raw))
-        val parent = target.parentFile
-        if (parent != null && isSameCanonicalFile(parent, defaultBackupDir) && !matchesCloudSyncedFolder(target)) {
-            return BackupStorageTopology.DEFAULT_LOCAL_APPDATA
-        }
-        if (matchesCloudSyncedFolder(target)) {
-            return BackupStorageTopology.CLOUD_SYNCED_FOLDER
-        }
-        return classifyVolumeComparison(target)
-    }
+    override fun classifyExportPathTopology(destinationPath: String): BackupStorageTopology =
+        topologyClassifier.classifyExportPathTopology(destinationPath)
 
     override suspend fun createBackup(destinationPath: String): Result<BackupFileInfo> {
         val trimmed = destinationPath.trim()
@@ -568,146 +546,14 @@ class SqliteDatabaseBackupManager(
         }
     }
 
-    private fun validateBackupFileSync(file: File): BackupValidationResult {
-        if (!file.exists() || !file.isFile) {
-            return BackupValidationResult(isValid = false, message = "Backup file does not exist: ${file.absolutePath}")
-        }
-        if (OmnixBackupCrypto.isOmnixBakFile(file)) {
-            return try {
-                val header = OmnixBackupCrypto.inspectEnvelopeHeader(file)
-                val bundleLabel = if (header.bundleType == "FULL_SUITE") {
-                    "Complete Suite (${1 + header.warehouseDbNames.size} DBs)"
-                } else {
-                    "BackOffice Master"
-                }
-                BackupValidationResult(
-                    isValid = true,
-                    message = "Verified encrypted .omnixbak header ($bundleLabel • ${header.listingCount} listings, ${header.customerCount} customers, ${header.orderCount} orders • Key ${header.keyFingerprint}).",
-                    listingCount = header.listingCount,
-                    customerCount = header.customerCount,
-                    orderCount = header.orderCount,
-                    assetCount = header.assetCount,
-                    isEncrypted = true,
-                    requiresPassphrase = true,
-                    bundleType = header.bundleType,
-                    warehouseDbNames = header.warehouseDbNames,
-                    keyFingerprint = header.keyFingerprint,
-                )
-            } catch (e: Exception) {
-                BackupValidationResult(
-                    isValid = false,
-                    message = "Invalid .omnixbak archive header: ${e.message}",
-                    isEncrypted = true,
-                    requiresPassphrase = true,
-                )
-            }
-        }
-        if (OmnixBackupCrypto.isZipFile(file)) {
-            val tempDir = Files.createTempDirectory("omnix-zip-val-").toFile()
-            return try {
-                val extracted = OmnixBackupCrypto.extractPlainSuiteZip(file, tempDir)
-                val sqliteRes = validateSqliteDbSync(extracted.backofficeDbFile)
-                for (whFile in extracted.warehouseDbFiles) {
-                    verifySqliteIntegrity(whFile)
-                }
-                sqliteRes.copy(
-                    bundleType = extracted.bundleType,
-                    warehouseDbNames = extracted.warehouseDbFiles.map { it.name },
-                )
-            } catch (e: Exception) {
-                BackupValidationResult(isValid = false, message = "Invalid ZIP backup archive: ${e.message}")
-            } finally {
-                tempDir.deleteRecursively()
-            }
-        }
-        return validateSqliteDbSync(file)
-    }
+    private fun validateBackupFileSync(file: File): BackupValidationResult =
+        SqliteBackupIntegrityHelper.validateBackupFileSync(file)
 
-    private fun validateSqliteDbSync(file: File): BackupValidationResult {
-        if (!file.exists() || !file.isFile) {
-            return BackupValidationResult(isValid = false, message = "Backup file does not exist: ${file.absolutePath}")
-        }
-        if (file.length() < MIN_SQLITE_FILE_BYTES) {
-            return BackupValidationResult(isValid = false, message = "Backup file is too small (${file.length()} bytes) to be a valid SQLite database.")
-        }
-        val header = ByteArray(16)
-        file.inputStream().use { input ->
-            val read = input.read(header)
-            if (read < 16 || !header.contentEquals(SQLITE_MAGIC_HEADER)) {
-                return BackupValidationResult(isValid = false, message = "File does not have a valid SQLite 3 header.")
-            }
-        }
+    private fun validateSqliteDbSync(file: File): BackupValidationResult =
+        SqliteBackupIntegrityHelper.validateSqliteDbSync(file)
 
-        val props = Properties().apply {
-            setProperty("open_mode", "1") // SQLITE_OPEN_READONLY
-            setProperty("busy_timeout", "5000")
-        }
-        DriverManager.getConnection("jdbc:sqlite:${file.absolutePath}", props).use { conn ->
-            conn.createStatement().use { stmt ->
-                stmt.execute("PRAGMA query_only = ON;")
-                stmt.executeQuery("PRAGMA integrity_check;").use { rs ->
-                    val status = if (rs.next()) rs.getString(1)?.trim() else null
-                    if (!status.equals("ok", ignoreCase = true)) {
-                        return BackupValidationResult(
-                            isValid = false,
-                            message = "SQLite integrity_check failed: ${status ?: "unknown"}",
-                        )
-                    }
-                }
-                val tables = linkedSetOf<String>()
-                stmt.executeQuery("SELECT name FROM sqlite_master WHERE type = 'table';").use { rs ->
-                    while (rs.next()) {
-                        rs.getString(1)?.let { tables.add(it) }
-                    }
-                }
-                if ("backoffice_settings" !in tables || "storefront_listing" !in tables) {
-                    return BackupValidationResult(
-                        isValid = false,
-                        message = "Database is not a valid Omnix BackOffice database (missing core tables).",
-                    )
-                }
-
-                fun countTable(name: String): Long {
-                    if (name !in tables) return 0L
-                    stmt.executeQuery("""SELECT COUNT(*) FROM "${escapeIdentifier(name)}";""").use { rs ->
-                        return if (rs.next()) rs.getLong(1) else 0L
-                    }
-                }
-
-                val listingCount = countTable("storefront_listing")
-                val customerCount = countTable("storefront_customer")
-                val orderCount = countTable("storefront_order")
-                val assetCount = countTable("storefront_cms_asset")
-
-                return BackupValidationResult(
-                    isValid = true,
-                    message = "Verified valid SQLite backup ($listingCount listings, $customerCount customers, $orderCount orders, $assetCount CMS assets).",
-                    listingCount = listingCount,
-                    customerCount = customerCount,
-                    orderCount = orderCount,
-                    assetCount = assetCount,
-                )
-            }
-        }
-    }
-
-    private fun verifySqliteIntegrity(file: File) {
-        val props = Properties().apply {
-            setProperty("open_mode", "1")
-            setProperty("busy_timeout", "5000")
-        }
-        DriverManager.getConnection("jdbc:sqlite:${file.absolutePath}", props).use { conn ->
-            conn.createStatement().use { stmt ->
-                stmt.execute("PRAGMA query_only = ON;")
-                stmt.executeQuery("PRAGMA integrity_check;").use { rs ->
-                    val status = if (rs.next()) rs.getString(1)?.trim() else null
-                    if (!status.equals("ok", ignoreCase = true)) {
-                        throw IllegalStateException("Warehouse DB '${file.name}' failed integrity_check: ${status ?: "unknown"}")
-                    }
-                }
-            }
-        }
-    }
+    private fun verifySqliteIntegrity(file: File) =
+        SqliteBackupIntegrityHelper.verifySqliteIntegrity(file)
 
     private fun restoreFromBackupSync(
         backupFile: File,
@@ -826,105 +672,8 @@ class SqliteDatabaseBackupManager(
         }
     }
 
-    private fun copySqliteContentsTransactionally(sourceSqliteFile: File) {
-        // Hold a single JDBC connection for ATTACH -> BEGIN IMMEDIATE -> COPY -> COMMIT -> DETACH
-        // because SQLDelight's JdbcSqliteDriver opens/closes separate connections outside transactions.
-        val restoreProps = Properties().apply {
-            setProperty("busy_timeout", "30000")
-        }
-        DriverManager.getConnection("jdbc:sqlite:${dbFile.absolutePath}", restoreProps).use { conn ->
-            conn.createStatement().use { stmt ->
-                fun queryColumnValues(sql: String, columnIndex: Int): List<String> {
-                    val values = mutableListOf<String>()
-                    stmt.executeQuery(sql).use { rs ->
-                        while (rs.next()) {
-                            rs.getString(columnIndex)?.let { values.add(it) }
-                        }
-                    }
-                    return values
-                }
-
-                val mainTables = queryColumnValues(
-                    "SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%';",
-                    1,
-                )
-                stmt.execute("PRAGMA foreign_keys = OFF;")
-                var attached = false
-                var inTx = false
-                try {
-                    stmt.execute("ATTACH DATABASE '${escapeSql(sourceSqliteFile.absolutePath)}' AS restore_src;")
-                    attached = true
-
-                    val srcTables = queryColumnValues(
-                        "SELECT name FROM restore_src.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%';",
-                        1,
-                    ).toSet()
-
-                    stmt.execute("BEGIN IMMEDIATE;")
-                    inTx = true
-
-                    for (table in mainTables) {
-                        stmt.execute("""DELETE FROM main."${escapeIdentifier(table)}";""")
-                    }
-
-                    for (table in mainTables) {
-                        if (table !in srcTables) continue
-                        val escTable = escapeIdentifier(table)
-                        val mainCols = queryColumnValues("""PRAGMA main.table_info("$escTable");""", 2)
-                        val srcCols = queryColumnValues("""PRAGMA restore_src.table_info("$escTable");""", 2).toSet()
-                        val sharedCols = mainCols.filter { it in srcCols }
-                        if (sharedCols.isNotEmpty()) {
-                            val colsSql = sharedCols.joinToString(", ") { """"${escapeIdentifier(it)}"""" }
-                            stmt.execute(
-                                """INSERT INTO main."$escTable" ($colsSql) SELECT $colsSql FROM restore_src."$escTable";""",
-                            )
-                        }
-                    }
-
-                    if ("storefront_reservation" in mainTables && "storefront_inquiry" in mainTables) {
-                        stmt.execute(
-                            """
-                            UPDATE main."storefront_reservation"
-                            SET source_inquiry_id = NULL
-                            WHERE source_inquiry_id IS NOT NULL
-                              AND source_inquiry_id NOT IN (SELECT inquiry_id FROM main."storefront_inquiry");
-                            """.trimIndent(),
-                        )
-                    }
-
-                    stmt.execute("COMMIT;")
-                    inTx = false
-                } catch (t: Throwable) {
-                    if (inTx) {
-                        try {
-                            stmt.execute("ROLLBACK;")
-                        } catch (re: Exception) {
-                            BackofficeLogger.warn("BackupManager", "Rollback failed during restore: ${re.message}", re)
-                        }
-                    }
-                    throw t
-                } finally {
-                    if (attached) {
-                        try {
-                            stmt.execute("DETACH DATABASE restore_src;")
-                        } catch (de: Exception) {
-                            BackofficeLogger.warn("BackupManager", "Detach restore_src failed: ${de.message}", de)
-                        }
-                    }
-                    try {
-                        stmt.execute("PRAGMA foreign_keys = ON;")
-                    } catch (fe: Exception) {
-                        BackofficeLogger.warn("BackupManager", "Re-enabling foreign_keys failed: ${fe.message}", fe)
-                    }
-                    try {
-                        stmt.execute("PRAGMA wal_checkpoint(TRUNCATE);")
-                    } catch (we: Exception) {
-                        BackofficeLogger.warn("BackupManager", "WAL checkpoint after restore failed: ${we.message}", we)
-                    }
-                }
-            }
-        }
-    }
+    private fun copySqliteContentsTransactionally(sourceSqliteFile: File) =
+        SqliteBackupIntegrityHelper.copySqliteContentsTransactionally(dbFile, sourceSqliteFile)
 
     private fun restoreWarehouseDatabaseFiles(
         extractedFiles: List<File>,
@@ -968,103 +717,11 @@ class SqliteDatabaseBackupManager(
         return restoredPaths
     }
 
-    private fun classifyReachableTarget(target: File): BackupStorageTopology {
-        if (matchesCloudSyncedFolder(target)) {
-            return BackupStorageTopology.CLOUD_SYNCED_FOLDER
-        }
-        return classifyVolumeComparison(target)
-    }
+    private fun isSameCanonicalFile(a: File, b: File): Boolean =
+        topologyClassifier.isSameCanonicalFile(a, b)
 
-    private fun classifyVolumeComparison(target: File): BackupStorageTopology {
-        val dbStore = fileStoreIdProvider(dbFile)
-        val targetStore = fileStoreIdProvider(target)
-        if (dbStore != null && targetStore != null && dbStore != targetStore) {
-            return BackupStorageTopology.SEPARATE_OR_REMOVABLE_VOLUME
-        }
-        if (isExplicitRemovableMountPath(target)) {
-            return BackupStorageTopology.SEPARATE_OR_REMOVABLE_VOLUME
-        }
-        return BackupStorageTopology.SAME_VOLUME_LOCAL
-    }
-
-    private fun matchesCloudSyncedFolder(path: File): Boolean {
-        val segments = path.absolutePath.replace('\\', '/')
-            .split('/')
-            .map { it.trim().lowercase() }
-            .filter { it.isNotEmpty() }
-        return segments.any { seg ->
-            seg == "dropbox" ||
-                seg == "onedrive" ||
-                seg.startsWith("onedrive -") ||
-                seg.startsWith("onedrive_") ||
-                seg == "icloud drive" ||
-                seg == "mobile documents" ||
-                seg == "com~apple~clouddocs" ||
-                seg == "google drive" ||
-                seg == "googledrive" ||
-                seg == "my drive" ||
-                seg == "nextcloud" ||
-                seg == "proton drive" ||
-                seg == "protondrive" ||
-                seg == "pcloud" ||
-                seg == "pcloud drive" ||
-                seg == "syncthing" ||
-                seg == "mega"
-        }
-    }
-
-    private fun collectSnapshotFiles(dir: File): List<File> {
-        if (!dir.exists() || !dir.isDirectory) return emptyList()
-        return dir.listFiles()
-            ?.filter { it.isFile && !it.name.startsWith(".") && isSupportedBackupFileName(it.name) }
-            .orEmpty()
-    }
-
-    private fun isSupportedBackupFileName(name: String): Boolean {
-        val lower = name.lowercase()
-        return lower.endsWith(".db") || lower.endsWith(".omnixbak") || lower.endsWith(".zip")
-    }
-
-    private fun listAutoBackupFiles(dir: File): List<File> =
-        dir.listFiles()
-            ?.filter {
-                it.isFile &&
-                    it.name.startsWith("backoffice-auto-", ignoreCase = true) &&
-                    isSupportedBackupFileName(it.name)
-            }
-            .orEmpty()
-
-    private fun pruneOldAutoBackups(dir: File, maxRetained: Int) {
-        val autoFiles = listAutoBackupFiles(dir)
-            .sortedWith(
-                compareByDescending<File> { it.name.lowercase() }
-                    .thenByDescending { it.lastModified() },
-            )
-        if (autoFiles.size > maxRetained) {
-            for (old in autoFiles.drop(maxRetained)) {
-                old.delete()
-            }
-        }
-    }
-
-    private fun isSameCanonicalFile(a: File, b: File): Boolean {
-        return try {
-            a.canonicalFile == b.canonicalFile
-        } catch (e: Exception) {
-            BackofficeLogger.warn("BackupManager", "Failed to canonicalize paths '${a.path}' / '${b.path}': ${e.message ?: e::class.simpleName}", e)
-            a.absoluteFile == b.absoluteFile
-        }
-    }
-
-    private fun expandUserHome(raw: String): String {
-        val trimmed = raw.trim()
-        val userHome = System.getProperty("user.home") ?: ""
-        return when {
-            trimmed == "~" -> userHome
-            trimmed.startsWith("~/") || trimmed.startsWith("~\\") -> userHome + trimmed.substring(1)
-            else -> trimmed
-        }
-    }
+    private fun expandUserHome(raw: String): String =
+        topologyClassifier.expandUserHome(raw)
 
     private fun toBackupFileInfo(file: File): BackupFileInfo {
         val isEncrypted = OmnixBackupCrypto.isOmnixBakFile(file)
@@ -1101,66 +758,48 @@ class SqliteDatabaseBackupManager(
         )
     }
 
-    private fun escapeSql(raw: String): String = raw.replace("'", "''")
+    private fun collectSnapshotFiles(dir: File): List<File> {
+        if (!dir.exists() || !dir.isDirectory) return emptyList()
+        return dir.listFiles()
+            ?.filter { it.isFile && !it.name.startsWith(".") && isSupportedBackupFileName(it.name) }
+            .orEmpty()
+    }
 
-    private fun escapeIdentifier(raw: String): String = raw.replace("\"", "\"\"")
+    private fun isSupportedBackupFileName(name: String): Boolean {
+        val lower = name.lowercase()
+        return lower.endsWith(".db") || lower.endsWith(".omnixbak") || lower.endsWith(".zip")
+    }
+
+    private fun listAutoBackupFiles(dir: File): List<File> =
+        dir.listFiles()
+            ?.filter {
+                it.isFile &&
+                    it.name.startsWith("backoffice-auto-", ignoreCase = true) &&
+                    isSupportedBackupFileName(it.name)
+            }
+            .orEmpty()
+
+    private fun pruneOldAutoBackups(dir: File, maxRetained: Int) {
+        val autoFiles = listAutoBackupFiles(dir)
+            .sortedWith(
+                compareByDescending<File> { it.name.lowercase() }
+                    .thenByDescending { it.lastModified() },
+            )
+        if (autoFiles.size > maxRetained) {
+            for (old in autoFiles.drop(maxRetained)) {
+                old.delete()
+            }
+        }
+    }
+
+    private fun escapeSql(raw: String): String = SqliteBackupIntegrityHelper.escapeSql(raw)
 
     companion object {
-        private const val MIN_SQLITE_FILE_BYTES = 4096L
         private const val LOCAL_FRESHNESS_WINDOW_MS = 48L * 3_600_000L
         private const val OFF_PC_FRESHNESS_WINDOW_MS = 7L * 24L * 3_600_000L
-        private val SQLITE_MAGIC_HEADER = "SQLite format 3\u0000".encodeToByteArray()
         private val SNAPSHOT_FORMATTER: DateTimeFormatter =
             DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS").withZone(ZoneId.systemDefault())
         private val AUTO_TIMESTAMP_FORMATTER: DateTimeFormatter =
             DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss").withZone(ZoneId.systemDefault())
-
-        fun defaultFileStoreId(path: File): Any? {
-            return try {
-                var cursor: File? = path.absoluteFile
-                while (cursor != null && !cursor.exists()) {
-                    cursor = cursor.parentFile
-                }
-                cursor?.let { Files.getFileStore(it.toPath()) }
-            } catch (e: Exception) {
-                BackofficeLogger.warn("BackupManager", "Failed to resolve file store for '${path.path}': ${e.message ?: e::class.simpleName}", e)
-                null
-            }
-        }
-
-        fun defaultIsDirectoryReachable(dir: File): Boolean {
-            if (dir.exists() && !dir.isDirectory) return false
-            val mountRoot = resolveExternalMountRoot(dir)
-            if (mountRoot != null && !mountRoot.exists()) return false
-            return try {
-                (dir.exists() || dir.mkdirs()) && dir.isDirectory && dir.canWrite()
-            } catch (e: Exception) {
-                BackofficeLogger.warn("BackupManager", "Backup directory reachability probe failed for '${dir.path}': ${e.message ?: e::class.simpleName}", e)
-                false
-            }
-        }
-
-        private fun isExplicitRemovableMountPath(dir: File): Boolean {
-            return resolveExternalMountRoot(dir) != null
-        }
-
-        private fun resolveExternalMountRoot(dir: File): File? {
-            val normalized = dir.absolutePath.replace('\\', '/')
-            val parts = normalized.split('/').filter { it.isNotEmpty() }
-            if (normalized.startsWith("/Volumes/") && parts.size >= 2) {
-                return File("/Volumes/${parts[1]}")
-            }
-            if (normalized.startsWith("/media/") && parts.size >= 3) {
-                return File("/media/${parts[1]}/${parts[2]}")
-            }
-            if (normalized.startsWith("/run/media/") && parts.size >= 4) {
-                return File("/run/media/${parts[2]}/${parts[3]}")
-            }
-            if (Regex("^[A-Za-z]:/.*").matches(normalized)) {
-                val drive = normalized.substring(0, 2)
-                return File("$drive\\")
-            }
-            return null
-        }
     }
 }

@@ -1202,5 +1202,126 @@ class DecompositionRegressionTest {
         assertNotNull(savedRes)
         assertEquals("1902 Crown", savedRes.item_title)
         assertEquals(ReservationStatus.PENDING_PAYMENT.name, savedRes.status)
+
+        repository.saveInquiry(
+            org.edranor.omnix.backoffice.storefront.data.SaveInquiryParams(
+                inquiryId = "inq_param_1",
+                inventoryItemId = "inv_param_1",
+                sku = "COIN-P001",
+                itemTitle = "1902 Crown",
+                senderName = "Alex Collector",
+                senderEmail = "alex@example.com",
+                message = "Is this toned?",
+                receivedAt = "2026-11-21T09:00:00Z",
+            ),
+        )
+        val savedInq = repository.getInquiry("inq_param_1")
+        assertNotNull(savedInq)
+        assertEquals("Is this toned?", savedInq.message)
+        assertEquals("UNREAD", savedInq.status)
+    }
+
+    @Test
+    fun `decomposed BackofficeRepository stores preserve settings, CMS mirror, and customer-order behavior`() {
+        repository.setSetting("storefront_name", "Decomposed Coins")
+        assertEquals("Decomposed Coins", repository.getStringSetting("storefront_name"))
+
+        val updatedCfg = repository.updateStorefrontConfigSnapshot { cfg ->
+            cfg.copy(branding = cfg.branding.copy(storeName = "Decomposed Coins"))
+        }
+        assertEquals("Decomposed Coins", updatedCfg.branding.storeName)
+        assertTrue(repository.hasStorefrontConfigSnapshot())
+        assertEquals("Decomposed Coins", repository.getStorefrontConfigSnapshot()?.branding?.storeName)
+
+        repository.saveCmsAsset(hash = "abc123", contentType = "image/png", data = byteArrayOf(1, 2, 3))
+        assertEquals(1L, repository.countCmsAssets())
+        assertEquals(listOf(1.toByte(), 2.toByte(), 3.toByte()), repository.getCmsAssetBytes("abc123")?.toList())
+
+        repository.upsertStorefrontCustomers(
+            listOf(
+                org.edranor.omnix.backoffice.storefront.domain.StorefrontCustomerDto(
+                    id = "cust_1",
+                    email = "Buyer@Example.com",
+                    name = "Buyer One",
+                ),
+            ),
+        )
+        assertEquals(1L, repository.countStorefrontCustomers())
+        assertEquals("buyer@example.com", repository.getAllStorefrontCustomers().first().email)
+    }
+
+    @Test
+    fun `decomposed core files stay within size bounds and production code avoids telescoping overloads`() {
+        val sharedRoot = listOf(File("src"), File("shared/src"))
+            .firstOrNull { it.exists() && it.isDirectory }
+            ?: error("Could not locate shared/src directory from ${File("").absolutePath}")
+
+        val boundedFiles = listOf(
+            "commonMain/kotlin/org/edranor/omnix/backoffice/storefront/data/BackofficeRepository.kt" to 700,
+            "jvmMain/kotlin/org/edranor/omnix/backoffice/platform/SqliteDatabaseBackupManager.jvm.kt" to 850,
+        )
+        for ((relPath, maxLines) in boundedFiles) {
+            val file = File(sharedRoot, relPath)
+            assertTrue(file.exists(), "Missing file: ${file.path}")
+            val lineCount = file.readLines().size
+            assertTrue(
+                lineCount <= maxLines,
+                "Expected $relPath to stay <= $maxLines lines after decomposition, but was $lineCount",
+            )
+        }
+
+        val boundedFunctions = listOf(
+            Triple("commonMain/kotlin/org/edranor/omnix/backoffice/storefront/domain/StorefrontCatalogSyncService.kt", "fun reconcileCatalog(", 80),
+            Triple("commonMain/kotlin/org/edranor/omnix/backoffice/ui/settings/ConnectivitySettingsTab.kt", "fun ConnectivitySettingsTab(", 180),
+            Triple("commonMain/kotlin/org/edranor/omnix/backoffice/ui/cms/CmsBrandingTab.kt", "fun BrandingTab(", 60),
+        )
+        for ((relPath, signaturePrefix, maxFunLines) in boundedFunctions) {
+            val lines = File(sharedRoot, relPath).readLines()
+            val startIdx = lines.indexOfFirst { it.contains(signaturePrefix) }
+            assertTrue(startIdx >= 0, "Could not find '$signaturePrefix' in $relPath")
+            var depth = 0
+            var started = false
+            var endIdx = startIdx
+            for (i in startIdx until lines.size) {
+                for (ch in lines[i]) {
+                    if (ch == '{') {
+                        depth++
+                        started = true
+                    } else if (ch == '}') {
+                        depth--
+                    }
+                }
+                if (started && depth <= 0) {
+                    endIdx = i
+                    break
+                }
+            }
+            val funLength = endIdx - startIdx + 1
+            assertTrue(
+                funLength <= maxFunLines,
+                "Expected $signaturePrefix in $relPath to stay <= $maxFunLines lines, but was $funLength",
+            )
+        }
+
+        val prodRoots = listOf(
+            File(sharedRoot, "commonMain/kotlin"),
+            File(sharedRoot, "jvmMain/kotlin"),
+        )
+        val directCallPattern = Regex("""repository\.(saveListing|saveReservation|saveInquiry)\(\s*+(?!Save(Listing|Reservation|Inquiry)Params)""")
+        val offending = mutableListOf<String>()
+        for (root in prodRoots) {
+            root.walkTopDown()
+                .filter { it.isFile && it.extension == "kt" }
+                .forEach { file ->
+                    val text = file.readText()
+                    if (directCallPattern.containsMatchIn(text)) {
+                        offending += file.relativeTo(sharedRoot).path
+                    }
+                }
+        }
+        assertTrue(
+            offending.isEmpty(),
+            "Production code must use Save*Params instead of telescoping repository overloads:\n${offending.joinToString("\n")}",
+        )
     }
 }

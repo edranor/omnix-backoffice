@@ -25,6 +25,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.database.Storefront_listing
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
+import org.edranor.omnix.backoffice.storefront.data.SaveListingParams
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
@@ -389,21 +390,23 @@ class ListingLifecycleCoordinator(
 
         val payloadJson = json.encodeToString(ListingPayload.serializer(), effectivePayload)
         repository.saveListing(
-            inventoryItemId = effectivePayload.inventoryItemId,
-            storefrontListingId = remoteId,
-            sku = immutableSku,
-            targetChannel = effectivePayload.targetChannel,
-            showcaseUrl = showcaseUrl,
-            listingStatus = targetStatus,
-            askingPrice = effectivePayload.pricing.askingPrice,
-            currency = effectivePayload.pricing.currency,
-            allowBestOffer = effectivePayload.pricing.bestOffer?.enabled == true,
-            autoAcceptPrice = effectivePayload.pricing.bestOffer?.autoAcceptPrice,
-            minimumOfferPrice = effectivePayload.pricing.bestOffer?.minimumOfferPrice,
-            listingTitleOverride = listingTitleOverride,
-            sellerNotes = effectivePayload.item.sellerNotes,
-            payloadJson = payloadJson,
-            lastSyncedAt = timestamp,
+            SaveListingParams(
+                inventoryItemId = effectivePayload.inventoryItemId,
+                storefrontListingId = remoteId,
+                sku = immutableSku,
+                targetChannel = effectivePayload.targetChannel,
+                showcaseUrl = showcaseUrl,
+                listingStatus = targetStatus,
+                askingPrice = effectivePayload.pricing.askingPrice,
+                currency = effectivePayload.pricing.currency,
+                allowBestOffer = effectivePayload.pricing.bestOffer?.enabled == true,
+                autoAcceptPrice = effectivePayload.pricing.bestOffer?.autoAcceptPrice,
+                minimumOfferPrice = effectivePayload.pricing.bestOffer?.minimumOfferPrice,
+                listingTitleOverride = listingTitleOverride,
+                sellerNotes = effectivePayload.item.sellerNotes,
+                payloadJson = payloadJson,
+                lastSyncedAt = timestamp,
+            ),
         )
 
         warehouseGateway.updateStorefrontTracking(
@@ -942,21 +945,23 @@ class ListingLifecycleCoordinator(
         val payloadJson = json.encodeToString(ListingPayload.serializer(), persistedPayload)
 
         repository.saveListing(
-            inventoryItemId = inventoryItemId,
-            storefrontListingId = resolvedRemoteId,
-            sku = assignedSku,
-            targetChannel = persistedPayload.targetChannel,
-            showcaseUrl = showcaseUrl,
-            listingStatus = "ACTIVE",
-            askingPrice = persistedPayload.pricing.askingPrice,
-            currency = persistedPayload.pricing.currency,
-            allowBestOffer = persistedPayload.pricing.bestOffer?.enabled == true,
-            autoAcceptPrice = persistedPayload.pricing.bestOffer?.autoAcceptPrice,
-            minimumOfferPrice = persistedPayload.pricing.bestOffer?.minimumOfferPrice,
-            listingTitleOverride = listingTitleOverride,
-            sellerNotes = sellerNotes,
-            payloadJson = payloadJson,
-            lastSyncedAt = timestamp,
+            SaveListingParams(
+                inventoryItemId = inventoryItemId,
+                storefrontListingId = resolvedRemoteId,
+                sku = assignedSku,
+                targetChannel = persistedPayload.targetChannel,
+                showcaseUrl = showcaseUrl,
+                listingStatus = "ACTIVE",
+                askingPrice = persistedPayload.pricing.askingPrice,
+                currency = persistedPayload.pricing.currency,
+                allowBestOffer = persistedPayload.pricing.bestOffer?.enabled == true,
+                autoAcceptPrice = persistedPayload.pricing.bestOffer?.autoAcceptPrice,
+                minimumOfferPrice = persistedPayload.pricing.bestOffer?.minimumOfferPrice,
+                listingTitleOverride = listingTitleOverride,
+                sellerNotes = sellerNotes,
+                payloadJson = payloadJson,
+                lastSyncedAt = timestamp,
+            ),
         )
 
         warehouseGateway.markItemStatus(inventoryItemId, "FOR_SALE")

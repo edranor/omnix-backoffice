@@ -6,6 +6,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
+import org.edranor.omnix.backoffice.storefront.data.SaveInquiryParams
+import org.edranor.omnix.backoffice.storefront.data.SaveReservationParams
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 
@@ -134,16 +136,18 @@ internal class StorefrontEventProcessor(
                         val resolvedItemId = listing?.inventory_item_id ?: itemId
                         if (inquiry != null) {
                             repository.saveInquiry(
-                                inquiryId = event.eventId,
-                                inventoryItemId = resolvedItemId,
-                                sku = listing?.sku,
-                                itemTitle = listing?.listing_title_override,
-                                channel = event.channel ?: "showcase",
-                                senderName = inquiry.senderName,
-                                senderEmail = inquiry.senderEmail,
-                                message = inquiry.message,
-                                status = "UNREAD",
-                                receivedAt = event.timestamp,
+                                SaveInquiryParams(
+                                    inquiryId = event.eventId,
+                                    inventoryItemId = resolvedItemId,
+                                    sku = listing?.sku,
+                                    itemTitle = listing?.listing_title_override,
+                                    channel = event.channel ?: "showcase",
+                                    senderName = inquiry.senderName,
+                                    senderEmail = inquiry.senderEmail,
+                                    message = inquiry.message,
+                                    status = "UNREAD",
+                                    receivedAt = event.timestamp,
+                                ),
                             )
                             if (!resolvedItemId.isNullOrBlank()) {
                                 warehouseGateway.addProvenanceNote(
@@ -361,26 +365,28 @@ internal class StorefrontEventProcessor(
             val itemPostage = if (index == 0) orderPostageAmount else 0.0
 
             repository.saveReservation(
-                reservationId = itemResId,
-                inventoryItemId = resolvedItemId,
-                storefrontListingId = itemListing?.storefront_listing_id,
-                sku = resolvedSku,
-                itemTitle = itemTitle,
-                buyerName = buyerName,
-                buyerEmail = inquiry?.senderEmail,
-                buyerPostalAddress = inquiry?.postalAddress,
-                paymentMethod = paymentMethod,
-                agreedPrice = itemPrice,
-                postageAmount = itemPostage,
-                currency = itemListing?.currency ?: "GBP",
-                paymentReference = sharedPaymentRef,
-                status = targetReservationStatus,
-                reservedAt = event.timestamp,
-                holdExpiresAt = holdExpiresAt,
-                completedAt = if (isOnlinePaid) event.timestamp else null,
-                notes = orderNotes,
-                sourceInquiryId = sourceInquiryId,
-                deliveryMethod = resolvedDeliveryMethod,
+                SaveReservationParams(
+                    reservationId = itemResId,
+                    inventoryItemId = resolvedItemId,
+                    storefrontListingId = itemListing?.storefront_listing_id,
+                    sku = resolvedSku,
+                    itemTitle = itemTitle,
+                    buyerName = buyerName,
+                    buyerEmail = inquiry?.senderEmail,
+                    buyerPostalAddress = inquiry?.postalAddress,
+                    paymentMethod = paymentMethod,
+                    agreedPrice = itemPrice,
+                    postageAmount = itemPostage,
+                    currency = itemListing?.currency ?: "GBP",
+                    paymentReference = sharedPaymentRef,
+                    status = targetReservationStatus,
+                    reservedAt = event.timestamp,
+                    holdExpiresAt = holdExpiresAt,
+                    completedAt = if (isOnlinePaid) event.timestamp else null,
+                    notes = orderNotes,
+                    sourceInquiryId = sourceInquiryId,
+                    deliveryMethod = resolvedDeliveryMethod,
+                ),
             )
 
             val orderNumberText = inquiry?.orderNumber?.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""
