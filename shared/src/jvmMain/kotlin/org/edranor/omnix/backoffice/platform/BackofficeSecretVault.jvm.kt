@@ -18,6 +18,7 @@
 package org.edranor.omnix.backoffice.platform
 
 import org.edranor.omnix.backoffice.database.BackofficeDatabase
+import org.edranor.omnix.backoffice.util.BackofficeLogger
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -137,7 +138,8 @@ actual object BackofficeSecretVault {
             cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, iv))
             cipher.updateAAD(key.toByteArray(Charsets.UTF_8))
             String(cipher.doFinal(ciphertext), Charsets.UTF_8)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            BackofficeLogger.warn("BackofficeSecretVault", "Failed to decrypt secret setting '$key': ${e.message ?: e::class.simpleName}", e)
             null
         }
     }
@@ -200,13 +202,15 @@ actual object BackofficeSecretVault {
             } catch (e: Exception) {
                 try {
                     conn.rollback()
-                } catch (_: Exception) {
+                } catch (re: Exception) {
+                    BackofficeLogger.warn("BackofficeSecretVault", "Rollback failed during secret setting update: ${re.message ?: re::class.simpleName}", re)
                 }
                 throw e
             } finally {
                 try {
                     conn.autoCommit = prevAuto
-                } catch (_: Exception) {
+                } catch (ae: Exception) {
+                    BackofficeLogger.warn("BackofficeSecretVault", "Failed to restore autoCommit after secret setting update: ${ae.message ?: ae::class.simpleName}", ae)
                 }
             }
         }
@@ -260,13 +264,15 @@ actual object BackofficeSecretVault {
             } catch (e: Exception) {
                 try {
                     conn.rollback()
-                } catch (_: Exception) {
+                } catch (re: Exception) {
+                    BackofficeLogger.warn("BackofficeSecretVault", "Rollback failed during secret setting update: ${re.message ?: re::class.simpleName}", re)
                 }
                 throw e
             } finally {
                 try {
                     conn.autoCommit = prevAuto
-                } catch (_: Exception) {
+                } catch (ae: Exception) {
+                    BackofficeLogger.warn("BackofficeSecretVault", "Failed to restore autoCommit after secret setting update: ${ae.message ?: ae::class.simpleName}", ae)
                 }
             }
         }

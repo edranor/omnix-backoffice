@@ -45,7 +45,11 @@ class UnifiedOrderAggregator(
             ?: return null
         val expandedPath = expandUserHomePath(archivePath)
         if (!PlatformFiles.exists(expandedPath) || !PlatformFiles.isFile(expandedPath)) return null
-        return try {
+        return org.edranor.omnix.backoffice.util.runCatchingNonFatal(
+            "UnifiedOrderAggregator",
+            "Failed to load OCF archive '$expandedPath'",
+            null,
+        ) {
             val absPath = PlatformFiles.absolutePath(expandedPath)
             val lastMod = PlatformFiles.lastModifiedMillis(expandedPath)
             val cached = cachedArchive
@@ -56,8 +60,6 @@ class UnifiedOrderAggregator(
                     cachedArchive = CachedArchiveEntry(absPath, lastMod, parsed)
                 }
             }
-        } catch (_: Exception) {
-            null
         }
     }
 
@@ -292,7 +294,12 @@ class UnifiedOrderAggregator(
                     },
                 )
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            org.edranor.omnix.backoffice.util.BackofficeLogger.warn(
+                "UnifiedOrderAggregator",
+                "Failed to aggregate local reservations into unified orders: ${e.message ?: e::class.simpleName}",
+                e,
+            )
         }
 
         // 3. Optional OCF archive file orders (evaluated before SOLD listings so archive items are included in coveredItemIds)
@@ -420,7 +427,12 @@ class UnifiedOrderAggregator(
                         ),
                     )
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                org.edranor.omnix.backoffice.util.BackofficeLogger.warn(
+                    "UnifiedOrderAggregator",
+                    "Failed to synthesize orders from SOLD listings: ${e.message ?: e::class.simpleName}",
+                    e,
+                )
             }
         }
 
@@ -432,8 +444,16 @@ class UnifiedOrderAggregator(
      * active/completed local reservations, mirrored Storefront orders, and any configured OCF archive.
      */
     fun buildOrderReferenceLookup(
-        reservations: List<Storefront_reservation> = try { repository.getAllReservations() } catch (_: Exception) { emptyList() },
-        mirroredOrders: List<StorefrontOrderDto> = try { repository.getAllStorefrontOrders() } catch (_: Exception) { emptyList() },
+        reservations: List<Storefront_reservation> = org.edranor.omnix.backoffice.util.runCatchingNonFatal(
+            "UnifiedOrderAggregator",
+            "Failed to load reservations for order reference lookup",
+            emptyList(),
+        ) { repository.getAllReservations() },
+        mirroredOrders: List<StorefrontOrderDto> = org.edranor.omnix.backoffice.util.runCatchingNonFatal(
+            "UnifiedOrderAggregator",
+            "Failed to load mirrored orders for order reference lookup",
+            emptyList(),
+        ) { repository.getAllStorefrontOrders() },
     ): OrderReferenceLookup {
         val byItemId = mutableMapOf<String, String>()
         val bySku = mutableMapOf<String, String>()

@@ -17,6 +17,7 @@
 
 package org.edranor.omnix.backoffice
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import org.edranor.omnix.backoffice.platform.PlatformCollections
 import org.edranor.omnix.backoffice.platform.PlatformCrypto
@@ -24,10 +25,13 @@ import org.edranor.omnix.backoffice.platform.PlatformFiles
 import org.edranor.omnix.backoffice.platform.PlatformTime
 import org.edranor.omnix.backoffice.util.BackofficeJson
 import org.edranor.omnix.backoffice.util.BackofficeLogEntry
+import org.edranor.omnix.backoffice.util.BackofficeLogLevel
 import org.edranor.omnix.backoffice.util.BackofficeLogger
+import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
@@ -135,5 +139,75 @@ class ArchitectureBoundaryAndInfraTest {
         } finally {
             File(temp).delete()
         }
+    }
+
+    @Test
+    fun `runCatchingNonFatal logs non-fatal exceptions and rethrows CancellationException`() {
+        val original = BackofficeLogger.listener
+        val captured = mutableListOf<BackofficeLogEntry>()
+        try {
+            BackofficeLogger.listener = { captured += it }
+
+            val fallback = runCatchingNonFatal("TestSync", "Simulated warehouse read failure", "fallback") {
+                throw IllegalStateException("disk busy")
+            }
+            assertEquals("fallback", fallback)
+            assertEquals(1, captured.size)
+            assertEquals(BackofficeLogLevel.WARN, captured.first().level)
+            assertEquals("TestSync", captured.first().tag)
+            assertTrue(captured.first().message.contains("Simulated warehouse read failure"))
+            assertTrue(captured.first().message.contains("disk busy"))
+
+            assertFailsWith<CancellationException> {
+                runCatchingNonFatal("TestSync", "Cancelled operation", Unit) {
+                    throw CancellationException("job cancelled")
+                }
+            }
+            assertEquals(1, captured.size, "CancellationException must be rethrown without logging as a warning")
+        } finally {
+            BackofficeLogger.listener = original
+        }
+    }
+
+    @Test
+    fun `core sync backup and storage pipelines have no silent catch blocks`() {
+        val sharedRoot = listOf(File("src"), File("shared/src"))
+            .firstOrNull { it.exists() && it.isDirectory }
+            ?: error("Could not locate shared/src directory from ${File("").absolutePath}")
+
+        val corePipelineFiles = listOf(
+            "commonMain/kotlin/org/edranor/omnix/backoffice/storefront/domain/StorefrontCatalogSyncService.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/storefront/domain/StorefrontMasterMirrorService.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/storefront/domain/StorefrontSyncOrchestrator.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/storefront/domain/StorefrontEventProcessor.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/storefront/domain/ListingLifecycleCoordinator.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/storefront/domain/UnifiedOrderAggregator.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/storefront/data/BackofficeRepository.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/database/BackofficeDatabaseManager.kt",
+            "jvmMain/kotlin/org/edranor/omnix/backoffice/warehouse/WarehouseDatabaseLocator.jvm.kt",
+            "jvmMain/kotlin/org/edranor/omnix/backoffice/warehouse/WarehouseRowMapper.jvm.kt",
+            "jvmMain/kotlin/org/edranor/omnix/backoffice/warehouse/SqliteWarehouseGateway.jvm.kt",
+            "jvmMain/kotlin/org/edranor/omnix/backoffice/warehouse/WarehouseImageLoader.jvm.kt",
+            "jvmMain/kotlin/org/edranor/omnix/backoffice/platform/SqliteDatabaseBackupManager.jvm.kt",
+            "jvmMain/kotlin/org/edranor/omnix/backoffice/platform/BackofficeSecretVault.jvm.kt",
+        )
+
+        val silentCatchRegex = Regex("""catch\s*\(\s*_\s*:\s*(Exception|Throwable)\s*\)""")
+        val offending = mutableListOf<String>()
+
+        for (relPath in corePipelineFiles) {
+            val file = File(sharedRoot, relPath)
+            assertTrue(file.exists(), "Expected core pipeline file to exist: ${file.path}")
+            file.readLines().forEachIndexed { idx, line ->
+                if (silentCatchRegex.containsMatchIn(line)) {
+                    offending += "$relPath:${idx + 1}: ${line.trim()}"
+                }
+            }
+        }
+
+        assertTrue(
+            offending.isEmpty(),
+            "Core sync/backup/storage pipelines must log failures via BackofficeLogger / runCatchingNonFatal instead of silent catch blocks:\n${offending.joinToString("\n")}",
+        )
     }
 }

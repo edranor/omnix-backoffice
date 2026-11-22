@@ -5,6 +5,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.edranor.omnix.backoffice.storefront.domain.ChannelPolicy
+import org.edranor.omnix.backoffice.util.BackofficeLogger
 import java.sql.Connection
 import java.sql.ResultSet
 import java.util.UUID
@@ -21,14 +22,16 @@ internal class WarehouseRowMapper(
                 val element = json.parseToJsonElement(detailsJson)
                 if (element is JsonObject) {
                     for ((k, v) in element) {
-                        try {
-                            detailsMap[k] = v.jsonPrimitive.content
-                        } catch (_: Exception) {
-                            detailsMap[k] = v.toString()
+                        detailsMap[k] = if (v is kotlinx.serialization.json.JsonPrimitive) {
+                            v.content
+                        } else {
+                            v.toString()
                         }
                     }
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                BackofficeLogger.warn("WarehouseRowMapper", "Failed to parse warehouse item details JSON: ${e.message ?: e::class.simpleName}", e)
+            }
         }
 
         val asking = rs.getDouble("asking_price")
@@ -93,7 +96,12 @@ internal class WarehouseRowMapper(
 
         val rawStatus = rs.getString("status") ?: "OWNED"
         val sfStatus = rs.getString("listing_status")
-        val storageLocation = try { rs.getString("storage_location")?.takeIf { it.isNotBlank() } } catch (_: Exception) { null }
+        val storageLocation = try {
+            rs.getString("storage_location")?.takeIf { it.isNotBlank() }
+        } catch (e: Exception) {
+            BackofficeLogger.warn("WarehouseRowMapper", "Failed to read optional column 'storage_location': ${e.message ?: e::class.simpleName}", e)
+            null
+        }
         // If an item has zero or missing asking price on migration/warehouse without active listing, it must be flagged FOR_SALE_INVALID
         val normalizedRawStatus = if (rawStatus == "FOR_SALE_VALIDATION") WarehouseItemStatus.FOR_SALE_INVALID.name else rawStatus
         val effectiveStatus = if ((normalizedRawStatus == "FOR_SALE" || normalizedRawStatus == WarehouseItemStatus.FOR_SALE_INVALID.name) && (askingPrice == null || askingPrice <= 0.0) && sfStatus != "ACTIVE") {
@@ -105,13 +113,15 @@ internal class WarehouseRowMapper(
         val purchasePrice = try {
             val v = rs.getDouble("purchase_price")
             if (rs.wasNull()) null else v
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            BackofficeLogger.warn("WarehouseRowMapper", "Failed to read optional column 'purchase_price': ${e.message ?: e::class.simpleName}", e)
             null
         }
         val soldPrice = try {
             val v = rs.getDouble("sold_price")
             if (rs.wasNull()) null else v
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            BackofficeLogger.warn("WarehouseRowMapper", "Failed to read optional column 'sold_price': ${e.message ?: e::class.simpleName}", e)
             null
         }
 
@@ -145,7 +155,12 @@ internal class WarehouseRowMapper(
             storefrontStatus = sfStatus,
             targetChannel = ChannelPolicy.DIRECT_CHANNEL,
             sellerNotes = rs.getString("seller_notes"),
-            lastErrorMessage = try { rs.getString("last_error_message") } catch (_: Exception) { null },
+            lastErrorMessage = try {
+                rs.getString("last_error_message")
+            } catch (e: Exception) {
+                BackofficeLogger.warn("WarehouseRowMapper", "Failed to read optional column 'last_error_message': ${e.message ?: e::class.simpleName}", e)
+                null
+            },
             details = detailsMap,
         )
     }

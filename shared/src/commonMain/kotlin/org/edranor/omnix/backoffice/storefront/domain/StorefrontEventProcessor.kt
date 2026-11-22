@@ -434,12 +434,12 @@ internal class StorefrontEventProcessor(
     ): String {
         val listing = inventoryItemId?.takeIf { it.isNotBlank() }?.let { repository.getListing(it) }
         val whItem = inventoryItemId?.takeIf { it.isNotBlank() }?.let {
-            try {
+            org.edranor.omnix.backoffice.util.runCatchingNonFatal(
+                "StorefrontEventProcessor",
+                "Failed to load warehouse item $it for display label",
+                null,
+            ) {
                 warehouseGateway.getItemById(it)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null
             }
         }
         return whItem?.toDisplayLabel(fallbackSku = sku ?: listing?.sku)

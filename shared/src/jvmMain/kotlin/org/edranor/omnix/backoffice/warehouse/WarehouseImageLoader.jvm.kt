@@ -66,7 +66,12 @@ internal fun readConfinedImageFile(dbFile: File, rawPath: String?): ByteArray? {
         val size = canonicalCandidate.length()
         if (size <= 0L || size > 25L * 1024L * 1024L) return null
         canonicalCandidate.readBytes().takeIf { isValidImageMagic(it) }
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        org.edranor.omnix.backoffice.util.BackofficeLogger.warn(
+            "WarehouseImageLoader",
+            "Failed to read confined image file '$rawPath': ${e.message ?: e::class.simpleName}",
+            e,
+        )
         null
     }
 }

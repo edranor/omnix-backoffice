@@ -9,6 +9,8 @@ import org.edranor.omnix.backoffice.platform.DatabaseBackupController
 import org.edranor.omnix.backoffice.platform.sha256Hex
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.util.BackofficeLogger
+import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 
@@ -50,11 +52,8 @@ internal class StorefrontMasterMirrorService(
                     local.email.trim().lowercase() !in remoteEmails
             }
             if (missingOnRemote.isNotEmpty()) {
-                try {
+                runCatchingNonFatal("StorefrontMasterMirror", "Failed to restore ${missingOnRemote.size} local customer(s) to Storefront", Unit) {
                     apiClient.restoreCustomers(baseUrl, token, missingOnRemote)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
                 }
             }
             customers.value = merged
@@ -82,11 +81,8 @@ internal class StorefrontMasterMirrorService(
                     (local.orderNumber.isBlank() || local.orderNumber.trim() !in remoteOrderNumbers)
             }
             if (missingOnRemote.isNotEmpty()) {
-                try {
+                runCatchingNonFatal("StorefrontMasterMirror", "Failed to restore ${missingOnRemote.size} local order(s) to Storefront", Unit) {
                     apiClient.restoreOrders(baseUrl, token, missingOnRemote)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
                 }
             }
             orders.value = merged
@@ -252,12 +248,8 @@ internal class StorefrontMasterMirrorService(
 
         // 4. Push local active/reserved/queued catalog listings + warehouse images
         val warehouseItems = if (warehouseGateway.isAvailable()) {
-            try {
+            runCatchingNonFatal("StorefrontMasterMirror", "Failed to load warehouse items during storefront restore", emptyList()) {
                 warehouseGateway.getItemsForSale()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                emptyList()
             }
         } else emptyList()
         val recRes = reconcileCatalog(cleanUrl, token, warehouseItems)
@@ -401,7 +393,8 @@ internal class StorefrontMasterMirrorService(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            BackofficeLogger.warn("StorefrontMasterMirror", "Scheduled auto-backup or vault upload failed: ${e.message ?: e::class.simpleName}", e)
         }
     }
 
@@ -432,24 +425,18 @@ internal class StorefrontMasterMirrorService(
             val pollIntervalSeconds = (repository.getSetting(BackofficeSettingKeys.STOREFRONT_SYNC_INTERVAL)?.toIntOrNull()
                 ?: currentLoopIntervalSeconds()).coerceIn(5, 3600)
             val daemonActive = repository.isDaemonServiceActive() || isSyncLoopActive()
-            val lastBackupAt = try {
+            val lastBackupAt = runCatchingNonFatal("StorefrontMasterMirror", "Failed to read local backup list for sync heartbeat", null) {
                 backupController?.listLocalBackups()
                     ?.maxByOrNull { it.modifiedAtEpochMillis }
                     ?.modifiedAtEpochMillis
                     ?.takeIf { it > 0L }
                     ?.let { org.edranor.omnix.backoffice.platform.PlatformTime.formatEpochMillisIso(it) }
-            } catch (_: Exception) {
-                null
             }
-            val backupHealth = try {
+            val backupHealth = runCatchingNonFatal("StorefrontMasterMirror", "Failed to compute backup health for sync heartbeat", null) {
                 backupController?.computeBackupHealth(
                     lastExternalEncryptedEpochMs = repository.getLastExternalEncryptedBackupEpochMs(),
                     vaultLastUploadedEpochMs = repository.getVaultLastUploadedEpochMs(),
                 )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null
             }
 
             val res = apiClient.postSyncHeartbeat(
@@ -482,7 +469,8 @@ internal class StorefrontMasterMirrorService(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            BackofficeLogger.warn("StorefrontMasterMirror", "Failed to push sync heartbeat: ${e.message ?: e::class.simpleName}", e)
         }
     }
 
@@ -540,7 +528,8 @@ internal class StorefrontMasterMirrorService(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            BackofficeLogger.warn("StorefrontMasterMirror", "Storefront pulse integrity check failed: ${e.message ?: e::class.simpleName}", e)
         }
     }
 }

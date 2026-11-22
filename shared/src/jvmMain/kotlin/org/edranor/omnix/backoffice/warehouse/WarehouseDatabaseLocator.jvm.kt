@@ -148,7 +148,8 @@ internal class WarehouseDatabaseLocator(
             entry.lock.withLock {
                 try {
                     entry.connection?.close()
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    BackofficeLogger.warn("WarehouseLocator", "Failed to close cached warehouse connection: ${e.message ?: e::class.simpleName}", e)
                 }
                 entry.connection = null
             }
@@ -381,7 +382,8 @@ internal class WarehouseDatabaseLocator(
         if (!file.exists() || !file.isFile || !file.canRead()) return null
         val key = try {
             file.canonicalPath
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            BackofficeLogger.warn("WarehouseLocator", "Failed to canonicalize warehouse DB path '${file.path}': ${e.message ?: e::class.simpleName}", e)
             file.absolutePath
         }
         val managed = managedConnections.computeIfAbsent(key) { ManagedConnection() }
@@ -398,7 +400,8 @@ internal class WarehouseDatabaseLocator(
                     if (!conn.isClosed && !conn.autoCommit) {
                         try {
                             conn.rollback()
-                        } catch (_: Exception) {
+                        } catch (re: Exception) {
+                            BackofficeLogger.warn("WarehouseLocator", "Rollback failed during connection cleanup for '${file.name}': ${re.message ?: re::class.simpleName}", re)
                         }
                         conn.autoCommit = true
                     }
@@ -417,7 +420,8 @@ internal class WarehouseDatabaseLocator(
 
     private fun isConnectionClosed(conn: Connection): Boolean = try {
         conn.isClosed
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        BackofficeLogger.warn("WarehouseLocator", "Failed to inspect warehouse connection closed state: ${e.message ?: e::class.simpleName}", e)
         true
     }
 
@@ -437,7 +441,8 @@ internal class WarehouseDatabaseLocator(
     fun getSchemaCapabilities(file: File, conn: Connection): WarehouseSchemaCapabilities {
         val key = try {
             file.canonicalPath
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            BackofficeLogger.warn("WarehouseLocator", "Failed to canonicalize warehouse DB path '${file.path}': ${e.message ?: e::class.simpleName}", e)
             file.absolutePath
         }
         val currentVersion = readSchemaVersion(conn)
@@ -478,7 +483,8 @@ internal class WarehouseDatabaseLocator(
                     if (rs.next()) rs.getInt(1) else -1
                 }
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            BackofficeLogger.warn("WarehouseLocator", "Failed to read SQLite schema_version: ${e.message ?: e::class.simpleName}", e)
             -1
         }
     }
@@ -491,7 +497,8 @@ internal class WarehouseDatabaseLocator(
                 val rs = stmt.executeQuery()
                 rs.next()
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            BackofficeLogger.warn("WarehouseLocator", "Failed to check existence of warehouse item '$inventoryItemId': ${e.message ?: e::class.simpleName}", e)
             false
         }
     }
@@ -503,7 +510,8 @@ internal class WarehouseDatabaseLocator(
                 val rs = stmt.executeQuery()
                 rs.next()
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            BackofficeLogger.warn("WarehouseLocator", "Failed to probe table '$table': ${e.message ?: e::class.simpleName}", e)
             false
         }
     }
@@ -526,7 +534,8 @@ internal class WarehouseDatabaseLocator(
                 }
             }
             false
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            BackofficeLogger.warn("WarehouseLocator", "Failed to probe column '$table.$column': ${e.message ?: e::class.simpleName}", e)
             false
         }
     }
@@ -540,11 +549,13 @@ internal class WarehouseDatabaseLocator(
             val prefs = java.util.prefs.Preferences.userRoot().node("omnix_settings")
             try {
                 prefs.sync()
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                BackofficeLogger.warn("WarehouseLocator", "Preferences.sync() failed for omnix_settings: ${e.message ?: e::class.simpleName}", e)
             }
             val raw = prefs.get("selling.enabled", "true")
             raw.toBooleanStrictOrNull() ?: true
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            BackofficeLogger.warn("WarehouseLocator", "Failed to read selling.enabled preference, defaulting to true: ${e.message ?: e::class.simpleName}", e)
             true
         }
     }
@@ -554,7 +565,8 @@ internal class WarehouseDatabaseLocator(
         return try {
             val date = LocalDate.parse(dateStr.take(10), DateTimeFormatter.ISO_LOCAL_DATE)
             date.year * 10000 + date.monthValue * 100 + date.dayOfMonth
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            BackofficeLogger.warn("WarehouseLocator", "Failed to parse warehouse ISO date '$dateStr': ${e.message ?: e::class.simpleName}", e)
             null
         }
     }

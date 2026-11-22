@@ -1050,7 +1050,8 @@ class SqliteDatabaseBackupManager(
     private fun isSameCanonicalFile(a: File, b: File): Boolean {
         return try {
             a.canonicalFile == b.canonicalFile
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            BackofficeLogger.warn("BackupManager", "Failed to canonicalize paths '${a.path}' / '${b.path}': ${e.message ?: e::class.simpleName}", e)
             a.absoluteFile == b.absoluteFile
         }
     }
@@ -1121,7 +1122,8 @@ class SqliteDatabaseBackupManager(
                     cursor = cursor.parentFile
                 }
                 cursor?.let { Files.getFileStore(it.toPath()) }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                BackofficeLogger.warn("BackupManager", "Failed to resolve file store for '${path.path}': ${e.message ?: e::class.simpleName}", e)
                 null
             }
         }
@@ -1132,7 +1134,8 @@ class SqliteDatabaseBackupManager(
             if (mountRoot != null && !mountRoot.exists()) return false
             return try {
                 (dir.exists() || dir.mkdirs()) && dir.isDirectory && dir.canWrite()
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                BackofficeLogger.warn("BackupManager", "Backup directory reachability probe failed for '${dir.path}': ${e.message ?: e::class.simpleName}", e)
                 false
             }
         }

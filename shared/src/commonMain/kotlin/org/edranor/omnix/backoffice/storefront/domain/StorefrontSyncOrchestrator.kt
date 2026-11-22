@@ -32,6 +32,8 @@ import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.util.BackofficeLogger
+import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 
@@ -123,10 +125,9 @@ class StorefrontSyncOrchestrator(
     )
 
     init {
-        try {
+        runCatchingNonFatal("StorefrontSyncOrchestrator", "Failed to preload local customer/order mirrors during init", Unit) {
             _customers.value = repository.getAllStorefrontCustomers()
             _orders.value = repository.getAllStorefrontOrders()
-        } catch (_: Exception) {
         }
     }
 
@@ -254,22 +255,15 @@ class StorefrontSyncOrchestrator(
             return Result.success(SyncCycleResult())
         }
 
-        try {
+        runCatchingNonFatal("StorefrontSyncOrchestrator", "Failed to refresh customer/order mirrors at start of sync cycle", Unit) {
             refreshCustomers(cleanUrl, token)
             refreshOrders(cleanUrl, token)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
         }
 
         // 2. Reconcile or auto-publish listings
         val warehouseItems = if (warehouseGateway.isAvailable()) {
-            try {
+            runCatchingNonFatal("StorefrontSyncOrchestrator", "Failed to load warehouse items for sync cycle", emptyList()) {
                 warehouseGateway.getItemsForSale()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                emptyList()
             }
         } else emptyList()
 
@@ -278,11 +272,8 @@ class StorefrontSyncOrchestrator(
             !hasReconciledThisSession ||
             repository.getAllListings().isEmpty()
         val reconciled = if (shouldReconcile) {
-            try {
+            runCatchingNonFatal("StorefrontSyncOrchestrator", "Failed to sync storefront config snapshot", Unit) {
                 pullStorefrontConfigIfNeeded(cleanUrl, token)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
             }
             val recRes = reconcileCatalog(cleanUrl, token, warehouseItems)
             val resolvedUrl = apiClient.resolveBaseUrl(cleanUrl)
@@ -308,12 +299,9 @@ class StorefrontSyncOrchestrator(
         val autoPublished = publishStagedWarehouseItems(cleanUrl, token, warehouseItems).getOrDefault(0)
         val drained = drainHoldingQueue(cleanUrl, token).getOrDefault(0)
         val revisions = propagateWarehouseRevisions(cleanUrl, token, warehouseItems).getOrDefault(0)
-        try {
+        runCatchingNonFatal("StorefrontSyncOrchestrator", "Failed to refresh customer/order mirrors at end of sync cycle", Unit) {
             refreshCustomers(cleanUrl, token)
             refreshOrders(cleanUrl, token)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
         }
 
         val nowTime = BackofficeRepository.currentIsoTimestamp().substringAfter('T').take(8)
@@ -408,7 +396,7 @@ class StorefrontSyncOrchestrator(
                         runSyncCycle(baseUrl, token)
                     } catch (t: Throwable) {
                         if (t is kotlinx.coroutines.CancellationException) throw t
-                        // Resilient polling continues on next tick
+                        BackofficeLogger.warn("StorefrontSyncOrchestrator", "Background sync tick failed: ${t.message ?: t::class.simpleName}", t)
                     }
                 }
                 delay(intervalMs)
@@ -424,6 +412,7 @@ class StorefrontSyncOrchestrator(
                         runSyncCycle(baseUrl, token)
                     } catch (t: Throwable) {
                         if (t is kotlinx.coroutines.CancellationException) throw t
+                        BackofficeLogger.warn("StorefrontSyncOrchestrator", "SSE-triggered sync cycle failed: ${t.message ?: t::class.simpleName}", t)
                     }
                 }
             }
@@ -444,6 +433,7 @@ class StorefrontSyncOrchestrator(
                         }
                     } catch (t: Throwable) {
                         if (t is kotlinx.coroutines.CancellationException) throw t
+                        BackofficeLogger.warn("StorefrontSyncOrchestrator", "SSE sync stream disconnected: ${t.message ?: t::class.simpleName}", t)
                     }
                 }
                 delay(3_000L)

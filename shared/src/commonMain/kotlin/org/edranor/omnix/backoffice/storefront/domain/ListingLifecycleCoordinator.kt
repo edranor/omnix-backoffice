@@ -26,6 +26,7 @@ import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.database.Storefront_listing
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 import org.edranor.omnix.backoffice.warehouse.validationIssues
@@ -129,12 +130,8 @@ class ListingLifecycleCoordinator(
         if (missing.isEmpty()) return
 
         onMissingFound?.invoke(missing.size)
-        val bytesByHash = try {
+        val bytesByHash = runCatchingNonFatal("ListingLifecycle", "Failed to load ${missing.size} missing warehouse image(s)", emptyMap()) {
             warehouseGateway.getImageBytesBatch(missing)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            emptyMap()
         }
         if (bytesByHash.isEmpty()) return
 
@@ -481,10 +478,8 @@ class ListingLifecycleCoordinator(
             ?: "Item Listing"
 
         val decoded = existingListing?.payload_json?.takeIf { it.isNotBlank() }?.let { raw ->
-            try {
+            runCatchingNonFatal("ListingLifecycle", "Failed to decode cached listing payload for $inventoryItemId", null) {
                 json.decodeFromString(ListingPayload.serializer(), raw)
-            } catch (_: Exception) {
-                null
             }
         }
 
@@ -1002,12 +997,8 @@ class ListingLifecycleCoordinator(
 
     private suspend fun loadWarehouseItemOrNull(inventoryItemId: String): WarehouseItemSummary? {
         if (inventoryItemId.isBlank() || !warehouseGateway.isAvailable()) return null
-        return try {
+        return runCatchingNonFatal("ListingLifecycle", "Failed to load warehouse item $inventoryItemId", null) {
             warehouseGateway.getItemById(inventoryItemId)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
         }
     }
 

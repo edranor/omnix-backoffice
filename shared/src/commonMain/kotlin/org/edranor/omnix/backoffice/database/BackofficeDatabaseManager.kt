@@ -18,6 +18,7 @@
 package org.edranor.omnix.backoffice.database
 
 import app.cash.sqldelight.db.SqlDriver
+import org.edranor.omnix.backoffice.util.BackofficeLogger
 
 object BackofficeDatabaseManager {
     fun initializeDatabase(driver: SqlDriver): BackofficeDatabase {
@@ -25,8 +26,9 @@ object BackofficeDatabaseManager {
         try {
             driver.execute(null, "PRAGMA journal_mode = WAL;", 0)
             driver.execute(null, "PRAGMA busy_timeout = 30000;", 0)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             // WAL or busy_timeout may not be supported by in-memory or mock drivers
+            BackofficeLogger.warn("BackofficeDatabaseManager", "SQLite WAL/busy_timeout PRAGMA setup skipped: ${e.message ?: e::class.simpleName}", e)
         }
 
         BackofficeDatabase.Schema.create(driver)
@@ -40,8 +42,11 @@ object BackofficeDatabaseManager {
         ).forEach { alterSql ->
             try {
                 driver.execute(null, alterSql, 0)
-            } catch (_: Exception) {
-                // Column already exists
+            } catch (e: Exception) {
+                val msg = e.message.orEmpty()
+                if (!msg.contains("duplicate column", ignoreCase = true)) {
+                    BackofficeLogger.warn("BackofficeDatabaseManager", "Migration statement failed ('$alterSql'): ${e.message ?: e::class.simpleName}", e)
+                }
             }
         }
 
@@ -58,7 +63,8 @@ object BackofficeDatabaseManager {
                 """.trimIndent(),
                 0,
             )
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            BackofficeLogger.warn("BackofficeDatabaseManager", "Legacy dispatched_at backfill failed: ${e.message ?: e::class.simpleName}", e)
         }
 
         // Install the immutable SKU trigger
@@ -73,8 +79,9 @@ object BackofficeDatabaseManager {
         """.trimIndent()
         try {
             driver.execute(null, triggerSql, 0)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             // Trigger creation failure ignored if driver does not support triggers
+            BackofficeLogger.warn("BackofficeDatabaseManager", "Immutable SKU trigger setup skipped: ${e.message ?: e::class.simpleName}", e)
         }
 
         return BackofficeDatabase(driver)

@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.util.BackofficeLogger
+import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 import org.edranor.omnix.backoffice.warehouse.WarehouseTrackingUpdate
@@ -38,12 +40,8 @@ internal class StorefrontCatalogSyncService(
 
             val whAvailable = warehouseGateway.isAvailable()
             val warehouseItems = preloadedWarehouseItems ?: if (whAvailable) {
-                try {
+                runCatchingNonFatal("StorefrontCatalogSync", "Failed to load warehouse items for catalog reconciliation", emptyList()) {
                     warehouseGateway.getItemsForSale()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    emptyList()
                 }
             } else emptyList()
             val whById = warehouseItems.associateBy { it.inventoryItemId }
@@ -103,10 +101,8 @@ internal class StorefrontCatalogSyncService(
                     val existingPayload = existing?.payload_json
                         ?.takeIf { it.isNotBlank() && it != "{}" }
                         ?.let { raw ->
-                            try {
+                            runCatchingNonFatal("StorefrontCatalogSync", "Failed to decode cached listing payload for $itemId", null) {
                                 json.decodeFromString(ListingPayload.serializer(), raw)
-                            } catch (_: Exception) {
-                                null
                             }
                         }
                     val normalizedPayload = when {
@@ -191,11 +187,8 @@ internal class StorefrontCatalogSyncService(
             }
 
             if (whAvailable && warehouseUpdates.isNotEmpty()) {
-                try {
+                runCatchingNonFatal("StorefrontCatalogSync", "Failed to batch-update warehouse storefront tracking (${warehouseUpdates.size} items)", Unit) {
                     warehouseGateway.updateStorefrontTrackingBatch(warehouseUpdates)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
                 }
             }
 
@@ -278,12 +271,8 @@ internal class StorefrontCatalogSyncService(
                 localActiveOrReserved.map { it.inventory_item_id }.filter { it !in whById }.distinct()
             } else emptyList()
             val extraWhById = if (missingPushIds.isNotEmpty()) {
-                try {
+                runCatchingNonFatal("StorefrontCatalogSync", "Failed to load ${missingPushIds.size} warehouse item(s) for remote push", emptyMap()) {
                     warehouseGateway.getItemsByIds(missingPushIds)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    emptyMap()
                 }
             } else emptyMap()
 
@@ -309,12 +298,10 @@ internal class StorefrontCatalogSyncService(
                             status = local.listing_status.uppercase(),
                         )
                     } else {
-                        val decoded = try {
+                        val decoded = runCatchingNonFatal("StorefrontCatalogSync", "Failed to decode local listing payload for $itemId", null) {
                             if (local.payload_json.isNotBlank() && local.payload_json != "{}") {
                                 json.decodeFromString(ListingPayload.serializer(), local.payload_json)
                             } else null
-                        } catch (_: Exception) {
-                            null
                         }
                         (decoded ?: ListingPayload(
                             inventoryItemId = itemId,
@@ -428,27 +415,20 @@ internal class StorefrontCatalogSyncService(
                             for (prep in preparedChunk) {
                                 val resItem = resultByItemId[prep.local.inventory_item_id] ?: continue
                                 if (prep.local.listing_status.equals("RESERVED", ignoreCase = true)) {
-                                    try {
+                                    runCatchingNonFatal("StorefrontCatalogSync", "Failed to sync RESERVED status for batch listing ${resItem.storefrontListingId}", Unit) {
                                         apiClient.updateListing(
                                             baseUrl,
                                             token,
                                             resItem.storefrontListingId,
                                             prep.payload.copy(storefrontListingId = resItem.storefrontListingId, status = "RESERVED"),
                                         )
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (_: Exception) {
                                     }
                                 }
                             }
 
                             if (whAvailable && whTrackBatch.isNotEmpty()) {
-                                try {
+                                runCatchingNonFatal("StorefrontCatalogSync", "Failed to batch-sync local warehouse tracking (${whTrackBatch.size} items)", Unit) {
                                     warehouseGateway.updateStorefrontTrackingBatch(whTrackBatch)
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (_: Exception) {
-                                    // Best-effort local warehouse tracking sync
                                 }
                             }
                             if (batchBody.errors.isNotEmpty()) {
@@ -485,16 +465,13 @@ internal class StorefrontCatalogSyncService(
                                 local.storefront_listing_id ?: "lst_${java.util.UUID.randomUUID().toString().take(10)}"
                             }
                             if (local.listing_status.equals("RESERVED", ignoreCase = true)) {
-                                try {
+                                runCatchingNonFatal("StorefrontCatalogSync", "Failed to sync RESERVED status for listing $remoteId", Unit) {
                                     apiClient.updateListing(
                                         baseUrl,
                                         token,
                                         remoteId,
                                         payload.copy(storefrontListingId = remoteId, status = "RESERVED"),
                                     )
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (_: Exception) {
                                 }
                             }
                             val updatedPayloadJson = json.encodeToString(
@@ -522,7 +499,7 @@ internal class StorefrontCatalogSyncService(
                                 createdAt = local.created_at,
                             )
                             if (whAvailable) {
-                                try {
+                                runCatchingNonFatal("StorefrontCatalogSync", "Failed to update warehouse storefront tracking for $itemId", Unit) {
                                     warehouseGateway.updateStorefrontTracking(
                                         inventoryItemId = itemId,
                                         storefrontListingId = remoteId,
@@ -532,9 +509,6 @@ internal class StorefrontCatalogSyncService(
                                         showcaseUrl = resp.showcaseUrl ?: local.showcase_url,
                                         targetChannel = local.target_channel,
                                     )
-                                } catch (e: CancellationException) {
-                                    throw e
-                                } catch (_: Exception) {
                                 }
                             }
                             reconciledCount++
@@ -586,12 +560,12 @@ internal class StorefrontCatalogSyncService(
         }
         if (activeListings.isEmpty()) return Result.success(0)
 
-        val warehouseItems = preloadedWarehouseItems ?: try {
+        val warehouseItems = preloadedWarehouseItems ?: runCatchingNonFatal(
+            "StorefrontCatalogSync",
+            "Failed to load warehouse items for revision propagation",
+            emptyList(),
+        ) {
             warehouseGateway.getItemsForSale()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            emptyList()
         }
         val whById = warehouseItems.associateBy { it.inventoryItemId }.toMutableMap()
         val missingActiveIds = activeListings
@@ -599,11 +573,8 @@ internal class StorefrontCatalogSyncService(
             .filter { it !in whById }
             .distinct()
         if (missingActiveIds.isNotEmpty()) {
-            try {
+            runCatchingNonFatal("StorefrontCatalogSync", "Failed to load ${missingActiveIds.size} active warehouse item(s) for revision propagation", Unit) {
                 whById.putAll(warehouseGateway.getItemsByIds(missingActiveIds))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
             }
         }
 
@@ -704,10 +675,8 @@ internal class StorefrontCatalogSyncService(
                 (listing.asking_price == null || kotlin.math.abs(whItem.askingPrice - listing.asking_price) >= 0.01)
 
             val existingPayload = if (listing.payload_json.isNotBlank() && listing.payload_json != "{}") {
-                try {
+                runCatchingNonFatal("StorefrontCatalogSync", "Failed to decode listing payload for revision check (${listing.inventory_item_id})", null) {
                     json.decodeFromString(ListingPayload.serializer(), listing.payload_json)
-                } catch (_: Exception) {
-                    null
                 }
             } else {
                 null
@@ -780,12 +749,12 @@ internal class StorefrontCatalogSyncService(
             .map { it.inventory_item_id }
             .toSet()
 
-        val warehouseItems = preloadedWarehouseItems ?: try {
+        val warehouseItems = preloadedWarehouseItems ?: runCatchingNonFatal(
+            "StorefrontCatalogSync",
+            "Failed to load warehouse items for staged publishing",
+            emptyList(),
+        ) {
             warehouseGateway.getItemsForSale()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            emptyList()
         }
 
         val candidates = warehouseItems.filter {
