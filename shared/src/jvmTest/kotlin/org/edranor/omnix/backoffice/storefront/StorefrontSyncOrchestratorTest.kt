@@ -26,6 +26,7 @@ import org.edranor.omnix.backoffice.platform.BackupFileInfo
 import org.edranor.omnix.backoffice.platform.BackupValidationResult
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
+import org.edranor.omnix.backoffice.storefront.data.saveListing
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.ListingImageHash
 import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails

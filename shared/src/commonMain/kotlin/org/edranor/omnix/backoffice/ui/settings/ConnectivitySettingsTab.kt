@@ -63,8 +63,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
+import org.edranor.omnix.backoffice.platform.copyTextToClipboard
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -441,7 +440,6 @@ private fun StorefrontCloudSyncSection(
     onTogglePulseApiKey: () -> Unit,
     onOpenPulsePairing: () -> Unit,
 ) {
-    val clipboardManager = LocalClipboardManager.current
     var showRegenerateStorefrontDialog by remember { mutableStateOf(false) }
     var showRegeneratePulseDialog by remember { mutableStateOf(false) }
 
@@ -469,7 +467,7 @@ private fun StorefrontCloudSyncSection(
         showDescription = "Show Storefront API Key",
         hideDescription = "Hide Storefront API Key",
         copyDescription = "Copy Storefront API Key",
-        onCopy = { clipboardManager.setText(AnnotatedString(tokenText.trim())) },
+        onCopy = { copyTextToClipboard(tokenText.trim()) },
         rotateButtonLabel = "Regenerate Key...",
         isRotating = state.isRotatingStorefrontKey,
         rotateEnabled = urlText.isNotBlank() && tokenText.isNotBlank() && !state.isRotatingStorefrontKey,
@@ -505,7 +503,7 @@ private fun StorefrontCloudSyncSection(
         showDescription = "Show Pulse API Key",
         hideDescription = "Hide Pulse API Key",
         copyDescription = "Copy Pulse API Key",
-        onCopy = { clipboardManager.setText(AnnotatedString(state.pulseApiKey.trim())) },
+        onCopy = { copyTextToClipboard(state.pulseApiKey.trim()) },
         rotateButtonLabel = "Regenerate Pulse Key...",
         isRotating = state.isRotatingPulseKey,
         rotateEnabled = urlText.isNotBlank() && tokenText.isNotBlank() && !state.isRotatingPulseKey,

@@ -35,6 +35,7 @@ import org.edranor.omnix.backoffice.platform.DaemonLifecyclePolicy
 import org.edranor.omnix.backoffice.platform.SqliteDatabaseBackupManager
 import org.edranor.omnix.backoffice.platform.WindowCloseAction
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
+import org.edranor.omnix.backoffice.storefront.data.saveListing
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseImageInfo

@@ -47,7 +47,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.HourglassBottom
 import androidx.compose.material.icons.outlined.Inventory2
-import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Publish
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
@@ -454,7 +454,7 @@ internal fun HistoricalTable(
                                 shape = RoundedCornerShape(6.dp),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                             ) {
-                                Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(13.dp), tint = OmnixNavy)
+                                Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(13.dp), tint = OmnixNavy)
                                 Spacer(modifier = Modifier.width(3.dp))
                                 Text(orderRef, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = OmnixNavy)
                             }
@@ -486,7 +486,7 @@ internal fun HistoricalTable(
                             shape = RoundedCornerShape(6.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         ) {
-                            Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(13.dp), tint = OmnixNavy)
+                            Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(13.dp), tint = OmnixNavy)
                             Spacer(modifier = Modifier.width(3.dp))
                             Text(
                                 text = if (orderRef != null) "Order: $orderRef" else "View Order",

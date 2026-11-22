@@ -202,53 +202,6 @@ class BackofficeRepository(
         }
     }
 
-    @Deprecated("Use saveListing(SaveListingParams) instead.")
-    fun saveListing(
-        inventoryItemId: String,
-        storefrontListingId: String?,
-        sku: String,
-        targetChannel: String = "DIRECT",
-        channelCustomName: String? = null,
-        externalListingId: String? = null,
-        externalListingUrl: String? = null,
-        showcaseUrl: String? = null,
-        listingStatus: String = "DRAFT",
-        askingPrice: Double? = null,
-        currency: String = "GBP",
-        allowBestOffer: Boolean = false,
-        autoAcceptPrice: Double? = null,
-        minimumOfferPrice: Double? = null,
-        listingTitleOverride: String? = null,
-        sellerNotes: String? = null,
-        payloadJson: String,
-        lastErrorMessage: String? = null,
-        lastSyncedAt: String? = null,
-        createdAt: String? = null,
-    ) = saveListing(
-        SaveListingParams(
-            inventoryItemId = inventoryItemId,
-            storefrontListingId = storefrontListingId,
-            sku = sku,
-            targetChannel = targetChannel,
-            channelCustomName = channelCustomName,
-            externalListingId = externalListingId,
-            externalListingUrl = externalListingUrl,
-            showcaseUrl = showcaseUrl,
-            listingStatus = listingStatus,
-            askingPrice = askingPrice,
-            currency = currency,
-            allowBestOffer = allowBestOffer,
-            autoAcceptPrice = autoAcceptPrice,
-            minimumOfferPrice = minimumOfferPrice,
-            listingTitleOverride = listingTitleOverride,
-            sellerNotes = sellerNotes,
-            payloadJson = payloadJson,
-            lastErrorMessage = lastErrorMessage,
-            lastSyncedAt = lastSyncedAt,
-            createdAt = createdAt,
-        ),
-    )
-
     fun updateListingStatus(
         inventoryItemId: String,
         listingStatus: String,
@@ -345,35 +298,6 @@ class BackofficeRepository(
         }
     }
 
-    @Deprecated("Use saveInquiry(SaveInquiryParams) instead.")
-    fun saveInquiry(
-        inquiryId: String,
-        inventoryItemId: String?,
-        sku: String?,
-        itemTitle: String?,
-        channel: String = "showcase",
-        senderName: String,
-        senderEmail: String?,
-        message: String,
-        status: String = "UNREAD",
-        sellerReplyNotes: String? = null,
-        receivedAt: String,
-    ) = saveInquiry(
-        SaveInquiryParams(
-            inquiryId = inquiryId,
-            inventoryItemId = inventoryItemId,
-            sku = sku,
-            itemTitle = itemTitle,
-            channel = channel,
-            senderName = senderName,
-            senderEmail = senderEmail,
-            message = message,
-            status = status,
-            sellerReplyNotes = sellerReplyNotes,
-            receivedAt = receivedAt,
-        ),
-    )
-
     fun updateInquiryStatus(
         inquiryId: String,
         status: String,
@@ -438,59 +362,6 @@ class BackofficeRepository(
             )
         }
     }
-
-    @Deprecated("Use saveReservation(SaveReservationParams) instead.")
-    fun saveReservation(
-        reservationId: String,
-        inventoryItemId: String,
-        storefrontListingId: String?,
-        sku: String,
-        itemTitle: String,
-        buyerName: String,
-        buyerEmail: String?,
-        buyerPostalAddress: String?,
-        paymentMethod: String = "CHEQUE",
-        agreedPrice: Double,
-        postageAmount: Double = 0.0,
-        currency: String = "GBP",
-        paymentReference: String? = null,
-        status: String = ReservationStatus.PENDING_PAYMENT.name,
-        reservedAt: String,
-        holdExpiresAt: String,
-        completedAt: String? = null,
-        notes: String? = null,
-        sourceInquiryId: String? = null,
-        dispatchedAt: String? = null,
-        trackingNumber: String? = null,
-        trackingCarrier: String? = null,
-        deliveryMethod: String? = null,
-    ) = saveReservation(
-        SaveReservationParams(
-            reservationId = reservationId,
-            inventoryItemId = inventoryItemId,
-            storefrontListingId = storefrontListingId,
-            sku = sku,
-            itemTitle = itemTitle,
-            buyerName = buyerName,
-            buyerEmail = buyerEmail,
-            buyerPostalAddress = buyerPostalAddress,
-            paymentMethod = paymentMethod,
-            agreedPrice = agreedPrice,
-            postageAmount = postageAmount,
-            currency = currency,
-            paymentReference = paymentReference,
-            status = status,
-            reservedAt = reservedAt,
-            holdExpiresAt = holdExpiresAt,
-            completedAt = completedAt,
-            notes = notes,
-            sourceInquiryId = sourceInquiryId,
-            dispatchedAt = dispatchedAt,
-            trackingNumber = trackingNumber,
-            trackingCarrier = trackingCarrier,
-            deliveryMethod = deliveryMethod,
-        ),
-    )
 
     fun updateReservationStatus(
         reservationId: String,

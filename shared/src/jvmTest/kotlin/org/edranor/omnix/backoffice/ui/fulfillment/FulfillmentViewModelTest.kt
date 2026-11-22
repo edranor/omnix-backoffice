@@ -28,6 +28,9 @@ import kotlinx.coroutines.test.setMain
 import org.edranor.omnix.backoffice.database.BackofficeDatabaseManager
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
+import org.edranor.omnix.backoffice.storefront.data.saveInquiry
+import org.edranor.omnix.backoffice.storefront.data.saveListing
+import org.edranor.omnix.backoffice.storefront.data.saveReservation
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipData
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway

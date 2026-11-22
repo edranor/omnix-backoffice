@@ -23,7 +23,7 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.Print
-import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material3.Button
@@ -169,7 +169,7 @@ internal fun TemplatesLayoutTab(
                 listOf(
                     Pair("4\" × 6\" Shipping Label", Icons.Outlined.LocalShipping),
                     Pair("A4 Packing Slip & Receipt", Icons.Outlined.Description),
-                    Pair("Commercial Invoices", Icons.Outlined.ReceiptLong),
+                    Pair("Commercial Invoices", Icons.AutoMirrored.Outlined.ReceiptLong),
                     Pair("Transactional & Reply Emails", Icons.Outlined.Email),
                 ).forEachIndexed { idx, pair ->
                     val isSel = templateSubTab == idx

@@ -208,3 +208,16 @@ actual fun logToPlatformStderr(entry: BackofficeLogEntry) {
     System.err.println("[${entry.level}] [${entry.tag}] ${entry.message}")
     entry.throwable?.printStackTrace(System.err)
 }
+
+actual fun copyTextToClipboard(text: String) {
+    try {
+        val selection = java.awt.datatransfer.StringSelection(text)
+        java.awt.Toolkit.getDefaultToolkit().systemClipboard.setContents(selection, null)
+    } catch (e: Exception) {
+        org.edranor.omnix.backoffice.util.BackofficeLogger.warn(
+            "PlatformClipboard",
+            "Failed to copy text to system clipboard: ${e.message ?: e::class.simpleName}",
+            e,
+        )
+    }
+}

@@ -62,8 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
+import org.edranor.omnix.backoffice.platform.copyTextToClipboard
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -236,7 +235,6 @@ internal fun PulsePairingModalDialog(
     storeTitle: String,
     onDismiss: () -> Unit,
 ) {
-    val clipboardManager = LocalClipboardManager.current
     val hasPulseKey = pulseApiKey.isNotBlank()
     val pairingPayload = remember(urlText, pulseApiKey, storeTitle) {
         if (hasPulseKey) {
@@ -327,7 +325,7 @@ internal fun PulsePairingModalDialog(
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = {
-                        clipboardManager.setText(AnnotatedString(pairingPayload))
+                        copyTextToClipboard(pairingPayload)
                         copiedPairingLink = true
                     },
                     enabled = pairingPayload.isNotBlank(),

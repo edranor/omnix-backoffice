@@ -32,6 +32,9 @@ import org.edranor.omnix.backoffice.database.BackofficeDatabaseManager
 import org.edranor.omnix.backoffice.database.Storefront_inquiry
 import org.edranor.omnix.backoffice.database.Storefront_reservation
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
+import org.edranor.omnix.backoffice.storefront.data.saveInquiry
+import org.edranor.omnix.backoffice.storefront.data.saveListing
+import org.edranor.omnix.backoffice.storefront.data.saveReservation
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.ListingImageHash
 import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails
@@ -1553,6 +1556,35 @@ class DecompositionRegressionTest {
         assertTrue(
             jvmFormatOffenders.isEmpty(),
             "commonMain must use KMP-safe CurrencyFormatter instead of JVM String.format:\n${jvmFormatOffenders.joinToString("\n")}",
+        )
+
+        val deprecatedProdOffenders = listOf(File(sharedRoot, "commonMain/kotlin"), File(sharedRoot, "jvmMain/kotlin"))
+            .flatMap { root ->
+                root.walkTopDown()
+                    .filter { it.isFile && it.extension == "kt" && it.readText().contains("@Deprecated") }
+                    .map { it.relativeTo(sharedRoot).path }
+                    .toList()
+            }
+        assertTrue(
+            deprecatedProdOffenders.isEmpty(),
+            "Production code must not retain legacy @Deprecated telescoping overloads:\n${deprecatedProdOffenders.joinToString("\n")}",
+        )
+
+        val bannedDeprecatedComposeApis = listOf("LocalClipboardManager", "Icons.Outlined.ReceiptLong", "Icons.Outlined.OpenInNew")
+        val deprecatedComposeOffenders = mutableListOf<String>()
+        File(sharedRoot, "commonMain/kotlin").walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .forEach { file ->
+                val text = file.readText()
+                bannedDeprecatedComposeApis.forEach { api ->
+                    if (text.contains(api)) {
+                        deprecatedComposeOffenders += "${file.relativeTo(sharedRoot).path} ($api)"
+                    }
+                }
+            }
+        assertTrue(
+            deprecatedComposeOffenders.isEmpty(),
+            "commonMain must not use deprecated Compose APIs:\n${deprecatedComposeOffenders.joinToString("\n")}",
         )
     }
 
