@@ -656,273 +656,35 @@ internal class StorefrontCatalogSyncService(
             err.contains("HTTP 307") ||
             err.contains("HTTP 308")
 
+    internal val warehousePushService = WarehouseCatalogPushService(
+        repository = repository,
+        warehouseGateway = warehouseGateway,
+        lifecycleCoordinator = lifecycleCoordinator,
+        json = json,
+        isStopped = isStopped,
+        updateProgress = updateProgress,
+        resolveHumanItemLabel = resolveHumanItemLabel,
+    )
+
     suspend fun propagateWarehouseRevisions(
         baseUrl: String,
         token: String,
         preloadedWarehouseItems: List<WarehouseItemSummary>? = null,
-    ): Result<Int> {
-        if (!warehouseGateway.isAvailable()) return Result.success(0)
-
-        val activeListings = repository.getAllListings().filter {
-            it.listing_status in listOf("ACTIVE", "RESERVED")
-        }
-        if (activeListings.isEmpty()) return Result.success(0)
-
-        val warehouseItems = preloadedWarehouseItems ?: runCatchingNonFatal(
-            "StorefrontCatalogSync",
-            "Failed to load warehouse items for revision propagation",
-            emptyList(),
-        ) {
-            warehouseGateway.getItemsForSale()
-        }
-        val whById = warehouseItems.associateBy { it.inventoryItemId }.toMutableMap()
-        val missingActiveIds = activeListings
-            .map { it.inventory_item_id }
-            .filter { it !in whById }
-            .distinct()
-        if (missingActiveIds.isNotEmpty()) {
-            runCatchingNonFatal("StorefrontCatalogSync", "Failed to load ${missingActiveIds.size} active warehouse item(s) for revision propagation", Unit) {
-                whById.putAll(warehouseGateway.getItemsByIds(missingActiveIds))
-            }
-        }
-
-        val allowZeroPrice = lifecycleCoordinator.isZeroPriceAllowed()
-        var revisionsCount = 0
-
-        for (listing in activeListings) {
-            val whItem = whById[listing.inventory_item_id] ?: continue
-
-            if (whItem.status !in listOf("FOR_SALE", "RESERVED")) {
-                val displayStatus = if (whItem.status.equals("RESERVED", ignoreCase = true)) "HELD" else whItem.status
-                val nowStr = BackofficeRepository.currentIsoTimestamp()
-                lifecycleCoordinator.transitionToEnded(
-                    inventoryItemId = listing.inventory_item_id,
-                    storefrontListingIdOverride = listing.storefront_listing_id,
-                    warehouseStatusOnEnd = null,
-                    timestamp = nowStr,
-                    baseUrlOverride = baseUrl,
-                    tokenOverride = token,
-                )
-                repository.logSyncEvent(
-                    eventId = "evt_wh_delist_${listing.inventory_item_id}",
-                    timestamp = nowStr,
-                    eventType = "LISTING_ENDED",
-                    inventoryItemId = listing.inventory_item_id,
-                    channel = listing.target_channel,
-                    summary = "Withdrew listing ${listing.sku} because item status changed to $displayStatus.",
-                    rawPayloadJson = "{}",
-                )
-                revisionsCount++
-                continue
-            }
-
-            val currentPrice = whItem.askingPrice ?: whItem.purchasePrice ?: 0.0
-            if (currentPrice <= 0.0 && !allowZeroPrice) {
-                val nowStr = BackofficeRepository.currentIsoTimestamp()
-                lifecycleCoordinator.transitionToEnded(
-                    inventoryItemId = listing.inventory_item_id,
-                    storefrontListingIdOverride = listing.storefront_listing_id,
-                    warehouseStatusOnEnd = WarehouseItemStatus.FOR_SALE_INVALID.name,
-                    askingPriceOverride = 0.0,
-                    timestamp = nowStr,
-                    baseUrlOverride = baseUrl,
-                    tokenOverride = token,
-                )
-                warehouseGateway.addProvenanceNote(
-                    inventoryItemId = listing.inventory_item_id,
-                    note = "Listing withdrawn: Asking price reduced to £0.00 and zero-price listings are not permitted by policy.",
-                    title = "Listing Withdrawn: £0.00 Price",
-                )
-                repository.logSyncEvent(
-                    eventId = "evt_wh_val_${listing.inventory_item_id}",
-                    timestamp = nowStr,
-                    eventType = "LISTING_ERROR",
-                    inventoryItemId = listing.inventory_item_id,
-                    channel = listing.target_channel,
-                    summary = "Withdrew listing ${listing.sku} to Exceptions: price reduced to £0.00.",
-                    rawPayloadJson = "{}",
-                )
-                revisionsCount++
-                continue
-            }
-
-            if (whItem.images.isEmpty()) {
-                val nowStr = BackofficeRepository.currentIsoTimestamp()
-                lifecycleCoordinator.transitionToEnded(
-                    inventoryItemId = listing.inventory_item_id,
-                    storefrontListingIdOverride = listing.storefront_listing_id,
-                    warehouseStatusOnEnd = WarehouseItemStatus.FOR_SALE_INVALID.name,
-                    timestamp = nowStr,
-                    baseUrlOverride = baseUrl,
-                    tokenOverride = token,
-                )
-                warehouseGateway.addProvenanceNote(
-                    inventoryItemId = listing.inventory_item_id,
-                    note = "Listing withdrawn: Item has no images attached. At least one image is required by validation policy.",
-                    title = "Listing Withdrawn: Missing Images",
-                )
-                repository.logSyncEvent(
-                    eventId = "evt_wh_noimg_${listing.inventory_item_id}",
-                    timestamp = nowStr,
-                    eventType = "LISTING_ERROR",
-                    inventoryItemId = listing.inventory_item_id,
-                    channel = listing.target_channel,
-                    summary = "Withdrew listing ${listing.sku} to Exceptions: item has no images attached.",
-                    rawPayloadJson = "{}",
-                )
-                revisionsCount++
-                continue
-            }
-
-            val priceDiffers = whItem.askingPrice != null &&
-                whItem.askingPrice > 0.0 &&
-                (listing.asking_price == null || kotlin.math.abs(whItem.askingPrice - listing.asking_price) >= 0.01)
-
-            val existingPayload = if (listing.payload_json.isNotBlank() && listing.payload_json != "{}") {
-                runCatchingNonFatal("StorefrontCatalogSync", "Failed to decode listing payload for revision check (${listing.inventory_item_id})", null) {
-                    json.decodeFromString(ListingPayload.serializer(), listing.payload_json)
-                }
-            } else {
-                null
-            }
-            val existingImageHashes = existingPayload?.item?.imageHashes?.map { it.hash }
-            val currentImageHashes = whItem.images.map { it.hash }
-            val imagesDiffer = existingImageHashes != null &&
-                currentImageHashes.isNotEmpty() &&
-                currentImageHashes != existingImageHashes
-
-            if (priceDiffers || imagesDiffer) {
-                val effectiveAskingPrice = whItem.askingPrice?.takeIf { it > 0.0 }
-                    ?: listing.asking_price
-                    ?: whItem.purchasePrice
-                val updatedPayload = StorefrontPayloadBuilder.buildListingPayload(
-                    item = whItem,
-                    sku = listing.sku,
-                    targetChannel = listing.target_channel,
-                    askingPrice = effectiveAskingPrice,
-                ).copy(
-                    storefrontListingId = listing.storefront_listing_id,
-                    status = listing.listing_status,
-                )
-
-                val outcome = lifecycleCoordinator.updateListingPayload(
-                    payload = updatedPayload,
-                    storefrontListingIdHint = listing.storefront_listing_id,
-                    validateInput = false,
-                    syncImages = imagesDiffer,
-                    failOnRemoteError = true,
-                    listingTitleOverride = listing.listing_title_override,
-                    baseUrlOverride = baseUrl,
-                    tokenOverride = token,
-                    eventType = "LISTING_REVISED",
-                    eventId = "evt_wh_rev_${listing.inventory_item_id}",
-                    eventSummaryBuilder = { _, _, payloadJson ->
-                        when {
-                            priceDiffers && imagesDiffer -> {
-                                val itemRef = listing.sku.takeIf { it.isNotBlank() }
-                                    ?: resolveHumanItemLabel(listing.inventory_item_id, payloadJson, listing.sku)
-                                "Revised asking price (£${listing.asking_price} -> £${whItem.askingPrice}) and synced ${currentImageHashes.size} image(s) for $itemRef."
-                            }
-                            imagesDiffer -> {
-                                val itemRef = listing.sku.takeIf { it.isNotBlank() }
-                                    ?: resolveHumanItemLabel(listing.inventory_item_id, payloadJson, listing.sku)
-                                "Synced ${currentImageHashes.size} image(s) for $itemRef."
-                            }
-                            else -> "Revised asking price for ${listing.sku} from £${listing.asking_price} to £${whItem.askingPrice}."
-                        }
-                    },
-                )
-                if (outcome is ListingUpdateOutcome.Updated) {
-                    revisionsCount++
-                }
-            }
-        }
-
-        return Result.success(revisionsCount)
-    }
+    ): Result<Int> = warehousePushService.propagateWarehouseRevisions(
+        baseUrl = baseUrl,
+        token = token,
+        preloadedWarehouseItems = preloadedWarehouseItems,
+    )
 
     suspend fun publishStagedWarehouseItems(
         baseUrl: String,
         token: String,
         preloadedWarehouseItems: List<WarehouseItemSummary>? = null,
-    ): Result<Int> {
-        if (!warehouseGateway.isAvailable()) return Result.success(0)
-
-        val existingBoIds = repository.getAllListings()
-            .filter { it.listing_status in listOf("ACTIVE", "RESERVED", "SOLD", "ENDED") }
-            .map { it.inventory_item_id }
-            .toSet()
-
-        val warehouseItems = preloadedWarehouseItems ?: runCatchingNonFatal(
-            "StorefrontCatalogSync",
-            "Failed to load warehouse items for staged publishing",
-            emptyList(),
-        ) {
-            warehouseGateway.getItemsForSale()
-        }
-
-        val candidates = warehouseItems.filter {
-            !existingBoIds.contains(it.inventoryItemId) &&
-                it.storefrontStatus != "ACTIVE" &&
-                it.storefrontStatus != "ENDED" &&
-                it.storefrontStatus != "SOLD"
-        }
-
-        var publishedCount = 0
-        val totalCandidates = candidates.size
-        for ((index, item) in candidates.withIndex()) {
-            if (isStopped() || currentCoroutineContext()[Job]?.isActive == false) {
-                return Result.success(publishedCount)
-            }
-            val itemNum = index + 1
-            val outcome = lifecycleCoordinator.publishWarehouseItem(
-                item = item,
-                requireCatalogMetadata = true,
-                skipDuplicateInvalidMarking = true,
-                markInvalidOnConnectivityFailure = false,
-                validationNotePrefix = "Auto-publish validation failed",
-                rejectionNotePrefix = "Auto-publish rejected by storefront",
-                baseUrlOverride = baseUrl,
-                tokenOverride = token,
-                eventId = "evt_autopub_${item.inventoryItemId}",
-                eventSummaryBuilder = { _, assignedSku, payloadJson ->
-                    val itemLabel = resolveHumanItemLabel(
-                        item.inventoryItemId,
-                        payloadJson,
-                        assignedSku,
-                    )
-                    "Auto-published item $itemLabel with SKU $assignedSku."
-                },
-                onBeforeUploadImages = { assignedSku, missingCount ->
-                    updateProgress(
-                        "Uploading images to Storefront ($itemNum/$totalCandidates)",
-                        "$assignedSku — $missingCount image(s)",
-                        itemNum,
-                        totalCandidates,
-                    )
-                },
-                onBeforePublish = { assignedSku ->
-                    updateProgress(
-                        "Publishing items to Storefront ($itemNum/$totalCandidates)",
-                        "$assignedSku — ${item.title}",
-                        itemNum,
-                        totalCandidates,
-                    )
-                },
-            )
-            when (outcome) {
-                is ListingPublishOutcome.Published -> publishedCount++
-                is ListingPublishOutcome.ValidationFailed -> continue
-                is ListingPublishOutcome.RemoteRejected -> {
-                    if (outcome.isConnectivityFailure) {
-                        break
-                    }
-                }
-            }
-        }
-
-        return Result.success(publishedCount)
-    }
+    ): Result<Int> = warehousePushService.publishStagedWarehouseItems(
+        baseUrl = baseUrl,
+        token = token,
+        preloadedWarehouseItems = preloadedWarehouseItems,
+    )
 
     internal fun isConnectivityFailure(errorMessage: String): Boolean =
         ListingLifecycleCoordinator.isConnectivityFailure(errorMessage)

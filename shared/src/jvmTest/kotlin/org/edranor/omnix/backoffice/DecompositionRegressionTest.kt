@@ -200,6 +200,10 @@ class DecompositionRegressionTest {
             orchestrator = orchestrator,
             scope = testScope,
         )
+        // Allow SettingsViewModel.init async warehouse availability probe on Dispatchers.IO to settle
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            kotlinx.coroutines.delay(100)
+        }
 
         vm.savePrinterSettings(
             documentPrinter = "HP_LaserJet",
@@ -1269,6 +1273,10 @@ class DecompositionRegressionTest {
             "commonMain/kotlin/org/edranor/omnix/backoffice/ui/settings/ConnectivitySettingsTab.kt" to 680,
             "commonMain/kotlin/org/edranor/omnix/backoffice/ui/customers/CustomersScreen.kt" to 420,
             "commonMain/kotlin/org/edranor/omnix/backoffice/storefront/domain/ListingLifecycleCoordinator.kt" to 880,
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/fulfillment/OrdersAndHoldsTab.kt" to 450,
+            "commonMain/kotlin/org/edranor/omnix/backoffice/storefront/domain/StorefrontCatalogSyncService.kt" to 720,
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/settings/BackupAndVaultSection.kt" to 680,
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/listings/ListingsViewModel.kt" to 720,
         )
         for ((relPath, maxLines) in boundedFiles) {
             val file = File(sharedRoot, relPath)
@@ -1286,6 +1294,7 @@ class DecompositionRegressionTest {
             Triple("commonMain/kotlin/org/edranor/omnix/backoffice/ui/cms/CmsBrandingTab.kt", "fun BrandingTab(", 60),
             Triple("commonMain/kotlin/org/edranor/omnix/backoffice/ui/listings/ZeroPriceWarningDialog.kt", "fun ValidationFixDialog(", 350),
             Triple("commonMain/kotlin/org/edranor/omnix/backoffice/ui/reports/ReportsScreen.kt", "fun ReportsScreen(", 60),
+            Triple("commonMain/kotlin/org/edranor/omnix/backoffice/ui/fulfillment/OrdersAndHoldsTab.kt", "fun ReservationsTable(", 140),
         )
         for ((relPath, signaturePrefix, maxFunLines) in boundedFunctions) {
             val lines = File(sharedRoot, relPath).readLines()

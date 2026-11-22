@@ -414,231 +414,40 @@ class ListingsViewModel(
         }
     }
 
+    internal val publishCoordinator = ListingsPublishCoordinator(
+        warehouseGateway = warehouseGateway,
+        lifecycleCoordinator = lifecycleCoordinator,
+        uiState = _uiState,
+        ioDispatcher = ioDispatcher,
+        scope = scope,
+        onReloadData = ::loadData,
+    )
+
     fun publishItem(
         item: WarehouseItemSummary,
         askingPrice: Double? = item.askingPrice ?: item.purchasePrice,
-    ) {
-        scope.launch(ioDispatcher) {
-            publishSingleItemInternal(item, askingPrice, reloadAfter = true)
-        }
-    }
-
-    private suspend fun publishSingleItemInternal(
-        item: WarehouseItemSummary,
-        askingPrice: Double? = item.askingPrice ?: item.purchasePrice,
-        reloadAfter: Boolean = true,
-    ): Boolean = publishMutex.withLock {
-        if (reloadAfter) {
-            _uiState.update { it.copy(isLoading = true) }
-        }
-
-        try {
-            val outcome = lifecycleCoordinator.publishWarehouseItem(
-                item = item,
-                askingPriceOverride = askingPrice,
-                markInvalidOnConnectivityFailure = false,
-                eventId = "evt_pub_${item.inventoryItemId}_${System.currentTimeMillis()}",
-                eventSummaryBuilder = { payload, assignedSku, _ ->
-                    "Published item ${item.title} with SKU $assignedSku on ${payload.targetChannel}."
-                },
-            )
-            when (outcome) {
-                is ListingPublishOutcome.Published -> {
-                    if (reloadAfter) {
-                        _uiState.update {
-                            it.copy(
-                                isLoading = false,
-                                statusMessage = "Item published successfully with SKU ${outcome.response.sku}!",
-                            )
-                        }
-                        loadData()
-                    }
-                    true
-                }
-                is ListingPublishOutcome.ValidationFailed -> {
-                    if (reloadAfter) {
-                        val uiError = when (outcome.kind) {
-                            ListingValidationFailureKind.ZERO_PRICE ->
-                                "Validation failed for ${item.title}: £0.00 asking price is not permitted."
-                            ListingValidationFailureKind.MISSING_IMAGES ->
-                                "Validation failed for ${item.title}: Item has no images attached. At least one image is required."
-                            ListingValidationFailureKind.MISSING_CATALOG_METADATA ->
-                                "Validation failed for ${item.title}: ${outcome.message}"
-                        }
-                        _uiState.update { current ->
-                            current.copy(
-                                isLoading = false,
-                                errorMessage = uiError,
-                            )
-                        }
-                        loadData()
-                    }
-                    false
-                }
-                is ListingPublishOutcome.RemoteRejected -> {
-                    if (reloadAfter) {
-                        _uiState.update { current ->
-                            current.copy(
-                                isLoading = false,
-                                errorMessage = "Publishing failed for ${item.title}: ${outcome.errorDetail}",
-                            )
-                        }
-                        loadData()
-                    }
-                    false
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            warehouseGateway.markItemStatus(item.inventoryItemId, WarehouseItemStatus.FOR_SALE_INVALID.name)
-            warehouseGateway.addProvenanceNote(
-                inventoryItemId = item.inventoryItemId,
-                note = "Publishing error: ${e.message}",
-                title = "Publishing Pipeline Error",
-            )
-            _uiState.update { current ->
-                current.copy(
-                    isLoading = if (reloadAfter) false else current.isLoading,
-                    errorMessage = "Error publishing ${item.title}: ${e.message}",
-                )
-            }
-            if (reloadAfter) loadData()
-            false
-        }
-    }
+    ) = publishCoordinator.publishItem(item, askingPrice)
 
     fun retryPublish(
         item: WarehouseItemSummary,
         newPrice: Double? = null,
-    ) {
-        val targetPrice = newPrice ?: item.askingPrice ?: item.purchasePrice ?: 0.0
-        publishItem(item = item.copy(askingPrice = targetPrice), askingPrice = targetPrice)
-    }
+    ) = publishCoordinator.retryPublish(item, newPrice)
 
     fun applyValidationFixes(
         item: WarehouseItemSummary,
         fix: WarehouseValidationFix,
         publishAfterFix: Boolean = false,
-    ) {
-        scope.launch(ioDispatcher) {
-            _uiState.update { it.copy(isLoading = true) }
-            warehouseGateway.applyValidationFixes(fix)
-            val refreshed = warehouseGateway.getItemById(item.inventoryItemId)
-                ?: item.copy(
-                    title = fix.title?.takeIf { it.isNotBlank() } ?: item.title,
-                    countryName = fix.countryName?.takeIf { it.isNotBlank() } ?: item.countryName,
-                    issueYear = fix.issueYear ?: item.issueYear,
-                    faceValue = fix.faceValue?.takeIf { it.isNotBlank() } ?: item.faceValue,
-                    askingPrice = fix.askingPrice ?: item.askingPrice,
-                )
-            if (publishAfterFix) {
-                val targetPrice = fix.askingPrice ?: refreshed.askingPrice ?: refreshed.purchasePrice ?: 0.0
-                publishItem(
-                    item = refreshed.copy(askingPrice = targetPrice),
-                    askingPrice = targetPrice,
-                )
-            } else {
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        statusMessage = "Saved validation fixes to Omnix database.",
-                    )
-                }
-                loadData()
-            }
-        }
-    }
+    ) = publishCoordinator.applyValidationFixes(item, fix, publishAfterFix)
 
-    fun dismissToOwned(inventoryItemId: String) {
-        scope.launch(ioDispatcher) {
-            _uiState.update { it.copy(isLoading = true) }
-            warehouseGateway.markItemStatus(inventoryItemId, "OWNED")
-            warehouseGateway.addProvenanceNote(
-                inventoryItemId = inventoryItemId,
-                note = "Validation exception dismissed: Item returned to Owned inventory status.",
-                title = "Validation Exception Dismissed",
-            )
-            _uiState.update { current ->
-                current.copy(
-                    isLoading = false,
-                    selectedItemIds = current.selectedItemIds - inventoryItemId,
-                    statusMessage = "Item dismissed back to Owned inventory.",
-                )
-            }
-            loadData()
-        }
-    }
+    fun dismissToOwned(inventoryItemId: String) =
+        publishCoordinator.dismissToOwned(inventoryItemId)
 
-    fun dismissSelectedToOwned() {
-        scope.launch(ioDispatcher) {
-            val ids = _uiState.value.selectedItemIds
-            if (ids.isEmpty()) return@launch
-            _uiState.update { it.copy(isLoading = true) }
-            for (id in ids) {
-                warehouseGateway.markItemStatus(id, "OWNED")
-                warehouseGateway.addProvenanceNote(
-                    inventoryItemId = id,
-                    note = "Validation exception dismissed in bulk: Item returned to Owned inventory status.",
-                    title = "Validation Exception Dismissed",
-                )
-            }
-            _uiState.update {
-                it.copy(
-                    isLoading = false,
-                    selectedItemIds = emptySet(),
-                    statusMessage = "Dismissed ${ids.size} items back to Owned inventory.",
-                )
-            }
-            loadData()
-        }
-    }
+    fun dismissSelectedToOwned() =
+        publishCoordinator.dismissSelectedToOwned()
 
     fun bulkPublish(
         skipZeroPrice: Boolean = true,
-    ) {
-        scope.launch(ioDispatcher) {
-            _uiState.update { it.copy(isLoading = true) }
-
-            val stateSnapshot = _uiState.value
-            val selectedItems = stateSnapshot.exceptionItems.filter {
-                stateSnapshot.selectedItemIds.contains(it.inventoryItemId)
-            }
-
-            val allowZeroPrice = lifecycleCoordinator.isZeroPriceAllowed()
-            var count = 0
-            var skipped = 0
-            for (item in selectedItems) {
-                val price = item.askingPrice ?: item.purchasePrice ?: 0.0
-                if (skipZeroPrice && allowZeroPrice && price <= 0.0) {
-                    skipped++
-                    continue
-                }
-                val published = publishSingleItemInternal(
-                    item = item,
-                    askingPrice = item.askingPrice ?: item.purchasePrice,
-                    reloadAfter = false,
-                )
-                if (published) count++ else skipped++
-            }
-
-            val msg = if (skipped > 0) {
-                "Successfully published $count items ($skipped unpriced items skipped)!"
-            } else {
-                "Successfully published $count items!"
-            }
-
-            _uiState.update {
-                it.copy(
-                    isLoading = false,
-                    isBulkDialogOpen = false,
-                    selectedItemIds = emptySet(),
-                    statusMessage = msg,
-                )
-            }
-            loadData()
-        }
-    }
+    ) = publishCoordinator.bulkPublish(skipZeroPrice)
 
     fun markSold(inventoryItemId: String, price: Double?) {
         scope.launch(ioDispatcher) {
