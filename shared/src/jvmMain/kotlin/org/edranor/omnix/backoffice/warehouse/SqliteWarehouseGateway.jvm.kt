@@ -101,16 +101,17 @@ class SqliteWarehouseGateway(
         val hasValidationIssues = summaryWithImages.validationIssues(allowZeroPrice = allowZeroPrice).isNotEmpty()
         val isFatalIssue = images.isEmpty() ||
             (!allowZeroPrice && (summary.askingPrice ?: summary.purchasePrice ?: 0.0) <= 0.0)
-        val finalStatus = if ((summary.status == "FOR_SALE" || summary.status == WarehouseItemStatus.FOR_SALE_INVALID.name || summary.status == "FOR_SALE_VALIDATION") &&
+        val parsedStatus = WarehouseItemStatus.fromRaw(summary.status)
+        val finalStatus = if (parsedStatus?.isForSaleLike == true &&
             hasValidationIssues &&
             (isFatalIssue || summary.storefrontStatus != "ACTIVE")
         ) {
             WarehouseItemStatus.FOR_SALE_INVALID.name
-        } else if ((summary.status == WarehouseItemStatus.FOR_SALE_INVALID.name || summary.status == "FOR_SALE_VALIDATION") &&
+        } else if ((parsedStatus == WarehouseItemStatus.FOR_SALE_INVALID || parsedStatus == WarehouseItemStatus.FOR_SALE_VALIDATION) &&
             !hasValidationIssues &&
             summary.storefrontStatus != "ERROR"
         ) {
-            "FOR_SALE"
+            WarehouseItemStatus.FOR_SALE.name
         } else {
             summary.status
         }
@@ -231,9 +232,11 @@ class SqliteWarehouseGateway(
                             val summary = rowMapper.mapRowToSummary(rs)
                             val images = imagesByItem[summary.inventoryItemId] ?: emptyList()
                             val derived = deriveValidationView(summary, images, allowZeroPrice = allowZeroPrice)
-                            if (derived.status == WarehouseItemStatus.FOR_SALE_INVALID.name && dbStatus != WarehouseItemStatus.FOR_SALE_INVALID.name) {
+                            val derivedStatus = WarehouseItemStatus.fromRaw(derived.status)
+                            val currentDbStatus = WarehouseItemStatus.fromRaw(dbStatus)
+                            if (derivedStatus == WarehouseItemStatus.FOR_SALE_INVALID && currentDbStatus != WarehouseItemStatus.FOR_SALE_INVALID) {
                                 invalidatedIds.add(summary.inventoryItemId)
-                            } else if (derived.status == "FOR_SALE" && dbStatus != "FOR_SALE") {
+                            } else if (derivedStatus == WarehouseItemStatus.FOR_SALE && currentDbStatus != WarehouseItemStatus.FOR_SALE) {
                                 healedIds.add(summary.inventoryItemId)
                             }
                             if (derived.storefrontStatus == "ERROR" && dbStorefrontStatus == "ACTIVE") {

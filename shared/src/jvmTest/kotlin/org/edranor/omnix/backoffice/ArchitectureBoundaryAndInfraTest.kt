@@ -55,17 +55,13 @@ class ArchitectureBoundaryAndInfraTest {
             ?: error("Could not locate commonMain/kotlin directory from ${File("").absolutePath}")
 
         val offending = mutableListOf<String>()
+        val jvmRefRegex = Regex("""\bjava[x]?\.""")
         commonMainRoot.walkTopDown()
             .filter { it.isFile && it.extension == "kt" }
             .forEach { file ->
                 file.readLines().forEachIndexed { idx, line ->
                     val trimmed = line.trim()
-                    if (trimmed.startsWith("import java.") ||
-                        trimmed.startsWith("import javax.") ||
-                        trimmed.contains("java.time.") ||
-                        trimmed.contains("java.io.") ||
-                        trimmed.contains("java.security.")
-                    ) {
+                    if (!trimmed.startsWith("//") && !trimmed.startsWith("*") && jvmRefRegex.containsMatchIn(trimmed)) {
                         offending += "${file.relativeTo(commonMainRoot).path}:${idx + 1}: $trimmed"
                     }
                 }
@@ -129,6 +125,22 @@ class ArchitectureBoundaryAndInfraTest {
         val map = PlatformCollections.createConcurrentMap<String, Int>()
         map["a"] = 1
         assertEquals(1, map["a"])
+
+        val set = PlatformCollections.createConcurrentSet<String>()
+        assertTrue(set.add("item_1"))
+        assertTrue("item_1" in set)
+
+        val hex = PlatformCrypto.randomHexId(10)
+        assertEquals(10, hex.length)
+        assertTrue(hex.all { it in '0'..'9' || it in 'a'..'f' })
+
+        val lock = org.edranor.omnix.backoffice.platform.PlatformLock()
+        assertEquals(42, lock.withLock { 42 })
+
+        assertEquals(
+            "Coins+%26+Stamps",
+            org.edranor.omnix.backoffice.platform.PlatformUrl.encodeQueryComponent("Coins & Stamps"),
+        )
 
         val temp = PlatformFiles.createTempFile("omnix-kmp-test-", ".txt")
         try {
@@ -208,6 +220,39 @@ class ArchitectureBoundaryAndInfraTest {
         assertTrue(
             offending.isEmpty(),
             "Core sync/backup/storage pipelines must log failures via BackofficeLogger / runCatchingNonFatal instead of silent catch blocks:\n${offending.joinToString("\n")}",
+        )
+    }
+
+    @Test
+    fun `SqliteDatabaseBackupManager avoids runBlocking and synchronized in suspend paths`() {
+        val sharedRoot = listOf(File("src"), File("shared/src"))
+            .firstOrNull { it.exists() && it.isDirectory }
+            ?: error("Could not locate shared/src directory from ${File("").absolutePath}")
+
+        val backupMgr = File(sharedRoot, "jvmMain/kotlin/org/edranor/omnix/backoffice/platform/SqliteDatabaseBackupManager.jvm.kt")
+        assertTrue(backupMgr.exists())
+        val text = backupMgr.readText()
+        assertTrue(!text.contains("runBlocking"), "SqliteDatabaseBackupManager must not use runBlocking")
+        assertTrue(text.contains("backupMutex.withLock"), "SqliteDatabaseBackupManager must serialize suspend backup/restore via Mutex")
+    }
+
+    @Test
+    fun `lifecycle status enums normalize wire and legacy values consistently`() {
+        assertEquals(
+            org.edranor.omnix.backoffice.storefront.domain.BackofficeListingStatus.ERROR,
+            org.edranor.omnix.backoffice.storefront.domain.BackofficeListingStatus.normalizeRemote("ACTIVE", hasNoImages = true),
+        )
+        assertEquals(
+            org.edranor.omnix.backoffice.storefront.domain.BackofficeListingStatus.RESERVED,
+            org.edranor.omnix.backoffice.storefront.domain.BackofficeListingStatus.normalizeRemote("reserved", hasNoImages = false),
+        )
+        assertTrue(org.edranor.omnix.backoffice.storefront.domain.BackofficeListingStatus.ACTIVE.isLiveOnStorefront)
+        assertTrue(org.edranor.omnix.backoffice.storefront.domain.BackofficeListingStatus.RESERVED.isLiveOnStorefront)
+
+        assertTrue(org.edranor.omnix.backoffice.storefront.domain.WarehouseItemStatus.FOR_SALE_VALIDATION.isForSaleLike)
+        assertEquals(
+            org.edranor.omnix.backoffice.storefront.domain.WarehouseItemStatus.FOR_SALE_INVALID,
+            org.edranor.omnix.backoffice.storefront.domain.WarehouseItemStatus.FOR_SALE_VALIDATION.normalized(),
         )
     }
 }

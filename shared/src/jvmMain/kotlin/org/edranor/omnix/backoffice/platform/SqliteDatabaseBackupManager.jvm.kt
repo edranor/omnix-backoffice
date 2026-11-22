@@ -20,6 +20,8 @@ package org.edranor.omnix.backoffice.platform
 import app.cash.sqldelight.db.SqlDriver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.edranor.omnix.backoffice.util.BackofficeLogger
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
@@ -46,7 +48,8 @@ class SqliteDatabaseBackupManager(
     private val directoryReachabilityProbe: (File) -> Boolean = { BackupStorageTopologyClassifier.defaultIsDirectoryReachable(it) },
 ) : DatabaseBackupController {
 
-    private val lock = Any()
+    private val dirLock = Any()
+    private val backupMutex = Mutex()
     private val defaultBackupDir: File = backupDir
     private val topologyClassifier = BackupStorageTopologyClassifier(
         dbFile = dbFile,
@@ -74,7 +77,7 @@ class SqliteDatabaseBackupManager(
         get() = defaultBackupDir.absolutePath
 
     override fun setAutoBackupDirectory(directoryPath: String?) {
-        synchronized(lock) {
+        synchronized(dirLock) {
             val trimmed = directoryPath?.trim().orEmpty()
             if (trimmed.isEmpty()) {
                 activeBackupDir = defaultBackupDir
@@ -118,9 +121,9 @@ class SqliteDatabaseBackupManager(
         destinationPath: String,
         encrypt: Boolean,
         includeWarehouseDatabases: Boolean,
-    ): Result<BackupFileInfo> = withContext(Dispatchers.IO) {
-        synchronized(lock) {
-            createBackupSync(
+    ): Result<BackupFileInfo> = backupMutex.withLock {
+        withContext(Dispatchers.IO) {
+            createBackupInternal(
                 destFile = File(expandUserHome(destinationPath.trim())),
                 encrypt = encrypt,
                 includeWarehouseDatabases = includeWarehouseDatabases,
@@ -141,15 +144,15 @@ class SqliteDatabaseBackupManager(
         intervalHours: Int,
         maxRetained: Int,
         includeWarehouseDatabases: Boolean,
-    ): Result<BackupFileInfo?> = withContext(Dispatchers.IO) {
-        synchronized(lock) {
+    ): Result<BackupFileInfo?> = backupMutex.withLock {
+        withContext(Dispatchers.IO) {
             try {
                 val configuredDir = activeBackupDir
                 val isCustomDir = !isSameCanonicalFile(configuredDir, defaultBackupDir)
                 val encCfg = encryptionConfig
 
                 if (isCustomDir && encCfg == null) {
-                    return@synchronized Result.failure(
+                    return@withContext Result.failure(
                         IllegalStateException(
                             "Automated backups outside the default local app-data folder require backup encryption.",
                         ),
@@ -172,18 +175,18 @@ class SqliteDatabaseBackupManager(
                         extension = ".omnixbak",
                     )
                     val created = if (targetFile != null) {
-                        val res = createBackupSync(
+                        val res = createBackupInternal(
                             destFile = targetFile,
                             encrypt = true,
                             includeWarehouseDatabases = includeWarehouseDatabases,
                         )
-                        if (res.isFailure) return@synchronized Result.failure(res.exceptionOrNull()!!)
+                        if (res.isFailure) return@withContext Result.failure(res.exceptionOrNull()!!)
                         res.getOrNull()
                     } else {
                         null
                     }
                     pruneOldAutoBackups(defaultBackupDir, cleanRetained)
-                    return@synchronized Result.success(created)
+                    return@withContext Result.success(created)
                 }
 
                 lastDisconnectedFallback = false
@@ -202,12 +205,12 @@ class SqliteDatabaseBackupManager(
                 )
 
                 val created: BackupFileInfo? = if (targetFile != null) {
-                    val res = createBackupSync(
+                    val res = createBackupInternal(
                         destFile = targetFile,
                         encrypt = useEncryption,
                         includeWarehouseDatabases = effectiveIncludeWarehouse,
                     )
-                    if (res.isFailure) return@synchronized Result.failure(res.exceptionOrNull()!!)
+                    if (res.isFailure) return@withContext Result.failure(res.exceptionOrNull()!!)
                     res.getOrNull()
                 } else {
                     null
@@ -224,8 +227,8 @@ class SqliteDatabaseBackupManager(
     }
 
     override suspend fun createSafetySnapshot(prefix: String): Result<BackupFileInfo> =
-        withContext(Dispatchers.IO) {
-            synchronized(lock) {
+        backupMutex.withLock {
+            withContext(Dispatchers.IO) {
                 val isCustomDir = !isSameCanonicalFile(activeBackupDir, defaultBackupDir)
                 val targetDir = if (isCustomDir && !directoryReachabilityProbe(activeBackupDir)) {
                     defaultBackupDir
@@ -241,7 +244,7 @@ class SqliteDatabaseBackupManager(
                     .replace(Regex("[^A-Za-z0-9._-]"), "-")
                 val stamp = SNAPSHOT_FORMATTER.format(Instant.now())
                 val dest = File(targetDir, "$safePrefix-$stamp$ext")
-                createBackupSync(
+                createBackupInternal(
                     destFile = dest,
                     encrypt = useEncryption,
                     includeWarehouseDatabases = false,
@@ -250,15 +253,15 @@ class SqliteDatabaseBackupManager(
         }
 
     override suspend fun listLocalBackups(): List<BackupFileInfo> =
-        withContext(Dispatchers.IO) {
-            synchronized(lock) {
+        backupMutex.withLock {
+            withContext(Dispatchers.IO) {
                 val isCustomDir = !isSameCanonicalFile(activeBackupDir, defaultBackupDir)
                 val dir = if (isCustomDir && !directoryReachabilityProbe(activeBackupDir)) {
                     defaultBackupDir
                 } else {
                     activeBackupDir
                 }
-                if (!dir.exists() || !dir.isDirectory) return@synchronized emptyList()
+                if (!dir.exists() || !dir.isDirectory) return@withContext emptyList()
                 dir.listFiles()
                     ?.filter { it.isFile && !it.name.startsWith(".") && isSupportedBackupFileName(it.name) }
                     ?.sortedByDescending { it.lastModified() }
@@ -292,9 +295,9 @@ class SqliteDatabaseBackupManager(
         passphrase: CharArray?,
         restoreWarehouseDatabases: Boolean,
         warehouseRestoreTargetDir: String?,
-    ): Result<BackupValidationResult> = withContext(Dispatchers.IO) {
-        synchronized(lock) {
-            restoreFromBackupSync(
+    ): Result<BackupValidationResult> = backupMutex.withLock {
+        withContext(Dispatchers.IO) {
+            restoreFromBackupInternal(
                 backupFile = File(expandUserHome(backupPath.trim())),
                 passphrase = passphrase,
                 restoreWarehouseDatabases = restoreWarehouseDatabases,
@@ -306,8 +309,8 @@ class SqliteDatabaseBackupManager(
     override suspend fun computeBackupHealth(
         lastExternalEncryptedEpochMs: Long?,
         vaultLastUploadedEpochMs: Long?,
-    ): BackupHealthSummary = withContext(Dispatchers.IO) {
-        synchronized(lock) {
+    ): BackupHealthSummary = backupMutex.withLock {
+        withContext(Dispatchers.IO) {
             val nowMs = System.currentTimeMillis()
             val topology = classifyDirectoryTopology(
                 if (isSameCanonicalFile(activeBackupDir, defaultBackupDir)) null else activeBackupDir.absolutePath,
@@ -436,7 +439,7 @@ class SqliteDatabaseBackupManager(
         return latestCopied?.let(::toBackupFileInfo)
     }
 
-    private fun createBackupSync(
+    private suspend fun createBackupInternal(
         destFile: File,
         encrypt: Boolean,
         includeWarehouseDatabases: Boolean,
@@ -501,9 +504,8 @@ class SqliteDatabaseBackupManager(
 
             val warehouseSnapshots = if (includeWarehouseDatabases && warehouseGateway != null) {
                 val whStage = File(stagingDir, "warehouse")
-                val whRes = kotlinx.coroutines.runBlocking {
-                    warehouseGateway.snapshotConnectedDatabasePaths(whStage.absolutePath)
-                }.map { paths -> paths.map(::File) }
+                val whRes = warehouseGateway.snapshotConnectedDatabasePaths(whStage.absolutePath)
+                    .map { paths -> paths.map(::File) }
                 if (whRes.isFailure) {
                     return Result.failure(
                         IllegalStateException(
@@ -555,7 +557,7 @@ class SqliteDatabaseBackupManager(
     private fun verifySqliteIntegrity(file: File) =
         SqliteBackupIntegrityHelper.verifySqliteIntegrity(file)
 
-    private fun restoreFromBackupSync(
+    private suspend fun restoreFromBackupInternal(
         backupFile: File,
         passphrase: CharArray?,
         restoreWarehouseDatabases: Boolean,
@@ -615,7 +617,7 @@ class SqliteDatabaseBackupManager(
             val encCfg = encryptionConfig
             val encryptSafety = encCfg != null && (!isSameCanonicalFile(safetyDir, defaultBackupDir) || encCfg.encryptLocalSnapshots)
             val safetyExt = if (encryptSafety) ".omnixbak" else ".db"
-            val safetyRes = createBackupSync(
+            val safetyRes = createBackupInternal(
                 destFile = File(safetyDir, "backoffice-pre-restore-$stamp$safetyExt"),
                 encrypt = encryptSafety,
                 includeWarehouseDatabases = false,

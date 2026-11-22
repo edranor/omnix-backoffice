@@ -481,12 +481,12 @@ internal class FulfillmentDocumentCoordinator(
             .replace("{storeName}", storeName)
 
         val encSub = try {
-            java.net.URLEncoder.encode(resolvedSubject, "UTF-8").replace("+", "%20")
+            org.edranor.omnix.backoffice.platform.PlatformUrl.encodeQueryComponent(resolvedSubject).replace("+", "%20")
         } catch (_: Exception) {
             "Enquiry"
         }
         val encBody = try {
-            java.net.URLEncoder.encode(resolvedBody, "UTF-8").replace("+", "%20")
+            org.edranor.omnix.backoffice.platform.PlatformUrl.encodeQueryComponent(resolvedBody).replace("+", "%20")
         } catch (_: Exception) {
             ""
         }

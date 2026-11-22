@@ -94,7 +94,7 @@ internal class WarehouseRowMapper(
         val countryCode = rs.getString("country_code")
         val countryName = rs.getString("country_name")
 
-        val rawStatus = rs.getString("status") ?: "OWNED"
+        val rawStatus = rs.getString("status") ?: WarehouseItemStatus.OWNED.name
         val sfStatus = rs.getString("listing_status")
         val storageLocation = try {
             rs.getString("storage_location")?.takeIf { it.isNotBlank() }
@@ -103,11 +103,11 @@ internal class WarehouseRowMapper(
             null
         }
         // If an item has zero or missing asking price on migration/warehouse without active listing, it must be flagged FOR_SALE_INVALID
-        val normalizedRawStatus = if (rawStatus == "FOR_SALE_VALIDATION") WarehouseItemStatus.FOR_SALE_INVALID.name else rawStatus
-        val effectiveStatus = if ((normalizedRawStatus == "FOR_SALE" || normalizedRawStatus == WarehouseItemStatus.FOR_SALE_INVALID.name) && (askingPrice == null || askingPrice <= 0.0) && sfStatus != "ACTIVE") {
+        val parsedStatus = WarehouseItemStatus.fromRaw(rawStatus)?.normalized()
+        val effectiveStatus = if (parsedStatus != null && parsedStatus.isForSaleLike && (askingPrice == null || askingPrice <= 0.0) && sfStatus != "ACTIVE") {
             WarehouseItemStatus.FOR_SALE_INVALID.name
         } else {
-            normalizedRawStatus
+            parsedStatus?.name ?: rawStatus
         }
 
         val purchasePrice = try {

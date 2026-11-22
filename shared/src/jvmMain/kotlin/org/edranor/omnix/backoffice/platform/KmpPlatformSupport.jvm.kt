@@ -21,6 +21,7 @@ import org.edranor.omnix.backoffice.util.BackofficeLogEntry
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.net.URLEncoder
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -31,8 +32,22 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantLock
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+
+actual class PlatformLock actual constructor() {
+    private val lock = ReentrantLock()
+
+    actual fun <T> withLock(block: () -> T): T {
+        lock.lock()
+        try {
+            return block()
+        } finally {
+            lock.unlock()
+        }
+    }
+}
 
 actual object PlatformCrypto {
     private val secureRandom = SecureRandom()
@@ -47,6 +62,11 @@ actual object PlatformCrypto {
 
     actual fun secureRandomBytes(size: Int): ByteArray =
         ByteArray(size).also { secureRandom.nextBytes(it) }
+
+    actual fun randomHexId(length: Int): String {
+        val byteLen = (length + 1) / 2
+        return secureRandomBytes(byteLen).joinToString("") { "%02x".format(it) }.take(length)
+    }
 }
 
 actual object PlatformTime {
@@ -102,6 +122,13 @@ actual object PlatformTime {
 
 actual object PlatformCollections {
     actual fun <K : Any, V : Any> createConcurrentMap(): MutableMap<K, V> = ConcurrentHashMap()
+
+    actual fun <T : Any> createConcurrentSet(): MutableSet<T> = ConcurrentHashMap.newKeySet()
+}
+
+actual object PlatformUrl {
+    actual fun encodeQueryComponent(value: String): String =
+        URLEncoder.encode(value, Charsets.UTF_8.name())
 }
 
 actual object PlatformFiles {

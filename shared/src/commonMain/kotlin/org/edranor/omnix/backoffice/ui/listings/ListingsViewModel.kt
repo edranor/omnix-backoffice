@@ -95,7 +95,7 @@ class ListingsViewModel(
     private val _uiState = MutableStateFlow(ListingsUiState())
     val uiState: StateFlow<ListingsUiState> = _uiState.asStateFlow()
     private val publishMutex = Mutex()
-    private val attemptedWarehouseEnrichmentIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val attemptedWarehouseEnrichmentIds = org.edranor.omnix.backoffice.platform.PlatformCollections.createConcurrentSet<String>()
 
     fun close() {
         viewModelScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()

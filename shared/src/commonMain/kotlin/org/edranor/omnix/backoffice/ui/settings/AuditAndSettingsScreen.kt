@@ -255,7 +255,7 @@ internal fun formatKeyFingerprint(rawKey: String): String? {
 }
 
 internal fun buildPulsePairingUri(name: String, url: String, token: String): String {
-    fun enc(value: String): String = java.net.URLEncoder.encode(value, Charsets.UTF_8.name())
+    fun enc(value: String): String = org.edranor.omnix.backoffice.platform.PlatformUrl.encodeQueryComponent(value)
     val cleanName = name.trim().ifBlank { "Omnix Storefront" }
     val cleanUrl = url.trim().removeSuffix("/")
     val cleanToken = token.trim()

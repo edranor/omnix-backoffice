@@ -26,10 +26,15 @@ interface BackofficeCloseable {
     fun close()
 }
 
+expect class PlatformLock() {
+    fun <T> withLock(block: () -> T): T
+}
+
 expect object PlatformCrypto {
     fun sha256Hex(bytes: ByteArray): String
     fun sha256Hex(text: String): String
     fun secureRandomBytes(size: Int): ByteArray
+    fun randomHexId(length: Int): String
 }
 
 expect object PlatformTime {
@@ -47,6 +52,11 @@ expect object PlatformTime {
 
 expect object PlatformCollections {
     fun <K : Any, V : Any> createConcurrentMap(): MutableMap<K, V>
+    fun <T : Any> createConcurrentSet(): MutableSet<T>
+}
+
+expect object PlatformUrl {
+    fun encodeQueryComponent(value: String): String
 }
 
 expect object PlatformFiles {

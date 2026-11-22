@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.database.Storefront_listing
+import org.edranor.omnix.backoffice.platform.PlatformCrypto
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.SaveListingParams
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
@@ -199,16 +200,8 @@ internal class StorefrontCatalogSyncService(
         return reconciledCount
     }
 
-    private fun normalizeRemoteListingStatus(rawStatusInput: String, hasNoImages: Boolean): String {
-        val rawStatus = rawStatusInput.uppercase()
-        if (hasNoImages && rawStatus in listOf("ACTIVE", "QUEUED", "FOR_SALE")) {
-            return "ERROR"
-        }
-        return when (rawStatus) {
-            "ACTIVE", "RESERVED", "SOLD", "ENDED", "QUEUED", "ERROR" -> rawStatus
-            else -> "ACTIVE"
-        }
-    }
+    private fun normalizeRemoteListingStatus(rawStatusInput: String, hasNoImages: Boolean): String =
+        BackofficeListingStatus.normalizeRemote(rawStatusInput, hasNoImages).name
 
     private fun buildNormalizedRemotePayload(
         itemId: String,
@@ -599,7 +592,7 @@ internal class StorefrontCatalogSyncService(
     }
 
     private fun resolveRemoteListingId(remoteId: String, localFallback: String?): String =
-        remoteId.ifBlank { localFallback ?: "lst_${java.util.UUID.randomUUID().toString().take(10)}" }
+        remoteId.ifBlank { localFallback ?: "lst_${PlatformCrypto.randomHexId(10)}" }
 
     private fun persistPublishedListing(
         prep: PreparedLocalPush,

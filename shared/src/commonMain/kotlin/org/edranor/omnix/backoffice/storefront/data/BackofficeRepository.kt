@@ -24,6 +24,7 @@ import org.edranor.omnix.backoffice.database.Storefront_listing
 import org.edranor.omnix.backoffice.database.Storefront_reservation
 import org.edranor.omnix.backoffice.database.Sync_event_log
 import org.edranor.omnix.backoffice.platform.BackupEncryptionConfig
+import org.edranor.omnix.backoffice.platform.PlatformLock
 import org.edranor.omnix.backoffice.storefront.domain.EmailTemplatesConfig
 import org.edranor.omnix.backoffice.storefront.domain.PluginStateDto
 import org.edranor.omnix.backoffice.storefront.domain.ReservationStatus
@@ -106,7 +107,7 @@ class BackofficeRepository(
 ) {
     private val queries = db.backofficeDatabaseQueries
     private val json = BackofficeJson.Default
-    private val writeLock = java.util.concurrent.locks.ReentrantLock()
+    private val writeLock = PlatformLock()
 
     private val settingsStore = BackofficeSettingsStore(
         db = db,
@@ -142,14 +143,7 @@ class BackofficeRepository(
         }
     }
 
-    fun <T> withWriteLock(block: () -> T): T {
-        writeLock.lock()
-        try {
-            return block()
-        } finally {
-            writeLock.unlock()
-        }
-    }
+    fun <T> withWriteLock(block: () -> T): T = writeLock.withLock(block)
 
     fun transaction(block: () -> Unit) {
         withWriteLock {

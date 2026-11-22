@@ -723,14 +723,34 @@ data class PulseQrPairingPayload(
 enum class BackofficeListingStatus {
     DRAFT, QUEUED, ACTIVE, RESERVED, SOLD, ENDED, ERROR;
 
+    val isLiveOnStorefront: Boolean
+        get() = this == ACTIVE || this == RESERVED
+
     companion object {
         fun fromRaw(raw: String?): BackofficeListingStatus? =
             raw?.trim()?.uppercase()?.let { norm -> entries.firstOrNull { it.name == norm } }
+
+        fun normalizeRemote(raw: String?, hasNoImages: Boolean): BackofficeListingStatus {
+            val parsed = fromRaw(raw)
+            if (hasNoImages && (parsed == ACTIVE || parsed == QUEUED || raw?.trim()?.equals("FOR_SALE", ignoreCase = true) == true)) {
+                return ERROR
+            }
+            return when (parsed) {
+                ACTIVE, RESERVED, SOLD, ENDED, QUEUED, ERROR -> parsed
+                else -> ACTIVE
+            }
+        }
     }
 }
 
 enum class WarehouseItemStatus {
     FOR_SALE, FOR_SALE_INVALID, FOR_SALE_VALIDATION, RESERVED, SOLD, OWNED;
+
+    val isForSaleLike: Boolean
+        get() = this == FOR_SALE || this == FOR_SALE_INVALID || this == FOR_SALE_VALIDATION
+
+    fun normalized(): WarehouseItemStatus =
+        if (this == FOR_SALE_VALIDATION) FOR_SALE_INVALID else this
 
     companion object {
         fun fromRaw(raw: String?): WarehouseItemStatus? =

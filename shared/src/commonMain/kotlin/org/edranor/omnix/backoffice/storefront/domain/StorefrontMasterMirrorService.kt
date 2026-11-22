@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import org.edranor.omnix.backoffice.platform.BackupStorageTopology
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
+import org.edranor.omnix.backoffice.platform.PlatformFiles
 import org.edranor.omnix.backoffice.platform.sha256Hex
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
@@ -364,15 +365,15 @@ internal class StorefrontMasterMirrorService(
                 val lastVaultMs = repository.getVaultLastUploadedEpochMs() ?: 0L
                 val nowMs = System.currentTimeMillis()
                 if ((nowMs - lastVaultMs) >= 24L * 3_600_000L) {
-                    val tempVaultFile = java.nio.file.Files.createTempFile("omnix-vault-", ".omnixbak").toFile()
+                    val tempVaultPath = PlatformFiles.createTempFile("omnix-vault-", ".omnixbak")
                     try {
                         val snapRes = controller.createBackup(
-                            destinationPath = tempVaultFile.absolutePath,
+                            destinationPath = tempVaultPath,
                             encrypt = true,
                             includeWarehouseDatabases = false,
                         )
-                        if (snapRes.isSuccess && tempVaultFile.exists()) {
-                            val bytes = tempVaultFile.readBytes()
+                        if (snapRes.isSuccess && PlatformFiles.exists(tempVaultPath)) {
+                            val bytes = PlatformFiles.readBytes(tempVaultPath)
                             val upRes = apiClient.uploadVaultBackup(
                                 baseUrl = baseUrl,
                                 token = token,
@@ -387,7 +388,7 @@ internal class StorefrontMasterMirrorService(
                             }
                         }
                     } finally {
-                        tempVaultFile.delete()
+                        PlatformFiles.deleteIfExists(tempVaultPath)
                     }
                 }
             }
