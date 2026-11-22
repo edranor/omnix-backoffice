@@ -230,7 +230,8 @@ internal object PdfTempFileManager {
             if (f.isFile && f.lastModified() < cutoff) {
                 try {
                     f.delete()
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    org.edranor.omnix.backoffice.util.BackofficeLogger.warn("PdfDocumentSupport", "Failed to delete stale temp PDF '${f.name}': ${e.message ?: e::class.simpleName}", e)
                 }
             }
         }

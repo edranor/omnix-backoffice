@@ -62,7 +62,8 @@ class JvmPlatformFilePicker internal constructor(
                 f.parentFile?.exists() == true -> f.parentFile
                 else -> null
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            org.edranor.omnix.backoffice.util.BackofficeLogger.warn("PlatformFilePicker", "Failed to resolve initial directory '$initialPath': ${e.message ?: e::class.simpleName}", e)
             null
         }
     }
@@ -80,7 +81,8 @@ class JvmPlatformFilePicker internal constructor(
                 dialog.directory = if (f.isDirectory) f.absolutePath else f.parent
                 if (!f.isDirectory) dialog.file = f.name
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            org.edranor.omnix.backoffice.util.BackofficeLogger.warn("PlatformFilePicker", "Failed to configure dialog initial path '$initialPath': ${e.message ?: e::class.simpleName}", e)
         }
     }
 
@@ -285,9 +287,11 @@ class JvmPlatformFilePicker internal constructor(
                     exitCode == 0 || exitCode == 1 || exitCode == 5 -> NativePickerOutcome.Cancelled
                     else -> NativePickerOutcome.Unavailable
                 }
-            } catch (_: IOException) {
+            } catch (e: IOException) {
+                org.edranor.omnix.backoffice.util.BackofficeLogger.warn("PlatformFilePicker", "Native directory picker I/O unavailable: ${e.message ?: e::class.simpleName}", e)
                 NativePickerOutcome.Unavailable
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                org.edranor.omnix.backoffice.util.BackofficeLogger.warn("PlatformFilePicker", "Native directory picker failed: ${e.message ?: e::class.simpleName}", e)
                 NativePickerOutcome.Unavailable
             }
         }
@@ -308,7 +312,8 @@ class JvmPlatformFilePicker internal constructor(
                 } else {
                     NativePickerOutcome.Cancelled
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                org.edranor.omnix.backoffice.util.BackofficeLogger.warn("PlatformFilePicker", "macOS native directory picker failed: ${e.message ?: e::class.simpleName}", e)
                 NativePickerOutcome.Unavailable
             } finally {
                 if (previousProp == null) {
@@ -335,7 +340,8 @@ class JvmPlatformFilePicker internal constructor(
                 } else {
                     null
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                org.edranor.omnix.backoffice.util.BackofficeLogger.warn("PlatformFilePicker", "Swing fallback directory picker failed: ${e.message ?: e::class.simpleName}", e)
                 null
             }
         }

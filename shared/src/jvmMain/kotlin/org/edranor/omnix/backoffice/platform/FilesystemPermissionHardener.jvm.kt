@@ -95,7 +95,8 @@ object FilesystemPermissionHardener {
             for (systemName in listOf("NT AUTHORITY\\SYSTEM", "SYSTEM")) {
                 val sysPrincipal = try {
                     lookup.lookupPrincipalByName(systemName)
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    org.edranor.omnix.backoffice.util.BackofficeLogger.warn("FilesystemPermissionHardener", "Principal lookup skipped for '$systemName': ${e.message ?: e::class.simpleName}", e)
                     null
                 }
                 if (sysPrincipal != null && sysPrincipal != owner) {

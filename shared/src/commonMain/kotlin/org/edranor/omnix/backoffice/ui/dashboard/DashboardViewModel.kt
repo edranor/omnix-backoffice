@@ -46,6 +46,8 @@ import org.edranor.omnix.backoffice.storefront.domain.formatActivityEventSummary
 import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
 import org.edranor.omnix.backoffice.ui.fulfillment.buildReservationGroups
 import org.edranor.omnix.backoffice.ui.fulfillment.isInquiryActionableUnread
+import org.edranor.omnix.backoffice.util.BackofficeLogger
+import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 
 data class DashboardUiState(
@@ -102,7 +104,7 @@ class DashboardViewModel(
 
     private suspend fun computeBackupHealthSafe(): BackupHealthSummary? {
         val controller = backupController ?: return null
-        return try {
+        return runCatchingNonFatal("DashboardViewModel", "Failed to compute backup health", null) {
             controller.setEncryptionConfig(repository.loadBackupEncryptionConfig())
             controller.setAutoBackupDirectory(repository.getSetting(BackofficeSettingKeys.AUTO_BACKUP_DIR)?.ifBlank { null })
             val result = controller.computeBackupHealth(
@@ -111,16 +113,14 @@ class DashboardViewModel(
             )
             lastBackupHealthCheckMs = System.currentTimeMillis()
             result
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
         }
     }
 
     fun refreshLocalStatus(includeBackupHealth: Boolean = false) {
         viewModelScope.launch(ioDispatcher) {
-            val daemonPaused = try { repository.isDaemonPaused() } catch (_: Exception) { false }
+            val daemonPaused = runCatchingNonFatal("DashboardViewModel", "Failed to read daemon pause state", false) {
+                repository.isDaemonPaused()
+            }
             try {
                 val configuredPath = repository.getSetting(BackofficeSettingKeys.WAREHOUSE_DB_PATH)
                 if (!configuredPath.isNullOrBlank()) {
@@ -171,7 +171,8 @@ class DashboardViewModel(
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                BackofficeLogger.warn("DashboardViewModel", "Local status refresh failed: ${e.message ?: e::class.simpleName}", e)
                 _uiState.update { current ->
                     current.copy(
                         isDaemonRunning = !daemonPaused,
@@ -232,12 +233,8 @@ class DashboardViewModel(
                     .map { it.inventory_item_id }
                 val batchLookupIds = (missingPriceIds + eventItemIds).distinct()
                 val batchWhItems = if (warehouseAvailable && batchLookupIds.isNotEmpty()) {
-                    try {
+                    runCatchingNonFatal("DashboardViewModel", "Failed to batch-load warehouse items for dashboard", emptyMap()) {
                         warehouseGateway.getItemsByIds(batchLookupIds)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        emptyMap()
                     }
                 } else {
                     emptyMap()
@@ -250,16 +247,12 @@ class DashboardViewModel(
 
                 val activeIds = activeListings.map { it.inventory_item_id }.toSet()
                 val exceptionsInWarehouse = if (warehouseAvailable) {
-                    try {
+                    runCatchingNonFatal("DashboardViewModel", "Failed to count warehouse validation exceptions", 0) {
                         warehouseGateway.getItemsForSale().count {
                             it.status == WarehouseItemStatus.FOR_SALE_INVALID.name &&
                                 !activeIds.contains(it.inventoryItemId) &&
                                 it.storefrontStatus != "ACTIVE"
                         }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        0
                     }
                 } else 0
 
@@ -340,19 +333,16 @@ class DashboardViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val daemonPaused = try {
+                BackofficeLogger.warn("DashboardViewModel", "Dashboard refresh failed: ${e.message ?: e::class.simpleName}", e)
+                val daemonPaused = runCatchingNonFatal("DashboardViewModel", "Failed to read daemon pause setting after refresh error", false) {
                     repository.getSetting(BackofficeSettingKeys.SYNC_DAEMON_PAUSED)?.trim()?.toBooleanStrictOrNull() ?: false
-                } catch (_: Exception) {
-                    false
                 }
-                val dbAvail = try {
+                val dbAvail = runCatchingNonFatal("DashboardViewModel", "Failed to check warehouse availability after refresh error", false) {
                     warehouseGateway.isAvailable()
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (_: Exception) {
-                    false
                 }
-                val dbNames = try { warehouseGateway.getResolvedDatabaseNames() } catch (_: Exception) { emptyList() }
+                val dbNames = runCatchingNonFatal("DashboardViewModel", "Failed to list warehouse DB names after refresh error", emptyList()) {
+                    warehouseGateway.getResolvedDatabaseNames()
+                }
                 _uiState.update { current ->
                     current.copy(
                         isLoading = false,

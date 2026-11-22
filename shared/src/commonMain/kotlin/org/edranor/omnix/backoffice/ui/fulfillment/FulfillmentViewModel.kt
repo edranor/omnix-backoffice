@@ -132,15 +132,12 @@ class FulfillmentViewModel(
             val sfToken = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
             if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank()) {
                 if (repository.getSetting(BackofficeSettingKeys.STOREFRONT_NAME).isNullOrBlank()) {
-                    try {
+                    org.edranor.omnix.backoffice.util.runCatchingNonFatal("FulfillmentViewModel", "Failed to preload storefront config during refresh", Unit) {
                         val config = apiClient.getStorefrontConfig(sfUrl, sfToken).getOrNull()
                         if (config != null) {
                             repository.setSetting(BackofficeSettingKeys.STOREFRONT_NAME, config.branding.storeName)
                             repository.setSetting(BackofficeSettingKeys.STOREFRONT_TAGLINE, config.branding.tagline)
                         }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
                     }
                 }
                 val polled = orchestrator?.pollSyncUpdates(sfUrl, sfToken)?.getOrDefault(0) ?: 0

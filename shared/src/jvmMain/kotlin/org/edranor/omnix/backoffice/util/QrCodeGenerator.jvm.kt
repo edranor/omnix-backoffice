@@ -33,7 +33,8 @@ actual fun generateQrCodeMatrix(content: String, size: Int): Array<BooleanArray>
         Array(bitMatrix.height) { y ->
             BooleanArray(bitMatrix.width) { x -> bitMatrix.get(x, y) }
         }
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        BackofficeLogger.warn("QrCodeGenerator", "Failed to encode QR code matrix: ${e.message ?: e::class.simpleName}", e)
         null
     }
 }

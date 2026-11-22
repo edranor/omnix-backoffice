@@ -18,6 +18,7 @@
 package org.edranor.omnix.backoffice.platform
 
 import org.edranor.omnix.backoffice.util.BackofficeLogEntry
+import org.edranor.omnix.backoffice.util.BackofficeLogger
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -90,7 +91,8 @@ actual object PlatformTime {
     actual fun addDaysToLocalDateIso(baseIsoDate: String?, days: Long): String {
         val base = try {
             if (!baseIsoDate.isNullOrBlank()) LocalDate.parse(baseIsoDate.take(10)) else LocalDate.now()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            BackofficeLogger.warn("PlatformTime", "Invalid ISO date '$baseIsoDate' in addDaysToLocalDateIso: ${e.message ?: e::class.simpleName}", e)
             LocalDate.now()
         }
         return base.plusDays(days).toString()
@@ -101,7 +103,8 @@ actual object PlatformTime {
             val start = LocalDate.parse(startIsoDate.take(10))
             val end = LocalDate.parse(endIsoDate.take(10))
             ChronoUnit.DAYS.between(start, end)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            BackofficeLogger.warn("PlatformTime", "Invalid ISO dates ('$startIsoDate', '$endIsoDate') in daysBetweenLocalDates: ${e.message ?: e::class.simpleName}", e)
             null
         }
 
@@ -115,7 +118,8 @@ actual object PlatformTime {
             Instant.ofEpochMilli(epochMs)
                 .atZone(java.time.ZoneId.systemDefault())
                 .format(localDisplayFormatter)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            BackofficeLogger.warn("PlatformTime", "Failed to format epoch $epochMs: ${e.message ?: e::class.simpleName}", e)
             epochMs.toString()
         }
 }
@@ -172,7 +176,8 @@ actual object PlatformFiles {
     actual fun deleteIfExists(path: String) {
         try {
             File(path).delete()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            BackofficeLogger.warn("PlatformFiles", "Failed to delete file '$path': ${e.message ?: e::class.simpleName}", e)
         }
     }
 

@@ -103,7 +103,8 @@ fun main(args: Array<String>) {
         val autoBackupDir = repository.getSetting(BackofficeSettingKeys.AUTO_BACKUP_DIR)?.trim().orEmpty()
         try {
             backupManager.setAutoBackupDirectory(autoBackupDir.ifBlank { null })
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            org.edranor.omnix.backoffice.util.BackofficeLogger.warn("DesktopMain", "Invalid auto-backup directory '$autoBackupDir': ${e.message ?: e::class.simpleName}", e)
         }
         val autoBackupEnabled = repository.getSetting(BackofficeSettingKeys.AUTO_BACKUP_ENABLED)
             ?.trim()
@@ -314,7 +315,8 @@ private data class InitialWindowBounds(
 private fun resolveInitialWindowBounds(repository: BackofficeRepository): InitialWindowBounds {
     val maxBounds = try {
         GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        org.edranor.omnix.backoffice.util.BackofficeLogger.warn("DesktopMain", "Failed to query GraphicsEnvironment maximumWindowBounds: ${e.message ?: e::class.simpleName}", e)
         null
     }
     val screenW = maxBounds?.width ?: 1600
@@ -404,7 +406,8 @@ private fun persistWindowBoundsSnapshot(repository: BackofficeRepository, bounds
                 repository.setSetting(BackofficeSettingKeys.WINDOW_Y_DP, bounds.yDp.toString())
             }
         }
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        org.edranor.omnix.backoffice.util.BackofficeLogger.warn("DesktopMain", "Failed to persist window bounds snapshot: ${e.message ?: e::class.simpleName}", e)
     }
 }
 
@@ -418,7 +421,8 @@ private fun notifyExistingDaemonInstance(): Boolean {
         val code = connection.responseCode
         connection.disconnect()
         code == 200
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        org.edranor.omnix.backoffice.util.BackofficeLogger.warn("DesktopMain", "Existing daemon wakeup check failed: ${e.message ?: e::class.simpleName}", e)
         false
     }
 }

@@ -381,7 +381,8 @@ class BackofficeLocalApiServer(
                 call.receive<SyncAckRequest>()
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                org.edranor.omnix.backoffice.util.BackofficeLogger.warn("BackofficeLocalApiServer", "Invalid /api/v1/sync/ack payload: ${e.message ?: e::class.simpleName}", e)
                 call.respond(HttpStatusCode.BadRequest, mapOf("error" to "Invalid cursor payload"))
                 return@post
             }

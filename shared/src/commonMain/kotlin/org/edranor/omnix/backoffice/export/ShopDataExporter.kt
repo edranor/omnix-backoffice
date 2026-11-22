@@ -94,10 +94,8 @@ class ShopDataExporter(
         val bundleDir = PlatformFiles.resolveChild(rawBaseDir, bundleName)
         PlatformFiles.mkdirs(bundleDir)
 
-        val whAvailable = try {
+        val whAvailable = org.edranor.omnix.backoffice.util.runCatchingNonFatal("ShopDataExporter", "Failed to check warehouse availability", false) {
             warehouseGateway.isAvailable()
-        } catch (_: Exception) {
-            false
         }
 
         val config = repository.getStorefrontConfigSnapshot()
@@ -110,10 +108,8 @@ class ShopDataExporter(
         val hashToItemDetails = mutableMapOf<String, Pair<ListingItemDetails?, Double?>>()
 
         val whById = if (whAvailable && listings.isNotEmpty()) {
-            try {
+            org.edranor.omnix.backoffice.util.runCatchingNonFatal("ShopDataExporter", "Failed to batch-load warehouse items for export", emptyMap()) {
                 warehouseGateway.getItemsByIds(listings.map { it.inventory_item_id })
-            } catch (_: Exception) {
-                emptyMap()
             }
         } else {
             emptyMap()
@@ -133,10 +129,8 @@ class ShopDataExporter(
 
         if (options.includeImages && itemImageHashes.isNotEmpty()) {
             val whImageBytesByHash = if (whAvailable) {
-                try {
+                org.edranor.omnix.backoffice.util.runCatchingNonFatal("ShopDataExporter", "Failed to batch-load warehouse images for export", emptyMap()) {
                     warehouseGateway.getImageBytesBatch(itemImageHashes.toList())
-                } catch (_: Exception) {
-                    emptyMap()
                 }
             } else {
                 emptyMap()
@@ -240,14 +234,16 @@ class ShopDataExporter(
 
         // 4. Map Orders -> OCF orders
         val ocfOrders = orders.map { ord ->
-            val parsedShippingAddr = try {
+            val parsedShippingAddr = org.edranor.omnix.backoffice.util.runCatchingNonFatal(
+                "ShopDataExporter",
+                "Failed to parse shippingAddressJson for order ${ord.id}",
+                null,
+            ) {
                 if (ord.shippingAddressJson.isNotBlank() && ord.shippingAddressJson != "{}") {
                     decodeJson.parseToJsonElement(ord.shippingAddressJson)
                 } else {
                     null
                 }
-            } catch (_: Exception) {
-                null
             }
             OcfOrder(
                 id = ord.id,
@@ -384,13 +380,20 @@ class ShopDataExporter(
         try {
             val payload = decodeJson.decodeFromString(ListingPayload.serializer(), rawJson)
             return payload.item to (listing.asking_price ?: payload.pricing.askingPrice)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            org.edranor.omnix.backoffice.util.BackofficeLogger.warn(
+                "ShopDataExporter",
+                "ListingPayload decode fallback for ${listing.inventory_item_id}: ${e.message ?: e::class.simpleName}",
+                e,
+            )
         }
-        return try {
+        return org.edranor.omnix.backoffice.util.runCatchingNonFatal(
+            "ShopDataExporter",
+            "Failed to decode StorefrontRemoteListing payload for ${listing.inventory_item_id}",
+            null to listing.asking_price,
+        ) {
             val remote = decodeJson.decodeFromString(StorefrontRemoteListing.serializer(), rawJson)
             remote.item to (listing.asking_price ?: remote.pricing?.askingPrice)
-        } catch (_: Exception) {
-            null to listing.asking_price
         }
     }
 

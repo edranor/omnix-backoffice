@@ -249,11 +249,12 @@ class ListingsViewModel(
                             !id.startsWith("ord_item_")
                     }
                 if (missingActiveIds.isNotEmpty()) {
-                    try {
+                    org.edranor.omnix.backoffice.util.runCatchingNonFatal(
+                        "ListingsViewModel",
+                        "Failed to batch-load ${missingActiveIds.size} missing active warehouse item(s)",
+                        Unit,
+                    ) {
                         whById.putAll(warehouseGateway.getItemsByIds(missingActiveIds))
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
                     }
                 }
             }
@@ -375,12 +376,12 @@ class ListingsViewModel(
             }
 
             if (idsNeedingWarehouse.isNotEmpty() && warehouseGateway.isAvailable()) {
-                val fetched = try {
+                val fetched = org.edranor.omnix.backoffice.util.runCatchingNonFatal(
+                    "ListingsViewModel",
+                    "Failed to enrich ${idsNeedingWarehouse.size} historical listing(s) from warehouse",
+                    emptyMap(),
+                ) {
                     warehouseGateway.getItemsByIds(idsNeedingWarehouse)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    emptyMap()
                 }
                 for ((id, whItem) in fetched) {
                     val desc = whItem.toDerivedDescription()
@@ -637,12 +638,12 @@ class ListingsViewModel(
             val nowStr = BackofficeRepository.currentIsoTimestamp()
             val listing = repository.getListing(inventoryItemId)
             val whItem = if (warehouseGateway.isAvailable()) {
-                try {
+                org.edranor.omnix.backoffice.util.runCatchingNonFatal(
+                    "ListingsViewModel",
+                    "Failed to load warehouse item $inventoryItemId while marking sold",
+                    null,
+                ) {
                     warehouseGateway.getItemById(inventoryItemId)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    null
                 }
             } else null
             val effectivePrice = price?.takeIf { it > 0.0 }
@@ -846,12 +847,12 @@ class ListingsViewModel(
     ): String {
         listing?.sku?.takeIf { it.isNotBlank() }?.let { return it }
         val whItem = if (warehouseGateway.isAvailable()) {
-            try {
+            org.edranor.omnix.backoffice.util.runCatchingNonFatal(
+                "ListingsViewModel",
+                "Failed to load warehouse item $inventoryItemId for display reference",
+                null,
+            ) {
                 warehouseGateway.getItemById(inventoryItemId)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null
             }
         } else {
             null

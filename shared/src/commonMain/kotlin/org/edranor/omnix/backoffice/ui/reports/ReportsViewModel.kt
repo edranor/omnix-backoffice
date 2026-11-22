@@ -193,20 +193,22 @@ class ReportsViewModel(
             .distinct()
 
         val whById = if (allItemIds.isNotEmpty() && warehouseGateway.isAvailable()) {
-            try {
+            org.edranor.omnix.backoffice.util.runCatchingNonFatal(
+                "ReportsViewModel",
+                "Failed to batch-load ${allItemIds.size} warehouse item(s) for report enrichment",
+                emptyMap(),
+            ) {
                 warehouseGateway.getItemsByIds(allItemIds)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                emptyMap()
             }
         } else {
             emptyMap()
         }
-        val listingsById = try {
+        val listingsById = org.edranor.omnix.backoffice.util.runCatchingNonFatal(
+            "ReportsViewModel",
+            "Failed to load listings for report enrichment",
+            emptyMap(),
+        ) {
             repository.getAllListings().associateBy { it.inventory_item_id }
-        } catch (_: Exception) {
-            emptyMap()
         }
 
         val result = mutableListOf<SalesReportLineItem>()

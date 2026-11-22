@@ -59,12 +59,12 @@ internal class SettingsDriftAndArchiveCoordinator(
             val issues = mutableListOf<AuditIssue>()
             val remoteItemIds = remoteListings.mapNotNull { it.inventoryItemId?.takeIf(String::isNotBlank) }.distinct()
             val warehouseById = if (remoteItemIds.isNotEmpty() && warehouseGateway.isAvailable()) {
-                try {
+                org.edranor.omnix.backoffice.util.runCatchingNonFatal(
+                    "SettingsDriftAudit",
+                    "Failed to batch-load ${remoteItemIds.size} warehouse item(s) for drift audit",
+                    emptyMap(),
+                ) {
                     warehouseGateway.getItemsByIds(remoteItemIds)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    emptyMap()
                 }
             } else {
                 emptyMap()

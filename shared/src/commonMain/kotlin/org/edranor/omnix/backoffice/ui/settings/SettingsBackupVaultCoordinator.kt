@@ -36,17 +36,15 @@ internal class SettingsBackupVaultCoordinator(
     private val onEnableStorefrontVaultRequested: suspend () -> Unit,
 ) {
     suspend fun computeCurrentBackupHealth(): BackupHealthSummary {
-        return try {
+        return org.edranor.omnix.backoffice.util.runCatchingNonFatal(
+            "SettingsBackupVault",
+            "Failed to compute current backup health",
+            BackupHealthSummary(isEncryptionConfigured = repository.loadBackupEncryptionConfig() != null),
+        ) {
             backupController?.computeBackupHealth(
                 lastExternalEncryptedEpochMs = repository.getLastExternalEncryptedBackupEpochMs(),
                 vaultLastUploadedEpochMs = repository.getVaultLastUploadedEpochMs(),
             ) ?: BackupHealthSummary(
-                isEncryptionConfigured = repository.loadBackupEncryptionConfig() != null,
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            BackupHealthSummary(
                 isEncryptionConfigured = repository.loadBackupEncryptionConfig() != null,
             )
         }
@@ -57,7 +55,8 @@ internal class SettingsBackupVaultCoordinator(
         val defaultPath = backupController?.defaultAutoBackupDirectoryPath?.takeIf { it.isNotBlank() } ?: return true
         return try {
             PlatformFiles.canonicalPath(expandUserHomePath(cleanDir)) != PlatformFiles.canonicalPath(defaultPath)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            org.edranor.omnix.backoffice.util.BackofficeLogger.warn("SettingsBackupVault", "Failed to canonicalize backup dir '$cleanDir': ${e.message ?: e::class.simpleName}", e)
             cleanDir != defaultPath
         }
     }

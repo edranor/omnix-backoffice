@@ -34,12 +34,12 @@ internal class FulfillmentDocumentCoordinator(
     ): Map<String, org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary> {
         val itemIds = reservations.map { it.inventory_item_id }.filter { it.isNotBlank() }.distinct()
         if (itemIds.isEmpty() || !warehouseGateway.isAvailable()) return emptyMap()
-        return try {
+        return org.edranor.omnix.backoffice.util.runCatchingNonFatal(
+            "FulfillmentDocuments",
+            "Failed to batch-load ${itemIds.size} warehouse item(s) for document generation",
+            emptyMap(),
+        ) {
             warehouseGateway.getItemsByIds(itemIds)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            emptyMap()
         }
     }
 
@@ -482,12 +482,14 @@ internal class FulfillmentDocumentCoordinator(
 
         val encSub = try {
             org.edranor.omnix.backoffice.platform.PlatformUrl.encodeQueryComponent(resolvedSubject).replace("+", "%20")
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            org.edranor.omnix.backoffice.util.BackofficeLogger.warn("FulfillmentDocuments", "Failed to URL-encode email subject: ${e.message ?: e::class.simpleName}", e)
             "Enquiry"
         }
         val encBody = try {
             org.edranor.omnix.backoffice.platform.PlatformUrl.encodeQueryComponent(resolvedBody).replace("+", "%20")
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            org.edranor.omnix.backoffice.util.BackofficeLogger.warn("FulfillmentDocuments", "Failed to URL-encode email body: ${e.message ?: e::class.simpleName}", e)
             ""
         }
         return "mailto:$recipientEmail?subject=$encSub&body=$encBody"

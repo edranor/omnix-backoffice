@@ -17,6 +17,7 @@
 
 package org.edranor.omnix.backoffice.platform
 
+import org.edranor.omnix.backoffice.util.BackofficeLogger
 import java.io.File
 
 class AutostartManager(
@@ -46,7 +47,9 @@ class AutostartManager(
                     return f.absolutePath
                 }
             }
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            BackofficeLogger.warn("AutostartManager", "ProcessHandle executable lookup failed: ${e.message ?: e::class.simpleName}", e)
+        }
 
         // 3. Fallback to jar location
         try {
@@ -55,7 +58,9 @@ class AutostartManager(
             if (!location.isNullOrBlank()) {
                 return File(location).absolutePath
             }
-        } catch (_: Exception) {}
+        } catch (e: Exception) {
+            BackofficeLogger.warn("AutostartManager", "CodeSource location lookup failed: ${e.message ?: e::class.simpleName}", e)
+        }
 
         return "omnix-backoffice"
     }
@@ -177,7 +182,8 @@ class AutostartManager(
                 }
                 else -> false
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            BackofficeLogger.warn("AutostartManager", "Failed to update autostart state (enabled=$enabled): ${e.message ?: e::class.simpleName}", e)
             false
         }
     }
@@ -186,7 +192,8 @@ class AutostartManager(
         return try {
             val process = ProcessBuilder("reg", "query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", "/v", "OmnixBackOffice").start()
             process.waitFor() == 0
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            BackofficeLogger.warn("AutostartManager", "Windows registry autostart query failed: ${e.message ?: e::class.simpleName}", e)
             false
         }
     }
@@ -211,7 +218,8 @@ class AutostartManager(
                 ).start()
                 process.waitFor() == 0
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            BackofficeLogger.warn("AutostartManager", "Windows registry autostart update failed (enabled=$enabled): ${e.message ?: e::class.simpleName}", e)
             false
         }
     }

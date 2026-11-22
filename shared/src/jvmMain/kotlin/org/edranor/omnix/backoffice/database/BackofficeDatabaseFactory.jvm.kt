@@ -126,14 +126,16 @@ internal class PooledSqliteDriver(
         for (conn in toClose) {
             try {
                 conn.close()
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                org.edranor.omnix.backoffice.util.BackofficeLogger.warn("BackofficeDatabaseFactory", "Failed to close pooled SQLite connection: ${e.message ?: e::class.simpleName}", e)
             }
         }
     }
 
     private fun isClosedSafely(conn: Connection): Boolean = try {
         conn.isClosed
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        org.edranor.omnix.backoffice.util.BackofficeLogger.warn("BackofficeDatabaseFactory", "Failed to inspect SQLite connection closed state: ${e.message ?: e::class.simpleName}", e)
         true
     }
 
@@ -179,7 +181,8 @@ object BackofficeDatabaseFactory {
             close = {
                 try {
                     driver.close()
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    org.edranor.omnix.backoffice.util.BackofficeLogger.warn("BackofficeDatabaseFactory", "Failed to close managed SQLite driver: ${e.message ?: e::class.simpleName}", e)
                 }
             },
         )

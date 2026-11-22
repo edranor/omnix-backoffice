@@ -202,6 +202,22 @@ class ArchitectureBoundaryAndInfraTest {
             "jvmMain/kotlin/org/edranor/omnix/backoffice/warehouse/WarehouseImageLoader.jvm.kt",
             "jvmMain/kotlin/org/edranor/omnix/backoffice/platform/SqliteDatabaseBackupManager.jvm.kt",
             "jvmMain/kotlin/org/edranor/omnix/backoffice/platform/BackofficeSecretVault.jvm.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/export/ShopDataExporter.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/dashboard/DashboardViewModel.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/listings/ListingsViewModel.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/fulfillment/FulfillmentViewModel.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/fulfillment/FulfillmentDocumentCoordinator.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/reports/ReportsViewModel.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/cms/StorefrontCmsViewModel.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/settings/SettingsBackupVaultCoordinator.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/settings/SettingsDriftAndArchiveCoordinator.kt",
+            "jvmMain/kotlin/org/edranor/omnix/backoffice/database/BackofficeDatabaseFactory.jvm.kt",
+            "jvmMain/kotlin/org/edranor/omnix/backoffice/platform/AutostartManager.jvm.kt",
+            "jvmMain/kotlin/org/edranor/omnix/backoffice/platform/PlatformFilePicker.jvm.kt",
+            "jvmMain/kotlin/org/edranor/omnix/backoffice/platform/KmpPlatformSupport.jvm.kt",
+            "jvmMain/kotlin/org/edranor/omnix/backoffice/platform/FilesystemPermissionHardener.jvm.kt",
+            "jvmMain/kotlin/org/edranor/omnix/backoffice/platform/PdfDocumentSupport.jvm.kt",
+            "jvmMain/kotlin/org/edranor/omnix/backoffice/util/QrCodeGenerator.jvm.kt",
         )
 
         val silentCatchRegex = Regex("""catch\s*\(\s*_\s*:\s*(Exception|Throwable)\s*\)""")

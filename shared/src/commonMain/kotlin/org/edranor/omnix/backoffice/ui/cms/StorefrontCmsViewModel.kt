@@ -819,7 +819,8 @@ class StorefrontCmsViewModel(
                         imageCache[key] = bytes
                         return bytes
                     }
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    org.edranor.omnix.backoffice.util.BackofficeLogger.warn("StorefrontCmsViewModel", "Failed to read local CMS static image '$key': ${e.message ?: e::class.simpleName}", e)
                     return null
                 }
             }
