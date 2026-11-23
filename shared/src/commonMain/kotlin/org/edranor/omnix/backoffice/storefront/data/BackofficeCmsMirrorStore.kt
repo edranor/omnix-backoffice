@@ -106,7 +106,7 @@ internal class BackofficeCmsMirrorStore(
         hash: String,
         contentType: String = "image/jpeg",
         data: ByteArray,
-        updatedAt: Long = System.currentTimeMillis(),
+        updatedAt: Long = org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis(),
     ) {
         withWriteLock {
             queries.upsertStorefrontCmsAsset(

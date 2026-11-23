@@ -55,7 +55,7 @@ class ArchitectureBoundaryAndInfraTest {
             ?: error("Could not locate commonMain/kotlin directory from ${File("").absolutePath}")
 
         val offending = mutableListOf<String>()
-        val jvmRefRegex = Regex("""\bjava[x]?\.""")
+        val jvmRefRegex = Regex("""\b(java[x]?\.|System\.|Thread\.|Runtime\.)""")
         commonMainRoot.walkTopDown()
             .filter { it.isFile && it.extension == "kt" }
             .forEach { file ->
@@ -69,7 +69,7 @@ class ArchitectureBoundaryAndInfraTest {
 
         assertTrue(
             offending.isEmpty(),
-            "commonMain must not reference JVM-only java.*/javax.* APIs:\n${offending.joinToString("\n")}",
+            "commonMain must not reference JVM-only java.*/javax.*/System.*/Thread.*/Runtime.* APIs:\n${offending.joinToString("\n")}",
         )
     }
 
@@ -115,6 +115,14 @@ class ArchitectureBoundaryAndInfraTest {
             PlatformCrypto.sha256Hex("hello"),
         )
         assertEquals(16, PlatformCrypto.secureRandomBytes(16).size)
+
+        val epochMs = PlatformTime.currentEpochMillis()
+        assertTrue(epochMs > 1_700_000_000_000L, "Expected positive modern epoch millis, got $epochMs")
+        assertTrue(PlatformTime.formatEpochMillisIso(epochMs).contains("T"))
+
+        val userHome = PlatformFiles.userHomePath()
+        assertEquals(userHome, org.edranor.omnix.backoffice.storefront.domain.expandUserHomePath("~"))
+        assertEquals("$userHome/docs", org.edranor.omnix.backoffice.storefront.domain.expandUserHomePath("~/docs"))
 
         val iso = PlatformTime.currentIsoTimestamp()
         assertTrue(iso.contains("T"))

@@ -25,6 +25,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import org.edranor.omnix.backoffice.database.Storefront_listing
 import org.edranor.omnix.backoffice.platform.PlatformCrypto
+import org.edranor.omnix.backoffice.platform.PlatformFiles
 import org.edranor.omnix.backoffice.platform.PlatformTime
 import org.edranor.omnix.backoffice.util.BackofficeJson
 import org.edranor.omnix.backoffice.util.BackofficeLogger
@@ -32,7 +33,7 @@ import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 
 fun expandUserHomePath(raw: String): String {
     val trimmed = raw.trim()
-    val userHome = System.getProperty("user.home") ?: ""
+    val userHome = PlatformFiles.userHomePath()
     return when {
         trimmed == "~" -> userHome
         trimmed.startsWith("~/") || trimmed.startsWith("~\\") -> userHome + trimmed.substring(1)

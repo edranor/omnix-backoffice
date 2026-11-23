@@ -38,6 +38,7 @@ expect object PlatformCrypto {
 }
 
 expect object PlatformTime {
+    fun currentEpochMillis(): Long
     fun currentIsoTimestamp(): String
     fun currentUtcCompactStamp(): String
     fun currentLocalDateIso(): String

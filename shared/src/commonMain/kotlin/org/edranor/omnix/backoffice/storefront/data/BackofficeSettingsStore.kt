@@ -219,14 +219,14 @@ internal class BackofficeSettingsStore(
     fun getLastExternalEncryptedBackupEpochMs(): Long? =
         getSetting(BackofficeSettingKeys.LAST_OFFPC_ENCRYPTED_BACKUP_MS)?.toLongOrNull()?.takeIf { it > 0L }
 
-    fun recordExternalEncryptedBackupEpochMs(epochMs: Long = System.currentTimeMillis()) {
+    fun recordExternalEncryptedBackupEpochMs(epochMs: Long = org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()) {
         setSetting(BackofficeSettingKeys.LAST_OFFPC_ENCRYPTED_BACKUP_MS, epochMs.toString())
     }
 
     fun getVaultLastUploadedEpochMs(): Long? =
         getSetting(BackofficeSettingKeys.STOREFRONT_VAULT_LAST_UPLOADED_MS)?.toLongOrNull()?.takeIf { it > 0L }
 
-    fun recordVaultLastUploadedEpochMs(epochMs: Long = System.currentTimeMillis()) {
+    fun recordVaultLastUploadedEpochMs(epochMs: Long = org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()) {
         setSetting(BackofficeSettingKeys.STOREFRONT_VAULT_LAST_UPLOADED_MS, epochMs.toString())
     }
 }

@@ -483,7 +483,7 @@ class ListingsViewModel(
             )
             val displayRef = resolveListingDisplayRef(inventoryItemId, listing)
             repository.logSyncEvent(
-                eventId = "evt_sold_${inventoryItemId}_${System.currentTimeMillis()}",
+                eventId = "evt_sold_${inventoryItemId}_${org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()}",
                 timestamp = nowStr,
                 eventType = "ITEM_SOLD",
                 inventoryItemId = inventoryItemId,
@@ -517,7 +517,7 @@ class ListingsViewModel(
             )
             val displayRef = resolveListingDisplayRef(inventoryItemId, listing)
             repository.logSyncEvent(
-                eventId = "evt_hold_${inventoryItemId}_${System.currentTimeMillis()}",
+                eventId = "evt_hold_${inventoryItemId}_${org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()}",
                 timestamp = nowStr,
                 eventType = "ITEM_RESERVED",
                 inventoryItemId = inventoryItemId,
@@ -558,7 +558,7 @@ class ListingsViewModel(
 
             val displayRef = resolveListingDisplayRef(inventoryItemId, listing)
             repository.logSyncEvent(
-                eventId = "evt_rel_${inventoryItemId}_${System.currentTimeMillis()}",
+                eventId = "evt_rel_${inventoryItemId}_${org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()}",
                 timestamp = nowStr,
                 eventType = "HOLD_RELEASED",
                 inventoryItemId = inventoryItemId,
@@ -599,7 +599,7 @@ class ListingsViewModel(
 
             val displayRef = resolveListingDisplayRef(inventoryItemId, listing)
             repository.logSyncEvent(
-                eventId = "evt_relist_${inventoryItemId}_${System.currentTimeMillis()}",
+                eventId = "evt_relist_${inventoryItemId}_${org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()}",
                 timestamp = nowStr,
                 eventType = "ITEM_RELISTED",
                 inventoryItemId = inventoryItemId,
@@ -629,7 +629,7 @@ class ListingsViewModel(
             )
             val displayRef = resolveListingDisplayRef(inventoryItemId, listing)
             repository.logSyncEvent(
-                eventId = "evt_end_${inventoryItemId}_${System.currentTimeMillis()}",
+                eventId = "evt_end_${inventoryItemId}_${org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()}",
                 timestamp = nowStr,
                 eventType = "LISTING_ENDED",
                 inventoryItemId = inventoryItemId,

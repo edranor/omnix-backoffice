@@ -73,6 +73,8 @@ actual object PlatformCrypto {
 actual object PlatformTime {
     private val utcStampFormatter = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss").withZone(ZoneOffset.UTC)
 
+    actual fun currentEpochMillis(): Long = System.currentTimeMillis()
+
     actual fun currentIsoTimestamp(): String = Instant.now().toString()
 
     actual fun currentUtcCompactStamp(): String = utcStampFormatter.format(Instant.now())

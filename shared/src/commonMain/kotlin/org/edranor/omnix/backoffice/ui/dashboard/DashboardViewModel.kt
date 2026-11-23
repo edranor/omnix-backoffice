@@ -114,7 +114,7 @@ class DashboardViewModel(
                 lastExternalEncryptedEpochMs = repository.getLastExternalEncryptedBackupEpochMs(),
                 vaultLastUploadedEpochMs = repository.getVaultLastUploadedEpochMs(),
             )
-            lastBackupHealthCheckMs = System.currentTimeMillis()
+            lastBackupHealthCheckMs = org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()
             result
         }
     }
@@ -144,7 +144,7 @@ class DashboardViewModel(
                     else -> "${dbNames.size} databases (${dbNames.take(2).joinToString(", ")}, +${dbNames.size - 2} more)"
                 }
 
-                val nowMs = System.currentTimeMillis()
+                val nowMs = org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()
                 val shouldScanBackup = includeBackupHealth || (nowMs - lastBackupHealthCheckMs >= BACKUP_HEALTH_TTL_MS)
                 val bHealth = if (shouldScanBackup) computeBackupHealthSafe() else null
                 val sfUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
@@ -216,7 +216,7 @@ class DashboardViewModel(
                 val sfUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
                 val sfToken = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
                 val healthResult = if (!sfUrl.isNullOrBlank()) {
-                    lastHealthCheckMs = System.currentTimeMillis()
+                    lastHealthCheckMs = org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()
                     apiClient.getHealth(sfUrl, sfToken?.ifBlank { null })
                 } else null
                 val sfOnline = healthResult?.isSuccess == true

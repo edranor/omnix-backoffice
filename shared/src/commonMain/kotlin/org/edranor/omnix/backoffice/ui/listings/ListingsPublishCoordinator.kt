@@ -66,7 +66,7 @@ internal class ListingsPublishCoordinator(
                 item = item,
                 askingPriceOverride = askingPrice,
                 markInvalidOnConnectivityFailure = false,
-                eventId = "evt_pub_${item.inventoryItemId}_${System.currentTimeMillis()}",
+                eventId = "evt_pub_${item.inventoryItemId}_${org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()}",
                 eventSummaryBuilder = { payload, assignedSku, _ ->
                     "Published item ${item.title} with SKU $assignedSku on ${payload.targetChannel}."
                 },

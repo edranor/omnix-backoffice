@@ -41,7 +41,7 @@ internal class BackofficeCustomerOrderStore(
 
     fun upsertStorefrontCustomers(
         customers: List<StorefrontCustomerDto>,
-        syncedAt: Long = System.currentTimeMillis(),
+        syncedAt: Long = org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis(),
     ) {
         if (customers.isEmpty()) return
         transaction {
@@ -135,7 +135,7 @@ internal class BackofficeCustomerOrderStore(
 
     fun upsertStorefrontOrders(
         orders: List<StorefrontOrderDto>,
-        syncedAt: Long = System.currentTimeMillis(),
+        syncedAt: Long = org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis(),
     ) {
         if (orders.isEmpty()) return
         transaction {

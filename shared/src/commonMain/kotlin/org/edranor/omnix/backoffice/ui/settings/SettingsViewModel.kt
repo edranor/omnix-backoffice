@@ -174,7 +174,7 @@ class SettingsViewModel(
             }
             backupController?.setEncryptionConfig(encCfg)
 
-            val nowMs = System.currentTimeMillis()
+            val nowMs = org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()
             val shouldScanDisk = includeHeavyDiskScan || (nowMs - lastBackupDiskScanMs >= BACKUP_DISK_SCAN_TTL_MS)
             val backups = if (shouldScanDisk) {
                 runCatchingNonFatal("SettingsViewModel", "List local backups", emptyList()) {
@@ -413,7 +413,7 @@ class SettingsViewModel(
             backupController?.listLocalBackups().orEmpty()
         }
         val backupHealth = backupVaultCoordinator.computeCurrentBackupHealth()
-        lastBackupDiskScanMs = System.currentTimeMillis()
+        lastBackupDiskScanMs = org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()
         val custCount = runCatchingNonFatal("SettingsViewModel", "Count storefront customers", 0L) {
             repository.countStorefrontCustomers()
         }

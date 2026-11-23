@@ -134,7 +134,7 @@ internal class SettingsStorefrontVaultCoordinator(
                     keyFingerprint = encCfg.keyFingerprint,
                 )
                 if (upRes.isSuccess) {
-                    val nowMs = System.currentTimeMillis()
+                    val nowMs = org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()
                     repository.recordVaultLastUploadedEpochMs(nowMs)
                     repository.recordExternalEncryptedBackupEpochMs(nowMs)
                     val remoteStatus = apiClient.getVaultStatus(url, token).getOrNull()

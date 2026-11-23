@@ -365,7 +365,7 @@ internal class StorefrontMasterMirrorService(
                 !token.isNullOrBlank()
             ) {
                 val lastVaultMs = repository.getVaultLastUploadedEpochMs() ?: 0L
-                val nowMs = System.currentTimeMillis()
+                val nowMs = org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()
                 if ((nowMs - lastVaultMs) >= 24L * 3_600_000L) {
                     val tempVaultPath = PlatformFiles.createTempFile("omnix-vault-", ".omnixbak")
                     try {
@@ -384,7 +384,7 @@ internal class StorefrontMasterMirrorService(
                                 keyFingerprint = encCfg.keyFingerprint,
                             )
                             if (upRes.isSuccess) {
-                                val doneMs = System.currentTimeMillis()
+                                val doneMs = org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()
                                 repository.recordVaultLastUploadedEpochMs(doneMs)
                                 repository.recordExternalEncryptedBackupEpochMs(doneMs)
                             }

@@ -27,6 +27,7 @@ import org.edranor.omnix.backoffice.database.Storefront_reservation
 import org.edranor.omnix.backoffice.database.Sync_event_log
 import org.edranor.omnix.backoffice.platform.BackupEncryptionConfig
 import org.edranor.omnix.backoffice.platform.PlatformLock
+import org.edranor.omnix.backoffice.platform.PlatformTime
 import org.edranor.omnix.backoffice.storefront.domain.EmailTemplatesConfig
 import org.edranor.omnix.backoffice.storefront.domain.PluginStateDto
 import org.edranor.omnix.backoffice.storefront.domain.ReservationStatus
@@ -543,19 +544,19 @@ class BackofficeRepository(
     fun isStorefrontVaultEnabled(): Boolean = settingsStore.isStorefrontVaultEnabled()
     fun setStorefrontVaultEnabled(enabled: Boolean) = settingsStore.setStorefrontVaultEnabled(enabled)
     fun getLastExternalEncryptedBackupEpochMs(): Long? = settingsStore.getLastExternalEncryptedBackupEpochMs()
-    fun recordExternalEncryptedBackupEpochMs(epochMs: Long = System.currentTimeMillis()) =
+    fun recordExternalEncryptedBackupEpochMs(epochMs: Long = PlatformTime.currentEpochMillis()) =
         settingsStore.recordExternalEncryptedBackupEpochMs(epochMs)
     fun getVaultLastUploadedEpochMs(): Long? = settingsStore.getVaultLastUploadedEpochMs()
-    fun recordVaultLastUploadedEpochMs(epochMs: Long = System.currentTimeMillis()) =
+    fun recordVaultLastUploadedEpochMs(epochMs: Long = PlatformTime.currentEpochMillis()) =
         settingsStore.recordVaultLastUploadedEpochMs(epochMs)
 
     // Storefront Customer & Order Mirrors (delegated to BackofficeCustomerOrderStore)
-    fun upsertStorefrontCustomers(customers: List<StorefrontCustomerDto>, syncedAt: Long = System.currentTimeMillis()) =
+    fun upsertStorefrontCustomers(customers: List<StorefrontCustomerDto>, syncedAt: Long = PlatformTime.currentEpochMillis()) =
         customerOrderStore.upsertStorefrontCustomers(customers, syncedAt)
     fun getAllStorefrontCustomers(): List<StorefrontCustomerDto> = customerOrderStore.getAllStorefrontCustomers()
     fun countStorefrontCustomers(): Long = customerOrderStore.countStorefrontCustomers()
     fun deleteStorefrontCustomer(customerId: String) = customerOrderStore.deleteStorefrontCustomer(customerId)
-    fun upsertStorefrontOrders(orders: List<StorefrontOrderDto>, syncedAt: Long = System.currentTimeMillis()) =
+    fun upsertStorefrontOrders(orders: List<StorefrontOrderDto>, syncedAt: Long = PlatformTime.currentEpochMillis()) =
         customerOrderStore.upsertStorefrontOrders(orders, syncedAt)
     fun getAllStorefrontOrders(): List<StorefrontOrderDto> = customerOrderStore.getAllStorefrontOrders()
     fun getStorefrontOrdersByCustomer(customerId: String): List<StorefrontOrderDto> =
@@ -585,7 +586,7 @@ class BackofficeRepository(
         hash: String,
         contentType: String = "image/jpeg",
         data: ByteArray,
-        updatedAt: Long = System.currentTimeMillis(),
+        updatedAt: Long = PlatformTime.currentEpochMillis(),
     ) = cmsMirrorStore.saveCmsAsset(hash, contentType, data, updatedAt)
     fun getCmsAsset(hash: String): Storefront_cms_asset? = cmsMirrorStore.getCmsAsset(hash)
     fun getCmsAssetBytes(hash: String): ByteArray? = cmsMirrorStore.getCmsAssetBytes(hash)
