@@ -19,6 +19,7 @@ package org.edranor.omnix.backoffice.ui.settings
 
 import org.edranor.omnix.backoffice.util.getOrWarn
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -46,7 +47,8 @@ class SettingsViewModel(
     private val orchestrator: StorefrontSyncOrchestrator? = null,
     private val autostartController: BackgroundServiceController? = null,
     private val documentPrinter: DocumentPrinter? = null,
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
     private val backupController: DatabaseBackupController? = null,
 ) : org.edranor.omnix.backoffice.platform.BackofficeCloseable {
     private val _feedbackState = MutableStateFlow(SettingsFeedbackState())

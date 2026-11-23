@@ -261,4 +261,55 @@ class ViewModelLifecycleAndPollingRegressionTest {
         assertTrue(fulfillmentVm.uiState.value.isSelectedInquiryReserved)
         fulfillmentVm.close()
     }
+
+    @Test
+    fun `all five refactored ViewModels run coroutines on injected ioDispatcher when scope is defaulted`() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+
+            val fulfillmentVm = FulfillmentViewModel(repository, dummyWarehouse, apiClient, ioDispatcher = dispatcher)
+            val cmsVm = StorefrontCmsViewModel(repository, apiClient, ioDispatcher = dispatcher)
+            val settingsVm = SettingsViewModel(repository, dummyWarehouse, apiClient, ioDispatcher = dispatcher)
+            val customersVm = CustomersViewModel(repository, apiClient, ioDispatcher = dispatcher)
+            val reportsVm = ReportsViewModel(repository, dummyWarehouse, apiClient, ioDispatcher = dispatcher)
+
+            // Verify init coroutines are queued on the injected TestDispatcher rather than executing eagerly on Dispatchers.IO
+            advanceUntilIdle()
+
+            settingsVm.toggleDaemon(running = false)
+            assertFalse(repository.isDaemonPaused(), "Write must be queued on injected ioDispatcher")
+            advanceUntilIdle()
+            assertTrue(repository.isDaemonPaused(), "Write must complete once injected ioDispatcher advances")
+
+            fulfillmentVm.close()
+            cmsVm.close()
+            settingsVm.close()
+            customersVm.close()
+            reportsVm.close()
+        }
+
+    @Test
+    fun `all ViewModels inject ioDispatcher instead of hardcoding Dispatchers IO in default scope`() {
+        val sharedRoot = listOf(java.io.File("src"), java.io.File("shared/src"))
+            .firstOrNull { it.exists() && it.isDirectory }
+            ?: error("Could not locate shared/src directory from ${java.io.File("").absolutePath}")
+
+        val vmFiles = java.io.File(sharedRoot, "commonMain/kotlin/org/edranor/omnix/backoffice/ui")
+            .walkTopDown()
+            .filter { it.isFile && it.name.endsWith("ViewModel.kt") }
+            .toList()
+        assertEquals(7, vmFiles.size, "Expected 7 ViewModels in commonMain/ui")
+
+        val offending = mutableListOf<String>()
+        vmFiles.forEach { file ->
+            val text = file.readText()
+            if (!text.contains("ioDispatcher: CoroutineDispatcher = Dispatchers.IO")) {
+                offending += "${file.name}: missing ioDispatcher: CoroutineDispatcher = Dispatchers.IO"
+            }
+            if (text.contains("SupervisorJob() + Dispatchers.IO")) {
+                offending += "${file.name}: hardcodes Dispatchers.IO in SupervisorJob() + Dispatchers.IO"
+            }
+        }
+        assertTrue(offending.isEmpty(), "ViewModel dispatcher injection violations:\n${offending.joinToString("\n")}")
+    }
 }

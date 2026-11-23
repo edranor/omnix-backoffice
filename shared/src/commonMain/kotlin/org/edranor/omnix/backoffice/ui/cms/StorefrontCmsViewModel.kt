@@ -18,6 +18,7 @@
 package org.edranor.omnix.backoffice.ui.cms
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -49,7 +50,8 @@ import org.edranor.omnix.backoffice.storefront.domain.StorefrontTermsPage
 class StorefrontCmsViewModel(
     private val repository: BackofficeRepository,
     private val apiClient: StorefrontApiClient,
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
 ) : BackofficeCloseable {
     override fun close() {
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()

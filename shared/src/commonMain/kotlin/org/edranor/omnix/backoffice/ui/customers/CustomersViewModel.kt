@@ -19,6 +19,7 @@ package org.edranor.omnix.backoffice.ui.customers
 
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -63,7 +64,8 @@ class CustomersViewModel(
     private val repository: BackofficeRepository,
     private val apiClient: StorefrontApiClient,
     private val orchestrator: StorefrontSyncOrchestrator? = null,
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
     private val warehouseGateway: WarehouseGateway? = null,
 ) : BackofficeCloseable {
     override fun close() {
