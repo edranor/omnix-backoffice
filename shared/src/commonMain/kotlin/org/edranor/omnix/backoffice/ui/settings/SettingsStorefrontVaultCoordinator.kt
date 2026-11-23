@@ -27,7 +27,6 @@ internal class SettingsStorefrontVaultCoordinator(
     private val state: MutableStateFlow<BackupAndVaultState>,
     private val connectivityState: StateFlow<ConnectivitySettingsState>,
     private val feedbackState: MutableStateFlow<SettingsFeedbackState>,
-    private val computeCurrentBackupHealth: suspend () -> BackupHealthSummary,
     private val executeLoadSettings: suspend (Boolean) -> Unit,
 ) {
     fun setStorefrontVaultEnabled(enabled: Boolean) {
@@ -53,7 +52,7 @@ internal class SettingsStorefrontVaultCoordinator(
             return
         }
         repository.setStorefrontVaultEnabled(enabled)
-        val health = computeCurrentBackupHealth()
+        val health = computeCurrentBackupHealth(repository, backupController)
         state.update {
             it.copy(
                 storefrontVaultEnabled = enabled,
@@ -139,7 +138,7 @@ internal class SettingsStorefrontVaultCoordinator(
                     repository.recordVaultLastUploadedEpochMs(nowMs)
                     repository.recordExternalEncryptedBackupEpochMs(nowMs)
                     val remoteStatus = apiClient.getVaultStatus(url, token).getOrNull()
-                    val health = computeCurrentBackupHealth()
+                    val health = computeCurrentBackupHealth(repository, backupController)
                     state.update {
                         it.copy(
                             isUploadingToVault = false,
@@ -225,7 +224,7 @@ internal class SettingsStorefrontVaultCoordinator(
                     val activeCfg = repository.loadBackupEncryptionConfig()
                     orchestrator?.reloadLocalMirrors()
                     val backups = controller.listLocalBackups()
-                    val health = computeCurrentBackupHealth()
+                    val health = computeCurrentBackupHealth(repository, backupController)
                     val custCount = runCatchingNonFatal("StorefrontVault", "Count restored customers", stats.customerCount) {
                         repository.countStorefrontCustomers()
                     }

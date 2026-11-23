@@ -36,18 +36,7 @@ internal class SettingsBackupVaultCoordinator(
     private val onEnableStorefrontVaultRequested: suspend () -> Unit,
 ) {
     suspend fun computeCurrentBackupHealth(): BackupHealthSummary {
-        return org.edranor.omnix.backoffice.util.runCatchingNonFatal(
-            "SettingsBackupVault",
-            "Failed to compute current backup health",
-            BackupHealthSummary(isEncryptionConfigured = repository.loadBackupEncryptionConfig() != null),
-        ) {
-            backupController?.computeBackupHealth(
-                lastExternalEncryptedEpochMs = repository.getLastExternalEncryptedBackupEpochMs(),
-                vaultLastUploadedEpochMs = repository.getVaultLastUploadedEpochMs(),
-            ) ?: BackupHealthSummary(
-                isEncryptionConfigured = repository.loadBackupEncryptionConfig() != null,
-            )
-        }
+        return computeCurrentBackupHealth(repository, backupController)
     }
 
     fun isLeavingDefaultBackupDir(cleanDir: String): Boolean {

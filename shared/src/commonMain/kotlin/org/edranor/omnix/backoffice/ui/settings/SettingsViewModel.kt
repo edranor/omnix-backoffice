@@ -110,7 +110,18 @@ class SettingsViewModel(
         feedbackState = _feedbackState,
     )
 
-    internal val storefrontVaultCoordinator: SettingsStorefrontVaultCoordinator
+    internal val storefrontVaultCoordinator = SettingsStorefrontVaultCoordinator(
+        repository = repository,
+        warehouseGateway = warehouseGateway,
+        apiClient = apiClient,
+        orchestrator = orchestrator,
+        backupController = backupController,
+        scope = scope,
+        state = _backupVaultState,
+        connectivityState = connectivityState,
+        feedbackState = _feedbackState,
+        executeLoadSettings = ::executeLoadSettings,
+    )
 
     internal val backupVaultCoordinator = SettingsBackupVaultCoordinator(
         repository = repository,
@@ -125,22 +136,6 @@ class SettingsViewModel(
         executeLoadSettings = ::executeLoadSettings,
         onEnableStorefrontVaultRequested = { storefrontVaultCoordinator.executeSetStorefrontVaultEnabled(true) },
     )
-
-    init {
-        storefrontVaultCoordinator = SettingsStorefrontVaultCoordinator(
-            repository = repository,
-            warehouseGateway = warehouseGateway,
-            apiClient = apiClient,
-            orchestrator = orchestrator,
-            backupController = backupController,
-            scope = scope,
-            state = _backupVaultState,
-            connectivityState = connectivityState,
-            feedbackState = _feedbackState,
-            computeCurrentBackupHealth = backupVaultCoordinator::computeCurrentBackupHealth,
-            executeLoadSettings = ::executeLoadSettings,
-        )
-    }
 
     internal val connectivityCoordinator = SettingsConnectivityCoordinator(
         repository = repository,

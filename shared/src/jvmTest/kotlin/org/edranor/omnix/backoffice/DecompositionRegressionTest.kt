@@ -1299,6 +1299,8 @@ class DecompositionRegressionTest {
 
         val boundedFunctions = listOf(
             Triple("commonMain/kotlin/org/edranor/omnix/backoffice/storefront/domain/StorefrontCatalogSyncService.kt", "fun reconcileCatalog(", 80),
+            Triple("commonMain/kotlin/org/edranor/omnix/backoffice/storefront/domain/UnifiedOrderAggregator.kt", "fun aggregateStorefrontOrders(", 60),
+            Triple("commonMain/kotlin/org/edranor/omnix/backoffice/export/ShopDataExporter.kt", "fun export(", 80),
             Triple("commonMain/kotlin/org/edranor/omnix/backoffice/ui/settings/ConnectivitySettingsTab.kt", "fun ConnectivitySettingsTab(", 180),
             Triple("commonMain/kotlin/org/edranor/omnix/backoffice/ui/cms/CmsBrandingTab.kt", "fun BrandingTab(", 60),
             Triple("commonMain/kotlin/org/edranor/omnix/backoffice/ui/listings/ZeroPriceWarningDialog.kt", "fun ValidationFixDialog(", 350),
@@ -1332,6 +1334,15 @@ class DecompositionRegressionTest {
                 "Expected $signaturePrefix in $relPath to stay <= $maxFunLines lines, but was $funLength",
             )
         }
+
+        val settingsVmText = File(
+            sharedRoot,
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/settings/SettingsViewModel.kt",
+        ).readText()
+        assertTrue(
+            !settingsVmText.contains("backupVaultCoordinator::computeCurrentBackupHealth"),
+            "SettingsViewModel must not wire a circular dependency between backupVaultCoordinator and storefrontVaultCoordinator",
+        )
 
         val prodRoots = listOf(
             File(sharedRoot, "commonMain/kotlin"),

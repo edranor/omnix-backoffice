@@ -92,8 +92,7 @@ class ShopDataExporter(
             "Export destination is not a writable folder: ${PlatformFiles.absolutePath(rawBaseDir)}"
         }
 
-        val stamp = PlatformTime.currentUtcCompactStamp()
-        val bundleName = "omnix_shop_export_$stamp"
+        val bundleName = "omnix_shop_export_${PlatformTime.currentUtcCompactStamp()}"
         val bundleDir = PlatformFiles.resolveChild(rawBaseDir, bundleName)
         PlatformFiles.mkdirs(bundleDir)
 
@@ -106,239 +105,38 @@ class ShopDataExporter(
         val customers = repository.getAllStorefrontCustomers()
         val orders = loadUnifiedOrders()
 
-        // 1. Batch-fetch warehouse items and optional image binaries (avoiding N+1 per listing/hash)
-        val exportedImageRelByHash = mutableMapOf<String, String>()
-        val hashToItemDetails = mutableMapOf<String, Pair<ListingItemDetails?, Double?>>()
+        val (hashToItemDetails, exportedImageRelByHash) = collectExportDetailsAndImages(
+            listings = listings,
+            config = config,
+            bundleDir = bundleDir,
+            whAvailable = whAvailable,
+            includeImages = options.includeImages,
+        )
 
-        val whById = if (whAvailable && listings.isNotEmpty()) {
-            org.edranor.omnix.backoffice.util.runCatchingNonFatal("ShopDataExporter", "Failed to batch-load warehouse items for export", emptyMap()) {
-                warehouseGateway.getItemsByIds(listings.map { it.inventory_item_id })
-            }
-        } else {
-            emptyMap()
-        }
-
-        val itemImageHashes = linkedSetOf<String>()
-        for (listing in listings) {
-            val detailsAndPrice = resolveItemDetails(listing, whById[listing.inventory_item_id])
-            hashToItemDetails[listing.inventory_item_id] = detailsAndPrice
-            if (options.includeImages) {
-                detailsAndPrice.first?.imageHashes
-                    ?.map { it.hash }
-                    ?.filter { it.isNotBlank() }
-                    ?.let { itemImageHashes.addAll(it) }
-            }
-        }
-
-        if (options.includeImages && itemImageHashes.isNotEmpty()) {
-            val whImageBytesByHash = if (whAvailable) {
-                org.edranor.omnix.backoffice.util.runCatchingNonFatal("ShopDataExporter", "Failed to batch-load warehouse images for export", emptyMap()) {
-                    warehouseGateway.getImageBytesBatch(itemImageHashes.toList())
-                }
-            } else {
-                emptyMap()
-            }
-            for (hash in itemImageHashes) {
-                if (hash !in exportedImageRelByHash) {
-                    val bytes = whImageBytesByHash[hash] ?: repository.getCmsAssetBytes(hash)
-                    if (bytes != null && bytes.isNotEmpty()) {
-                        exportedImageRelByHash[hash] = writeImageFile(bundleDir, hash, bytes)
-                    }
-                }
-            }
-        }
-
-        if (options.includeImages && config != null) {
-            listOfNotNull(config.branding.logoImageHash, config.branding.heroBannerImageHash)
-                .filter { it.isNotBlank() && it !in exportedImageRelByHash }
-                .forEach { hash ->
-                    val bytes = repository.getCmsAssetBytes(hash)
-                    if (bytes != null && bytes.isNotEmpty()) {
-                        exportedImageRelByHash[hash] = writeImageFile(bundleDir, hash, bytes)
-                    }
-                }
-        }
-
-        // 2. Map Products -> OCF items
-        val ocfItems = listings.map { listing ->
-            val (details, resolvedPrice) = hashToItemDetails[listing.inventory_item_id] ?: (null to null)
-            val hashes = details?.imageHashes?.map { it.hash }?.filter { it.isNotBlank() }.orEmpty()
-            val primaryHash = hashes.firstOrNull()
-            val imageRefs = if (options.includeImages) {
-                hashes.mapNotNull { exportedImageRelByHash[it] }
-            } else {
-                emptyList()
-            }
-            val safeAttributes = sanitizeExportAttributes(details?.attributes.orEmpty())
-            val askingPrice = listing.asking_price ?: resolvedPrice
-            val title = details?.title?.takeIf { it.isNotBlank() }
-                ?: listing.listing_title_override?.takeIf { it.isNotBlank() }
-                ?: listing.sku.ifBlank { "Untitled Item" }
-
-            OcfItem(
-                id = listing.storefront_listing_id ?: listing.inventory_item_id,
-                inventoryItemId = listing.inventory_item_id,
-                sku = listing.sku,
-                title = title,
-                category = details?.categoryCode,
-                country = details?.countryName ?: details?.countryCode,
-                face_value = details?.faceValue,
-                year = details?.issueYear?.let { JsonPrimitive(it) },
-                condition = details?.conditionName ?: details?.conditionCode,
-                condition_grade = details?.conditionCode ?: details?.conditionName,
-                description = details?.sellerNotes ?: listing.seller_notes,
-                status = listing.listing_status,
-                price = askingPrice,
-                sell_price = askingPrice,
-                currency = listing.currency.ifBlank { "GBP" },
-                quantity = 1,
-                images = imageRefs,
-                primary_image_hash = primaryHash,
-                image_hashes = hashes,
-                attributes = safeAttributes,
-            )
-        }
-
-        // 3. Map Customers -> OCF customers (passwordHash excluded)
-        val ocfCustomers = customers.map { cust ->
-            OcfCustomer(
-                id = cust.id,
-                email = cust.email,
-                name = cust.name,
-                fullName = cust.fullName,
-                phone = cust.phone,
-                status = cust.status,
-                emailVerified = cust.emailVerified,
-                invoiceRequested = cust.invoiceRequested,
-                invoiceApproved = cust.invoiceApproved,
-                notes = cust.notes,
-                createdAt = cust.createdAt,
-                updatedAt = cust.updatedAt,
-                orderCount = cust.orderCount,
-                totalSpent = cust.totalSpent,
-                addresses = cust.addresses.map { addr ->
-                    OcfCustomerAddress(
-                        id = addr.id,
-                        label = addr.label,
-                        recipientName = addr.recipientName,
-                        line1 = addr.line1,
-                        line2 = addr.line2,
-                        city = addr.city,
-                        county = addr.county,
-                        postalCode = addr.postcode,
-                        postcode = addr.postcode,
-                        countryCode = addr.countryCode,
-                        countryName = addr.countryName,
-                        isDefault = addr.isDefault,
-                    )
-                },
-            )
-        }
-
-        // 4. Map Orders -> OCF orders
-        val ocfOrders = orders.map { ord ->
-            val parsedShippingAddr = org.edranor.omnix.backoffice.util.runCatchingNonFatal(
-                "ShopDataExporter",
-                "Failed to parse shippingAddressJson for order ${ord.id}",
-                null,
-            ) {
-                if (ord.shippingAddressJson.isNotBlank() && ord.shippingAddressJson != "{}") {
-                    decodeJson.parseToJsonElement(ord.shippingAddressJson)
-                } else {
-                    null
-                }
-            }
-            OcfOrder(
-                id = ord.id,
-                orderNumber = ord.orderNumber,
-                orderReference = ord.paymentReference ?: ord.orderNumber,
-                customerId = ord.customerId,
-                customerEmail = ord.customerEmail,
-                customerName = ord.customerName,
-                status = ord.status,
-                paymentMethod = ord.paymentMethod,
-                paymentReference = ord.paymentReference,
-                subtotalAmount = ord.subtotalAmount,
-                shippingOptionId = ord.shippingOptionId,
-                shippingLabel = ord.shippingLabel,
-                shippingAmount = ord.shippingAmount,
-                shippingAddress = parsedShippingAddr,
-                shippingAddressJson = ord.shippingAddressJson,
-                taxAmount = ord.taxAmount,
-                taxLabel = ord.taxLabel,
-                totalAmount = ord.totalAmount,
-                currency = ord.currency.ifBlank { "GBP" },
-                trackingNumber = ord.trackingNumber,
-                customerNote = ord.customerNote,
-                createdAt = ord.createdAt,
-                updatedAt = ord.updatedAt,
-                paidAt = ord.paidAt,
-                dispatchedAt = ord.dispatchedAt,
-                items = ord.items.map { li ->
-                    OcfOrderItem(
-                        id = li.id,
-                        inventoryItemId = li.inventoryItemId,
-                        listingId = li.listingId,
-                        sku = li.sku,
-                        title = li.title,
-                        quantity = 1,
-                        unitPrice = li.price,
-                        price = li.price,
-                        currency = li.currency,
-                        primaryImageHash = li.primaryImageHash,
-                    )
-                },
-            )
-        }
-
-        // 5. Map Public Pages & Safe Store Metadata (secrets stripped)
-        val ocfPages = buildOcfPages(config)
-        val safeMetadata = buildSafeMetadata(config)
+        val ocfItems = mapListingsToOcfItems(listings, hashToItemDetails, exportedImageRelByHash, options.includeImages)
+        val ocfCustomers = mapCustomersToOcf(customers)
+        val ocfOrders = mapOrdersToOcf(orders)
         val ocfDoc = OcfDocument(
             format = "omnix_common_v1",
             version = "1.0",
             source = "Omnix BackOffice Export",
             exportedAt = PlatformTime.currentIsoTimestamp(),
-            metadata = safeMetadata,
+            metadata = buildSafeMetadata(config),
             items = ocfItems,
             customers = ocfCustomers,
             orders = ocfOrders,
-            pages = ocfPages,
+            pages = buildOcfPages(config),
         )
 
-        val writtenFiles = mutableListOf<String>()
-
-        // Write ocf_shop_export.json
-        PlatformFiles.writeText(
-            PlatformFiles.resolveChild(bundleDir, "ocf_shop_export.json"),
-            exportJson.encodeToString(OcfDocument.serializer(), ocfDoc),
+        val (writtenFiles, pageCount) = writeBundleArtifacts(
+            bundleDir = bundleDir,
+            ocfDoc = ocfDoc,
+            ocfItems = ocfItems,
+            customers = customers,
+            orders = orders,
+            config = config,
+            exportedImageRelByHash = exportedImageRelByHash,
         )
-        writtenFiles.add("ocf_shop_export.json")
-
-        // Write products.csv
-        PlatformFiles.writeText(
-            PlatformFiles.resolveChild(bundleDir, "products.csv"),
-            buildProductsCsv(ocfItems, exportedImageRelByHash),
-        )
-        writtenFiles.add("products.csv")
-
-        // Write customers.csv
-        PlatformFiles.writeText(
-            PlatformFiles.resolveChild(bundleDir, "customers.csv"),
-            buildCustomersCsv(customers),
-        )
-        writtenFiles.add("customers.csv")
-
-        // Write orders.csv
-        PlatformFiles.writeText(
-            PlatformFiles.resolveChild(bundleDir, "orders.csv"),
-            buildOrdersCsv(orders),
-        )
-        writtenFiles.add("orders.csv")
-
-        // Write Markdown pages
-        val pageCount = writeMarkdownPages(bundleDir, config, writtenFiles)
-        exportedImageRelByHash.values.forEach { rel -> writtenFiles.add(rel) }
 
         val finalOutputPath = if (options.createZipArchive) {
             val zipPath = PlatformFiles.resolveChild(rawBaseDir, "$bundleName.zip")
@@ -357,6 +155,237 @@ class ShopDataExporter(
             imageCount = exportedImageRelByHash.size,
             filesWritten = writtenFiles.sorted(),
         )
+    }
+
+    private suspend fun collectExportDetailsAndImages(
+        listings: List<Storefront_listing>,
+        config: StorefrontConfigPayload?,
+        bundleDir: String,
+        whAvailable: Boolean,
+        includeImages: Boolean,
+    ): Pair<Map<String, Pair<ListingItemDetails?, Double?>>, Map<String, String>> {
+        val exportedImageRelByHash = mutableMapOf<String, String>()
+        val hashToItemDetails = mutableMapOf<String, Pair<ListingItemDetails?, Double?>>()
+
+        val whById = if (whAvailable && listings.isNotEmpty()) {
+            org.edranor.omnix.backoffice.util.runCatchingNonFatal("ShopDataExporter", "Failed to batch-load warehouse items for export", emptyMap()) {
+                warehouseGateway.getItemsByIds(listings.map { it.inventory_item_id })
+            }
+        } else {
+            emptyMap()
+        }
+
+        val itemImageHashes = linkedSetOf<String>()
+        for (listing in listings) {
+            val detailsAndPrice = resolveItemDetails(listing, whById[listing.inventory_item_id])
+            hashToItemDetails[listing.inventory_item_id] = detailsAndPrice
+            if (includeImages) {
+                detailsAndPrice.first?.imageHashes
+                    ?.map { it.hash }
+                    ?.filter { it.isNotBlank() }
+                    ?.let { itemImageHashes.addAll(it) }
+            }
+        }
+
+        if (includeImages && itemImageHashes.isNotEmpty()) {
+            val whImageBytesByHash = if (whAvailable) {
+                org.edranor.omnix.backoffice.util.runCatchingNonFatal("ShopDataExporter", "Failed to batch-load warehouse images for export", emptyMap()) {
+                    warehouseGateway.getImageBytesBatch(itemImageHashes.toList())
+                }
+            } else {
+                emptyMap()
+            }
+            for (hash in itemImageHashes) {
+                if (hash !in exportedImageRelByHash) {
+                    val bytes = whImageBytesByHash[hash] ?: repository.getCmsAssetBytes(hash)
+                    if (bytes != null && bytes.isNotEmpty()) {
+                        exportedImageRelByHash[hash] = writeImageFile(bundleDir, hash, bytes)
+                    }
+                }
+            }
+        }
+
+        if (includeImages && config != null) {
+            listOfNotNull(config.branding.logoImageHash, config.branding.heroBannerImageHash)
+                .filter { it.isNotBlank() && it !in exportedImageRelByHash }
+                .forEach { hash ->
+                    val bytes = repository.getCmsAssetBytes(hash)
+                    if (bytes != null && bytes.isNotEmpty()) {
+                        exportedImageRelByHash[hash] = writeImageFile(bundleDir, hash, bytes)
+                    }
+                }
+        }
+
+        return hashToItemDetails to exportedImageRelByHash
+    }
+
+    private fun mapListingsToOcfItems(
+        listings: List<Storefront_listing>,
+        hashToItemDetails: Map<String, Pair<ListingItemDetails?, Double?>>,
+        exportedImageRelByHash: Map<String, String>,
+        includeImages: Boolean,
+    ): List<OcfItem> = listings.map { listing ->
+        val (details, resolvedPrice) = hashToItemDetails[listing.inventory_item_id] ?: (null to null)
+        val hashes = details?.imageHashes?.map { it.hash }?.filter { it.isNotBlank() }.orEmpty()
+        val primaryHash = hashes.firstOrNull()
+        val imageRefs = if (includeImages) hashes.mapNotNull { exportedImageRelByHash[it] } else emptyList()
+        val safeAttributes = sanitizeExportAttributes(details?.attributes.orEmpty())
+        val askingPrice = listing.asking_price ?: resolvedPrice
+        val title = details?.title?.takeIf { it.isNotBlank() }
+            ?: listing.listing_title_override?.takeIf { it.isNotBlank() }
+            ?: listing.sku.ifBlank { "Untitled Item" }
+
+        OcfItem(
+            id = listing.storefront_listing_id ?: listing.inventory_item_id,
+            inventoryItemId = listing.inventory_item_id,
+            sku = listing.sku,
+            title = title,
+            category = details?.categoryCode,
+            country = details?.countryName ?: details?.countryCode,
+            face_value = details?.faceValue,
+            year = details?.issueYear?.let { JsonPrimitive(it) },
+            condition = details?.conditionName ?: details?.conditionCode,
+            condition_grade = details?.conditionCode ?: details?.conditionName,
+            description = details?.sellerNotes ?: listing.seller_notes,
+            status = listing.listing_status,
+            price = askingPrice,
+            sell_price = askingPrice,
+            currency = listing.currency.ifBlank { "GBP" },
+            quantity = 1,
+            images = imageRefs,
+            primary_image_hash = primaryHash,
+            image_hashes = hashes,
+            attributes = safeAttributes,
+        )
+    }
+
+    private fun mapCustomersToOcf(customers: List<StorefrontCustomerDto>): List<OcfCustomer> = customers.map { cust ->
+        OcfCustomer(
+            id = cust.id,
+            email = cust.email,
+            name = cust.name,
+            fullName = cust.fullName,
+            phone = cust.phone,
+            status = cust.status,
+            emailVerified = cust.emailVerified,
+            invoiceRequested = cust.invoiceRequested,
+            invoiceApproved = cust.invoiceApproved,
+            notes = cust.notes,
+            createdAt = cust.createdAt,
+            updatedAt = cust.updatedAt,
+            orderCount = cust.orderCount,
+            totalSpent = cust.totalSpent,
+            addresses = cust.addresses.map { addr ->
+                OcfCustomerAddress(
+                    id = addr.id,
+                    label = addr.label,
+                    recipientName = addr.recipientName,
+                    line1 = addr.line1,
+                    line2 = addr.line2,
+                    city = addr.city,
+                    county = addr.county,
+                    postalCode = addr.postcode,
+                    postcode = addr.postcode,
+                    countryCode = addr.countryCode,
+                    countryName = addr.countryName,
+                    isDefault = addr.isDefault,
+                )
+            },
+        )
+    }
+
+    private fun mapOrdersToOcf(orders: List<StorefrontOrderDto>): List<OcfOrder> = orders.map { ord ->
+        val parsedShippingAddr = org.edranor.omnix.backoffice.util.runCatchingNonFatal(
+            "ShopDataExporter",
+            "Failed to parse shippingAddressJson for order ${ord.id}",
+            null,
+        ) {
+            if (ord.shippingAddressJson.isNotBlank() && ord.shippingAddressJson != "{}") {
+                decodeJson.parseToJsonElement(ord.shippingAddressJson)
+            } else {
+                null
+            }
+        }
+        OcfOrder(
+            id = ord.id,
+            orderNumber = ord.orderNumber,
+            orderReference = ord.paymentReference ?: ord.orderNumber,
+            customerId = ord.customerId,
+            customerEmail = ord.customerEmail,
+            customerName = ord.customerName,
+            status = ord.status,
+            paymentMethod = ord.paymentMethod,
+            paymentReference = ord.paymentReference,
+            subtotalAmount = ord.subtotalAmount,
+            shippingOptionId = ord.shippingOptionId,
+            shippingLabel = ord.shippingLabel,
+            shippingAmount = ord.shippingAmount,
+            shippingAddress = parsedShippingAddr,
+            shippingAddressJson = ord.shippingAddressJson,
+            taxAmount = ord.taxAmount,
+            taxLabel = ord.taxLabel,
+            totalAmount = ord.totalAmount,
+            currency = ord.currency.ifBlank { "GBP" },
+            trackingNumber = ord.trackingNumber,
+            customerNote = ord.customerNote,
+            createdAt = ord.createdAt,
+            updatedAt = ord.updatedAt,
+            paidAt = ord.paidAt,
+            dispatchedAt = ord.dispatchedAt,
+            items = ord.items.map { li ->
+                OcfOrderItem(
+                    id = li.id,
+                    inventoryItemId = li.inventoryItemId,
+                    listingId = li.listingId,
+                    sku = li.sku,
+                    title = li.title,
+                    quantity = 1,
+                    unitPrice = li.price,
+                    price = li.price,
+                    currency = li.currency,
+                    primaryImageHash = li.primaryImageHash,
+                )
+            },
+        )
+    }
+
+    private fun writeBundleArtifacts(
+        bundleDir: String,
+        ocfDoc: OcfDocument,
+        ocfItems: List<OcfItem>,
+        customers: List<StorefrontCustomerDto>,
+        orders: List<StorefrontOrderDto>,
+        config: StorefrontConfigPayload?,
+        exportedImageRelByHash: Map<String, String>,
+    ): Pair<List<String>, Int> {
+        val writtenFiles = mutableListOf<String>()
+        PlatformFiles.writeText(
+            PlatformFiles.resolveChild(bundleDir, "ocf_shop_export.json"),
+            exportJson.encodeToString(OcfDocument.serializer(), ocfDoc),
+        )
+        writtenFiles.add("ocf_shop_export.json")
+
+        PlatformFiles.writeText(
+            PlatformFiles.resolveChild(bundleDir, "products.csv"),
+            buildProductsCsv(ocfItems, exportedImageRelByHash),
+        )
+        writtenFiles.add("products.csv")
+
+        PlatformFiles.writeText(
+            PlatformFiles.resolveChild(bundleDir, "customers.csv"),
+            buildCustomersCsv(customers),
+        )
+        writtenFiles.add("customers.csv")
+
+        PlatformFiles.writeText(
+            PlatformFiles.resolveChild(bundleDir, "orders.csv"),
+            buildOrdersCsv(orders),
+        )
+        writtenFiles.add("orders.csv")
+
+        val pageCount = writeMarkdownPages(bundleDir, config, writtenFiles)
+        exportedImageRelByHash.values.forEach { rel -> writtenFiles.add(rel) }
+        return writtenFiles to pageCount
     }
 
     private fun resolveItemDetails(
