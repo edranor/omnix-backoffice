@@ -189,7 +189,7 @@ class ListingsViewModelTest {
 
         // 2. Must NOT appear in Active Listings tab
         val active = viewModel.uiState.value.activeListings
-        assertFalse(active.any { it.inventory_item_id == "item_no_img" })
+        assertFalse(active.any { it.inventoryItemId == "item_no_img" })
     }
 
     @Test
@@ -237,13 +237,13 @@ class ListingsViewModelTest {
         advanceUntilIdle()
 
         // Active listings should only include active items
-        val activeIds = viewModel.uiState.value.activeListings.map { it.inventory_item_id }
+        val activeIds = viewModel.uiState.value.activeListings.map { it.inventoryItemId }
         assertTrue(activeIds.contains("item_active_1"))
         assertFalse(activeIds.contains("item_sold_recent"))
         assertFalse(activeIds.contains("item_sold_old"))
 
         // Sold archive listings (default 90 days) should include recent sold, but exclude old sold
-        val soldIds = viewModel.uiState.value.soldArchiveListings.map { it.inventory_item_id }
+        val soldIds = viewModel.uiState.value.soldArchiveListings.map { it.inventoryItemId }
         assertTrue(soldIds.contains("item_sold_recent"))
         assertFalse(soldIds.contains("item_sold_old"))
 
@@ -256,7 +256,7 @@ class ListingsViewModelTest {
         viewModel.setArchiveWindow("ALL")
         advanceUntilIdle()
         assertEquals("ALL", viewModel.uiState.value.archiveWindow)
-        val allSoldIds = viewModel.uiState.value.soldArchiveListings.map { it.inventory_item_id }
+        val allSoldIds = viewModel.uiState.value.soldArchiveListings.map { it.inventoryItemId }
         assertTrue(allSoldIds.contains("item_sold_recent"))
         assertTrue(allSoldIds.contains("item_sold_old"))
     }

@@ -95,8 +95,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import org.edranor.omnix.backoffice.database.Storefront_inquiry
-import org.edranor.omnix.backoffice.database.Storefront_reservation
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeReservation
 import org.edranor.omnix.backoffice.storefront.domain.ReservationStatus
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateOption
 import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
@@ -226,18 +225,18 @@ internal fun ReservationsTab(
 private fun ReservationsTable(
     reservationGroups: List<ReservationOrderGroup>,
     shippingRateOptions: List<ShippingRateOption>,
-    onMarkSold: (Storefront_reservation) -> Unit,
-    onMarkDispatched: (Storefront_reservation, String?, String?) -> Unit,
-    onExtendHold: (Storefront_reservation) -> Unit,
-    onReleaseHold: (Storefront_reservation) -> Unit,
-    onReleaseSingleItem: (Storefront_reservation) -> Unit,
-    onPrintPickingList: (Storefront_reservation) -> Unit,
-    onPrintOrderSlip: (Storefront_reservation) -> Unit,
-    onIssueInvoice: (Storefront_reservation) -> Unit,
-    onPrintShippingLabel: (Storefront_reservation) -> Unit,
-    onUpdatePostage: (Storefront_reservation, Double) -> Unit,
+    onMarkSold: (BackofficeReservation) -> Unit,
+    onMarkDispatched: (BackofficeReservation, String?, String?) -> Unit,
+    onExtendHold: (BackofficeReservation) -> Unit,
+    onReleaseHold: (BackofficeReservation) -> Unit,
+    onReleaseSingleItem: (BackofficeReservation) -> Unit,
+    onPrintPickingList: (BackofficeReservation) -> Unit,
+    onPrintOrderSlip: (BackofficeReservation) -> Unit,
+    onIssueInvoice: (BackofficeReservation) -> Unit,
+    onPrintShippingLabel: (BackofficeReservation) -> Unit,
+    onUpdatePostage: (BackofficeReservation, Double) -> Unit,
     dispatchingReservationId: String? = null,
-    onUndoDispatch: (Storefront_reservation) -> Unit = {},
+    onUndoDispatch: (BackofficeReservation) -> Unit = {},
 ) {
     var expandedGroupKey by remember { mutableStateOf<String?>(null) }
     val pageSize = 50

@@ -84,6 +84,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeListing
 import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixNavy
@@ -94,32 +95,32 @@ import org.edranor.omnix.backoffice.warehouse.validationIssues
 
 
 internal fun filterListingsForTab(
-    listings: List<org.edranor.omnix.backoffice.database.Storefront_listing>,
+    listings: List<BackofficeListing>,
     searchQuery: String,
     statusFilter: String,
     itemDescriptions: Map<String, String>,
     orderRefByItemId: Map<String, String>,
-): List<org.edranor.omnix.backoffice.database.Storefront_listing> = listings.filter {
+): List<BackofficeListing> = listings.filter {
     val matchesSearch = if (searchQuery.isBlank()) true else {
-        (it.listing_title_override ?: "").contains(searchQuery, ignoreCase = true) ||
+        (it.listingTitleOverride ?: "").contains(searchQuery, ignoreCase = true) ||
             it.sku.contains(searchQuery, ignoreCase = true) ||
-            it.inventory_item_id.contains(searchQuery, ignoreCase = true) ||
-            (itemDescriptions[it.inventory_item_id] ?: "").contains(searchQuery, ignoreCase = true) ||
-            (orderRefByItemId[it.inventory_item_id] ?: "").contains(searchQuery, ignoreCase = true)
+            it.inventoryItemId.contains(searchQuery, ignoreCase = true) ||
+            (itemDescriptions[it.inventoryItemId] ?: "").contains(searchQuery, ignoreCase = true) ||
+            (orderRefByItemId[it.inventoryItemId] ?: "").contains(searchQuery, ignoreCase = true)
     }
     val matchesStatus = when (statusFilter) {
         "ALL" -> true
-        else -> it.listing_status.equals(statusFilter, ignoreCase = true)
+        else -> it.listingStatus.equals(statusFilter, ignoreCase = true)
     }
     matchesSearch && matchesStatus
 }
 
 internal fun formatSellPriceSeed(
-    listing: org.edranor.omnix.backoffice.database.Storefront_listing,
+    listing: BackofficeListing,
     itemPrices: Map<String, Double>,
 ): String {
-    val p = listing.asking_price?.takeIf { it > 0.0 }
-        ?: itemPrices[listing.inventory_item_id]
+    val p = listing.askingPrice?.takeIf { it > 0.0 }
+        ?: itemPrices[listing.inventoryItemId]
         ?: 0.0
     return if (p > 0.0) {
         if (p % 1.0 == 0.0) p.toInt().toString() else org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(p)
@@ -137,10 +138,10 @@ fun ListingsManagerScreen(
     val state by viewModel.uiState.collectAsState()
     var inspectingItem by remember { mutableStateOf<org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary?>(null) }
     var fixingItem by remember { mutableStateOf<org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary?>(null) }
-    var itemToSell by remember { mutableStateOf<org.edranor.omnix.backoffice.database.Storefront_listing?>(null) }
+    var itemToSell by remember { mutableStateOf<BackofficeListing?>(null) }
     var sellPriceInput by remember { mutableStateOf("") }
-    var itemToRelist by remember { mutableStateOf<org.edranor.omnix.backoffice.database.Storefront_listing?>(null) }
-    var itemToDelist by remember { mutableStateOf<org.edranor.omnix.backoffice.database.Storefront_listing?>(null) }
+    var itemToRelist by remember { mutableStateOf<BackofficeListing?>(null) }
+    var itemToDelist by remember { mutableStateOf<BackofficeListing?>(null) }
 
     Column(
         modifier = modifier

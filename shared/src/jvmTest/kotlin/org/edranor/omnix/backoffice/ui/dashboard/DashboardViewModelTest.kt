@@ -267,7 +267,7 @@ class DashboardViewModelTest {
         advanceUntilIdle()
 
         val state = viewModel.uiState.value
-        val event = state.recentEvents.firstOrNull { it.event_id == "evt_autopub_inv_1234567890abcdef" }
+        val event = state.recentEvents.firstOrNull { it.eventId == "evt_autopub_inv_1234567890abcdef" }
         assertEquals(
             "Auto-published item 1887 [Victoria] Grade:EF Double Florin with SKU COIN-10042.",
             event?.summary,

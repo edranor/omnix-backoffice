@@ -84,6 +84,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeListing
 import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixNavy
@@ -95,7 +96,7 @@ import org.edranor.omnix.backoffice.warehouse.validationIssues
 
 @Composable
 internal fun ConfirmSaleDialog(
-    listing: org.edranor.omnix.backoffice.database.Storefront_listing,
+    listing: BackofficeListing,
     description: String?,
     priceInput: String,
     onPriceInputChange: (String) -> Unit,
@@ -153,7 +154,7 @@ internal fun ConfirmSaleDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val parsed = priceInput.trim().replace("£", "").toDoubleOrNull() ?: listing.asking_price ?: 0.0
+                    val parsed = priceInput.trim().replace("£", "").toDoubleOrNull() ?: listing.askingPrice ?: 0.0
                     onConfirm(parsed)
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = OmnixColors.Success),
@@ -177,7 +178,7 @@ internal fun ConfirmSaleDialog(
 
 @Composable
 internal fun ConfirmDelistDialog(
-    listing: org.edranor.omnix.backoffice.database.Storefront_listing,
+    listing: BackofficeListing,
     description: String?,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
@@ -245,7 +246,7 @@ internal fun ConfirmDelistDialog(
 
 @Composable
 internal fun ConfirmRelistDialog(
-    listing: org.edranor.omnix.backoffice.database.Storefront_listing,
+    listing: BackofficeListing,
     description: String?,
     effectivePrice: Double,
     onConfirm: () -> Unit,

@@ -52,7 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import org.edranor.omnix.backoffice.database.Storefront_inquiry
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeInquiry
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateConfig
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateOption
 import org.edranor.omnix.backoffice.theme.Dimens
@@ -100,7 +100,7 @@ fun ReservationHoldDialog(
     sku: String,
     initialPrice: Double,
     itemDescription: String? = null,
-    sourceInquiry: Storefront_inquiry? = null,
+    sourceInquiry: BackofficeInquiry? = null,
     shippingRateOptions: List<ShippingRateOption> = ShippingRateConfig.defaultShippingRateOptions(),
     onConfirmReservation: (
         holdDurationDays: Int,
@@ -123,13 +123,13 @@ fun ReservationHoldDialog(
     var postageText by remember { mutableStateOf(org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(defaultPostage)) }
     var selectedPaymentMethod by remember { mutableStateOf("CHEQUE") }
 
-    var buyerName by remember { mutableStateOf(sourceInquiry?.sender_name ?: "") }
-    var buyerEmail by remember { mutableStateOf(sourceInquiry?.sender_email ?: "") }
+    var buyerName by remember { mutableStateOf(sourceInquiry?.senderName ?: "") }
+    var buyerEmail by remember { mutableStateOf(sourceInquiry?.senderEmail ?: "") }
     var buyerPostalAddress by remember { mutableStateOf("") }
     var reservationNotes by remember {
         mutableStateOf(
             if (sourceInquiry != null) {
-                "Hold from enquiry by ${sourceInquiry.sender_name}"
+                "Hold from enquiry by ${sourceInquiry.senderName}"
             } else {
                 ""
             },

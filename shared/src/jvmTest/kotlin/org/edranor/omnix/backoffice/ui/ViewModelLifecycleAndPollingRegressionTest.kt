@@ -28,6 +28,7 @@ import kotlinx.coroutines.test.runTest
 import org.edranor.omnix.backoffice.database.BackofficeDatabase
 import org.edranor.omnix.backoffice.database.Storefront_inquiry
 import org.edranor.omnix.backoffice.platform.BackupFileInfo
+import org.edranor.omnix.backoffice.storefront.data.toDomain
 import org.edranor.omnix.backoffice.platform.BackupHealthSummary
 import org.edranor.omnix.backoffice.platform.BackupValidationResult
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
@@ -256,8 +257,8 @@ class ViewModelLifecycleAndPollingRegressionTest {
             received_at = "2026-11-20T00:00:00Z",
             updated_at = "2026-11-20T00:00:00Z",
         )
-        fulfillmentVm.selectInquiry(convertedInquiry)
-        assertEquals("inq_1", fulfillmentVm.uiState.value.selectedInquiry?.inquiry_id)
+        fulfillmentVm.selectInquiry(convertedInquiry.toDomain())
+        assertEquals("inq_1", fulfillmentVm.uiState.value.selectedInquiry?.inquiryId)
         assertTrue(fulfillmentVm.uiState.value.isSelectedInquiryReserved)
         fulfillmentVm.close()
     }

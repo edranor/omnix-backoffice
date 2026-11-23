@@ -17,6 +17,7 @@ import org.edranor.omnix.backoffice.platform.createBackupEncryptionConfig
 import org.edranor.omnix.backoffice.platform.generateBackupRecoveryPassphrase
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
+import org.edranor.omnix.backoffice.storefront.domain.computeCurrentBackupHealth
 import org.edranor.omnix.backoffice.storefront.domain.expandUserHomePath
 import org.edranor.omnix.backoffice.platform.PlatformFiles
 import org.edranor.omnix.backoffice.platform.PlatformTime

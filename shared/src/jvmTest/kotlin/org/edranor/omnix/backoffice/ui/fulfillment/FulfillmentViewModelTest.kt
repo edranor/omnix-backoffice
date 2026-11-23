@@ -28,6 +28,7 @@ import kotlinx.coroutines.test.setMain
 import org.edranor.omnix.backoffice.database.BackofficeDatabaseManager
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
+import org.edranor.omnix.backoffice.storefront.data.toDomain
 import org.edranor.omnix.backoffice.storefront.data.saveInquiry
 import org.edranor.omnix.backoffice.storefront.data.saveListing
 import org.edranor.omnix.backoffice.storefront.data.saveReservation
@@ -110,8 +111,8 @@ class FulfillmentViewModelTest {
 
         val state = viewModel.uiState.value
         assertEquals(1, state.inquiries.size)
-        assertEquals("Lord Sterling", state.inquiries.first().sender_name)
-        assertEquals("inq_1001", state.selectedInquiry?.inquiry_id)
+        assertEquals("Lord Sterling", state.inquiries.first().senderName)
+        assertEquals("inq_1001", state.selectedInquiry?.inquiryId)
     }
 
     @Test
@@ -204,7 +205,7 @@ class FulfillmentViewModelTest {
         viewModel.loadData()
         advanceUntilIdle()
 
-        val inq = repository.getInquiry("inq_13303")!!
+        val inq = repository.getInquiry("inq_13303")!!.toDomain()
         viewModel.selectInquiry(inq)
         advanceUntilIdle()
 
@@ -240,7 +241,7 @@ class FulfillmentViewModelTest {
         advanceUntilIdle()
 
         val reservation = repository.getAllReservations().first()
-        viewModel.markReservationSold(reservation)
+        viewModel.markReservationSold(reservation.toDomain())
         advanceUntilIdle()
 
         val updatedRes = repository.getReservation(reservation.reservation_id)
@@ -270,7 +271,7 @@ class FulfillmentViewModelTest {
         advanceUntilIdle()
 
         val reservation = repository.getAllReservations().first()
-        viewModel.releaseHold(reservation)
+        viewModel.releaseHold(reservation.toDomain())
         advanceUntilIdle()
 
         val updatedRes = repository.getReservation(reservation.reservation_id)
@@ -318,7 +319,7 @@ class FulfillmentViewModelTest {
         // 5. Test filter 'RESERVED' matches CONVERTED_TO_HOLD
         viewModel.setInquiryFilter("RESERVED")
         assertEquals(1, viewModel.uiState.value.filteredInquiries.size)
-        assertEquals("inq_1001", viewModel.uiState.value.filteredInquiries.first().inquiry_id)
+        assertEquals("inq_1001", viewModel.uiState.value.filteredInquiries.first().inquiryId)
 
         // 6. Test filter 'UNREAD' now returns 0
         viewModel.setInquiryFilter("UNREAD")
@@ -473,12 +474,12 @@ class FulfillmentViewModelTest {
         // PAID_SOLD filter: only the paid order is visible
         viewModel.setReservationFilter("PAID_SOLD")
         assertEquals(1, viewModel.uiState.value.filteredReservationGroups.size)
-        assertEquals("res_paid_1", viewModel.uiState.value.filteredReservationGroups.first().primaryReservation.reservation_id)
+        assertEquals("res_paid_1", viewModel.uiState.value.filteredReservationGroups.first().primaryReservation.reservationId)
 
         // PENDING_PAYMENT filter: only the customer hold is visible
         viewModel.setReservationFilter("PENDING_PAYMENT")
         assertEquals(1, viewModel.uiState.value.filteredReservationGroups.size)
-        assertEquals("res_hold_1", viewModel.uiState.value.filteredReservationGroups.first().primaryReservation.reservation_id)
+        assertEquals("res_hold_1", viewModel.uiState.value.filteredReservationGroups.first().primaryReservation.reservationId)
     }
 
     @Test
@@ -515,7 +516,11 @@ class FulfillmentViewModelTest {
         assertEquals(2, viewModel.uiState.value.totalActionableCount)
 
         // 1. Mark as dispatched
-        viewModel.markOrderDispatched(reservation, trackingNumber = "RM123456789GB", trackingCarrier = "Royal Mail")
+        viewModel.markOrderDispatched(
+            reservation.toDomain(),
+            trackingNumber = "RM123456789GB",
+            trackingCarrier = "Royal Mail",
+        )
         advanceUntilIdle()
 
         val dispatched = repository.getReservation("res_paid_test")!!
@@ -526,7 +531,7 @@ class FulfillmentViewModelTest {
         assertEquals(1, viewModel.uiState.value.totalActionableCount)
 
         // 2. Undo dispatch
-        viewModel.undoOrderDispatched(dispatched)
+        viewModel.undoOrderDispatched(dispatched.toDomain())
         advanceUntilIdle()
 
         val undone = repository.getReservation("res_paid_test")!!
@@ -564,7 +569,7 @@ class FulfillmentViewModelTest {
         advanceUntilIdle()
 
         val res = repository.getReservation("res_pick_1")!!
-        viewModel.printPickingList(res)
+        viewModel.printPickingList(res.toDomain())
         advanceUntilIdle()
 
         assertEquals(1, fakePrinter.printedPickingLists.size)

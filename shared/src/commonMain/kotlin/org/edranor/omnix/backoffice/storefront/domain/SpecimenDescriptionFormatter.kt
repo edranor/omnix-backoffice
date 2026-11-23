@@ -95,10 +95,20 @@ fun WarehouseItemSummary.toDerivedDescription(): String {
     )
 }
 
-fun Storefront_listing.toDerivedDescription(json: Json = org.edranor.omnix.backoffice.util.BackofficeJson.Default): String? {
-    if (payload_json.isNotBlank() && payload_json != "{}") {
+fun Storefront_listing.toDerivedDescription(json: Json = org.edranor.omnix.backoffice.util.BackofficeJson.Default): String? =
+    deriveListingDescription(payload_json, listing_title_override, json)
+
+fun BackofficeListing.toDerivedDescription(json: Json = org.edranor.omnix.backoffice.util.BackofficeJson.Default): String? =
+    deriveListingDescription(payloadJson, listingTitleOverride, json)
+
+private fun deriveListingDescription(
+    payloadJson: String,
+    listingTitleOverride: String?,
+    json: Json,
+): String? {
+    if (payloadJson.isNotBlank() && payloadJson != "{}") {
         try {
-            val payload = json.decodeFromString(ListingPayload.serializer(), payload_json)
+            val payload = json.decodeFromString(ListingPayload.serializer(), payloadJson)
             val gradeCode = payload.item.conditionCode?.takeIf { it.isNotBlank() }
                 ?: payload.item.attributes["Grade"]?.takeIf { it.isNotBlank() }
             val addText = payload.item.additionalText?.takeIf { it.isNotBlank() }
@@ -115,7 +125,7 @@ fun Storefront_listing.toDerivedDescription(json: Json = org.edranor.omnix.backo
             org.edranor.omnix.backoffice.util.BackofficeLogger.debug("SpecimenDescriptionFormatter", "Failed to decode listing payload for derived description: ${e.message ?: e::class.simpleName}")
         }
     }
-    return listing_title_override?.takeIf { it.isNotBlank() }?.let { formatNumismaticTitle(it) }
+    return listingTitleOverride?.takeIf { it.isNotBlank() }?.let { formatNumismaticTitle(it) }
 }
 
 private val KNOWN_MULTIWORD_COUNTRIES = listOf(

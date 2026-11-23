@@ -35,12 +35,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
-import org.edranor.omnix.backoffice.database.Sync_event_log
 import org.edranor.omnix.backoffice.platform.BackofficeCloseable
 import org.edranor.omnix.backoffice.platform.BackupHealthSummary
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.storefront.data.toDomain
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeSyncEvent
 import org.edranor.omnix.backoffice.storefront.domain.HealthResponse
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.storefront.domain.SyncProgressState
@@ -74,7 +75,7 @@ data class DashboardUiState(
     val recentSalesOrdersCount: Int = 0,
     val recentSalesItemsCount: Int = 0,
     val recentSalesRevenue: Double = 0.0,
-    val recentEvents: List<Sync_event_log> = emptyList(),
+    val recentEvents: List<BackofficeSyncEvent> = emptyList(),
     val itemDescriptions: Map<String, String> = emptyMap(),
     val backupHealth: BackupHealthSummary? = null,
     val statusMessage: String? = null,
@@ -231,8 +232,8 @@ class DashboardViewModel(
                 val activeCount = activeListings.size
                 val soldListings = allListings.filter { it.listing_status == BackofficeListingStatus.SOLD.name }
                 val soldCount = soldListings.size
-                val events = repository.getRecentSyncEvents(30L)
-                val eventItemIds = events.mapNotNull { it.inventory_item_id?.takeIf { id -> id.isNotBlank() } }.distinct()
+                val events = repository.getRecentSyncEvents(30L).map { it.toDomain() }
+                val eventItemIds = events.mapNotNull { it.inventoryItemId?.takeIf { id -> id.isNotBlank() } }.distinct()
 
                 val missingPriceIds = (activeListings + soldListings)
                     .filter { (it.asking_price ?: 0.0) <= 0.0 }
@@ -263,8 +264,8 @@ class DashboardViewModel(
                 } else 0
 
                 // Inquiries & Reservations
-                val allInquiries = repository.getAllInquiries()
-                val allReservations = repository.getAllReservations()
+                val allInquiries = repository.getAllInquiries().map { it.toDomain() }
+                val allReservations = repository.getAllReservations().map { it.toDomain() }
                 val unreadInquiries = allInquiries.count { isInquiryActionableUnread(it, allReservations) }
                 val orderGroups = buildReservationGroups(allReservations)
                 val pendingHolds = orderGroups.count { it.typedStatus == ReservationStatus.PENDING_PAYMENT }
@@ -295,11 +296,11 @@ class DashboardViewModel(
                     }
                 }
                 val sanitizedEvents = events.map { event ->
-                    val itemId = event.inventory_item_id
+                    val itemId = event.inventoryItemId
                     val listing = itemId?.let { listingsById[it] }
                     val itemDesc = itemId?.let { descriptions[it] }
-                        ?: extractPayloadDescription(event.raw_payload_json, json)
-                    val sku = listing?.sku ?: extractPayloadSku(event.raw_payload_json, json)
+                        ?: extractPayloadDescription(event.rawPayloadJson, json)
+                    val sku = listing?.sku ?: extractPayloadSku(event.rawPayloadJson, json)
                     val cleanSummary = formatActivityEventSummary(
                         summary = event.summary,
                         inventoryItemId = itemId,

@@ -72,7 +72,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import org.edranor.omnix.backoffice.database.Sync_event_log
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeSyncEvent
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontHealthMetricsDto
 import org.edranor.omnix.backoffice.storefront.domain.formatActivityEventSummary
 import org.edranor.omnix.backoffice.theme.Dimens
@@ -87,12 +87,12 @@ internal enum class EventSortColumn {
     DETAILS,
 }
 
-internal fun formatEventTimestamp(event: Sync_event_log): String {
+internal fun formatEventTimestamp(event: BackofficeSyncEvent): String {
     val raw = if (
         event.timestamp.isBlank() ||
         event.timestamp.equals("CURRENT_TIMESTAMP", ignoreCase = true)
     ) {
-        event.processed_at
+        event.processedAt
     } else {
         event.timestamp
     }
@@ -100,20 +100,20 @@ internal fun formatEventTimestamp(event: Sync_event_log): String {
 }
 
 internal fun sortDashboardEvents(
-    events: List<Sync_event_log>,
+    events: List<BackofficeSyncEvent>,
     itemDescriptions: Map<String, String>,
     sortColumn: EventSortColumn,
     sortDescending: Boolean,
-): List<Sync_event_log> {
+): List<BackofficeSyncEvent> {
     val indexed = events.withIndex().toList()
-    val comparator: Comparator<IndexedValue<Sync_event_log>> = when (sortColumn) {
-        EventSortColumn.TIMESTAMP -> compareBy<IndexedValue<Sync_event_log>> { formatEventTimestamp(it.value) }
+    val comparator: Comparator<IndexedValue<BackofficeSyncEvent>> = when (sortColumn) {
+        EventSortColumn.TIMESTAMP -> compareBy<IndexedValue<BackofficeSyncEvent>> { formatEventTimestamp(it.value) }
             .thenByDescending { it.index }
-        EventSortColumn.EVENT_TYPE -> compareBy<IndexedValue<Sync_event_log>> { it.value.event_type.lowercase() }
+        EventSortColumn.EVENT_TYPE -> compareBy<IndexedValue<BackofficeSyncEvent>> { it.value.eventType.lowercase() }
             .thenByDescending { formatEventTimestamp(it.value) }
             .thenBy { it.index }
-        EventSortColumn.DETAILS -> compareBy<IndexedValue<Sync_event_log>> {
-            val itemDesc = it.value.inventory_item_id?.let { id -> itemDescriptions[id] } ?: ""
+        EventSortColumn.DETAILS -> compareBy<IndexedValue<BackofficeSyncEvent>> {
+            val itemDesc = it.value.inventoryItemId?.let { id -> itemDescriptions[id] } ?: ""
             "${it.value.summary} $itemDesc".lowercase()
         }
             .thenByDescending { formatEventTimestamp(it.value) }
@@ -151,7 +151,7 @@ fun DashboardScreen(
     }
 
     androidx.compose.runtime.LaunchedEffect(sortedEvents) {
-        val currentIds = sortedEvents.mapTo(mutableSetOf()) { it.event_id }
+        val currentIds = sortedEvents.mapTo(mutableSetOf()) { it.eventId }
         val addedCount = currentIds.count { it !in previousEventIds }
         val wasFirstLoad = previousEventIds.isEmpty()
         previousEventIds = currentIds

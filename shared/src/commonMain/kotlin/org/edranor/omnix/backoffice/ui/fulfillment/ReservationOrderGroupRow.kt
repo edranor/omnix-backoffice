@@ -63,7 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import org.edranor.omnix.backoffice.database.Storefront_reservation
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeReservation
 import org.edranor.omnix.backoffice.storefront.domain.ReservationStatus
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateOption
 import org.edranor.omnix.backoffice.theme.Dimens
@@ -79,17 +79,17 @@ internal fun ReservationOrderGroupRow(
     shippingRateOptions: List<ShippingRateOption>,
     dispatchingReservationId: String?,
     onToggleExpand: () -> Unit,
-    onMarkSold: (Storefront_reservation) -> Unit,
-    onMarkDispatched: (Storefront_reservation, String?, String?) -> Unit,
-    onExtendHold: (Storefront_reservation) -> Unit,
-    onReleaseHold: (Storefront_reservation) -> Unit,
-    onReleaseSingleItem: (Storefront_reservation) -> Unit,
-    onPrintPickingList: (Storefront_reservation) -> Unit,
-    onPrintOrderSlip: (Storefront_reservation) -> Unit,
-    onIssueInvoice: (Storefront_reservation) -> Unit,
-    onPrintShippingLabel: (Storefront_reservation) -> Unit,
-    onUpdatePostage: (Storefront_reservation, Double) -> Unit,
-    onUndoDispatch: (Storefront_reservation) -> Unit,
+    onMarkSold: (BackofficeReservation) -> Unit,
+    onMarkDispatched: (BackofficeReservation, String?, String?) -> Unit,
+    onExtendHold: (BackofficeReservation) -> Unit,
+    onReleaseHold: (BackofficeReservation) -> Unit,
+    onReleaseSingleItem: (BackofficeReservation) -> Unit,
+    onPrintPickingList: (BackofficeReservation) -> Unit,
+    onPrintOrderSlip: (BackofficeReservation) -> Unit,
+    onIssueInvoice: (BackofficeReservation) -> Unit,
+    onPrintShippingLabel: (BackofficeReservation) -> Unit,
+    onUpdatePostage: (BackofficeReservation, Double) -> Unit,
+    onUndoDispatch: (BackofficeReservation) -> Unit,
 ) {
     val res = group.primaryReservation
     val sym = CurrencyFormatter.symbolFor(group.currency)
@@ -145,7 +145,7 @@ internal fun ReservationOrderGroupRow(
 @Composable
 private fun RowScope.ReservationOrderSummaryCells(
     group: ReservationOrderGroup,
-    res: Storefront_reservation,
+    res: BackofficeReservation,
     sym: String,
 ) {
     Column(modifier = Modifier.weight(1.1f).padding(end = 8.dp)) {
@@ -183,7 +183,7 @@ private fun RowScope.ReservationOrderSummaryCells(
             )
         } else {
             Text(
-                text = res.item_title,
+                text = res.itemTitle,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -260,15 +260,15 @@ private fun RowScope.ReservationOrderSummaryCells(
 @Composable
 private fun ReservationOrderRowActions(
     group: ReservationOrderGroup,
-    res: Storefront_reservation,
+    res: BackofficeReservation,
     isExpanded: Boolean,
     dispatchingReservationId: String?,
-    onMarkSold: (Storefront_reservation) -> Unit,
-    onMarkDispatched: (Storefront_reservation, String?, String?) -> Unit,
-    onPrintPickingList: (Storefront_reservation) -> Unit,
-    onPrintOrderSlip: (Storefront_reservation) -> Unit,
-    onIssueInvoice: (Storefront_reservation) -> Unit,
-    onPrintShippingLabel: (Storefront_reservation) -> Unit,
+    onMarkSold: (BackofficeReservation) -> Unit,
+    onMarkDispatched: (BackofficeReservation, String?, String?) -> Unit,
+    onPrintPickingList: (BackofficeReservation) -> Unit,
+    onPrintOrderSlip: (BackofficeReservation) -> Unit,
+    onIssueInvoice: (BackofficeReservation) -> Unit,
+    onPrintShippingLabel: (BackofficeReservation) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -288,7 +288,7 @@ private fun ReservationOrderRowActions(
                 Text("Mark Paid", fontSize = 11.sp)
             }
         } else if (group.typedStatus == ReservationStatus.PAID_SOLD && !group.isDispatched) {
-            val isDispatching = dispatchingReservationId == res.reservation_id
+            val isDispatching = dispatchingReservationId == res.reservationId
             Button(
                 onClick = { onMarkDispatched(res, null, null) },
                 enabled = !isDispatching,
@@ -341,13 +341,13 @@ private fun ReservationOrderExpandedDrawer(
     sym: String,
     shippingRateOptions: List<ShippingRateOption>,
     dispatchingReservationId: String?,
-    onMarkDispatched: (Storefront_reservation, String?, String?) -> Unit,
-    onExtendHold: (Storefront_reservation) -> Unit,
-    onReleaseHold: (Storefront_reservation) -> Unit,
-    onReleaseSingleItem: (Storefront_reservation) -> Unit,
-    onIssueInvoice: (Storefront_reservation) -> Unit,
-    onUpdatePostage: (Storefront_reservation, Double) -> Unit,
-    onUndoDispatch: (Storefront_reservation) -> Unit,
+    onMarkDispatched: (BackofficeReservation, String?, String?) -> Unit,
+    onExtendHold: (BackofficeReservation) -> Unit,
+    onReleaseHold: (BackofficeReservation) -> Unit,
+    onReleaseSingleItem: (BackofficeReservation) -> Unit,
+    onIssueInvoice: (BackofficeReservation) -> Unit,
+    onUpdatePostage: (BackofficeReservation, Double) -> Unit,
+    onUndoDispatch: (BackofficeReservation) -> Unit,
 ) {
     val res = group.primaryReservation
     Box(
@@ -440,12 +440,12 @@ private fun ReservationOrderMetadataBanner(group: ReservationOrderGroup) {
 @Composable
 private fun ReservationPendingPaymentControls(
     group: ReservationOrderGroup,
-    res: Storefront_reservation,
+    res: BackofficeReservation,
     shippingRateOptions: List<ShippingRateOption>,
-    onUpdatePostage: (Storefront_reservation, Double) -> Unit,
-    onIssueInvoice: (Storefront_reservation) -> Unit,
-    onExtendHold: (Storefront_reservation) -> Unit,
-    onReleaseHold: (Storefront_reservation) -> Unit,
+    onUpdatePostage: (BackofficeReservation, Double) -> Unit,
+    onIssueInvoice: (BackofficeReservation) -> Unit,
+    onExtendHold: (BackofficeReservation) -> Unit,
+    onReleaseHold: (BackofficeReservation) -> Unit,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -517,10 +517,10 @@ private fun ReservationPendingPaymentControls(
 @Composable
 private fun ReservationPaidDispatchControls(
     group: ReservationOrderGroup,
-    res: Storefront_reservation,
+    res: BackofficeReservation,
     dispatchingReservationId: String?,
-    onMarkDispatched: (Storefront_reservation, String?, String?) -> Unit,
-    onUndoDispatch: (Storefront_reservation) -> Unit,
+    onMarkDispatched: (BackofficeReservation, String?, String?) -> Unit,
+    onUndoDispatch: (BackofficeReservation) -> Unit,
 ) {
     var trackingInput by remember(group.groupKey, group.trackingNumber) {
         mutableStateOf(group.trackingNumber ?: "")
@@ -529,7 +529,7 @@ private fun ReservationPaidDispatchControls(
         mutableStateOf(group.trackingCarrier ?: "Royal Mail")
     }
     val isDispatched = group.isDispatched
-    val isUndoing = dispatchingReservationId == res.reservation_id
+    val isUndoing = dispatchingReservationId == res.reservationId
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -587,7 +587,7 @@ private fun ReservationPaidDispatchControls(
 private fun ReservationBasketLineItemsSection(
     group: ReservationOrderGroup,
     sym: String,
-    onReleaseSingleItem: (Storefront_reservation) -> Unit,
+    onReleaseSingleItem: (BackofficeReservation) -> Unit,
 ) {
     Spacer(modifier = Modifier.height(8.dp))
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -626,7 +626,7 @@ private fun ReservationBasketLineItemsSection(
                         modifier = Modifier.width(96.dp),
                     )
                     Text(
-                        text = lineItem.item_title,
+                        text = lineItem.itemTitle,
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -639,7 +639,7 @@ private fun ReservationBasketLineItemsSection(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        text = "$sym${CurrencyFormatter.formatDecimal(lineItem.agreed_price)}",
+                        text = "$sym${CurrencyFormatter.formatDecimal(lineItem.agreedPrice)}",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = OmnixNavy,

@@ -571,4 +571,32 @@ class ArchitectureBoundaryAndInfraTest {
             )
         }
     }
+
+    @Test
+    fun `ui layer has zero direct SQLDelight database model imports`() {
+        val uiRoot = listOf(
+            File("src/commonMain/kotlin/org/edranor/omnix/backoffice/ui"),
+            File("shared/src/commonMain/kotlin/org/edranor/omnix/backoffice/ui"),
+        ).firstOrNull { it.exists() && it.isDirectory }
+            ?: error("Could not locate commonMain ui directory from ${File("").absolutePath}")
+
+        val offending = mutableListOf<String>()
+        uiRoot.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .forEach { file ->
+                file.readLines().forEachIndexed { idx, line ->
+                    val trimmed = line.trim()
+                    if (!trimmed.startsWith("//") && !trimmed.startsWith("*") &&
+                        trimmed.contains("org.edranor.omnix.backoffice.database.")
+                    ) {
+                        offending += "${file.relativeTo(uiRoot).path}:${idx + 1}: $trimmed"
+                    }
+                }
+            }
+
+        assertTrue(
+            offending.isEmpty(),
+            "UI files must use pure domain models instead of SQLDelight generated database rows:\n${offending.joinToString("\n")}",
+        )
+    }
 }

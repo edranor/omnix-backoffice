@@ -36,12 +36,13 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
-import org.edranor.omnix.backoffice.database.Storefront_inquiry
-import org.edranor.omnix.backoffice.database.Storefront_reservation
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.SaveReservationParams
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.storefront.data.toDomain
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeInquiry
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeReservation
 import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails
 import org.edranor.omnix.backoffice.storefront.domain.ListingLifecycleCoordinator
 import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
@@ -186,19 +187,19 @@ class FulfillmentViewModel(
             if (_uiState.value.reservations.isEmpty() && _uiState.value.inquiries.isEmpty()) {
                 _uiState.update { it.copy(isLoading = true) }
             }
-            val inquiries = repository.getAllInquiries()
+            val inquiries = repository.getAllInquiries().map { it.toDomain() }
             val localReservations = repository.getAllReservations()
-            val mergedReservations = mergeRemoteAndArchiveReservations(
+            val mergedReservations = orderAggregator.mergeReservationsWithMirrorAndArchive(
                 localReservations = localReservations,
                 mirroredOrders = repository.getAllStorefrontOrders(),
-            )
+            ).map { it.toDomain() }
             val reservationGroups = buildReservationGroups(mergedReservations)
             val shippingOptions = repository.getShippingRateOptions()
 
             _uiState.update { current ->
                 val currentSelInquiry = current.selectedInquiry
                 val selectedInquiry = if (currentSelInquiry != null) {
-                    inquiries.find { it.inquiry_id == currentSelInquiry.inquiry_id } ?: inquiries.firstOrNull()
+                    inquiries.find { it.inquiryId == currentSelInquiry.inquiryId } ?: inquiries.firstOrNull()
                 } else {
                     inquiries.firstOrNull()
                 }
@@ -232,15 +233,7 @@ class FulfillmentViewModel(
         }
     }
 
-    private fun mergeRemoteAndArchiveReservations(
-        localReservations: List<Storefront_reservation>,
-        mirroredOrders: List<StorefrontOrderDto>,
-    ): List<Storefront_reservation> = orderAggregator.mergeReservationsWithMirrorAndArchive(
-        localReservations = localReservations,
-        mirroredOrders = mirroredOrders,
-    )
-
-    fun selectInquiry(inquiry: Storefront_inquiry) {
+    fun selectInquiry(inquiry: BackofficeInquiry) {
         val initialReserved = checkIsItemReservedInMemory(inquiry, null, _uiState.value.reservations)
         _uiState.update {
             it.copy(
@@ -252,22 +245,22 @@ class FulfillmentViewModel(
     }
 
     private fun checkIsItemReservedInMemory(
-        inquiry: Storefront_inquiry?,
+        inquiry: BackofficeInquiry?,
         itemSummary: WarehouseItemSummary?,
-        reservations: List<Storefront_reservation>,
+        reservations: List<BackofficeReservation>,
     ): Boolean {
         if (inquiry == null && itemSummary == null) return false
         if (inquiry != null && InquiryStatus.fromRaw(inquiry.status)?.isConvertedOrReserved == true) {
             return true
         }
-        val itemId = inquiry?.inventory_item_id?.takeIf { it.isNotBlank() }
+        val itemId = inquiry?.inventoryItemId?.takeIf { it.isNotBlank() }
             ?: itemSummary?.inventoryItemId?.takeIf { it.isNotBlank() }
         val sku = inquiry?.sku?.takeIf { it.isNotBlank() }
             ?: itemSummary?.sku?.takeIf { it.isNotBlank() }
         val hasActiveReservation = reservations.any { res ->
             ReservationStatus.fromRaw(res.status)?.isActiveOrPaid == true && (
-                (inquiry != null && res.source_inquiry_id == inquiry.inquiry_id) ||
-                    (itemId != null && res.inventory_item_id == itemId) ||
+                (inquiry != null && res.sourceInquiryId == inquiry.inquiryId) ||
+                    (itemId != null && res.inventoryItemId == itemId) ||
                     (sku != null && res.sku.equals(sku, ignoreCase = true))
                 )
         }
@@ -286,9 +279,9 @@ class FulfillmentViewModel(
         return false
     }
 
-    private fun loadItemDetailsForInquiry(inquiry: Storefront_inquiry) {
+    private fun loadItemDetailsForInquiry(inquiry: BackofficeInquiry) {
         scope.launch {
-            val itemId = inquiry.inventory_item_id
+            val itemId = inquiry.inventoryItemId
             val sku = inquiry.sku
             val itemSummary = if (!itemId.isNullOrBlank()) {
                 warehouseGateway.getItemById(itemId)
@@ -308,9 +301,9 @@ class FulfillmentViewModel(
     }
 
     fun checkIsItemReserved(
-        inquiry: Storefront_inquiry?,
+        inquiry: BackofficeInquiry?,
         itemSummary: WarehouseItemSummary? = _uiState.value.selectedInquiryItem,
-        reservations: List<Storefront_reservation> = _uiState.value.reservations,
+        reservations: List<BackofficeReservation> = _uiState.value.reservations,
     ): Boolean {
         if (inquiry == null && itemSummary == null) return false
 
@@ -319,7 +312,7 @@ class FulfillmentViewModel(
             return true
         }
 
-        val itemId = inquiry?.inventory_item_id?.takeIf { it.isNotBlank() }
+        val itemId = inquiry?.inventoryItemId?.takeIf { it.isNotBlank() }
             ?: itemSummary?.inventoryItemId?.takeIf { it.isNotBlank() }
         val sku = inquiry?.sku?.takeIf { it.isNotBlank() }
             ?: itemSummary?.sku?.takeIf { it.isNotBlank() }
@@ -327,8 +320,8 @@ class FulfillmentViewModel(
         // 2. Active reservations in BackOffice
         val hasActiveReservation = reservations.any { res ->
             ReservationStatus.fromRaw(res.status)?.isActiveOrPaid == true && (
-                (inquiry != null && res.source_inquiry_id == inquiry.inquiry_id) ||
-                    (itemId != null && res.inventory_item_id == itemId) ||
+                (inquiry != null && res.sourceInquiryId == inquiry.inquiryId) ||
+                    (itemId != null && res.inventoryItemId == itemId) ||
                     (sku != null && res.sku.equals(sku, ignoreCase = true))
                 )
         }
@@ -388,14 +381,14 @@ class FulfillmentViewModel(
         }
     }
 
-    fun openReservationDialogForInquiry(inquiry: Storefront_inquiry) {
+    fun openReservationDialogForInquiry(inquiry: BackofficeInquiry) {
         if (checkIsItemReserved(inquiry)) {
             val displayRef = documentCoordinator.resolveInquiryDisplayRef(inquiry)
             _uiState.update { it.copy(feedbackMessage = "Item $displayRef is already on hold.") }
             return
         }
         scope.launch {
-            val itemId = inquiry.inventory_item_id
+            val itemId = inquiry.inventoryItemId
             val sku = inquiry.sku
             val itemSummary = if (!itemId.isNullOrBlank()) {
                 warehouseGateway.getItemById(itemId)
@@ -441,14 +434,14 @@ class FulfillmentViewModel(
     fun createReservation(request: CreateReservationRequest) =
         reservationCoordinator.createReservation(request)
 
-    private fun getRelatedOrderReservations(reservation: Storefront_reservation): List<Storefront_reservation> =
+    private fun getRelatedOrderReservations(reservation: BackofficeReservation): List<BackofficeReservation> =
         reservationCoordinator.getRelatedOrderReservations(reservation)
 
-    fun markReservationSold(reservation: Storefront_reservation) =
+    fun markReservationSold(reservation: BackofficeReservation) =
         reservationCoordinator.markReservationSold(reservation)
 
     fun markOrderDispatched(
-        reservation: Storefront_reservation,
+        reservation: BackofficeReservation,
         trackingNumber: String? = null,
         trackingCarrier: String? = null,
     ) = reservationCoordinator.markOrderDispatched(
@@ -457,37 +450,37 @@ class FulfillmentViewModel(
         trackingCarrier = trackingCarrier,
     )
 
-    fun undoOrderDispatched(reservation: Storefront_reservation) =
+    fun undoOrderDispatched(reservation: BackofficeReservation) =
         reservationCoordinator.undoOrderDispatched(reservation)
 
-    fun extendHold(reservation: Storefront_reservation, daysToAdd: Int = 7) =
+    fun extendHold(reservation: BackofficeReservation, daysToAdd: Int = 7) =
         reservationCoordinator.extendHold(reservation, daysToAdd)
 
-    fun updateReservationPostage(reservation: Storefront_reservation, postageAmount: Double) =
+    fun updateReservationPostage(reservation: BackofficeReservation, postageAmount: Double) =
         reservationCoordinator.updateReservationPostage(reservation, postageAmount)
 
-    fun releaseHold(reservation: Storefront_reservation) =
+    fun releaseHold(reservation: BackofficeReservation) =
         reservationCoordinator.releaseHold(reservation)
 
-    fun releaseSingleItemHold(reservation: Storefront_reservation) =
+    fun releaseSingleItemHold(reservation: BackofficeReservation) =
         reservationCoordinator.releaseSingleItemHold(reservation)
 
-    fun printOrderSlip(reservation: Storefront_reservation) =
+    fun printOrderSlip(reservation: BackofficeReservation) =
         documentCoordinator.printOrderSlip(reservation)
 
     fun issueInvoice(
-        reservation: Storefront_reservation,
+        reservation: BackofficeReservation,
         sendEmailToBuyer: Boolean = true,
         openPdf: Boolean = true,
     ) = documentCoordinator.issueInvoice(reservation, sendEmailToBuyer, openPdf)
 
-    fun printPickingList(reservation: Storefront_reservation) =
+    fun printPickingList(reservation: BackofficeReservation) =
         documentCoordinator.printPickingList(reservation)
 
     fun printBatchPickingList() =
         documentCoordinator.printBatchPickingList()
 
-    fun printShippingLabel(reservation: Storefront_reservation) =
+    fun printShippingLabel(reservation: BackofficeReservation) =
         documentCoordinator.printShippingLabel(reservation)
 
     fun dismissFeedback() {

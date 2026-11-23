@@ -72,8 +72,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import org.edranor.omnix.backoffice.database.Storefront_inquiry
-import org.edranor.omnix.backoffice.database.Storefront_reservation
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeInquiry
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeReservation
 import org.edranor.omnix.backoffice.storefront.domain.ReservationStatus
 import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
 import org.edranor.omnix.backoffice.theme.Dimens
@@ -84,10 +84,10 @@ import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 
 @Composable
 internal fun InquiryDetailPanel(
-    inquiry: Storefront_inquiry,
+    inquiry: BackofficeInquiry,
     itemSummary: WarehouseItemSummary?,
     isReserved: Boolean = false,
-    activeHold: Storefront_reservation? = null,
+    activeHold: BackofficeReservation? = null,
     onSaveNotes: (String) -> Unit,
     onUpdateStatus: (String) -> Unit,
     onConvertToReservation: () -> Unit,
@@ -100,10 +100,10 @@ internal fun InquiryDetailPanel(
     onPrintShippingLabel: (() -> Unit)? = null,
     onBuildMailtoUrl: ((String, String, String?, String?) -> String)? = null,
 ) {
-    var notesText by remember(inquiry.inquiry_id) { mutableStateOf(inquiry.seller_reply_notes ?: "") }
+    var notesText by remember(inquiry.inquiryId) { mutableStateOf(inquiry.sellerReplyNotes ?: "") }
     val uriHandler = LocalUriHandler.current
     val derivedDescription = remember(itemSummary) { itemSummary?.toDerivedDescription() }
-    val primaryTitle = inquiry.item_title ?: itemSummary?.title ?: derivedDescription ?: "Item Enquiry"
+    val primaryTitle = inquiry.itemTitle ?: itemSummary?.title ?: derivedDescription ?: "Item Enquiry"
 
     Column(
         modifier = Modifier
@@ -127,10 +127,10 @@ internal fun InquiryDetailPanel(
             itemSummary = itemSummary,
             primaryTitle = primaryTitle,
             onReplyViaEmail = {
-                val senderEmail = inquiry.sender_email ?: return@InquiryMessageCard
+                val senderEmail = inquiry.senderEmail ?: return@InquiryMessageCard
                 val mailto = onBuildMailtoUrl?.invoke(
                     senderEmail,
-                    inquiry.sender_name,
+                    inquiry.senderName,
                     inquiry.sku ?: itemSummary?.sku,
                     primaryTitle,
                 ) ?: "mailto:$senderEmail"
@@ -167,12 +167,12 @@ internal fun InquiryDetailPanel(
 
 @Composable
 private fun InquiryItemHeaderCard(
-    inquiry: Storefront_inquiry,
+    inquiry: BackofficeInquiry,
     itemSummary: WarehouseItemSummary?,
     primaryTitle: String,
     derivedDescription: String?,
     isReserved: Boolean,
-    activeHold: Storefront_reservation?,
+    activeHold: BackofficeReservation?,
     onInspectItem: () -> Unit,
 ) {
     Box(
@@ -273,7 +273,7 @@ private fun InquiryItemHeaderCard(
                     }
                     if (activeHold != null) {
                         Text(
-                            text = "Held for ${activeHold.buyer_name} (Expires ${activeHold.hold_expires_at.take(10)})",
+                            text = "Held for ${activeHold.buyerName} (Expires ${activeHold.holdExpiresAt.take(10)})",
                             fontSize = 11.sp,
                             color = OmnixColors.Warning,
                             fontWeight = FontWeight.SemiBold,
@@ -287,7 +287,7 @@ private fun InquiryItemHeaderCard(
 
 @Composable
 private fun InquiryMessageCard(
-    inquiry: Storefront_inquiry,
+    inquiry: BackofficeInquiry,
     itemSummary: WarehouseItemSummary?,
     primaryTitle: String,
     onReplyViaEmail: () -> Unit,
@@ -310,11 +310,11 @@ private fun InquiryMessageCard(
             ) {
                 SelectionContainer(modifier = Modifier.weight(1f, fill = false)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(text = inquiry.sender_name, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        if (!inquiry.sender_email.isNullOrBlank()) {
+                        Text(text = inquiry.senderName, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        if (!inquiry.senderEmail.isNullOrBlank()) {
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "<${inquiry.sender_email}>",
+                                text = "<${inquiry.senderEmail}>",
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.outline,
                                 maxLines = 1,
@@ -324,7 +324,7 @@ private fun InquiryMessageCard(
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!inquiry.sender_email.isNullOrBlank()) {
+                    if (!inquiry.senderEmail.isNullOrBlank()) {
                         OutlinedButton(
                             onClick = onReplyViaEmail,
                             shape = RoundedCornerShape(6.dp),
@@ -337,7 +337,7 @@ private fun InquiryMessageCard(
                         }
                     }
                     Text(
-                        text = inquiry.received_at.take(19).replace('T', ' '),
+                        text = inquiry.receivedAt.take(19).replace('T', ' '),
                         fontSize = 10.sp,
                         color = MaterialTheme.colorScheme.outline,
                     )
@@ -374,7 +374,7 @@ private fun InquiryNotesAndActionsFooter(
     onSaveNotes: () -> Unit,
     onUpdateStatus: (String) -> Unit,
     isReserved: Boolean,
-    activeHold: Storefront_reservation?,
+    activeHold: BackofficeReservation?,
     onReleaseHold: () -> Unit,
     onPrintPickingList: (() -> Unit)?,
     onPrintOrderSlip: (() -> Unit)?,

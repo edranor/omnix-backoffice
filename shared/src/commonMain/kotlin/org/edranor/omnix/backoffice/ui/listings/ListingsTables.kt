@@ -17,6 +17,7 @@
 
 package org.edranor.omnix.backoffice.ui.listings
 
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeListing
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeListingStatus
 import org.edranor.omnix.backoffice.theme.OmnixColors
 
@@ -287,17 +288,17 @@ internal fun ExceptionsTable(
 
 @Composable
 internal fun HistoricalTable(
-    listings: List<org.edranor.omnix.backoffice.database.Storefront_listing>,
+    listings: List<BackofficeListing>,
     emptyMessage: String = "No active or historical listings found.",
     itemDescriptions: Map<String, String> = emptyMap(),
     itemPrices: Map<String, Double> = emptyMap(),
     orderRefByItemId: Map<String, String> = emptyMap(),
-    onVisibleListingsChanged: (List<org.edranor.omnix.backoffice.database.Storefront_listing>) -> Unit = {},
-    onMarkSold: (org.edranor.omnix.backoffice.database.Storefront_listing) -> Unit,
+    onVisibleListingsChanged: (List<BackofficeListing>) -> Unit = {},
+    onMarkSold: (BackofficeListing) -> Unit,
     onMarkReserved: (String) -> Unit,
     onRelease: (String) -> Unit,
-    onRelist: (org.edranor.omnix.backoffice.database.Storefront_listing) -> Unit = {},
-    onEndListing: (org.edranor.omnix.backoffice.database.Storefront_listing) -> Unit = {},
+    onRelist: (BackofficeListing) -> Unit = {},
+    onEndListing: (BackofficeListing) -> Unit = {},
     onNavigateToOrder: (String) -> Unit = {},
 ) {
     if (listings.isEmpty()) {
@@ -332,12 +333,12 @@ internal fun HistoricalTable(
             HorizontalDivider()
         }
 
-        items(items = visibleListings, key = { "${it.inventory_item_id}_${it.storefront_listing_id}" }) { listing ->
+        items(items = visibleListings, key = { "${it.inventoryItemId}_${it.storefrontListingId}" }) { listing ->
             HistoricalListingRow(
                 listing = listing,
-                derivedDesc = itemDescriptions[listing.inventory_item_id],
-                fallbackPrice = itemPrices[listing.inventory_item_id],
-                orderRef = orderRefByItemId[listing.inventory_item_id],
+                derivedDesc = itemDescriptions[listing.inventoryItemId],
+                fallbackPrice = itemPrices[listing.inventoryItemId],
+                orderRef = orderRefByItemId[listing.inventoryItemId],
                 onMarkSold = onMarkSold,
                 onMarkReserved = onMarkReserved,
                 onRelease = onRelease,
@@ -380,15 +381,15 @@ private fun HistoricalTableHeaderRow() {
 
 @Composable
 private fun HistoricalListingRow(
-    listing: org.edranor.omnix.backoffice.database.Storefront_listing,
+    listing: BackofficeListing,
     derivedDesc: String?,
     fallbackPrice: Double?,
     orderRef: String?,
-    onMarkSold: (org.edranor.omnix.backoffice.database.Storefront_listing) -> Unit,
+    onMarkSold: (BackofficeListing) -> Unit,
     onMarkReserved: (String) -> Unit,
     onRelease: (String) -> Unit,
-    onRelist: (org.edranor.omnix.backoffice.database.Storefront_listing) -> Unit,
-    onEndListing: (org.edranor.omnix.backoffice.database.Storefront_listing) -> Unit,
+    onRelist: (BackofficeListing) -> Unit,
+    onEndListing: (BackofficeListing) -> Unit,
     onNavigateToOrder: (String) -> Unit,
 ) {
     Row(
@@ -406,8 +407,8 @@ private fun HistoricalListingRow(
         )
 
         Column(modifier = Modifier.weight(3.4f).padding(end = 20.dp)) {
-            val overrideTitle = remember(listing.listing_title_override) {
-                listing.listing_title_override?.takeIf { it.isNotBlank() }?.let {
+            val overrideTitle = remember(listing.listingTitleOverride) {
+                listing.listingTitleOverride?.takeIf { it.isNotBlank() }?.let {
                     org.edranor.omnix.backoffice.storefront.domain.formatNumismaticTitle(it)
                 }
             }
@@ -417,7 +418,7 @@ private fun HistoricalListingRow(
             }
         }
 
-        val p = listing.asking_price?.takeIf { it > 0.0 } ?: fallbackPrice ?: 0.0
+        val p = listing.askingPrice?.takeIf { it > 0.0 } ?: fallbackPrice ?: 0.0
         Text(
             text = org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoneyCompact(p, listing.currency),
             fontSize = 13.sp,
@@ -426,7 +427,7 @@ private fun HistoricalListingRow(
         )
 
         Box(modifier = Modifier.weight(0.9f)) {
-            StatusBadge(status = listing.listing_status)
+            StatusBadge(status = listing.listingStatus)
         }
 
         HistoricalListingRowActions(
@@ -445,13 +446,13 @@ private fun HistoricalListingRow(
 
 @Composable
 private fun HistoricalListingRowActions(
-    listing: org.edranor.omnix.backoffice.database.Storefront_listing,
+    listing: BackofficeListing,
     orderRef: String?,
-    onMarkSold: (org.edranor.omnix.backoffice.database.Storefront_listing) -> Unit,
+    onMarkSold: (BackofficeListing) -> Unit,
     onMarkReserved: (String) -> Unit,
     onRelease: (String) -> Unit,
-    onRelist: (org.edranor.omnix.backoffice.database.Storefront_listing) -> Unit,
-    onEndListing: (org.edranor.omnix.backoffice.database.Storefront_listing) -> Unit,
+    onRelist: (BackofficeListing) -> Unit,
+    onEndListing: (BackofficeListing) -> Unit,
     onNavigateToOrder: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -460,9 +461,9 @@ private fun HistoricalListingRowActions(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        when (listing.listing_status) {
+        when (listing.listingStatus) {
             BackofficeListingStatus.ACTIVE.name -> {
-                OutlinedButton(onClick = { onMarkReserved(listing.inventory_item_id) }, shape = RoundedCornerShape(6.dp)) {
+                OutlinedButton(onClick = { onMarkReserved(listing.inventoryItemId) }, shape = RoundedCornerShape(6.dp)) {
                     Icon(Icons.Outlined.HourglassBottom, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(modifier = Modifier.width(2.dp))
                     Text("Hold", fontSize = 11.sp)
@@ -509,7 +510,7 @@ private fun HistoricalListingRowActions(
                     Text("Paid -> SOLD", fontSize = 11.sp)
                 }
                 OutlinedButton(
-                    onClick = { onRelease(listing.inventory_item_id) },
+                    onClick = { onRelease(listing.inventoryItemId) },
                     shape = RoundedCornerShape(6.dp),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                 ) {

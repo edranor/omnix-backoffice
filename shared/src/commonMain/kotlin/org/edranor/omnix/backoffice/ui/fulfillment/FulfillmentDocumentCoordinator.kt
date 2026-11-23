@@ -7,11 +7,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
-import org.edranor.omnix.backoffice.database.Storefront_inquiry
-import org.edranor.omnix.backoffice.database.Storefront_reservation
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeInquiry
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeReservation
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipData
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipLineItem
 import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontOrderRequest
@@ -26,13 +26,13 @@ internal class FulfillmentDocumentCoordinator(
     private val json: Json,
     private val scope: CoroutineScope,
     private val uiState: MutableStateFlow<FulfillmentUiState>,
-    private val getRelatedOrderReservations: (Storefront_reservation) -> List<Storefront_reservation>,
+    private val getRelatedOrderReservations: (BackofficeReservation) -> List<BackofficeReservation>,
     private val loadData: () -> Unit,
 ) {
     private suspend fun batchLoadWarehouseItems(
-        reservations: List<Storefront_reservation>,
+        reservations: List<BackofficeReservation>,
     ): Map<String, org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary> {
-        val itemIds = reservations.map { it.inventory_item_id }.filter { it.isNotBlank() }.distinct()
+        val itemIds = reservations.map { it.inventoryItemId }.filter { it.isNotBlank() }.distinct()
         if (itemIds.isEmpty() || !warehouseGateway.isAvailable()) return emptyMap()
         return org.edranor.omnix.backoffice.util.runCatchingNonFatal(
             "FulfillmentDocuments",
@@ -43,22 +43,22 @@ internal class FulfillmentDocumentCoordinator(
         }
     }
 
-    fun printOrderSlip(reservation: Storefront_reservation) {
+    fun printOrderSlip(reservation: BackofficeReservation) {
         scope.launch {
             val relatedReservations = getRelatedOrderReservations(reservation)
             val whById = batchLoadWarehouseItems(relatedReservations)
             val lineItems = relatedReservations.map { r ->
-                val whItem = whById[r.inventory_item_id]
+                val whItem = whById[r.inventoryItemId]
                 OrderSlipLineItem(
                     sku = r.sku,
-                    title = r.item_title,
-                    price = r.agreed_price,
+                    title = r.itemTitle,
+                    price = r.agreedPrice,
                     storageLocation = whItem?.storageLocation,
                     conditionGrade = whItem?.conditionCode ?: whItem?.conditionName,
                 )
             }
-            val totalPostage = relatedReservations.sumOf { it.postage_amount }
-            val orderRef = reservation.payment_reference?.trim()?.takeIf { it.isNotBlank() }?.removePrefix("REF-")
+            val totalPostage = relatedReservations.sumOf { it.postageAmount }
+            val orderRef = reservation.paymentReference?.trim()?.takeIf { it.isNotBlank() }?.removePrefix("REF-")
                 ?: resolveOrderReference(reservation)
             val isPaid = reservation.reservationStatus == org.edranor.omnix.backoffice.storefront.domain.ReservationStatus.PAID_SOLD
             val deliveryMethod = reservation.resolvedDeliveryMethod
@@ -94,7 +94,7 @@ internal class FulfillmentDocumentCoordinator(
     }
 
     fun issueInvoice(
-        reservation: Storefront_reservation,
+        reservation: BackofficeReservation,
         sendEmailToBuyer: Boolean = true,
         openPdf: Boolean = true,
     ) {
@@ -102,17 +102,17 @@ internal class FulfillmentDocumentCoordinator(
             val relatedReservations = getRelatedOrderReservations(reservation)
             val whById = batchLoadWarehouseItems(relatedReservations)
             val lineItems = relatedReservations.map { r ->
-                val whItem = whById[r.inventory_item_id]
+                val whItem = whById[r.inventoryItemId]
                 OrderSlipLineItem(
                     sku = r.sku,
-                    title = r.item_title,
-                    price = r.agreed_price,
+                    title = r.itemTitle,
+                    price = r.agreedPrice,
                     storageLocation = whItem?.storageLocation,
                     conditionGrade = whItem?.conditionCode ?: whItem?.conditionName,
                 )
             }
-            val totalPostage = relatedReservations.sumOf { it.postage_amount }
-            val orderRef = reservation.payment_reference?.trim()?.takeIf { it.isNotBlank() }?.removePrefix("REF-")
+            val totalPostage = relatedReservations.sumOf { it.postageAmount }
+            val orderRef = reservation.paymentReference?.trim()?.takeIf { it.isNotBlank() }?.removePrefix("REF-")
                 ?: resolveOrderReference(reservation)
             val isPaid = reservation.reservationStatus == org.edranor.omnix.backoffice.storefront.domain.ReservationStatus.PAID_SOLD
             val deliveryMethod = reservation.resolvedDeliveryMethod
@@ -206,9 +206,9 @@ internal class FulfillmentDocumentCoordinator(
                 if (!curNotes.contains("[Invoice $invNumber")) {
                     val newNotes = if (curNotes.isBlank()) noteEntry else "$curNotes $noteEntry"
                     repository.updateReservationStatus(
-                        reservationId = res.reservation_id,
+                        reservationId = res.reservationId,
                         status = res.status,
-                        completedAt = res.completed_at,
+                        completedAt = res.completedAt,
                         notes = newNotes,
                     )
                 }
@@ -230,23 +230,23 @@ internal class FulfillmentDocumentCoordinator(
         }
     }
 
-    fun printPickingList(reservation: Storefront_reservation) {
+    fun printPickingList(reservation: BackofficeReservation) {
         scope.launch {
             val relatedReservations = getRelatedOrderReservations(reservation)
             val whById = batchLoadWarehouseItems(relatedReservations)
             val lineItems = relatedReservations.map { r ->
-                val whItem = whById[r.inventory_item_id]
+                val whItem = whById[r.inventoryItemId]
                 OrderSlipLineItem(
                     sku = r.sku,
-                    title = r.item_title,
-                    price = r.agreed_price,
+                    title = r.itemTitle,
+                    price = r.agreedPrice,
                     storageLocation = whItem?.storageLocation?.takeIf { it.isNotBlank() } ?: "Not Specified",
                     conditionGrade = whItem?.conditionCode ?: whItem?.conditionName,
                 )
             }.sortedBy { it.storageLocation ?: "ZZZ" }
 
-            val totalPostage = relatedReservations.sumOf { it.postage_amount }
-            val orderRef = reservation.payment_reference?.trim()?.takeIf { it.isNotBlank() }?.removePrefix("REF-")
+            val totalPostage = relatedReservations.sumOf { it.postageAmount }
+            val orderRef = reservation.paymentReference?.trim()?.takeIf { it.isNotBlank() }?.removePrefix("REF-")
                 ?: resolveOrderReference(reservation)
             val isPaid = reservation.reservationStatus == org.edranor.omnix.backoffice.storefront.domain.ReservationStatus.PAID_SOLD
             val deliveryMethod = reservation.resolvedDeliveryMethod
@@ -293,11 +293,11 @@ internal class FulfillmentDocumentCoordinator(
             val ordersData = groups.map { grp ->
                 val res = grp.primaryReservation
                 val lineItems = grp.items.map { r ->
-                    val whItem = whById[r.inventory_item_id]
+                    val whItem = whById[r.inventoryItemId]
                     OrderSlipLineItem(
                         sku = r.sku,
-                        title = r.item_title,
-                        price = r.agreed_price,
+                        title = r.itemTitle,
+                        price = r.agreedPrice,
                         storageLocation = whItem?.storageLocation?.takeIf { it.isNotBlank() } ?: "Not Specified",
                         conditionGrade = whItem?.conditionCode ?: whItem?.conditionName,
                         orderRef = grp.orderRef,
@@ -312,7 +312,7 @@ internal class FulfillmentDocumentCoordinator(
                     reservation = res,
                     relatedReservations = grp.items,
                     lineItems = lineItems,
-                    totalPostage = grp.items.sumOf { it.postage_amount },
+                    totalPostage = grp.items.sumOf { it.postageAmount },
                     orderRef = grp.orderRef,
                     isPaid = isPaid,
                     deliveryMethod = deliveryMethod,
@@ -340,9 +340,9 @@ internal class FulfillmentDocumentCoordinator(
         }
     }
 
-    fun printShippingLabel(reservation: Storefront_reservation) {
+    fun printShippingLabel(reservation: BackofficeReservation) {
         scope.launch {
-            if (reservation.buyer_postal_address.isNullOrBlank()) {
+            if (reservation.buyerPostalAddress.isNullOrBlank()) {
                 uiState.update { it.copy(feedbackMessage = "No delivery address on record for this order.") }
                 return@launch
             }
@@ -350,12 +350,12 @@ internal class FulfillmentDocumentCoordinator(
             val lineItems = relatedReservations.map { r ->
                 OrderSlipLineItem(
                     sku = r.sku,
-                    title = r.item_title,
-                    price = r.agreed_price,
+                    title = r.itemTitle,
+                    price = r.agreedPrice,
                 )
             }
-            val totalPostage = relatedReservations.sumOf { it.postage_amount }
-            val orderRef = reservation.payment_reference?.trim()?.takeIf { it.isNotBlank() }?.removePrefix("REF-")
+            val totalPostage = relatedReservations.sumOf { it.postageAmount }
+            val orderRef = reservation.paymentReference?.trim()?.takeIf { it.isNotBlank() }?.removePrefix("REF-")
                 ?: resolveOrderReference(reservation)
             val isPaid = reservation.reservationStatus == org.edranor.omnix.backoffice.storefront.domain.ReservationStatus.PAID_SOLD
             val deliveryMethod = reservation.resolvedDeliveryMethod
@@ -391,8 +391,8 @@ internal class FulfillmentDocumentCoordinator(
     }
 
     fun buildOrderSlipData(
-        reservation: Storefront_reservation,
-        relatedReservations: List<Storefront_reservation>,
+        reservation: BackofficeReservation,
+        relatedReservations: List<BackofficeReservation>,
         lineItems: List<OrderSlipLineItem>,
         totalPostage: Double,
         orderRef: String,
@@ -435,19 +435,19 @@ internal class FulfillmentDocumentCoordinator(
             shippingLabelPrintOrderRef = printOrderRef,
             packingSlipRemittanceForHoldsOnly = remittanceHoldsOnly,
             showTaxOnSlip = showTaxOnSlip,
-            reservationId = reservation.reservation_id,
-            date = reservation.reserved_at.take(10),
+            reservationId = reservation.reservationId,
+            date = reservation.reservedAt.take(10),
             sku = reservation.sku,
-            specimenTitle = reservation.item_title,
+            specimenTitle = reservation.itemTitle,
             agreedPrice = lineItems.sumOf { it.price },
             postageAmount = totalPostage,
             currency = reservation.currency,
-            buyerName = reservation.buyer_name,
-            buyerEmail = reservation.buyer_email,
-            buyerPostalAddress = reservation.buyer_postal_address,
-            paymentMethod = reservation.payment_method,
-            paymentReference = reservation.payment_reference,
-            holdExpiresAt = reservation.hold_expires_at.take(10),
+            buyerName = reservation.buyerName,
+            buyerEmail = reservation.buyerEmail,
+            buyerPostalAddress = reservation.buyerPostalAddress,
+            paymentMethod = reservation.paymentMethod,
+            paymentReference = reservation.paymentReference,
+            holdExpiresAt = reservation.holdExpiresAt.take(10),
             lineItems = lineItems,
             orderRef = orderRef,
             isPaid = isPaid,
@@ -495,9 +495,9 @@ internal class FulfillmentDocumentCoordinator(
         return "mailto:$recipientEmail?subject=$encSub&body=$encBody"
     }
 
-    fun resolveInquiryDisplayRef(inquiry: Storefront_inquiry): String {
+    fun resolveInquiryDisplayRef(inquiry: BackofficeInquiry): String {
         inquiry.sku?.takeIf { it.isNotBlank() }?.let { return it }
-        val itemId = inquiry.inventory_item_id?.takeIf { it.isNotBlank() } ?: return "item"
+        val itemId = inquiry.inventoryItemId?.takeIf { it.isNotBlank() } ?: return "item"
         val listing = repository.getListing(itemId)
         return listing?.sku?.takeIf { it.isNotBlank() }
             ?: listing?.toDerivedDescription(json)

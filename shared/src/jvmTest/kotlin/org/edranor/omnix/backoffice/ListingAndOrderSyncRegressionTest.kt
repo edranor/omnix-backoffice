@@ -28,6 +28,7 @@ import kotlinx.coroutines.test.setMain
 import org.edranor.omnix.backoffice.storefront.data.saveInquiry
 import org.edranor.omnix.backoffice.storefront.data.saveListing
 import org.edranor.omnix.backoffice.storefront.data.saveReservation
+import org.edranor.omnix.backoffice.storefront.data.toDomain
 import org.edranor.omnix.backoffice.storefront.domain.ListingImageHash
 import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails
 import org.edranor.omnix.backoffice.storefront.domain.ListingLifecycleCoordinator
@@ -444,7 +445,7 @@ class ListingAndOrderSyncRegressionTest : DecompositionRegressionTestBase() {
             deliveryMethod = "Royal Mail Special Delivery",
         )
 
-        val initial = repository.getReservation("res_struct_1")!!
+        val initial = repository.getReservation("res_struct_1")!!.toDomain()
         assertEquals(ReservationStatus.PAID_SOLD, initial.reservationStatus)
         assertFalse(initial.isReservationDispatched)
         assertEquals("Royal Mail Special Delivery", initial.resolvedDeliveryMethod)
@@ -459,11 +460,11 @@ class ListingAndOrderSyncRegressionTest : DecompositionRegressionTestBase() {
             notes = "Packed in double capsule",
         )
 
-        val dispatched = repository.getReservation("res_struct_1")!!
+        val dispatched = repository.getReservation("res_struct_1")!!.toDomain()
         assertTrue(dispatched.isReservationDispatched)
-        assertEquals("2026-11-19T12:00:00Z", dispatched.dispatched_at)
-        assertEquals("SD999888777GB", dispatched.tracking_number)
-        assertEquals("Royal Mail", dispatched.tracking_carrier)
+        assertEquals("2026-11-19T12:00:00Z", dispatched.dispatchedAt)
+        assertEquals("SD999888777GB", dispatched.trackingNumber)
+        assertEquals("Royal Mail", dispatched.trackingCarrier)
 
         val group = buildReservationGroups(listOf(dispatched)).first()
         assertTrue(group.isDispatched)
@@ -481,11 +482,11 @@ class ListingAndOrderSyncRegressionTest : DecompositionRegressionTestBase() {
             trackingCarrier = null,
             notes = "Packed in double capsule",
         )
-        val undone = repository.getReservation("res_struct_1")!!
+        val undone = repository.getReservation("res_struct_1")!!.toDomain()
         assertFalse(undone.isReservationDispatched)
-        assertNull(undone.dispatched_at)
-        assertNull(undone.tracking_number)
-        assertNull(undone.tracking_carrier)
+        assertNull(undone.dispatchedAt)
+        assertNull(undone.trackingNumber)
+        assertNull(undone.trackingCarrier)
     }
 
     @Test
@@ -548,7 +549,7 @@ class ListingAndOrderSyncRegressionTest : DecompositionRegressionTestBase() {
                 apiClient = apiClient,
                 scope = testScope,
             )
-            val res = repository.getReservation("res_warn_1")!!
+            val res = repository.getReservation("res_warn_1")!!.toDomain()
             vm.markOrderDispatched(res, trackingNumber = "RM000111222GB", trackingCarrier = "Royal Mail")
             val deadline = System.currentTimeMillis() + 3_000L
             while (vm.uiState.value.feedbackMessage == null && System.currentTimeMillis() < deadline) {
@@ -622,23 +623,23 @@ class ListingAndOrderSyncRegressionTest : DecompositionRegressionTestBase() {
         val firstPageItem = stateAfterLoad.soldArchiveListings.first()
         val secondPageItem = stateAfterLoad.soldArchiveListings[75]
         assertNotNull(
-            stateAfterLoad.itemDescriptions[firstPageItem.inventory_item_id],
+            stateAfterLoad.itemDescriptions[firstPageItem.inventoryItemId],
             "First page item description should be available immediately",
         )
         assertNull(
-            stateAfterLoad.itemDescriptions[secondPageItem.inventory_item_id],
+            stateAfterLoad.itemDescriptions[secondPageItem.inventoryItemId],
             "Off-screen second page item payload should be deferred until scrolled into view",
         )
 
         val secondPageSlice = stateAfterLoad.soldArchiveListings.subList(50, 100)
         vm.ensureListingsEnriched(secondPageSlice)
         val enrichDeadline = System.currentTimeMillis() + 2_000L
-        while (vm.uiState.value.itemDescriptions[secondPageItem.inventory_item_id] == null && System.currentTimeMillis() < enrichDeadline) {
+        while (vm.uiState.value.itemDescriptions[secondPageItem.inventoryItemId] == null && System.currentTimeMillis() < enrichDeadline) {
             kotlinx.coroutines.delay(15L)
         }
 
         assertNotNull(
-            vm.uiState.value.itemDescriptions[secondPageItem.inventory_item_id],
+            vm.uiState.value.itemDescriptions[secondPageItem.inventoryItemId],
             "Second page item description should be lazily populated after ensureListingsEnriched",
         )
         assertEquals(0, singleItemLookups, "Lazy page enrichment must never fall back to N+1 getItemById calls")

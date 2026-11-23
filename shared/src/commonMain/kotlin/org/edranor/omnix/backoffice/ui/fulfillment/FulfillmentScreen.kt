@@ -95,8 +95,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import org.edranor.omnix.backoffice.database.Storefront_inquiry
-import org.edranor.omnix.backoffice.database.Storefront_reservation
 import org.edranor.omnix.backoffice.storefront.domain.ReservationStatus
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateOption
 import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
@@ -326,8 +324,8 @@ private fun FulfillmentHoldDialogHost(
 ) {
     val inquiry = state.holdDialogInquiry
     val item = state.holdDialogItemSummary
-    val itemId = inquiry?.inventory_item_id ?: item?.inventoryItemId ?: "UNKNOWN"
-    val itemTitle = inquiry?.item_title ?: item?.title ?: "Item Hold"
+    val itemId = inquiry?.inventoryItemId ?: item?.inventoryItemId ?: "UNKNOWN"
+    val itemTitle = inquiry?.itemTitle ?: item?.title ?: "Item Hold"
     val sku = inquiry?.sku ?: item?.sku ?: ""
     val price = item?.askingPrice ?: 0.0
     val derivedDesc = item?.toDerivedDescription()
@@ -354,7 +352,7 @@ private fun FulfillmentHoldDialogHost(
                     buyerEmail = email,
                     buyerPostalAddress = addr,
                     notes = notes,
-                    sourceInquiryId = inquiry?.inquiry_id,
+                    sourceInquiryId = inquiry?.inquiryId,
                 ),
             )
         },

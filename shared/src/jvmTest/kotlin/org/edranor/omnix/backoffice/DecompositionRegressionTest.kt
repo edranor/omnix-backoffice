@@ -18,6 +18,7 @@
 package org.edranor.omnix.backoffice
 
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import org.edranor.omnix.backoffice.storefront.data.toDomain
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -305,11 +306,13 @@ class DecompositionRegressionTest : DecompositionRegressionTestBase() {
             postage_amount = 0.0,
         )
 
-        assertEquals("ORD-2026-0100", resolveOrderReference(res1))
+        val res1Domain = res1.toDomain()
+        val res2Domain = res2.toDomain()
+        assertEquals("ORD-2026-0100", resolveOrderReference(res1Domain))
         assertEquals(1, reservationItemSequenceIndex("res_ord100"))
         assertEquals(2, reservationItemSequenceIndex("res_ord100_2"))
 
-        val groups = buildReservationGroups(listOf(res2, res1))
+        val groups = buildReservationGroups(listOf(res2Domain, res1Domain))
         assertEquals(1, groups.size)
         val grp = groups.first()
         assertTrue(grp.isBasketOrder)
@@ -320,7 +323,7 @@ class DecompositionRegressionTest : DecompositionRegressionTestBase() {
 
         assertEquals(1, applyReservationGroupFilter(groups, "ACTIVE", "Alice").size)
         assertEquals(0, applyReservationGroupFilter(groups, "DISPATCHED", "Alice").size)
-        assertEquals(2, applyReservationFilter(listOf(res1, res2), "ACTIVE", "COIN-000").size)
+        assertEquals(2, applyReservationFilter(listOf(res1Domain, res2Domain), "ACTIVE", "COIN-000").size)
 
         val inq = Storefront_inquiry(
             inquiry_id = "inq_1",
@@ -336,7 +339,8 @@ class DecompositionRegressionTest : DecompositionRegressionTestBase() {
             received_at = "2026-11-17T10:00:00Z",
             updated_at = "2026-11-17T10:00:00Z",
         )
-        assertEquals(1, applyInquiryFilter(listOf(inq), "UNREAD", "rim", emptyList()).size)
+        val inqDomain = inq.toDomain()
+        assertEquals(1, applyInquiryFilter(listOf(inqDomain), "UNREAD", "rim", emptyList()).size)
 
         val vm = FulfillmentViewModel(
             repository = repository,
@@ -345,8 +349,8 @@ class DecompositionRegressionTest : DecompositionRegressionTestBase() {
             scope = testScope,
         )
         val slip = vm.documentCoordinator.buildOrderSlipData(
-            reservation = res1,
-            relatedReservations = listOf(res1, res2),
+            reservation = res1Domain,
+            relatedReservations = listOf(res1Domain, res2Domain),
             lineItems = listOf(
                 OrderSlipLineItem(sku = res1.sku, title = res1.item_title, price = res1.agreed_price),
                 OrderSlipLineItem(sku = res2.sku, title = res2.item_title, price = res2.agreed_price),
@@ -368,7 +372,7 @@ class DecompositionRegressionTest : DecompositionRegressionTestBase() {
         )
         assertTrue(mailto.startsWith("mailto:bob@example.com?subject="))
         assertTrue(mailto.contains("COIN-0003"))
-        assertEquals("COIN-0003", vm.documentCoordinator.resolveInquiryDisplayRef(inq))
+        assertEquals("COIN-0003", vm.documentCoordinator.resolveInquiryDisplayRef(inqDomain))
 
         // Verify loadData() immediately populates orders from local SQLite mirror without network round-trip
         repository.setSetting("storefront_url", "https://remote-storefront.example.com")

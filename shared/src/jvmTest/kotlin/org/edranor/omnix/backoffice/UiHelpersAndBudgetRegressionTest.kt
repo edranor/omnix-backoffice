@@ -17,6 +17,7 @@
 
 package org.edranor.omnix.backoffice
 
+import org.edranor.omnix.backoffice.storefront.data.toDomain
 import org.junit.Test
 import java.io.File
 import kotlin.test.assertEquals
@@ -80,16 +81,18 @@ class UiHelpersAndBudgetRegressionTest {
             asking_price = 12.75,
             listing_title_override = "1935 George V Crown",
         )
+        val activeDomain = activeListing.toDomain()
+        val soldDomain = soldListing.toDomain()
         val filteredByOrder = org.edranor.omnix.backoffice.ui.listings.filterListingsForTab(
-            listings = listOf(activeListing, soldListing),
+            listings = listOf(activeDomain, soldDomain),
             searchQuery = "ORD-99",
             statusFilter = "SOLD",
             itemDescriptions = emptyMap(),
             orderRefByItemId = mapOf("item_2" to "ORD-99"),
         )
-        assertEquals(listOf("item_2"), filteredByOrder.map { it.inventory_item_id })
-        assertEquals("45", org.edranor.omnix.backoffice.ui.listings.formatSellPriceSeed(activeListing, emptyMap()))
-        assertEquals("12.75", org.edranor.omnix.backoffice.ui.listings.formatSellPriceSeed(soldListing, emptyMap()))
+        assertEquals(listOf("item_2"), filteredByOrder.map { it.inventoryItemId })
+        assertEquals("45", org.edranor.omnix.backoffice.ui.listings.formatSellPriceSeed(activeDomain, emptyMap()))
+        assertEquals("12.75", org.edranor.omnix.backoffice.ui.listings.formatSellPriceSeed(soldDomain, emptyMap()))
 
         val (missingBuyer, buyerErr) = org.edranor.omnix.backoffice.ui.fulfillment.validateReservationHoldForm(
             buyerName = "   ",
@@ -150,20 +153,22 @@ class UiHelpersAndBudgetRegressionTest {
             raw_payload_json = "{}",
             processed_at = "2026-11-21T12:00:00Z",
         )
+        val ev1Domain = ev1.toDomain()
+        val ev2Domain = ev2.toDomain()
         val byTimeDesc = org.edranor.omnix.backoffice.ui.dashboard.sortDashboardEvents(
-            events = listOf(ev1, ev2),
+            events = listOf(ev1Domain, ev2Domain),
             itemDescriptions = emptyMap(),
             sortColumn = org.edranor.omnix.backoffice.ui.dashboard.EventSortColumn.TIMESTAMP,
             sortDescending = true,
         )
-        assertEquals(listOf("e2", "e1"), byTimeDesc.map { it.event_id })
+        assertEquals(listOf("e2", "e1"), byTimeDesc.map { it.eventId })
         val byTypeAsc = org.edranor.omnix.backoffice.ui.dashboard.sortDashboardEvents(
-            events = listOf(ev2, ev1),
+            events = listOf(ev2Domain, ev1Domain),
             itemDescriptions = emptyMap(),
             sortColumn = org.edranor.omnix.backoffice.ui.dashboard.EventSortColumn.EVENT_TYPE,
             sortDescending = false,
         )
-        assertEquals(listOf("e1", "e2"), byTypeAsc.map { it.event_id })
+        assertEquals(listOf("e1", "e2"), byTypeAsc.map { it.eventId })
 
         val countries = org.edranor.omnix.backoffice.ui.listings.normalizeValidationCountryOptions(
             listOf("United Kingdom", "Unknown", "Unknown Country", "france", "France", " "),

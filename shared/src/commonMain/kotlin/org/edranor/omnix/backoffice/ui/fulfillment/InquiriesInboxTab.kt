@@ -96,9 +96,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import org.edranor.omnix.backoffice.database.Storefront_inquiry
-import org.edranor.omnix.backoffice.database.Storefront_reservation
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeInquiry
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeListingStatus
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeReservation
 import org.edranor.omnix.backoffice.storefront.domain.ReservationStatus
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateOption
 import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
@@ -112,14 +112,14 @@ import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 
 
 internal fun isInquiryOnHold(
-    inquiry: Storefront_inquiry,
-    reservations: List<Storefront_reservation>,
+    inquiry: BackofficeInquiry,
+    reservations: List<BackofficeReservation>,
 ): Boolean {
     return InquiryStatus.fromRaw(inquiry.status)?.isConvertedOrReserved == true ||
         reservations.any { res ->
             ReservationStatus.fromRaw(res.status)?.isActiveOrPaid == true && (
-                res.source_inquiry_id == inquiry.inquiry_id ||
-                    (!inquiry.inventory_item_id.isNullOrBlank() && res.inventory_item_id == inquiry.inventory_item_id) ||
+                res.sourceInquiryId == inquiry.inquiryId ||
+                    (!inquiry.inventoryItemId.isNullOrBlank() && res.inventoryItemId == inquiry.inventoryItemId) ||
                     (!inquiry.sku.isNullOrBlank() && res.sku.equals(inquiry.sku, ignoreCase = true))
                 )
         }
@@ -151,7 +151,7 @@ internal fun InquiriesInboxTab(
                         items(state.filteredInquiries) { inquiry ->
                             InquiryInboxListRow(
                                 inquiry = inquiry,
-                                isSelected = state.selectedInquiry?.inquiry_id == inquiry.inquiry_id,
+                                isSelected = state.selectedInquiry?.inquiryId == inquiry.inquiryId,
                                 isReserved = isInquiryOnHold(inquiry, state.reservations),
                                 onClick = { viewModel.selectInquiry(inquiry) },
                             )
@@ -177,8 +177,8 @@ internal fun InquiriesInboxTab(
                 } else {
                     val activeHold = state.reservations.firstOrNull { res ->
                         ReservationStatus.fromRaw(res.status)?.isActiveOrPaid == true && (
-                            res.source_inquiry_id == selected.inquiry_id ||
-                                (!selected.inventory_item_id.isNullOrBlank() && res.inventory_item_id == selected.inventory_item_id) ||
+                            res.sourceInquiryId == selected.inquiryId ||
+                                (!selected.inventoryItemId.isNullOrBlank() && res.inventoryItemId == selected.inventoryItemId) ||
                                 (!selected.sku.isNullOrBlank() && res.sku.equals(selected.sku, ignoreCase = true))
                             )
                     }
@@ -187,12 +187,12 @@ internal fun InquiriesInboxTab(
                         itemSummary = state.selectedInquiryItem,
                         isReserved = state.isSelectedInquiryReserved,
                         activeHold = activeHold,
-                        onSaveNotes = { notes -> viewModel.saveInquiryNotes(selected.inquiry_id, notes) },
-                        onUpdateStatus = { status -> viewModel.updateInquiryStatus(selected.inquiry_id, status) },
+                        onSaveNotes = { notes -> viewModel.saveInquiryNotes(selected.inquiryId, notes) },
+                        onUpdateStatus = { status -> viewModel.updateInquiryStatus(selected.inquiryId, status) },
                         onConvertToReservation = { viewModel.openReservationDialogForInquiry(selected) },
                         onInspectItem = { state.selectedInquiryItem?.let(onInspectItem) },
                         onViewHoldInTab = {
-                            val searchKey = activeHold?.reservation_id ?: selected.sku ?: selected.inventory_item_id ?: ""
+                            val searchKey = activeHold?.reservationId ?: selected.sku ?: selected.inventoryItemId ?: ""
                             viewModel.setReservationFilter("ALL")
                             viewModel.setSearchQuery(searchKey)
                             viewModel.selectTab(1)
@@ -249,7 +249,7 @@ private fun InquiriesFilterBar(
 
 @Composable
 private fun InquiryInboxListRow(
-    inquiry: Storefront_inquiry,
+    inquiry: BackofficeInquiry,
     isSelected: Boolean,
     isReserved: Boolean,
     onClick: () -> Unit,
@@ -288,7 +288,7 @@ private fun InquiryInboxListRow(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = inquiry.sender_name,
+                    text = inquiry.senderName,
                     fontWeight = FontWeight.Bold,
                     fontSize = 13.sp,
                     color = OmnixNavy,
@@ -310,7 +310,7 @@ private fun InquiryInboxListRow(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = inquiry.item_title ?: inquiry.sku ?: "General Enquiry",
+                    text = inquiry.itemTitle ?: inquiry.sku ?: "General Enquiry",
                     fontSize = 12.sp,
                     fontWeight = if (isUnread) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
@@ -318,7 +318,7 @@ private fun InquiryInboxListRow(
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(text = inquiry.received_at.take(10), fontSize = 10.sp, color = MaterialTheme.colorScheme.outline)
+                Text(text = inquiry.receivedAt.take(10), fontSize = 10.sp, color = MaterialTheme.colorScheme.outline)
             }
             Spacer(modifier = Modifier.height(2.dp))
             Text(

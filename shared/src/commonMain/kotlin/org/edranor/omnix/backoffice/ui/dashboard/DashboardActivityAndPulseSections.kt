@@ -47,7 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import org.edranor.omnix.backoffice.database.Sync_event_log
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeSyncEvent
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontHealthMetricsDto
 import org.edranor.omnix.backoffice.storefront.domain.formatActivityEventSummary
 import org.edranor.omnix.backoffice.theme.Dimens
@@ -58,7 +58,7 @@ import org.edranor.omnix.backoffice.ui.components.StatusBadge
 @Composable
 internal fun RecentActivityCard(
     totalEventCount: Int,
-    sortedEvents: List<Sync_event_log>,
+    sortedEvents: List<BackofficeSyncEvent>,
     itemDescriptions: Map<String, String>,
     sortColumn: EventSortColumn,
     sortDescending: Boolean,
@@ -144,7 +144,7 @@ internal fun RecentActivityCard(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
                 ) {
-                    items(sortedEvents, key = { it.event_id }) { event ->
+                    items(sortedEvents, key = { it.eventId }) { event ->
                         val formattedTimestamp = formatEventTimestamp(event)
 
                         Row(
@@ -162,14 +162,14 @@ internal fun RecentActivityCard(
                             )
 
                             Box(modifier = Modifier.width(136.dp)) {
-                                StatusBadge(status = event.event_type)
+                                StatusBadge(status = event.eventType)
                             }
 
                             Text(
                                 text = formatActivityEventSummary(
                                     summary = event.summary,
-                                    inventoryItemId = event.inventory_item_id,
-                                    itemDescription = event.inventory_item_id?.let { itemDescriptions[it] },
+                                    inventoryItemId = event.inventoryItemId,
+                                    itemDescription = event.inventoryItemId?.let { itemDescriptions[it] },
                                 ),
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,

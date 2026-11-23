@@ -35,11 +35,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import org.edranor.omnix.backoffice.database.Storefront_listing
 import org.edranor.omnix.backoffice.platform.BackofficeCloseable
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.storefront.data.toDomain
 import kotlinx.serialization.json.contentOrNull
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeListing
 import org.edranor.omnix.backoffice.storefront.domain.ListingLifecycleCoordinator
 import org.edranor.omnix.backoffice.storefront.domain.ListingPublishOutcome
 import org.edranor.omnix.backoffice.storefront.domain.ListingValidationFailureKind
@@ -66,9 +67,9 @@ data class ListingsUiState(
     val showSoldTab: Boolean = true,
     val archiveWindow: String = "90", // "30", "60", "90", "365", "ALL"
     val exceptionItems: List<WarehouseItemSummary> = emptyList(),
-    val historicalListings: List<Storefront_listing> = emptyList(),
-    val activeListings: List<Storefront_listing> = emptyList(),
-    val soldArchiveListings: List<Storefront_listing> = emptyList(),
+    val historicalListings: List<BackofficeListing> = emptyList(),
+    val activeListings: List<BackofficeListing> = emptyList(),
+    val soldArchiveListings: List<BackofficeListing> = emptyList(),
     val itemDescriptions: Map<String, String> = emptyMap(),
     val itemPrices: Map<String, Double> = emptyMap(),
     val orderRefByItemId: Map<String, String> = emptyMap(),
@@ -179,10 +180,10 @@ class ListingsViewModel(
 
             val boListings = orderAggregator.mergeListingsWithCompletedOrderItems(
                 existingListings = repository.getAllListings(),
-            )
+            ).map { it.toDomain() }
             val boActiveItemIds = boListings
-                .filter { it.listing_status == BackofficeListingStatus.ACTIVE.name }
-                .map { it.inventory_item_id }
+                .filter { it.listingStatus == BackofficeListingStatus.ACTIVE.name }
+                .map { it.inventoryItemId }
                 .toSet()
             val warehouseAvailable = warehouseGateway.isAvailable()
             val warehouseItems = if (warehouseAvailable) {
@@ -211,23 +212,23 @@ class ListingsViewModel(
             var archiveWin = configuredArchiveWin ?: "90"
 
             val activeCandidates = boListings.filter {
-                it.listing_status != BackofficeListingStatus.SOLD.name &&
-                    it.listing_status != BackofficeListingStatus.ENDED.name &&
-                    it.listing_status != BackofficeListingStatus.ERROR.name
+                it.listingStatus != BackofficeListingStatus.SOLD.name &&
+                    it.listingStatus != BackofficeListingStatus.ENDED.name &&
+                    it.listingStatus != BackofficeListingStatus.ERROR.name
             }
             val soldAndEnded = boListings.filter {
-                it.listing_status == BackofficeListingStatus.SOLD.name ||
-                    it.listing_status == BackofficeListingStatus.ENDED.name
+                it.listingStatus == BackofficeListingStatus.SOLD.name ||
+                    it.listingStatus == BackofficeListingStatus.ENDED.name
             }
 
-            fun filterByWindow(windowCode: String): List<Storefront_listing> {
+            fun filterByWindow(windowCode: String): List<BackofficeListing> {
                 if (windowCode.equals("ALL", ignoreCase = true)) return soldAndEnded
                 val days = windowCode.toLongOrNull() ?: 90L
                 val cutoff = org.edranor.omnix.backoffice.platform.PlatformTime.minusDaysToLocalDateTimeIso(days)
                 return soldAndEnded.filter { listing ->
-                    val raw = listing.last_synced_at?.takeIf { it.isNotBlank() }
-                        ?: listing.updated_at.takeIf { it.isNotBlank() }
-                        ?: listing.created_at
+                    val raw = listing.lastSyncedAt?.takeIf { it.isNotBlank() }
+                        ?: listing.updatedAt.takeIf { it.isNotBlank() }
+                        ?: listing.createdAt
                     val clean = raw.replace(" ", "T")
                     clean >= cutoff
                 }
@@ -240,16 +241,16 @@ class ListingsViewModel(
             }
             filteredSold = filteredSold.sortedByDescending { listing ->
                 (
-                    listing.last_synced_at?.takeIf { it.isNotBlank() }
-                        ?: listing.updated_at.takeIf { it.isNotBlank() }
-                        ?: listing.created_at
+                    listing.lastSyncedAt?.takeIf { it.isNotBlank() }
+                        ?: listing.updatedAt.takeIf { it.isNotBlank() }
+                        ?: listing.createdAt
                     ).replace(" ", "T")
             }
 
             // Batch-fetch any active/reserved items missing from getItemsForSale() in one query instead of N+1
             if (warehouseAvailable) {
                 val missingActiveIds = activeCandidates
-                    .map { it.inventory_item_id }
+                    .map { it.inventoryItemId }
                     .filter { id ->
                         !whById.containsKey(id) &&
                             !id.startsWith("ocf_") &&
@@ -274,50 +275,50 @@ class ListingsViewModel(
             for (listing in activeCandidates) {
                 val resolvedOrderRef = orderRefLookup.resolveForListing(listing)
                 if (resolvedOrderRef != null) {
-                    orderRefs[listing.inventory_item_id] = resolvedOrderRef
+                    orderRefs[listing.inventoryItemId] = resolvedOrderRef
                 }
-                val whItem = whById[listing.inventory_item_id]
-                val p = listing.asking_price?.takeIf { it > 0.0 }
+                val whItem = whById[listing.inventoryItemId]
+                val p = listing.askingPrice?.takeIf { it > 0.0 }
                     ?: whItem?.askingPrice?.takeIf { it > 0.0 }
                     ?: whItem?.purchasePrice?.takeIf { it > 0.0 }
                     ?: 0.0
-                prices[listing.inventory_item_id] = p
-                if (!descriptions.containsKey(listing.inventory_item_id)) {
+                prices[listing.inventoryItemId] = p
+                if (!descriptions.containsKey(listing.inventoryItemId)) {
                     val desc = whItem?.toDerivedDescription()
                         ?: listing.toDerivedDescription(json)
                     if (desc != null) {
-                        descriptions[listing.inventory_item_id] = desc
+                        descriptions[listing.inventoryItemId] = desc
                     }
                 }
             }
 
             val active = activeCandidates.filter { listing ->
-                val whItem = whById[listing.inventory_item_id]
+                val whItem = whById[listing.inventoryItemId]
                 val hasFatalIssue = whItem?.images?.isEmpty() == true
                 !hasFatalIssue
             }
 
             // 2. Fast in-memory index for filtered Sold & Archive items (no N+1 warehouse queries; JSON payload parsed only for initial page)
             filteredSold.forEachIndexed { index, listing ->
-                val itemId = listing.inventory_item_id
+                val itemId = listing.inventoryItemId
                 val resolvedOrderRef = orderRefLookup.resolveForListing(listing)
                 if (resolvedOrderRef != null) {
                     orderRefs[itemId] = resolvedOrderRef
                 }
                 val whItem = whById[itemId]
-                val p = listing.asking_price?.takeIf { it > 0.0 }
+                val p = listing.askingPrice?.takeIf { it > 0.0 }
                     ?: whItem?.askingPrice?.takeIf { it > 0.0 }
                     ?: whItem?.purchasePrice?.takeIf { it > 0.0 }
                     ?: 0.0
                 prices[itemId] = p
                 if (!descriptions.containsKey(itemId)) {
                     val fastDesc = whItem?.toDerivedDescription()
-                        ?: if (listing.payload_json.isBlank() || listing.payload_json == "{}") {
-                            listing.listing_title_override?.takeIf { it.isNotBlank() }
+                        ?: if (listing.payloadJson.isBlank() || listing.payloadJson == "{}") {
+                            listing.listingTitleOverride?.takeIf { it.isNotBlank() }
                         } else if (index < HISTORICAL_PAGE_SIZE) {
                             listing.toDerivedDescription(json)
                         } else {
-                            listing.listing_title_override?.takeIf { it.isNotBlank() }
+                            listing.listingTitleOverride?.takeIf { it.isNotBlank() }
                         }
                     if (fastDesc != null) {
                         descriptions[itemId] = fastDesc
@@ -350,11 +351,11 @@ class ListingsViewModel(
     }
 
     /**
-     * Lazily enriches a visible page slice of [Storefront_listing] items (e.g., as the user scrolls
-     * or filters the Sold & Archive table), parsing deferred `payload_json` descriptions and batch-fetching
+     * Lazily enriches a visible page slice of [BackofficeListing] items (e.g., as the user scrolls
+     * or filters the Sold & Archive table), parsing deferred `payloadJson` descriptions and batch-fetching
      * any missing warehouse metadata in a single SQL query without blocking initial screen load.
      */
-    fun ensureListingsEnriched(visibleListings: List<Storefront_listing>) {
+    fun ensureListingsEnriched(visibleListings: List<BackofficeListing>) {
         if (visibleListings.isEmpty()) return
         scope.launch(ioDispatcher) {
             val currentState = _uiState.value
@@ -363,9 +364,9 @@ class ListingsViewModel(
             val idsNeedingWarehouse = mutableListOf<String>()
 
             for (listing in visibleListings) {
-                val itemId = listing.inventory_item_id
+                val itemId = listing.inventoryItemId
                 val existingDesc = currentState.itemDescriptions[itemId]
-                val existingPrice = currentState.itemPrices[itemId] ?: listing.asking_price ?: 0.0
+                val existingPrice = currentState.itemPrices[itemId] ?: listing.askingPrice ?: 0.0
                 var resolvedDesc = existingDesc
                 if (resolvedDesc.isNullOrBlank()) {
                     resolvedDesc = listing.toDerivedDescription(json)
@@ -481,7 +482,7 @@ class ListingsViewModel(
                     onRemoteWarning = { remoteWarning = it },
                 ),
             )
-            val displayRef = resolveListingDisplayRef(inventoryItemId, listing)
+            val displayRef = resolveListingDisplayRef(inventoryItemId, listing?.toDomain())
             repository.logSyncEvent(
                 eventId = "evt_sold_${inventoryItemId}_${org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()}",
                 timestamp = nowStr,
@@ -517,7 +518,7 @@ class ListingsViewModel(
                 note = "Item placed on hold in BackOffice Listings.",
                 title = "Item Placed on Hold",
             )
-            val displayRef = resolveListingDisplayRef(inventoryItemId, listing)
+            val displayRef = resolveListingDisplayRef(inventoryItemId, listing?.toDomain())
             repository.logSyncEvent(
                 eventId = "evt_hold_${inventoryItemId}_${org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()}",
                 timestamp = nowStr,
@@ -558,7 +559,7 @@ class ListingsViewModel(
                 title = "Hold Released",
             )
 
-            val displayRef = resolveListingDisplayRef(inventoryItemId, listing)
+            val displayRef = resolveListingDisplayRef(inventoryItemId, listing?.toDomain())
             repository.logSyncEvent(
                 eventId = "evt_rel_${inventoryItemId}_${org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()}",
                 timestamp = nowStr,
@@ -599,7 +600,7 @@ class ListingsViewModel(
                 title = "Item Relisted",
             )
 
-            val displayRef = resolveListingDisplayRef(inventoryItemId, listing)
+            val displayRef = resolveListingDisplayRef(inventoryItemId, listing?.toDomain())
             repository.logSyncEvent(
                 eventId = "evt_relist_${inventoryItemId}_${org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()}",
                 timestamp = nowStr,
@@ -631,7 +632,7 @@ class ListingsViewModel(
                     onRemoteWarning = { remoteWarning = it },
                 ),
             )
-            val displayRef = resolveListingDisplayRef(inventoryItemId, listing)
+            val displayRef = resolveListingDisplayRef(inventoryItemId, listing?.toDomain())
             repository.logSyncEvent(
                 eventId = "evt_end_${inventoryItemId}_${org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()}",
                 timestamp = nowStr,
@@ -669,7 +670,7 @@ class ListingsViewModel(
 
     private suspend fun resolveListingDisplayRef(
         inventoryItemId: String,
-        listing: Storefront_listing? = repository.getListing(inventoryItemId),
+        listing: BackofficeListing? = repository.getListing(inventoryItemId)?.toDomain(),
     ): String {
         listing?.sku?.takeIf { it.isNotBlank() }?.let { return it }
         val whItem = if (warehouseGateway.isAvailable()) {

@@ -544,6 +544,9 @@ class UnifiedOrderAggregator(
     ) {
         fun resolveForListing(listing: Storefront_listing): String? =
             byItemId[listing.inventory_item_id] ?: bySku[listing.sku.uppercase()]
+
+        fun resolveForListing(listing: BackofficeListing): String? =
+            byItemId[listing.inventoryItemId] ?: bySku[listing.sku.uppercase()]
     }
 
     /**

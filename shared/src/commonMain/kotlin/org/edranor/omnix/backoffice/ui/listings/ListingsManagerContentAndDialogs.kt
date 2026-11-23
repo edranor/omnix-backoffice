@@ -42,7 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import org.edranor.omnix.backoffice.database.Storefront_listing
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeListing
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixColors
 import org.edranor.omnix.backoffice.theme.OmnixNavy
@@ -58,12 +58,12 @@ internal fun ListingsTabContentCard(
     onRetryPublish: (WarehouseItemSummary) -> Unit,
     onDismissToOwned: (String) -> Unit,
     onInspect: (WarehouseItemSummary) -> Unit,
-    onVisibleListingsChanged: (List<Storefront_listing>) -> Unit,
-    onMarkSold: (Storefront_listing) -> Unit,
+    onVisibleListingsChanged: (List<BackofficeListing>) -> Unit,
+    onMarkSold: (BackofficeListing) -> Unit,
     onMarkReserved: (String) -> Unit,
     onRelease: (String) -> Unit,
-    onRelist: (Storefront_listing) -> Unit,
-    onEndListing: (Storefront_listing) -> Unit,
+    onRelist: (BackofficeListing) -> Unit,
+    onEndListing: (BackofficeListing) -> Unit,
     onNavigateToOrder: (orderRef: String) -> Unit,
 ) {
     Card(
@@ -144,13 +144,13 @@ internal fun ListingsManagerDialogs(
     onUpdateInspectingItem: (WarehouseItemSummary?) -> Unit,
     fixingItem: WarehouseItemSummary?,
     onUpdateFixingItem: (WarehouseItemSummary?) -> Unit,
-    itemToSell: Storefront_listing?,
+    itemToSell: BackofficeListing?,
     sellPriceInput: String,
     onSellPriceInputChange: (String) -> Unit,
     onDismissSell: () -> Unit,
-    itemToRelist: Storefront_listing?,
+    itemToRelist: BackofficeListing?,
     onDismissRelist: () -> Unit,
-    itemToDelist: Storefront_listing?,
+    itemToDelist: BackofficeListing?,
     onDismissDelist: () -> Unit,
 ) {
     if (state.isBulkDialogOpen) {
@@ -201,14 +201,14 @@ internal fun ListingsManagerDialogs(
     }
 
     itemToSell?.let { listing ->
-        val desc = state.itemDescriptions[listing.inventory_item_id] ?: listing.listing_title_override
+        val desc = state.itemDescriptions[listing.inventoryItemId] ?: listing.listingTitleOverride
         ConfirmSaleDialog(
             listing = listing,
             description = desc,
             priceInput = sellPriceInput,
             onPriceInputChange = onSellPriceInputChange,
             onConfirm = { confirmedPrice ->
-                viewModel.markSold(listing.inventory_item_id, confirmedPrice)
+                viewModel.markSold(listing.inventoryItemId, confirmedPrice)
                 onDismissSell()
             },
             onDismiss = onDismissSell,
@@ -216,16 +216,16 @@ internal fun ListingsManagerDialogs(
     }
 
     itemToRelist?.let { listing ->
-        val desc = state.itemDescriptions[listing.inventory_item_id] ?: listing.listing_title_override
-        val price = listing.asking_price?.takeIf { it > 0.0 }
-            ?: state.itemPrices[listing.inventory_item_id]
+        val desc = state.itemDescriptions[listing.inventoryItemId] ?: listing.listingTitleOverride
+        val price = listing.askingPrice?.takeIf { it > 0.0 }
+            ?: state.itemPrices[listing.inventoryItemId]
             ?: 0.0
         ConfirmRelistDialog(
             listing = listing,
             description = desc,
             effectivePrice = price,
             onConfirm = {
-                viewModel.relistItem(listing.inventory_item_id)
+                viewModel.relistItem(listing.inventoryItemId)
                 onDismissRelist()
             },
             onDismiss = onDismissRelist,
@@ -233,12 +233,12 @@ internal fun ListingsManagerDialogs(
     }
 
     itemToDelist?.let { listing ->
-        val desc = state.itemDescriptions[listing.inventory_item_id] ?: listing.listing_title_override
+        val desc = state.itemDescriptions[listing.inventoryItemId] ?: listing.listingTitleOverride
         ConfirmDelistDialog(
             listing = listing,
             description = desc,
             onConfirm = {
-                viewModel.endListing(listing.inventory_item_id)
+                viewModel.endListing(listing.inventoryItemId)
                 onDismissDelist()
             },
             onDismiss = onDismissDelist,

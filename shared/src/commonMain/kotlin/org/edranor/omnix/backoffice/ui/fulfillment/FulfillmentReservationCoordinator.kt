@@ -23,12 +23,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
-import org.edranor.omnix.backoffice.database.Storefront_reservation
 import org.edranor.omnix.backoffice.platform.PlatformTime
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import org.edranor.omnix.backoffice.storefront.data.SaveReservationParams
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.storefront.data.toDomain
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeReservation
 import org.edranor.omnix.backoffice.storefront.domain.ListingLifecycleCoordinator
 import org.edranor.omnix.backoffice.storefront.domain.ReservationStatus
 import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontOrderRequest
@@ -151,24 +152,24 @@ internal class FulfillmentReservationCoordinator(
         }
     }
 
-    fun getRelatedOrderReservations(reservation: Storefront_reservation): List<Storefront_reservation> {
+    fun getRelatedOrderReservations(reservation: BackofficeReservation): List<BackofficeReservation> {
         val targetRef = resolveOrderReference(reservation)
         val targetStatus = reservation.status.uppercase()
-        val matching = repository.getAllReservations().filter {
+        val matching = repository.getAllReservations().map { it.toDomain() }.filter {
             resolveOrderReference(it).equals(targetRef, ignoreCase = true) &&
                 it.status.uppercase() == targetStatus
         }
         return if (matching.isNotEmpty()) {
             matching.sortedWith(
-                compareBy<Storefront_reservation> { reservationItemSequenceIndex(it.reservation_id) }
-                    .thenBy { it.reservation_id },
+                compareBy<BackofficeReservation> { reservationItemSequenceIndex(it.reservationId) }
+                    .thenBy { it.reservationId },
             )
         } else {
             listOf(reservation)
         }
     }
 
-    fun markReservationSold(reservation: Storefront_reservation) {
+    fun markReservationSold(reservation: BackofficeReservation) {
         scope.launch {
             val nowStr = BackofficeRepository.currentIsoTimestamp()
             val groupItems = getRelatedOrderReservations(reservation)
@@ -179,7 +180,7 @@ internal class FulfillmentReservationCoordinator(
             for (item in groupItems) {
                 // 1. Mark sold in repository reservation
                 repository.updateReservationStatus(
-                    reservationId = item.reservation_id,
+                    reservationId = item.reservationId,
                     status = ReservationStatus.PAID_SOLD.name,
                     completedAt = nowStr,
                     notes = (item.notes ?: "") + " [Payment Cleared - Item Sold]",
@@ -188,12 +189,12 @@ internal class FulfillmentReservationCoordinator(
                 // 2. Synchronize SOLD status across BackOffice DB, Omnix Warehouse DB, and remote Storefront
                 val listing = lifecycleCoordinator.transitionToSold(
                     org.edranor.omnix.backoffice.storefront.domain.TransitionToSoldRequest(
-                        inventoryItemId = item.inventory_item_id,
-                        soldPrice = item.agreed_price,
+                        inventoryItemId = item.inventoryItemId,
+                        soldPrice = item.agreedPrice,
                         soldDate = nowStr,
-                        soldTo = item.buyer_name,
+                        soldTo = item.buyerName,
                         fallbackSku = item.sku,
-                        fallbackTitle = item.item_title,
+                        fallbackTitle = item.itemTitle,
                         currency = item.currency,
                         baseUrlOverride = sfUrl,
                         tokenOverride = sfToken,
@@ -202,12 +203,12 @@ internal class FulfillmentReservationCoordinator(
                 )
 
                 repository.logSyncEvent(
-                    eventId = "evt_sold_${item.reservation_id}",
+                    eventId = "evt_sold_${item.reservationId}",
                     timestamp = nowStr,
                     eventType = "ITEM_SOLD",
-                    inventoryItemId = item.inventory_item_id,
+                    inventoryItemId = item.inventoryItemId,
                     channel = listing?.target_channel ?: "DIRECT",
-                    summary = "Payment cleared (${item.sku}): sold to ${item.buyer_name} for ${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(item.agreed_price, item.currency)}.",
+                    summary = "Payment cleared (${item.sku}): sold to ${item.buyerName} for ${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(item.agreedPrice, item.currency)}.",
                 )
             }
 
@@ -247,12 +248,12 @@ internal class FulfillmentReservationCoordinator(
     }
 
     fun markOrderDispatched(
-        reservation: Storefront_reservation,
+        reservation: BackofficeReservation,
         trackingNumber: String? = null,
         trackingCarrier: String? = null,
     ) {
         scope.launch {
-            uiState.update { it.copy(dispatchingReservationId = reservation.reservation_id) }
+            uiState.update { it.copy(dispatchingReservationId = reservation.reservationId) }
             try {
                 val nowStr = BackofficeRepository.currentIsoTimestamp()
                 val groupItems = getRelatedOrderReservations(reservation)
@@ -271,9 +272,9 @@ internal class FulfillmentReservationCoordinator(
                     val baseNotes = stripDispatchedNotesMarker(item.notes).orEmpty()
                     val updatedNotes = (baseNotes + trackingSuffix).trim()
                     repository.updateReservationDispatch(
-                        reservationId = item.reservation_id,
+                        reservationId = item.reservationId,
                         status = ReservationStatus.PAID_SOLD.name,
-                        completedAt = item.completed_at ?: nowStr,
+                        completedAt = item.completedAt ?: nowStr,
                         dispatchedAt = nowStr,
                         trackingNumber = cleanTracking,
                         trackingCarrier = cleanCarrier,
@@ -326,9 +327,9 @@ internal class FulfillmentReservationCoordinator(
         }
     }
 
-    fun undoOrderDispatched(reservation: Storefront_reservation) {
+    fun undoOrderDispatched(reservation: BackofficeReservation) {
         scope.launch {
-            uiState.update { it.copy(dispatchingReservationId = reservation.reservation_id) }
+            uiState.update { it.copy(dispatchingReservationId = reservation.reservationId) }
             try {
                 val groupItems = getRelatedOrderReservations(reservation)
                 val sfUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
@@ -338,9 +339,9 @@ internal class FulfillmentReservationCoordinator(
                 for (item in groupItems) {
                     val cleanedNotes = stripDispatchedNotesMarker(item.notes)
                     repository.updateReservationDispatch(
-                        reservationId = item.reservation_id,
+                        reservationId = item.reservationId,
                         status = ReservationStatus.PAID_SOLD.name,
-                        completedAt = item.completed_at,
+                        completedAt = item.completedAt,
                         dispatchedAt = null,
                         trackingNumber = null,
                         trackingCarrier = null,
@@ -392,15 +393,15 @@ internal class FulfillmentReservationCoordinator(
         }
     }
 
-    fun extendHold(reservation: Storefront_reservation, daysToAdd: Int = 7) {
+    fun extendHold(reservation: BackofficeReservation, daysToAdd: Int = 7) {
         scope.launch {
             val groupItems = getRelatedOrderReservations(reservation)
-            val currentExp = reservation.hold_expires_at
+            val currentExp = reservation.holdExpiresAt
             val suffix = currentExp.drop(10).ifBlank { "T12:00:00" }
             val extendedExp = PlatformTime.addDaysToLocalDateIso(currentExp.take(10), daysToAdd.toLong()) + suffix
 
             for (item in groupItems) {
-                repository.extendReservationHold(item.reservation_id, extendedExp)
+                repository.extendReservationHold(item.reservationId, extendedExp)
             }
             onReloadData()
             val label = if (groupItems.size > 1) "order (${groupItems.size} items)" else reservation.sku
@@ -408,14 +409,14 @@ internal class FulfillmentReservationCoordinator(
         }
     }
 
-    fun updateReservationPostage(reservation: Storefront_reservation, postageAmount: Double) {
+    fun updateReservationPostage(reservation: BackofficeReservation, postageAmount: Double) {
         scope.launch {
             val groupItems = getRelatedOrderReservations(reservation)
             groupItems.forEachIndexed { idx, item ->
                 val itemPostage = if (idx == 0) postageAmount else 0.0
-                repository.updateReservationPostage(item.reservation_id, itemPostage)
+                repository.updateReservationPostage(item.reservationId, itemPostage)
             }
-            val subtotal = groupItems.sumOf { it.agreed_price }
+            val subtotal = groupItems.sumOf { it.agreedPrice }
             val label = if (groupItems.size > 1) "order (${groupItems.size} items)" else reservation.sku
             onReloadData()
             uiState.update {
@@ -426,7 +427,7 @@ internal class FulfillmentReservationCoordinator(
         }
     }
 
-    fun releaseHold(reservation: Storefront_reservation) {
+    fun releaseHold(reservation: BackofficeReservation) {
         scope.launch {
             val groupItems = getRelatedOrderReservations(reservation)
             val remoteWarnings = releaseReservationsInternal(groupItems).toMutableList()
@@ -465,18 +466,18 @@ internal class FulfillmentReservationCoordinator(
         }
     }
 
-    fun releaseSingleItemHold(reservation: Storefront_reservation) {
+    fun releaseSingleItemHold(reservation: BackofficeReservation) {
         scope.launch {
             val groupItems = getRelatedOrderReservations(reservation)
-            val remaining = groupItems.filter { it.reservation_id != reservation.reservation_id }
-            if (reservation.postage_amount > 0.0 && remaining.isNotEmpty()) {
+            val remaining = groupItems.filter { it.reservationId != reservation.reservationId }
+            if (reservation.postageAmount > 0.0 && remaining.isNotEmpty()) {
                 val nextPrimary = remaining.first()
                 repository.updateReservationPostage(
-                    reservationId = nextPrimary.reservation_id,
-                    postageAmount = nextPrimary.postage_amount + reservation.postage_amount,
+                    reservationId = nextPrimary.reservationId,
+                    postageAmount = nextPrimary.postageAmount + reservation.postageAmount,
                 )
                 repository.updateReservationPostage(
-                    reservationId = reservation.reservation_id,
+                    reservationId = reservation.reservationId,
                     postageAmount = 0.0,
                 )
             }
@@ -491,7 +492,7 @@ internal class FulfillmentReservationCoordinator(
         }
     }
 
-    private suspend fun releaseReservationsInternal(itemsToRelease: List<Storefront_reservation>): List<String> {
+    private suspend fun releaseReservationsInternal(itemsToRelease: List<BackofficeReservation>): List<String> {
         val nowStr = BackofficeRepository.currentIsoTimestamp()
         val sfUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
         val sfToken = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
@@ -500,7 +501,7 @@ internal class FulfillmentReservationCoordinator(
         for (item in itemsToRelease) {
             // 1. Mark reservation expired/released
             repository.updateReservationStatus(
-                reservationId = item.reservation_id,
+                reservationId = item.reservationId,
                 status = ReservationStatus.EXPIRED_RELEASED.name,
                 completedAt = nowStr,
                 notes = (item.notes ?: "") + " [Hold Released / Item Restored]",
@@ -509,11 +510,11 @@ internal class FulfillmentReservationCoordinator(
             // 2. Synchronize ACTIVE status across BackOffice DB, Omnix Warehouse DB, and remote Storefront
             val listing = lifecycleCoordinator.transitionToActive(
                 org.edranor.omnix.backoffice.storefront.domain.TransitionToActiveRequest(
-                    inventoryItemId = item.inventory_item_id,
+                    inventoryItemId = item.inventoryItemId,
                     timestamp = nowStr,
                     fallbackSku = item.sku,
-                    fallbackTitle = item.item_title,
-                    fallbackPrice = item.agreed_price,
+                    fallbackTitle = item.itemTitle,
+                    fallbackPrice = item.agreedPrice,
                     currency = item.currency,
                     baseUrlOverride = sfUrl,
                     tokenOverride = sfToken,
@@ -522,10 +523,10 @@ internal class FulfillmentReservationCoordinator(
             )
 
             repository.logSyncEvent(
-                eventId = "evt_rel_${item.reservation_id}",
+                eventId = "evt_rel_${item.reservationId}",
                 timestamp = nowStr,
                 eventType = "HOLD_RELEASED",
-                inventoryItemId = item.inventory_item_id,
+                inventoryItemId = item.inventoryItemId,
                 channel = listing?.target_channel ?: "DIRECT",
                 summary = "Released hold (${item.sku}); restored to Active listing.",
             )
