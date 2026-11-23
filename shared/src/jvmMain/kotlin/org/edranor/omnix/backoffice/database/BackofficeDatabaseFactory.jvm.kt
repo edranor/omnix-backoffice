@@ -32,6 +32,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.ReentrantReadWriteLock
 
 data class ManagedBackofficeDatabase(
     val database: BackofficeDatabase,
@@ -40,24 +41,38 @@ data class ManagedBackofficeDatabase(
 )
 
 /**
- * Thread-local persistent-connection SQLDelight [JdbcDriver] for file-backed SQLite databases.
+ * Bounded, thread-agnostic persistent-connection SQLDelight [JdbcDriver] for file-backed SQLite databases.
  *
  * Avoids [JdbcSqliteDriver]'s per-statement connection open/close churn on file URLs
- * (`ThreadedConnectionManager`) without holding any cross-thread lock across JDBC calls,
- * and guarantees `PRAGMA foreign_keys = ON`, `PRAGMA busy_timeout = 30000`, and
- * `PRAGMA journal_mode = WAL` remain active across every statement and transaction.
+ * (`ThreadedConnectionManager`) while returning connections to a bounded idle pool on
+ * [closeConnection] so retired worker threads (e.g. `Dispatchers.IO` or Ktor CIO) never leak
+ * SQLite connections or WAL read handles. Also provides [withExclusiveConnection] so live
+ * transactional restores and secret rewrapping run exclusively without bypassing the driver.
  */
 internal class PooledSqliteDriver(
     private val dbFile: File,
+    private val maxPoolSize: Int = DEFAULT_MAX_POOL_SIZE,
 ) : JdbcDriver() {
+    init {
+        require(maxPoolSize >= 1) { "maxPoolSize must be at least 1" }
+    }
+
     private val closed = AtomicBoolean(false)
     private val walInitialized = AtomicBoolean(false)
-    private val openConnections = ConcurrentHashMap.newKeySet<Connection>()
-    private val threadConnection = ThreadLocal<Connection?>()
+    private val accessLock = ReentrantReadWriteLock()
+    private val poolLock = Any()
+    private val idleConnections = ArrayDeque<Connection>()
+    private val checkedOutConnections = LinkedHashSet<Connection>()
     private val threadTransaction = ThreadLocal<ConnectionManager.Transaction?>()
     private val listeners = ConcurrentHashMap<String, CopyOnWriteArraySet<Query.Listener>>()
 
     internal val connectionsOpenedCount = AtomicInteger(0)
+
+    internal val idleConnectionCount: Int
+        get() = synchronized(poolLock) { idleConnections.size }
+
+    internal val activeConnectionCount: Int
+        get() = synchronized(poolLock) { checkedOutConnections.size }
 
     override var transaction: ConnectionManager.Transaction?
         get() = threadTransaction.get()
@@ -88,47 +103,163 @@ internal class PooledSqliteDriver(
     }
 
     override fun getConnection(): Connection {
-        check(!closed.get()) { "PooledSqliteDriver is closed for ${dbFile.absolutePath}" }
-        val existing = threadConnection.get()
-        if (existing != null && !isClosedSafely(existing)) {
-            return existing
+        accessLock.readLock().lock()
+        try {
+            check(!closed.get()) { "PooledSqliteDriver is closed for ${dbFile.absolutePath}" }
+            val borrowed = borrowOrOpenConnection()
+            return borrowed
+        } catch (t: Throwable) {
+            accessLock.readLock().unlock()
+            throw t
         }
-        if (existing != null) {
-            openConnections.remove(existing)
-        }
-        val created = openConfiguredConnection()
-        openConnections.add(created)
-        threadConnection.set(created)
-        return created
     }
 
     override fun closeConnection(connection: Connection) {
-        // Keep the thread-local connection open for reuse; closed on driver.close().
+        var shouldClose = false
+        var wasCheckedOut = false
+        synchronized(poolLock) {
+            wasCheckedOut = checkedOutConnections.remove(connection)
+            if (closed.get() || isClosedSafely(connection) || idleConnections.size >= maxPoolSize) {
+                shouldClose = true
+            } else {
+                idleConnections.addLast(connection)
+            }
+        }
+        if (shouldClose) {
+            closeQuietly(connection)
+        }
+        if (wasCheckedOut) {
+            accessLock.readLock().unlock()
+        }
+    }
+
+    /**
+     * Runs [block] on a single exclusive SQLite [Connection] while blocking all concurrent
+     * pooled queries/transactions and closing idle pooled connections so WAL checkpoints and
+     * transactional restores cannot collide with active readers or writers.
+     */
+    internal fun <T> withExclusiveConnection(block: (Connection) -> T): T {
+        accessLock.writeLock().lock()
+        try {
+            check(!closed.get()) { "PooledSqliteDriver is closed for ${dbFile.absolutePath}" }
+            val staleIdle = synchronized(poolLock) {
+                val copy = idleConnections.toList()
+                idleConnections.clear()
+                copy
+            }
+            for (conn in staleIdle) {
+                closeQuietly(conn)
+            }
+
+            val exclusiveConn = openConfiguredConnection()
+            var healthy = false
+            return try {
+                val result = block(exclusiveConn)
+                restoreConnectionDefaults(exclusiveConn)
+                healthy = !isClosedSafely(exclusiveConn)
+                result
+            } finally {
+                if (healthy && !closed.get()) {
+                    var returned = false
+                    synchronized(poolLock) {
+                        if (!closed.get() && idleConnections.size < maxPoolSize) {
+                            idleConnections.addLast(exclusiveConn)
+                            returned = true
+                        }
+                    }
+                    if (!returned) {
+                        closeQuietly(exclusiveConn)
+                    }
+                } else {
+                    closeQuietly(exclusiveConn)
+                }
+            }
+        } finally {
+            accessLock.writeLock().unlock()
+        }
     }
 
     override fun Connection.beginTransaction() {
-        prepareStatement("BEGIN IMMEDIATE").use { it.execute() }
+        try {
+            prepareStatement("BEGIN IMMEDIATE").use { it.execute() }
+        } catch (t: Throwable) {
+            closeConnection(this)
+            throw t
+        }
     }
 
     override fun Connection.endTransaction() {
-        prepareStatement("COMMIT").use { it.execute() }
+        try {
+            prepareStatement("COMMIT").use { it.execute() }
+        } finally {
+            closeConnection(this)
+        }
     }
 
     override fun Connection.rollbackTransaction() {
-        prepareStatement("ROLLBACK").use { it.execute() }
+        try {
+            prepareStatement("ROLLBACK").use { it.execute() }
+        } finally {
+            closeConnection(this)
+        }
     }
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        val toClose = openConnections.toList()
-        openConnections.clear()
-        threadConnection.remove()
+        val toClose = synchronized(poolLock) {
+            val all = ArrayList<Connection>(idleConnections.size + checkedOutConnections.size)
+            all.addAll(idleConnections)
+            all.addAll(checkedOutConnections)
+            idleConnections.clear()
+            all
+        }
         for (conn in toClose) {
-            try {
-                conn.close()
-            } catch (e: Exception) {
-                org.edranor.omnix.backoffice.util.BackofficeLogger.warn("BackofficeDatabaseFactory", "Failed to close pooled SQLite connection: ${e.message ?: e::class.simpleName}", e)
+            closeQuietly(conn)
+        }
+    }
+
+    private fun borrowOrOpenConnection(): Connection {
+        while (true) {
+            val candidate = synchronized(poolLock) {
+                if (idleConnections.isNotEmpty()) idleConnections.removeLast() else null
+            } ?: break
+            if (!isClosedSafely(candidate)) {
+                synchronized(poolLock) {
+                    checkedOutConnections.add(candidate)
+                }
+                return candidate
             }
+            closeQuietly(candidate)
+        }
+        val created = openConfiguredConnection()
+        synchronized(poolLock) {
+            checkedOutConnections.add(created)
+        }
+        return created
+    }
+
+    private fun restoreConnectionDefaults(conn: Connection) {
+        if (isClosedSafely(conn)) return
+        try {
+            if (!conn.autoCommit) {
+                conn.autoCommit = true
+            }
+            conn.createStatement().use { stmt ->
+                stmt.execute("PRAGMA foreign_keys = ON;")
+                stmt.execute("PRAGMA busy_timeout = 30000;")
+                stmt.execute("PRAGMA synchronous = NORMAL;")
+            }
+        } catch (e: Exception) {
+            org.edranor.omnix.backoffice.util.BackofficeLogger.warn("BackofficeDatabaseFactory", "Failed to restore defaults on exclusive SQLite connection: ${e.message ?: e::class.simpleName}", e)
+            closeQuietly(conn)
+        }
+    }
+
+    private fun closeQuietly(conn: Connection) {
+        try {
+            conn.close()
+        } catch (e: Exception) {
+            org.edranor.omnix.backoffice.util.BackofficeLogger.warn("BackofficeDatabaseFactory", "Failed to close pooled SQLite connection: ${e.message ?: e::class.simpleName}", e)
         }
     }
 
@@ -156,6 +287,10 @@ internal class PooledSqliteDriver(
             stmt.execute("PRAGMA synchronous = NORMAL;")
         }
         return conn
+    }
+
+    companion object {
+        const val DEFAULT_MAX_POOL_SIZE = 8
     }
 }
 

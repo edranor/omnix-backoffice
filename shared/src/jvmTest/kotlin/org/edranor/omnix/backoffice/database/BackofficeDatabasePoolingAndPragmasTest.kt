@@ -31,7 +31,12 @@ import org.junit.Before
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -159,11 +164,161 @@ class BackofficeDatabasePoolingAndPragmasTest {
         }
         jobs.awaitAll()
 
-        // Thread-local pooling opens at most 1 connection per active thread (vs 320+ without pooling)
+        // Bounded pool opens at most 1 connection per concurrent worker (vs 320+ without pooling)
         assertTrue(
             driver.connectionsOpenedCount.get() <= 9,
-            "Expected at most 1 pooled connection per thread, got ${driver.connectionsOpenedCount.get()}",
+            "Expected at most 1 pooled connection per concurrent worker, got ${driver.connectionsOpenedCount.get()}",
         )
+        assertEquals(0, driver.activeConnectionCount)
+        assertTrue(driver.idleConnectionCount <= PooledSqliteDriver.DEFAULT_MAX_POOL_SIZE)
         assertTrue(repository.getSetting("worker_8_20") == "v_20")
+    }
+
+    @Test
+    fun testEphemeralThreadsReusePooledConnectionsWithoutLeak() {
+        val driver = managed.driver as PooledSqliteDriver
+        val repository = BackofficeRepository(managed.database)
+
+        // Simulate 30 short-lived worker threads (e.g. retired Dispatchers.IO / Ktor CIO threads)
+        for (i in 1..30) {
+            val failure = AtomicReference<Throwable?>(null)
+            val thread = Thread {
+                try {
+                    repository.setSetting("ephemeral_key_$i", "val_$i")
+                    assertEquals("val_$i", repository.getSetting("ephemeral_key_$i"))
+                } catch (t: Throwable) {
+                    failure.set(t)
+                }
+            }
+            thread.start()
+            thread.join(5_000L)
+            assertFalse(thread.isAlive, "Worker thread $i did not terminate cleanly")
+            failure.get()?.let { throw AssertionError("Worker thread $i failed", it) }
+        }
+
+        // All 30 sequential ephemeral threads must reuse the single pooled connection
+        assertEquals(
+            1,
+            driver.connectionsOpenedCount.get(),
+            "Expected 1 reused connection across 30 ephemeral threads, got ${driver.connectionsOpenedCount.get()}",
+        )
+        assertEquals(0, driver.activeConnectionCount)
+        assertEquals(1, driver.idleConnectionCount)
+    }
+
+    @Test
+    fun testPoolCapsIdleConnectionsUnderHighConcurrency() {
+        val cappedDbFile = File(tempDir, "capped.db")
+        val cappedDriver = PooledSqliteDriver(cappedDbFile, maxPoolSize = 3)
+        try {
+            val db = BackofficeDatabaseManager.initializeDatabase(cappedDriver)
+            val repo = BackofficeRepository(db)
+            val workerCount = 10
+            val allCheckedOut = CountDownLatch(workerCount)
+            val releaseGate = CountDownLatch(1)
+            val failure = AtomicReference<Throwable?>(null)
+
+            val threads = (1..workerCount).map { idx ->
+                Thread {
+                    try {
+                        val conn = cappedDriver.getConnection()
+                        try {
+                            allCheckedOut.countDown()
+                            assertTrue(releaseGate.await(5, TimeUnit.SECONDS))
+                            conn.createStatement().use { stmt ->
+                                stmt.executeQuery("SELECT 1;").use { rs ->
+                                    assertTrue(rs.next())
+                                }
+                            }
+                        } finally {
+                            cappedDriver.closeConnection(conn)
+                        }
+                    } catch (t: Throwable) {
+                        failure.compareAndSet(null, t)
+                    }
+                }.apply { start() }
+            }
+
+            assertTrue(allCheckedOut.await(5, TimeUnit.SECONDS), "All workers should check out connections concurrently")
+            assertEquals(workerCount, cappedDriver.activeConnectionCount)
+            releaseGate.countDown()
+            threads.forEach { it.join(5_000L) }
+            failure.get()?.let { throw AssertionError("Concurrent worker failed", it) }
+
+            assertEquals(0, cappedDriver.activeConnectionCount)
+            assertTrue(
+                cappedDriver.idleConnectionCount <= 3,
+                "Idle pool must be capped at maxPoolSize=3, got ${cappedDriver.idleConnectionCount}",
+            )
+            // Verify pool remains usable afterwards
+            repo.setSetting("after_spike", "ok")
+            assertEquals("ok", repo.getSetting("after_spike"))
+        } finally {
+            cappedDriver.close()
+        }
+    }
+
+    @Test
+    fun testWithExclusiveConnectionBlocksConcurrentReadersAndRestoresPragmas() {
+        val driver = managed.driver as PooledSqliteDriver
+        val repository = BackofficeRepository(managed.database)
+        repository.setSetting("exclusive_key", "before")
+
+        val enteredExclusive = CountDownLatch(1)
+        val allowExclusiveFinish = CountDownLatch(1)
+        val readerCompleted = AtomicBoolean(false)
+        val readerResult = AtomicReference<String?>(null)
+        val failure = AtomicReference<Throwable?>(null)
+
+        val exclusiveThread = Thread {
+            try {
+                driver.withExclusiveConnection { conn ->
+                    enteredExclusive.countDown()
+                    // Deliberately toggle foreign_keys OFF inside the exclusive block to verify cleanup
+                    conn.createStatement().use { stmt ->
+                        stmt.execute("PRAGMA foreign_keys = OFF;")
+                        stmt.execute("UPDATE backoffice_settings SET value = 'after' WHERE key = 'exclusive_key';")
+                    }
+                    assertTrue(allowExclusiveFinish.await(5, TimeUnit.SECONDS))
+                }
+            } catch (t: Throwable) {
+                failure.compareAndSet(null, t)
+            }
+        }
+        exclusiveThread.start()
+        assertTrue(enteredExclusive.await(5, TimeUnit.SECONDS))
+
+        val readerThread = Thread {
+            try {
+                readerResult.set(repository.getSetting("exclusive_key"))
+                readerCompleted.set(true)
+            } catch (t: Throwable) {
+                failure.compareAndSet(null, t)
+            }
+        }
+        readerThread.start()
+
+        // Reader must remain blocked while exclusive connection is active
+        Thread.sleep(100L)
+        assertFalse(readerCompleted.get(), "Concurrent reader must block while withExclusiveConnection is active")
+
+        allowExclusiveFinish.countDown()
+        exclusiveThread.join(5_000L)
+        readerThread.join(5_000L)
+        failure.get()?.let { throw AssertionError("Exclusive connection test failed", it) }
+
+        assertTrue(readerCompleted.get())
+        assertEquals("after", readerResult.get())
+        assertEquals(0, driver.activeConnectionCount)
+        assertEquals(1, driver.idleConnectionCount)
+
+        // PRAGMA foreign_keys must have been restored to ON for subsequent pooled statements
+        val fkEnabled = driver.executeQuery(
+            identifier = null,
+            sql = "PRAGMA foreign_keys;",
+            mapper = { cursor -> QueryResult.Value(if (cursor.next().value) cursor.getLong(0) else null) },
+            parameters = 0,
+        ).value
+        assertEquals(1L, fkEnabled, "PRAGMA foreign_keys must be restored to ON after withExclusiveConnection")
     }
 }

@@ -23,6 +23,7 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.SecureRandom
+import java.sql.Connection
 import java.sql.DriverManager
 import java.util.Base64
 import java.util.WeakHashMap
@@ -225,55 +226,63 @@ actual object BackofficeSecretVault {
             setProperty("foreign_keys", "true")
         }
         DriverManager.getConnection("jdbc:sqlite:${targetDbFile.absolutePath}", props).use { conn ->
-            val hasSettingsTable = conn.createStatement().use { stmt ->
-                stmt.executeQuery("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'backoffice_settings';").use { rs ->
-                    rs.next()
-                }
-            }
-            if (!hasSettingsTable) return
+            rewrapDatabaseSettings(conn, targetDbFile)
+        }
+    }
 
-            val placeholders = SECRET_SETTING_KEYS.joinToString(",") { "?" }
-            val plaintextRows = mutableListOf<Pair<String, String>>()
-            conn.prepareStatement("SELECT key, value FROM backoffice_settings WHERE key IN ($placeholders);").use { stmt ->
-                SECRET_SETTING_KEYS.forEachIndexed { idx, k -> stmt.setString(idx + 1, k) }
-                stmt.executeQuery().use { rs ->
-                    while (rs.next()) {
-                        val k = rs.getString(1) ?: continue
-                        val v = rs.getString(2) ?: continue
-                        if (v.isNotEmpty() && !v.startsWith(ENC_PREFIX)) {
-                            plaintextRows.add(k to v)
-                        }
+    /**
+     * Rewraps all plaintext secret settings using an existing [Connection] (e.g., inside an exclusive
+     * restore critical section on [org.edranor.omnix.backoffice.database.PooledSqliteDriver]).
+     */
+    fun rewrapDatabaseSettings(conn: Connection, targetDbFile: File) {
+        val hasSettingsTable = conn.createStatement().use { stmt ->
+            stmt.executeQuery("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'backoffice_settings';").use { rs ->
+                rs.next()
+            }
+        }
+        if (!hasSettingsTable) return
+
+        val placeholders = SECRET_SETTING_KEYS.joinToString(",") { "?" }
+        val plaintextRows = mutableListOf<Pair<String, String>>()
+        conn.prepareStatement("SELECT key, value FROM backoffice_settings WHERE key IN ($placeholders);").use { stmt ->
+            SECRET_SETTING_KEYS.forEachIndexed { idx, k -> stmt.setString(idx + 1, k) }
+            stmt.executeQuery().use { rs ->
+                while (rs.next()) {
+                    val k = rs.getString(1) ?: continue
+                    val v = rs.getString(2) ?: continue
+                    if (v.isNotEmpty() && !v.startsWith(ENC_PREFIX)) {
+                        plaintextRows.add(k to v)
                     }
                 }
             }
-            if (plaintextRows.isEmpty()) return
+        }
+        if (plaintextRows.isEmpty()) return
 
-            val secretKey = resolveOrCreateFileKek(targetDbFile)
-            val prevAuto = conn.autoCommit
+        val secretKey = resolveOrCreateFileKek(targetDbFile)
+        val prevAuto = conn.autoCommit
+        try {
+            conn.autoCommit = false
+            conn.prepareStatement("UPDATE backoffice_settings SET value = ? WHERE key = ?;").use { stmt ->
+                for ((k, plain) in plaintextRows) {
+                    stmt.setString(1, encryptWithKey(secretKey, k, plain))
+                    stmt.setString(2, k)
+                    stmt.addBatch()
+                }
+                stmt.executeBatch()
+            }
+            conn.commit()
+        } catch (e: Exception) {
             try {
-                conn.autoCommit = false
-                conn.prepareStatement("UPDATE backoffice_settings SET value = ? WHERE key = ?;").use { stmt ->
-                    for ((k, plain) in plaintextRows) {
-                        stmt.setString(1, encryptWithKey(secretKey, k, plain))
-                        stmt.setString(2, k)
-                        stmt.addBatch()
-                    }
-                    stmt.executeBatch()
-                }
-                conn.commit()
-            } catch (e: Exception) {
-                try {
-                    conn.rollback()
-                } catch (re: Exception) {
-                    BackofficeLogger.warn("BackofficeSecretVault", "Rollback failed during secret setting update: ${re.message ?: re::class.simpleName}", re)
-                }
-                throw e
-            } finally {
-                try {
-                    conn.autoCommit = prevAuto
-                } catch (ae: Exception) {
-                    BackofficeLogger.warn("BackofficeSecretVault", "Failed to restore autoCommit after secret setting update: ${ae.message ?: ae::class.simpleName}", ae)
-                }
+                conn.rollback()
+            } catch (re: Exception) {
+                BackofficeLogger.warn("BackofficeSecretVault", "Rollback failed during secret setting update: ${re.message ?: re::class.simpleName}", re)
+            }
+            throw e
+        } finally {
+            try {
+                conn.autoCommit = prevAuto
+            } catch (ae: Exception) {
+                BackofficeLogger.warn("BackofficeSecretVault", "Failed to restore autoCommit after secret setting update: ${ae.message ?: ae::class.simpleName}", ae)
             }
         }
     }

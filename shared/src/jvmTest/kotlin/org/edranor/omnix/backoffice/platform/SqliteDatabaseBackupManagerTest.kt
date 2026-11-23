@@ -17,9 +17,14 @@
 
 package org.edranor.omnix.backoffice.platform
 
+import app.cash.sqldelight.db.QueryResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.edranor.omnix.backoffice.database.BackofficeDatabaseFactory
 import org.edranor.omnix.backoffice.database.ManagedBackofficeDatabase
+import org.edranor.omnix.backoffice.database.PooledSqliteDriver
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.saveListing
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontAboutPage
@@ -575,5 +580,89 @@ class SqliteDatabaseBackupManagerTest {
         )
         assertTrue(invalidSuiteToDb.isFailure)
         assertTrue(invalidSuiteToDb.exceptionOrNull()?.message?.contains(".zip", ignoreCase = true) == true)
+    }
+
+    @Test
+    fun testLiveRestoreSerializesWithPooledDriverAndNeverExposesUnwrappedSecrets() = runBlocking {
+        seedRichState()
+        val passphrase = "test-recovery-passphrase-2026".toCharArray()
+        val encCfg = OmnixBackupCrypto.generateKeyConfig(
+            passphrase = passphrase.copyOf(),
+            encryptLocalSnapshots = true,
+            kdfIterations = 100_000,
+        )
+        repository.saveBackupEncryptionConfig(encCfg)
+        manager.setEncryptionConfig(encCfg)
+
+        val encryptedBackup = File(tempDir, "concurrent-restore.omnixbak")
+        val createRes = manager.createBackup(
+            destinationPath = encryptedBackup.absolutePath,
+            encrypt = true,
+            includeWarehouseDatabases = false,
+        )
+        assertTrue(createRes.isSuccess, "Encrypted backup failed: ${createRes.exceptionOrNull()}")
+
+        // Overwrite live state before restoring
+        repository.clearAllStorefrontRecords()
+        repository.setSetting("storefront_token", "tok_wiped_temp")
+
+        val driver = managedDb.driver as PooledSqliteDriver
+        val keepHammering = java.util.concurrent.atomic.AtomicBoolean(true)
+        val sawPlaintextSecretRow = java.util.concurrent.atomic.AtomicBoolean(false)
+        val workerErrors = java.util.Collections.synchronizedList(mutableListOf<Throwable>())
+
+        // Hammer the live PooledSqliteDriver concurrently while restore runs
+        val readers = (1..4).map {
+            launch(Dispatchers.IO) {
+                while (keepHammering.get()) {
+                    try {
+                        val rawStored = driver.executeQuery(
+                            identifier = null,
+                            sql = "SELECT value FROM backoffice_settings WHERE key = 'storefront_token';",
+                            mapper = { cursor -> QueryResult.Value(if (cursor.next().value) cursor.getString(0) else null) },
+                            parameters = 0,
+                        ).value
+                        if (!rawStored.isNullOrEmpty() && !rawStored.startsWith("enc:bo1:")) {
+                            sawPlaintextSecretRow.set(true)
+                        }
+                        repository.getAllListings()
+                    } catch (t: Throwable) {
+                        workerErrors.add(t)
+                    }
+                }
+            }
+        }
+
+        val restoreRes = try {
+            manager.restoreFromBackup(
+                backupPath = encryptedBackup.absolutePath,
+                passphrase = passphrase.copyOf(),
+                restoreWarehouseDatabases = false,
+                warehouseRestoreTargetDir = null,
+            )
+        } finally {
+            keepHammering.set(false)
+            readers.forEach { it.join() }
+            passphrase.fill('\u0000')
+        }
+
+        assertTrue(restoreRes.isSuccess, "Concurrent restore failed: ${restoreRes.exceptionOrNull()}")
+        assertTrue(workerErrors.isEmpty(), "Concurrent pooled readers hit errors during restore: $workerErrors")
+        assertFalse(
+            sawPlaintextSecretRow.get(),
+            "Concurrent reader observed unwrapped plaintext secret mid-restore",
+        )
+        assertEquals("tok_live_secret", repository.getSetting("storefront_token"))
+        assertNotNull(repository.getListing("inv_coin_1"))
+        assertEquals(0, driver.activeConnectionCount)
+        assertTrue(driver.idleConnectionCount <= PooledSqliteDriver.DEFAULT_MAX_POOL_SIZE)
+
+        val fkEnabled = driver.executeQuery(
+            identifier = null,
+            sql = "PRAGMA foreign_keys;",
+            mapper = { cursor -> QueryResult.Value(if (cursor.next().value) cursor.getLong(0) else null) },
+            parameters = 0,
+        ).value
+        assertEquals(1L, fkEnabled, "PRAGMA foreign_keys must remain ON after live restore")
     }
 }

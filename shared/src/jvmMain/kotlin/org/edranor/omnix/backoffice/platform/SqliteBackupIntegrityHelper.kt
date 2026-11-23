@@ -20,6 +20,7 @@ package org.edranor.omnix.backoffice.platform
 import org.edranor.omnix.backoffice.util.BackofficeLogger
 import java.io.File
 import java.nio.file.Files
+import java.sql.Connection
 import java.sql.DriverManager
 import java.util.Properties
 
@@ -180,94 +181,98 @@ internal object SqliteBackupIntegrityHelper {
             setProperty("busy_timeout", "30000")
         }
         DriverManager.getConnection("jdbc:sqlite:${targetDbFile.absolutePath}", restoreProps).use { conn ->
-            conn.createStatement().use { stmt ->
-                fun queryColumnValues(sql: String, columnIndex: Int): List<String> {
-                    val values = mutableListOf<String>()
-                    stmt.executeQuery(sql).use { rs ->
-                        while (rs.next()) {
-                            rs.getString(columnIndex)?.let { values.add(it) }
-                        }
+            copySqliteContentsTransactionally(conn, sourceSqliteFile)
+        }
+    }
+
+    fun copySqliteContentsTransactionally(conn: Connection, sourceSqliteFile: File) {
+        conn.createStatement().use { stmt ->
+            fun queryColumnValues(sql: String, columnIndex: Int): List<String> {
+                val values = mutableListOf<String>()
+                stmt.executeQuery(sql).use { rs ->
+                    while (rs.next()) {
+                        rs.getString(columnIndex)?.let { values.add(it) }
                     }
-                    return values
+                }
+                return values
+            }
+
+            val mainTables = queryColumnValues(
+                "SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%';",
+                1,
+            )
+            stmt.execute("PRAGMA foreign_keys = OFF;")
+            var attached = false
+            var inTx = false
+            try {
+                stmt.execute("ATTACH DATABASE '${escapeSql(sourceSqliteFile.absolutePath)}' AS restore_src;")
+                attached = true
+
+                val srcTables = queryColumnValues(
+                    "SELECT name FROM restore_src.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%';",
+                    1,
+                ).toSet()
+
+                stmt.execute("BEGIN IMMEDIATE;")
+                inTx = true
+
+                for (table in mainTables) {
+                    stmt.execute("""DELETE FROM main."${escapeIdentifier(table)}";""")
                 }
 
-                val mainTables = queryColumnValues(
-                    "SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%';",
-                    1,
-                )
-                stmt.execute("PRAGMA foreign_keys = OFF;")
-                var attached = false
-                var inTx = false
-                try {
-                    stmt.execute("ATTACH DATABASE '${escapeSql(sourceSqliteFile.absolutePath)}' AS restore_src;")
-                    attached = true
-
-                    val srcTables = queryColumnValues(
-                        "SELECT name FROM restore_src.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%';",
-                        1,
-                    ).toSet()
-
-                    stmt.execute("BEGIN IMMEDIATE;")
-                    inTx = true
-
-                    for (table in mainTables) {
-                        stmt.execute("""DELETE FROM main."${escapeIdentifier(table)}";""")
-                    }
-
-                    for (table in mainTables) {
-                        if (table !in srcTables) continue
-                        val escTable = escapeIdentifier(table)
-                        val mainCols = queryColumnValues("""PRAGMA main.table_info("$escTable");""", 2)
-                        val srcCols = queryColumnValues("""PRAGMA restore_src.table_info("$escTable");""", 2).toSet()
-                        val sharedCols = mainCols.filter { it in srcCols }
-                        if (sharedCols.isNotEmpty()) {
-                            val colsSql = sharedCols.joinToString(", ") { """"${escapeIdentifier(it)}"""" }
-                            stmt.execute(
-                                """INSERT INTO main."$escTable" ($colsSql) SELECT $colsSql FROM restore_src."$escTable";""",
-                            )
-                        }
-                    }
-
-                    if ("storefront_reservation" in mainTables && "storefront_inquiry" in mainTables) {
+                for (table in mainTables) {
+                    if (table !in srcTables) continue
+                    val escTable = escapeIdentifier(table)
+                    val mainCols = queryColumnValues("""PRAGMA main.table_info("$escTable");""", 2)
+                    val srcCols = queryColumnValues("""PRAGMA restore_src.table_info("$escTable");""", 2).toSet()
+                    val sharedCols = mainCols.filter { it in srcCols }
+                    if (sharedCols.isNotEmpty()) {
+                        val colsSql = sharedCols.joinToString(", ") { """"${escapeIdentifier(it)}"""" }
                         stmt.execute(
-                            """
-                            UPDATE main."storefront_reservation"
-                            SET source_inquiry_id = NULL
-                            WHERE source_inquiry_id IS NOT NULL
-                              AND source_inquiry_id NOT IN (SELECT inquiry_id FROM main."storefront_inquiry");
-                            """.trimIndent(),
+                            """INSERT INTO main."$escTable" ($colsSql) SELECT $colsSql FROM restore_src."$escTable";""",
                         )
                     }
+                }
 
-                    stmt.execute("COMMIT;")
-                    inTx = false
-                } catch (t: Throwable) {
-                    if (inTx) {
-                        try {
-                            stmt.execute("ROLLBACK;")
-                        } catch (re: Exception) {
-                            BackofficeLogger.warn("BackupManager", "Rollback failed during restore: ${re.message}", re)
-                        }
-                    }
-                    throw t
-                } finally {
-                    if (attached) {
-                        try {
-                            stmt.execute("DETACH DATABASE restore_src;")
-                        } catch (de: Exception) {
-                            BackofficeLogger.warn("BackupManager", "Detach restore_src failed: ${de.message}", de)
-                        }
-                    }
+                if ("storefront_reservation" in mainTables && "storefront_inquiry" in mainTables) {
+                    stmt.execute(
+                        """
+                        UPDATE main."storefront_reservation"
+                        SET source_inquiry_id = NULL
+                        WHERE source_inquiry_id IS NOT NULL
+                          AND source_inquiry_id NOT IN (SELECT inquiry_id FROM main."storefront_inquiry");
+                        """.trimIndent(),
+                    )
+                }
+
+                stmt.execute("COMMIT;")
+                inTx = false
+            } catch (t: Throwable) {
+                if (inTx) {
                     try {
-                        stmt.execute("PRAGMA foreign_keys = ON;")
-                    } catch (fe: Exception) {
-                        BackofficeLogger.warn("BackupManager", "Re-enabling foreign_keys failed: ${fe.message}", fe)
+                        stmt.execute("ROLLBACK;")
+                    } catch (re: Exception) {
+                        BackofficeLogger.warn("BackupManager", "Rollback failed during restore: ${re.message}", re)
                     }
+                }
+                throw t
+            } finally {
+                if (attached) {
                     try {
-                        stmt.execute("PRAGMA wal_checkpoint(TRUNCATE);")
-                    } catch (we: Exception) {
-                        BackofficeLogger.warn("BackupManager", "WAL checkpoint after restore failed: ${we.message}", we)
+                        stmt.execute("DETACH DATABASE restore_src;")
+                    } catch (de: Exception) {
+                        BackofficeLogger.warn("BackupManager", "Detach restore_src failed: ${de.message}", de)
                     }
+                }
+                try {
+                    stmt.execute("PRAGMA foreign_keys = ON;")
+                } catch (fe: Exception) {
+                    BackofficeLogger.warn("BackupManager", "Re-enabling foreign_keys failed: ${fe.message}", fe)
+                }
+                try {
+                    stmt.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+                } catch (we: Exception) {
+                    BackofficeLogger.warn("BackupManager", "WAL checkpoint after restore failed: ${we.message}", we)
                 }
             }
         }

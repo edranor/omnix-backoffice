@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.edranor.omnix.backoffice.database.PooledSqliteDriver
 import org.edranor.omnix.backoffice.util.BackofficeLogger
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import java.io.File
@@ -641,8 +642,7 @@ class SqliteDatabaseBackupManager(
                 )
             }
 
-            copySqliteContentsTransactionally(sqliteSourceFile)
-            BackofficeSecretVault.rewrapDatabaseSettings(dbFile)
+            restoreSqliteAndRewrapSecrets(sqliteSourceFile)
             FilesystemPermissionHardener.hardenSqliteDatabaseFiles(dbFile)
 
             val restoredWhPaths = if (restoreWarehouseDatabases && extractedArchive != null && extractedArchive.warehouseDbFiles.isNotEmpty()) {
@@ -684,8 +684,17 @@ class SqliteDatabaseBackupManager(
         }
     }
 
-    private fun copySqliteContentsTransactionally(sourceSqliteFile: File) =
-        SqliteBackupIntegrityHelper.copySqliteContentsTransactionally(dbFile, sourceSqliteFile)
+    private fun restoreSqliteAndRewrapSecrets(sourceSqliteFile: File) {
+        if (driver is PooledSqliteDriver) {
+            driver.withExclusiveConnection { conn ->
+                SqliteBackupIntegrityHelper.copySqliteContentsTransactionally(conn, sourceSqliteFile)
+                BackofficeSecretVault.rewrapDatabaseSettings(conn, dbFile)
+            }
+        } else {
+            SqliteBackupIntegrityHelper.copySqliteContentsTransactionally(dbFile, sourceSqliteFile)
+            BackofficeSecretVault.rewrapDatabaseSettings(dbFile)
+        }
+    }
 
     private fun restoreWarehouseDatabaseFiles(
         extractedFiles: List<File>,
