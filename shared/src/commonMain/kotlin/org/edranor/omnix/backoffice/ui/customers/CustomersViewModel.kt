@@ -135,7 +135,7 @@ class CustomersViewModel(
             }
             _uiState.update { it.copy(isLoading = true) }
             val res = if (orchestrator != null) {
-                orchestrator.refreshCustomers(baseUrl, token)
+                orchestrator.masterMirrorService.refreshCustomers(baseUrl, token)
             } else {
                 apiClient.getCustomers(baseUrl, token).also { r ->
                     if (r.isSuccess) {

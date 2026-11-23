@@ -167,7 +167,7 @@ internal class SettingsDriftAndArchiveCoordinator(
             )
             val url = connectivityState.value.storefrontUrl
             val token = connectivityState.value.storefrontToken
-            val result = orchestrator.reconcileCatalog(url, token)
+            val result = orchestrator.catalogSyncService.reconcileCatalog(url, token)
             if (result.isSuccess) {
                 val count = result.getOrThrow()
                 state.update { it.copy(isAuditing = false) }

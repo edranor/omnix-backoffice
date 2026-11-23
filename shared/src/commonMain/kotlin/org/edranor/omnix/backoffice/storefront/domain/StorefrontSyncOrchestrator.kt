@@ -155,66 +155,15 @@ class StorefrontSyncOrchestrator(
         }
     }
 
-    suspend fun refreshCustomers(
-        baseUrl: String,
-        token: String,
-    ): Result<List<StorefrontCustomerDto>> =
-        masterMirrorService.refreshCustomers(baseUrl, token)
-
-    suspend fun refreshOrders(
-        baseUrl: String,
-        token: String,
-    ): Result<List<StorefrontOrderDto>> =
-        masterMirrorService.refreshOrders(baseUrl, token)
-
-    internal fun extractCmsImageHashes(payload: StorefrontConfigPayload): Set<String> =
-        masterMirrorService.extractCmsImageHashes(payload)
-
-    suspend fun pullStorefrontConfigIfNeeded(
-        baseUrl: String,
-        token: String,
-    ) = masterMirrorService.pullStorefrontConfigIfNeeded(baseUrl, token)
-
     suspend fun restoreStorefrontFromLocalMaster(
         baseUrl: String,
         token: String,
     ): Result<MasterRestoreSummary> = masterMirrorService.restoreStorefrontFromLocalMaster(
         baseUrl = baseUrl,
         token = token,
-        reconcileCatalog = ::reconcileCatalog,
-        publishStagedWarehouseItems = ::publishStagedWarehouseItems,
+        reconcileCatalog = catalogSyncService::reconcileCatalog,
+        publishStagedWarehouseItems = catalogSyncService::publishStagedWarehouseItems,
     )
-
-    suspend fun drainHoldingQueue(
-        baseUrl: String,
-        token: String,
-    ): Result<Int> = eventProcessor.drainHoldingQueue(baseUrl, token)
-
-    suspend fun pollSyncUpdates(
-        baseUrl: String,
-        token: String,
-    ): Result<Int> = eventProcessor.pollSyncUpdates(baseUrl, token)
-
-    suspend fun reconcileCatalog(
-        baseUrl: String,
-        token: String,
-        preloadedWarehouseItems: List<WarehouseItemSummary>? = null,
-    ): Result<Int> = catalogSyncService.reconcileCatalog(baseUrl, token, preloadedWarehouseItems)
-
-    suspend fun propagateWarehouseRevisions(
-        baseUrl: String,
-        token: String,
-        preloadedWarehouseItems: List<WarehouseItemSummary>? = null,
-    ): Result<Int> = catalogSyncService.propagateWarehouseRevisions(baseUrl, token, preloadedWarehouseItems)
-
-    suspend fun publishStagedWarehouseItems(
-        baseUrl: String,
-        token: String,
-        preloadedWarehouseItems: List<WarehouseItemSummary>? = null,
-    ): Result<Int> = catalogSyncService.publishStagedWarehouseItems(baseUrl, token, preloadedWarehouseItems)
-
-    internal fun isConnectivityFailure(errorMessage: String): Boolean =
-        catalogSyncService.isConnectivityFailure(errorMessage)
 
     suspend fun runSyncCycle(
         baseUrl: String,
@@ -235,12 +184,12 @@ class StorefrontSyncOrchestrator(
         )
 
         // 1. Process customer orders, holds, and inquiries FIRST for immediate responsiveness
-        val pollRes = pollSyncUpdates(cleanUrl, token)
+        val pollRes = eventProcessor.pollSyncUpdates(cleanUrl, token)
         val polled = pollRes.getOrDefault(0)
         var syncError: String? = pollRes.exceptionOrNull()?.message
 
         // If Storefront is offline / timed out during initial poll, gracefully report offline without error
-        if (pollRes.isFailure && syncError != null && isConnectivityFailure(syncError)) {
+        if (pollRes.isFailure && syncError != null && catalogSyncService.isConnectivityFailure(syncError)) {
             val nowTime = BackofficeRepository.currentIsoTimestamp().substringAfter('T').take(8)
             _syncProgress.value = SyncProgressState(
                 isSyncing = false,
@@ -256,8 +205,8 @@ class StorefrontSyncOrchestrator(
         }
 
         runCatchingNonFatal("StorefrontSyncOrchestrator", "Failed to refresh customer/order mirrors at start of sync cycle", Unit) {
-            refreshCustomers(cleanUrl, token)
-            refreshOrders(cleanUrl, token)
+            masterMirrorService.refreshCustomers(cleanUrl, token)
+            masterMirrorService.refreshOrders(cleanUrl, token)
         }
 
         // 2. Reconcile or auto-publish listings
@@ -273,9 +222,9 @@ class StorefrontSyncOrchestrator(
             repository.getAllListings().isEmpty()
         val reconciled = if (shouldReconcile) {
             runCatchingNonFatal("StorefrontSyncOrchestrator", "Failed to sync storefront config snapshot", Unit) {
-                pullStorefrontConfigIfNeeded(cleanUrl, token)
+                masterMirrorService.pullStorefrontConfigIfNeeded(cleanUrl, token)
             }
-            val recRes = reconcileCatalog(cleanUrl, token, warehouseItems)
+            val recRes = catalogSyncService.reconcileCatalog(cleanUrl, token, warehouseItems)
             val resolvedUrl = apiClient.resolveBaseUrl(cleanUrl)
             if (resolvedUrl != cleanUrl) {
                 repository.setSetting(BackofficeSettingKeys.STOREFRONT_URL, resolvedUrl)
@@ -296,12 +245,12 @@ class StorefrontSyncOrchestrator(
             phase = "Checking local warehouse inventory...",
             detail = "Scanning for staged & revised items",
         )
-        val autoPublished = publishStagedWarehouseItems(cleanUrl, token, warehouseItems).getOrDefault(0)
-        val drained = drainHoldingQueue(cleanUrl, token).getOrDefault(0)
-        val revisions = propagateWarehouseRevisions(cleanUrl, token, warehouseItems).getOrDefault(0)
+        val autoPublished = catalogSyncService.publishStagedWarehouseItems(cleanUrl, token, warehouseItems).getOrDefault(0)
+        val drained = eventProcessor.drainHoldingQueue(cleanUrl, token).getOrDefault(0)
+        val revisions = catalogSyncService.propagateWarehouseRevisions(cleanUrl, token, warehouseItems).getOrDefault(0)
         runCatchingNonFatal("StorefrontSyncOrchestrator", "Failed to refresh customer/order mirrors at end of sync cycle", Unit) {
-            refreshCustomers(cleanUrl, token)
-            refreshOrders(cleanUrl, token)
+            masterMirrorService.refreshCustomers(cleanUrl, token)
+            masterMirrorService.refreshOrders(cleanUrl, token)
         }
 
         val nowTime = BackofficeRepository.currentIsoTimestamp().substringAfter('T').take(8)
@@ -311,7 +260,7 @@ class StorefrontSyncOrchestrator(
         if (revisions > 0) summaryParts.add("$revisions revised")
         if (polled > 0) summaryParts.add("$polled event(s) received")
 
-        val isConnError = syncError != null && isConnectivityFailure(syncError)
+        val isConnError = syncError != null && catalogSyncService.isConnectivityFailure(syncError)
         val finalSummary = if (isConnError && summaryParts.isEmpty()) {
             "Storefront offline"
         } else if (syncError != null && summaryParts.isEmpty()) {

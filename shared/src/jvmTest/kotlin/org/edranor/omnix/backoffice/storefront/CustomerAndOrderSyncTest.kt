@@ -1063,14 +1063,14 @@ class CustomerAndOrderSyncTest {
             val baseUrl = "http://127.0.0.1:${server.address.port}"
             val orchestrator = StorefrontSyncOrchestrator(StorefrontApiClient(), repo, offlineWarehouse)
 
-            val custRes = orchestrator.refreshCustomers(baseUrl, "tok")
+            val custRes = orchestrator.masterMirrorService.refreshCustomers(baseUrl, "tok")
             assertTrue(custRes.isSuccess)
             assertEquals(1, postedCustomerBodies.size)
             assertTrue(postedCustomerBodies.single().contains("bob@example.co.uk"))
             assertFalse(postedCustomerBodies.single().contains("alice@example.co.uk"))
             assertEquals(2L, repo.countStorefrontCustomers())
 
-            val ordRes = orchestrator.refreshOrders(baseUrl, "tok")
+            val ordRes = orchestrator.masterMirrorService.refreshOrders(baseUrl, "tok")
             assertTrue(ordRes.isSuccess)
             assertEquals(1, postedOrderBodies.size)
             assertTrue(postedOrderBodies.single().contains("ORD-OFF"))

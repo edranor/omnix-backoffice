@@ -501,4 +501,36 @@ class ArchitectureBoundaryAndInfraTest {
             "Functions with >= 10 parameters should use a parameter object:\n${offending.joinToString("\n")}",
         )
     }
+
+    @Test
+    fun `StorefrontSyncOrchestrator avoids middle-man pass-through wrappers`() {
+        val sharedRoot = listOf(File("src"), File("shared/src"))
+            .firstOrNull { it.exists() && it.isDirectory }
+            ?: error("Could not locate shared/src directory from ${File("").absolutePath}")
+        val orchestratorFile = File(
+            sharedRoot,
+            "commonMain/kotlin/org/edranor/omnix/backoffice/storefront/domain/StorefrontSyncOrchestrator.kt",
+        )
+        assertTrue(orchestratorFile.exists())
+        val text = orchestratorFile.readText()
+        val removedPassThroughs = listOf(
+            "refreshCustomers",
+            "refreshOrders",
+            "extractCmsImageHashes",
+            "pullStorefrontConfigIfNeeded",
+            "drainHoldingQueue",
+            "pollSyncUpdates",
+            "reconcileCatalog",
+            "propagateWarehouseRevisions",
+            "publishStagedWarehouseItems",
+            "isConnectivityFailure",
+        )
+        val offending = removedPassThroughs.filter { name ->
+            Regex("""fun\s+$name\s*\(""").containsMatchIn(text)
+        }
+        assertTrue(
+            offending.isEmpty(),
+            "StorefrontSyncOrchestrator should not reintroduce pass-through wrappers: ${offending.joinToString()}",
+        )
+    }
 }

@@ -325,7 +325,7 @@ class StorefrontSyncOrchestratorTest {
         val baseUrl = "http://127.0.0.1:$port"
         val token = "test_token"
 
-        val count = orchestrator.drainHoldingQueue(baseUrl, token).getOrThrow()
+        val count = orchestrator.eventProcessor.drainHoldingQueue(baseUrl, token).getOrThrow()
         assertEquals(1, count)
 
         // Verify payload updated on storefront with assigned SKU
@@ -356,7 +356,7 @@ class StorefrontSyncOrchestratorTest {
         repository.saveListing("inv_item_res_1", "lst_r1", "COIN-10004", listingStatus = "ACTIVE", askingPrice = 120.0, payloadJson = "{}")
         repository.saveListing("inv_item_err_1", "lst_e1", "COIN-10005", listingStatus = "ACTIVE", payloadJson = "{}")
 
-        val count = orchestrator.pollSyncUpdates(baseUrl, token).getOrThrow()
+        val count = orchestrator.eventProcessor.pollSyncUpdates(baseUrl, token).getOrThrow()
         assertEquals(4, count)
 
         // 1. ITEM_SOLD reconciliation
@@ -400,7 +400,7 @@ class StorefrontSyncOrchestratorTest {
         // Database starts empty
         assertTrue(repository.getAllListings().isEmpty())
 
-        val count = orchestrator.reconcileCatalog(baseUrl, token).getOrThrow()
+        val count = orchestrator.catalogSyncService.reconcileCatalog(baseUrl, token).getOrThrow()
         assertEquals(1, count)
 
         // Verify listing was ingested into BackOffice repository
@@ -445,7 +445,7 @@ class StorefrontSyncOrchestratorTest {
             images = listOf(WarehouseImageInfo(hash = "hash_df_125", isPrimary = true)),
         )
 
-        val revisions = orchestrator.propagateWarehouseRevisions(baseUrl, token).getOrThrow()
+        val revisions = orchestrator.catalogSyncService.propagateWarehouseRevisions(baseUrl, token).getOrThrow()
         assertEquals(1, revisions)
 
         // BackOffice listing price must be updated to 125.0
@@ -482,7 +482,7 @@ class StorefrontSyncOrchestratorTest {
             askingPrice = 100.0,
         )
 
-        val revisions = orchestrator.propagateWarehouseRevisions(baseUrl, token).getOrThrow()
+        val revisions = orchestrator.catalogSyncService.propagateWarehouseRevisions(baseUrl, token).getOrThrow()
         assertEquals(1, revisions)
 
         // BackOffice listing must be ENDED
@@ -519,7 +519,7 @@ class StorefrontSyncOrchestratorTest {
             images = listOf(WarehouseImageInfo(hash = "hash_df_0", isPrimary = true)),
         )
 
-        val revisions = orchestrator.propagateWarehouseRevisions(baseUrl, token).getOrThrow()
+        val revisions = orchestrator.catalogSyncService.propagateWarehouseRevisions(baseUrl, token).getOrThrow()
         assertEquals(1, revisions)
 
         // BackOffice listing must be ENDED
@@ -558,7 +558,7 @@ class StorefrontSyncOrchestratorTest {
             images = listOf(WarehouseImageInfo(hash = "hash_staged_unpriced", isPrimary = true)),
         )
 
-        val published = orchestrator.publishStagedWarehouseItems(baseUrl, token).getOrThrow()
+        val published = orchestrator.catalogSyncService.publishStagedWarehouseItems(baseUrl, token).getOrThrow()
         assertEquals(1, published)
 
         // Valid item must be published with sequential SKU COIN-10001
@@ -595,7 +595,7 @@ class StorefrontSyncOrchestratorTest {
             images = emptyList(),
         )
 
-        val published = orchestrator.publishStagedWarehouseItems(baseUrl, token).getOrThrow()
+        val published = orchestrator.catalogSyncService.publishStagedWarehouseItems(baseUrl, token).getOrThrow()
         assertEquals(0, published)
         assertEquals(null, repository.getListing("inv_no_img"))
         assertEquals("FOR_SALE_INVALID", fakeWarehouse.itemStatuses["inv_no_img"])
@@ -627,7 +627,7 @@ class StorefrontSyncOrchestratorTest {
             images = emptyList(),
         )
 
-        val revisions = orchestrator.propagateWarehouseRevisions(baseUrl, token).getOrThrow()
+        val revisions = orchestrator.catalogSyncService.propagateWarehouseRevisions(baseUrl, token).getOrThrow()
         assertEquals(1, revisions)
 
         val updated = repository.getListing("inv_active_no_img")
@@ -690,7 +690,7 @@ class StorefrontSyncOrchestratorTest {
             }
         """.trimIndent()
 
-        val count = orchestrator.pollSyncUpdates(baseUrl, token).getOrThrow()
+        val count = orchestrator.eventProcessor.pollSyncUpdates(baseUrl, token).getOrThrow()
         assertEquals(1, count)
 
         val res1 = repository.getReservation("res_basket_1")
@@ -726,7 +726,7 @@ class StorefrontSyncOrchestratorTest {
             images = listOf(WarehouseImageInfo(hash = "hash_churchill", isPrimary = true)),
         )
 
-        val published = orchestrator.publishStagedWarehouseItems(baseUrl, token).getOrThrow()
+        val published = orchestrator.catalogSyncService.publishStagedWarehouseItems(baseUrl, token).getOrThrow()
         assertEquals(1, published)
 
         val saved = repository.getListing("inv_legacy_colnect")
@@ -749,7 +749,7 @@ class StorefrontSyncOrchestratorTest {
             }
         """.trimIndent()
 
-        orchestrator.reconcileCatalog(baseUrl, token).getOrThrow()
+        orchestrator.catalogSyncService.reconcileCatalog(baseUrl, token).getOrThrow()
         val reconciled = repository.getListing("inv_remote_colnect")
         assertNotNull(reconciled)
         assertEquals("DIRECT", reconciled.target_channel)
@@ -807,13 +807,13 @@ class StorefrontSyncOrchestratorTest {
 
     @Test
     fun testIsConnectivityFailureDetection() {
-        assertTrue(orchestrator.isConnectivityFailure("Socket timeout has expired [url=http://.../api/v1/sync/updates, socket_timeout=15000 ms]"))
-        assertTrue(orchestrator.isConnectivityFailure("Connect timeout has expired"))
-        assertTrue(orchestrator.isConnectivityFailure("Connection refused"))
-        assertTrue(orchestrator.isConnectivityFailure("Failed to connect to 127.0.0.1"))
-        assertTrue(orchestrator.isConnectivityFailure("Storefront offline"))
-        assertFalse(orchestrator.isConnectivityFailure("HTTP 500 Internal Server Error: Database failure"))
-        assertFalse(orchestrator.isConnectivityFailure("JSON parsing exception: unexpected token"))
+        assertTrue(orchestrator.catalogSyncService.isConnectivityFailure("Socket timeout has expired [url=http://.../api/v1/sync/updates, socket_timeout=15000 ms]"))
+        assertTrue(orchestrator.catalogSyncService.isConnectivityFailure("Connect timeout has expired"))
+        assertTrue(orchestrator.catalogSyncService.isConnectivityFailure("Connection refused"))
+        assertTrue(orchestrator.catalogSyncService.isConnectivityFailure("Failed to connect to 127.0.0.1"))
+        assertTrue(orchestrator.catalogSyncService.isConnectivityFailure("Storefront offline"))
+        assertFalse(orchestrator.catalogSyncService.isConnectivityFailure("HTTP 500 Internal Server Error: Database failure"))
+        assertFalse(orchestrator.catalogSyncService.isConnectivityFailure("JSON parsing exception: unexpected token"))
     }
 
     @Test
@@ -861,7 +861,7 @@ class StorefrontSyncOrchestratorTest {
         )
         fakeWarehouse.imageBytes["hash_rev_2"] = byteArrayOf(0xFF.toByte(), 0xD8.toByte())
 
-        val rev1 = orchestrator.propagateWarehouseRevisions(baseUrl, token).getOrThrow()
+        val rev1 = orchestrator.catalogSyncService.propagateWarehouseRevisions(baseUrl, token).getOrThrow()
         assertEquals(1, rev1)
         assertTrue(uploadedImageHashes.contains("hash_rev_2"))
         val updatedPut = lastUpdatedListingPayload
@@ -875,7 +875,7 @@ class StorefrontSyncOrchestratorTest {
         assertTrue(saved.payload_json.contains("hash_rev_2"))
 
         // Subsequent run is idempotent once images match stored payload_json
-        val rev2 = orchestrator.propagateWarehouseRevisions(baseUrl, token).getOrThrow()
+        val rev2 = orchestrator.catalogSyncService.propagateWarehouseRevisions(baseUrl, token).getOrThrow()
         assertEquals(0, rev2)
     }
 
@@ -1038,7 +1038,7 @@ class StorefrontSyncOrchestratorTest {
             }
         """.trimIndent()
 
-        orchestrator.reconcileCatalog(baseUrl, token).getOrThrow()
+        orchestrator.catalogSyncService.reconcileCatalog(baseUrl, token).getOrThrow()
 
         val preservedRow = repository.getListing("inv_existing_payload_1")
         assertNotNull(preservedRow)

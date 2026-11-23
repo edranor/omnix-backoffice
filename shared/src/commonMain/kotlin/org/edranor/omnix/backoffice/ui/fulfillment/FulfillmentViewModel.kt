@@ -159,12 +159,12 @@ class FulfillmentViewModel(
                         }
                     }
                 }
-                val polled = orchestrator?.pollSyncUpdates(sfUrl, sfToken)?.getOrDefault(0) ?: 0
+                val polled = orchestrator?.eventProcessor?.pollSyncUpdates(sfUrl, sfToken)?.getOrDefault(0) ?: 0
                 val isLoopback = sfUrl.contains("127.0.0.1") || sfUrl.contains("localhost")
                 var remoteOrdersUpdated = false
                 if (!isLoopback) {
                     val ordersRes = if (orchestrator != null) {
-                        orchestrator.refreshOrders(sfUrl, sfToken)
+                        orchestrator.masterMirrorService.refreshOrders(sfUrl, sfToken)
                     } else {
                         apiClient.getOrders(sfUrl, sfToken).also { r ->
                             if (r.isSuccess) {

@@ -284,15 +284,15 @@ class DecompositionRegressionTest {
             termsPage = StorefrontTermsPage(),
             contactPage = StorefrontContactPage(),
         )
-        val hashes = orchestrator.extractCmsImageHashes(config)
+        val hashes = orchestrator.masterMirrorService.extractCmsImageHashes(config)
         assertEquals(
             setOf("abcdef0123456789abcdef", "1234567890abcdef123456", "fedcba9876543210fedcba"),
             hashes,
         )
 
-        assertTrue(orchestrator.isConnectivityFailure("java.net.ConnectException: Connection refused"))
-        assertTrue(orchestrator.isConnectivityFailure("SocketTimeoutException: Read timed out"))
-        assertFalse(orchestrator.isConnectivityFailure("HTTP 400: Invalid price"))
+        assertTrue(orchestrator.catalogSyncService.isConnectivityFailure("java.net.ConnectException: Connection refused"))
+        assertTrue(orchestrator.catalogSyncService.isConnectivityFailure("SocketTimeoutException: Read timed out"))
+        assertFalse(orchestrator.catalogSyncService.isConnectivityFailure("HTTP 400: Invalid price"))
 
         repository.saveListing(
             inventoryItemId = "item_99",
