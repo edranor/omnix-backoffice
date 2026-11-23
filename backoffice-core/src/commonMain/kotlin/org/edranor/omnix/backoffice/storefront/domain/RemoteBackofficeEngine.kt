@@ -18,6 +18,7 @@
 package org.edranor.omnix.backoffice.storefront.domain
 
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -25,6 +26,7 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
@@ -70,7 +72,7 @@ import kotlin.io.encoding.ExperimentalEncodingApi
 class RemoteBackofficeEngine(
     baseUrl: String,
     private val token: String,
-    private val httpClient: HttpClient = HttpClient(),
+    private val httpClient: HttpClient = createDefaultHttpClient(),
     private val ownsHttpClient: Boolean = true,
     private val json: Json = BackofficeJson.Default,
     private val statePollIntervalMs: Long = 2_000L,
@@ -78,8 +80,19 @@ class RemoteBackofficeEngine(
     startStatePolling: Boolean = true,
 ) : BackofficeEngine, BackofficeCloseable {
 
+    companion object {
+        fun createDefaultHttpClient(): HttpClient = HttpClient {
+            install(HttpTimeout) {
+                connectTimeoutMillis = 10_000L
+                requestTimeoutMillis = 60_000L
+                socketTimeoutMillis = 60_000L
+            }
+        }
+    }
+
     private val cleanBaseUrl = baseUrl.trim().trimEnd('/')
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private var lastStateEtag: String? = null
 
     private val _syncGeneration = MutableStateFlow(0L)
     override val syncGeneration: StateFlow<Long> = _syncGeneration.asStateFlow()
@@ -107,9 +120,14 @@ class RemoteBackofficeEngine(
                 if (token.isNotBlank()) {
                     header(HttpHeaders.Authorization, "Bearer $token")
                 }
+                lastStateEtag?.let { etag ->
+                    header(HttpHeaders.IfNoneMatch, etag)
+                }
             }
+            if (response.status == HttpStatusCode.NotModified) return true
             if (!response.status.isSuccess()) return false
             val snapshot = json.decodeFromString<EngineLiveStateSnapshot>(response.bodyAsText())
+            lastStateEtag = response.headers[HttpHeaders.ETag]
             _syncGeneration.value = snapshot.syncGeneration
             _syncProgress.value = snapshot.syncProgress
             _customers.value = snapshot.customers

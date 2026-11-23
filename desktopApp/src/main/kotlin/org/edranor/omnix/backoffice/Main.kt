@@ -219,6 +219,22 @@ private fun ApplicationScope.DesktopApplicationShell(
 }
 
 private fun launchRemoteDesktopClient(remoteUrl: String, remoteToken: String) {
+    if (remoteToken.isBlank()) {
+        val msg = "Starting in remote thin-client mode ($remoteUrl) without --remote-token / OMNIX_REMOTE_TOKEN; " +
+            "authenticated daemon RPC calls will fail with HTTP 401."
+        BackofficeLogger.warn("Main", msg)
+        System.err.println("WARNING: $msg")
+    }
+    val displayUrl = try {
+        val uri = URI(remoteUrl)
+        if (uri.userInfo != null) {
+            URI(uri.scheme, null, uri.host, uri.port, uri.path, null, null).toString()
+        } else {
+            remoteUrl
+        }
+    } catch (_: Exception) {
+        remoteUrl
+    }
     val remoteEngine = RemoteBackofficeEngine(baseUrl = remoteUrl, token = remoteToken)
     val adapters = DesktopUiAdapters()
     application {
@@ -227,13 +243,18 @@ private fun launchRemoteDesktopClient(remoteUrl: String, remoteToken: String) {
             position = WindowPosition.Aligned(Alignment.Center),
             size = DpSize(1280.dp, 820.dp),
         )
+        DisposableEffect(remoteEngine) {
+            onDispose {
+                remoteEngine.close()
+            }
+        }
         Window(
             onCloseRequest = {
                 remoteEngine.close()
                 exitApplication()
             },
             state = windowState,
-            title = "Omnix BackOffice (Remote — $remoteUrl)",
+            title = "Omnix BackOffice (Remote — $displayUrl)",
         ) {
             LaunchedEffect(Unit) {
                 window.minimumSize = Dimension(1080, 700)

@@ -177,9 +177,9 @@ class BackofficeLocalApiServer(
             }
 
             val requestPath = call.request.path()
-            if (requestPath != "/api/v1/health" &&
-                requestPath != "/api/v1/local/show-window"
-            ) {
+            val allowUnauthenticatedShowWindow = enforceLoopbackHostHeader &&
+                requestPath == "/api/v1/local/show-window"
+            if (requestPath != "/api/v1/health" && !allowUnauthenticatedShowWindow) {
                 val configuredToken = repository.getSetting(BackofficeSettingKeys.LOCAL_IPC_TOKEN)?.trim().orEmpty()
                 val authHeader = call.request.headers[HttpHeaders.Authorization]?.trim().orEmpty()
                 val providedToken = if (authHeader.startsWith("Bearer ", ignoreCase = true)) {

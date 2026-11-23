@@ -17,6 +17,7 @@
 
 package org.edranor.omnix.backoffice.server
 
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.call
 import io.ktor.server.request.receive
@@ -48,6 +49,7 @@ import org.edranor.omnix.backoffice.storefront.domain.WireTransitionToEndedReque
 import org.edranor.omnix.backoffice.storefront.domain.WireTransitionToReservedRequest
 import org.edranor.omnix.backoffice.storefront.domain.WireTransitionToSoldRequest
 import org.edranor.omnix.backoffice.storefront.domain.toDomain
+import org.edranor.omnix.backoffice.util.BackofficeLogger
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
@@ -57,11 +59,21 @@ internal fun Route.registerEngineRpcRoutes(
     json: Json,
 ) {
     get("/api/v1/engine/state") {
+        val syncGen = engine.syncGeneration.value
+        val syncProg = engine.syncProgress.value
+        val customers = engine.customers.value
+        val etag = "\"$syncGen:${syncProg.hashCode()}:${customers.size}:${customers.hashCode()}\""
+        if (call.request.headers[HttpHeaders.IfNoneMatch]?.trim() == etag) {
+            call.response.headers.append(HttpHeaders.ETag, etag)
+            call.respond(HttpStatusCode.NotModified)
+            return@get
+        }
         val snapshot = EngineLiveStateSnapshot(
-            syncGeneration = engine.syncGeneration.value,
-            syncProgress = engine.syncProgress.value,
-            customers = engine.customers.value,
+            syncGeneration = syncGen,
+            syncProgress = syncProg,
+            customers = customers,
         )
+        call.response.headers.append(HttpHeaders.ETag, etag)
         call.respond(HttpStatusCode.OK, snapshot)
     }
 
@@ -83,6 +95,11 @@ internal fun Route.registerEngineRpcRoutes(
         } catch (e: UnknownEngineRpcMethodException) {
             call.respond(HttpStatusCode.NotFound, EngineRpcResponse(error = e.message))
         } catch (e: Exception) {
+            BackofficeLogger.warn(
+                "BackofficeEngineRpcRoutes",
+                "RPC method '${req.method}' failed: ${e.message ?: e::class.simpleName}",
+                e,
+            )
             call.respond(
                 HttpStatusCode.OK,
                 EngineRpcResponse(error = e.message ?: e::class.simpleName ?: "RPC execution failed"),
@@ -96,7 +113,8 @@ private class UnknownEngineRpcMethodException(method: String) : IllegalArgumentE
 private object UnhandledRpc
 
 private fun JsonObject.reqStr(key: String): String =
-    this[key]?.jsonPrimitive?.content ?: throw IllegalArgumentException("Missing required string param '$key'")
+    this[key]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content
+        ?: throw IllegalArgumentException("Missing required string param '$key'")
 
 private fun JsonObject.optStr(key: String): String? =
     this[key]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content

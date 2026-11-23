@@ -217,11 +217,131 @@ class RemoteBackofficeEngineIntegrationTest {
             assertNotNull(remoteEngine.computeDetailedBackupHealth())
             assertFalse(remoteEngine.isDaemonPaused())
 
-            // 6. Live state snapshot polling
+            // 6. Live state snapshot polling (including ETag / 304 Not Modified on unchanged state)
             assertTrue(remoteEngine.refreshLiveStateNow())
             assertEquals(host.engine.syncGeneration.value, remoteEngine.syncGeneration.value)
+            assertTrue(remoteEngine.refreshLiveStateNow())
         } finally {
             remoteEngine.close()
+            host.close()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `RemoteBackofficeEngine and BackofficeEngineRpcRoutes maintain 1-to-1 RPC method parity`() {
+        val coreRoot = if (File("src/commonMain").isDirectory) File(".") else File("backoffice-core")
+        val clientFile = File(
+            coreRoot,
+            "src/commonMain/kotlin/org/edranor/omnix/backoffice/storefront/domain/RemoteBackofficeEngine.kt",
+        )
+        val serverFile = File(
+            coreRoot,
+            "src/jvmMain/kotlin/org/edranor/omnix/backoffice/server/BackofficeEngineRpcRoutes.kt",
+        )
+        assertTrue(clientFile.isFile, "Missing RemoteBackofficeEngine.kt at ${clientFile.absolutePath}")
+        assertTrue(serverFile.isFile, "Missing BackofficeEngineRpcRoutes.kt at ${serverFile.absolutePath}")
+
+        val clientRegex = Regex("""rpc(?:Raw|OrNull|Result|UnitResult)?(?:<[^>]+>)?\(\s*"([A-Za-z0-9_]+)"""")
+        val serverRegex = Regex("""^\s*"([A-Za-z0-9_]+)"\s*->""", RegexOption.MULTILINE)
+
+        val clientMethods = clientRegex.findAll(clientFile.readText()).map { it.groupValues[1] }.toSet()
+        val serverMethods = serverRegex.findAll(serverFile.readText()).map { it.groupValues[1] }.toSet()
+
+        assertTrue(clientMethods.size >= 100, "Expected at least 100 RPC client methods, found ${clientMethods.size}")
+        assertEquals(emptySet(), clientMethods - serverMethods, "RPC methods called by client but missing on server")
+        assertEquals(emptySet(), serverMethods - clientMethods, "RPC methods registered on server but unused by client")
+    }
+
+    @Test
+    fun `engine RPC rejects JsonNull for required string params and engine state supports ETag 304 Not Modified`() = runTest {
+        val tempDir = Files.createTempDirectory("omnix-rpc-hardening-test-").toFile()
+        val port = ServerSocket(0).use { it.localPort }
+        val apiToken = "hardening_token_xyz"
+        val host = BackofficeServiceHost.start(
+            BackofficeRuntimeConfig(
+                dbFile = File(tempDir, "backoffice.db"),
+                apiHost = "127.0.0.1",
+                apiPort = port,
+                apiToken = apiToken,
+                headless = true,
+                enableStartupAutoBackup = false,
+                enableSyncLoop = false,
+                registerShutdownHook = false,
+                failOnApiPortConflict = true,
+            ),
+        )
+        try {
+            // 1. JsonNull for required string param must return an error, not literal "null"
+            val rpcConn = (URI("http://127.0.0.1:$port/api/v1/engine/rpc").toURL().openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("Authorization", "Bearer $apiToken")
+                setRequestProperty("Content-Type", "application/json")
+            }
+            rpcConn.outputStream.use { it.write("""{"method":"getSetting","params":{"key":null}}""".toByteArray()) }
+            assertEquals(200, rpcConn.responseCode)
+            val rpcBody = rpcConn.inputStream.bufferedReader().readText()
+            assertTrue(rpcBody.contains("Missing required string param 'key'"), "Expected missing param error, got: $rpcBody")
+            rpcConn.disconnect()
+
+            // 2. GET /api/v1/engine/state returns ETag and responds 304 when If-None-Match matches
+            val stateUrl = URI("http://127.0.0.1:$port/api/v1/engine/state").toURL()
+            val firstConn = (stateUrl.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("Authorization", "Bearer $apiToken")
+            }
+            assertEquals(200, firstConn.responseCode)
+            val etag = firstConn.getHeaderField("ETag")
+            assertNotNull(etag, "Expected ETag header on /api/v1/engine/state")
+            firstConn.disconnect()
+
+            val secondConn = (stateUrl.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("Authorization", "Bearer $apiToken")
+                setRequestProperty("If-None-Match", etag)
+            }
+            assertEquals(304, secondConn.responseCode)
+            secondConn.disconnect()
+        } finally {
+            host.close()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `non-loopback bind requires Bearer authentication for show-window endpoint`() {
+        val tempDir = Files.createTempDirectory("omnix-nonloopback-auth-test-").toFile()
+        val port = ServerSocket(0).use { it.localPort }
+        val apiToken = "lan_token_987654"
+        val host = BackofficeServiceHost.start(
+            BackofficeRuntimeConfig(
+                dbFile = File(tempDir, "backoffice.db"),
+                apiHost = "0.0.0.0",
+                apiPort = port,
+                apiToken = apiToken,
+                headless = true,
+                enableStartupAutoBackup = false,
+                enableSyncLoop = false,
+                registerShutdownHook = false,
+                failOnApiPortConflict = true,
+            ),
+        )
+        try {
+            val showUrl = URI("http://127.0.0.1:$port/api/v1/local/show-window").toURL()
+            val unauth = (showUrl.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+            }
+            assertEquals(401, unauth.responseCode)
+            unauth.disconnect()
+
+            val authed = (showUrl.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                setRequestProperty("Authorization", "Bearer $apiToken")
+            }
+            assertEquals(200, authed.responseCode)
+            authed.disconnect()
+        } finally {
             host.close()
             tempDir.deleteRecursively()
         }
