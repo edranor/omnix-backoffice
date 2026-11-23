@@ -241,10 +241,8 @@ class BackofficeRepository(
         return resolved
     }
 
-    private fun normalizeChannel(@Suppress("UNUSED_PARAMETER") channel: String?): String = "DIRECT"
-
     fun saveListing(params: SaveListingParams) {
-        val effectiveChannel = normalizeChannel(params.targetChannel)
+        val effectiveChannel = org.edranor.omnix.backoffice.storefront.domain.ChannelPolicy.normalizeChannel(params.targetChannel)
         withWriteLock {
             queries.insertOrReplaceListing(
                 inventory_item_id = params.inventoryItemId,

@@ -113,110 +113,18 @@ fun BulkPublishDialog(
                 )
                 Spacer(modifier = Modifier.height(Dimens.spacingSmall))
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(220.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                        .padding(Dimens.paddingSmall),
-                ) {
-                    LazyColumn {
-                        items(itemsToPublish) { item ->
-                            val itemPrice = item.askingPrice ?: item.purchasePrice ?: 0.0
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 4.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = item.title,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                    )
-                                    Text(
-                                        text = "${item.categoryCode ?: "ITEM"} • ${item.countryName ?: "Unknown"} • Price: £$itemPrice",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                                ) {
-                                    Text(
-                                        text = "Direct",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                }
-                            }
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
-                        }
-                    }
-                }
+                BulkPublishItemsPreview(itemsToPublish = itemsToPublish)
 
                 if (unpricedItems.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(OmnixColors.WarningContainer)
-                            .padding(Dimens.paddingSmall),
-                    ) {
-                        Column {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Outlined.Warning, contentDescription = null, tint = OmnixColors.Warning, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "${unpricedItems.size} of ${itemsToPublish.size} selected items have no asking price (£0.00)",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = OmnixColors.Warning,
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(
-                                    checked = skipUnpriced,
-                                    onCheckedChange = { skipUnpriced = it },
-                                    modifier = Modifier.size(24.dp),
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "Skip unpriced (£0.00) items (Recommended)",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                            }
-                            if (!skipUnpriced) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Checkbox(
-                                        checked = allowUnpricedPublish,
-                                        onCheckedChange = { allowUnpricedPublish = it },
-                                        modifier = Modifier.size(24.dp),
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = "I explicitly acknowledge publishing £0.00 items",
-                                        fontSize = 11.sp,
-                                        color = OmnixColors.Error,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    UnpricedItemsWarningBanner(
+                        unpricedCount = unpricedItems.size,
+                        totalCount = itemsToPublish.size,
+                        skipUnpriced = skipUnpriced,
+                        onSkipUnpricedChange = { skipUnpriced = it },
+                        allowUnpricedPublish = allowUnpricedPublish,
+                        onAllowUnpricedPublishChange = { allowUnpricedPublish = it },
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(Dimens.spacingLarge))
@@ -257,6 +165,122 @@ fun BulkPublishDialog(
                             Text(buttonText)
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BulkPublishItemsPreview(itemsToPublish: List<WarehouseItemSummary>) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(220.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+            .padding(Dimens.paddingSmall),
+    ) {
+        LazyColumn {
+            items(itemsToPublish) { item ->
+                val itemPrice = item.askingPrice ?: item.purchasePrice ?: 0.0
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = item.title,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "${item.categoryCode ?: "ITEM"} • ${item.countryName ?: "Unknown"} • Price: £$itemPrice",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = "Direct",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun UnpricedItemsWarningBanner(
+    unpricedCount: Int,
+    totalCount: Int,
+    skipUnpriced: Boolean,
+    onSkipUnpricedChange: (Boolean) -> Unit,
+    allowUnpricedPublish: Boolean,
+    onAllowUnpricedPublishChange: (Boolean) -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(OmnixColors.WarningContainer)
+            .padding(Dimens.paddingSmall),
+    ) {
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Warning, contentDescription = null, tint = OmnixColors.Warning, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "$unpricedCount of $totalCount selected items have no asking price (£0.00)",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = OmnixColors.Warning,
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(
+                    checked = skipUnpriced,
+                    onCheckedChange = onSkipUnpricedChange,
+                    modifier = Modifier.size(24.dp),
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = "Skip unpriced (£0.00) items (Recommended)",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            if (!skipUnpriced) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = allowUnpricedPublish,
+                        onCheckedChange = onAllowUnpricedPublishChange,
+                        modifier = Modifier.size(24.dp),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "I explicitly acknowledge publishing £0.00 items",
+                        fontSize = 11.sp,
+                        color = OmnixColors.Error,
+                        fontWeight = FontWeight.Bold,
+                    )
                 }
             }
         }

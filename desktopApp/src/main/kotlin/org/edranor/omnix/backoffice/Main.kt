@@ -19,6 +19,7 @@ package org.edranor.omnix.backoffice
 
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import org.edranor.omnix.backoffice.theme.OmnixColors
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -71,6 +72,20 @@ import java.net.URI
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.system.exitProcess
 
+private class DesktopRuntimeContext(
+    val appBackgroundScope: CoroutineScope,
+    val repository: BackofficeRepository,
+    val warehouseGateway: SqliteWarehouseGateway,
+    val apiClient: StorefrontApiClient,
+    val orchestrator: StorefrontSyncOrchestrator,
+    val localServer: BackofficeLocalApiServer,
+    val documentPrinter: PdfOrderSlipPrinter,
+    val autostartManager: AutostartManager,
+    val filePicker: JvmPlatformFilePicker,
+    val backupManager: SqliteDatabaseBackupManager?,
+    val shutdownServices: () -> Unit,
+)
+
 fun main(args: Array<String>) {
     org.edranor.omnix.backoffice.util.BackofficeLogger.installDefaultConsoleSinkIfUnset()
     val isDaemon = args.contains("--daemon") || args.contains("--minimized")
@@ -80,6 +95,14 @@ fun main(args: Array<String>) {
         println("Omnix BackOffice daemon is already running. Signal sent to display window.")
         exitProcess(0)
     }
+
+    val runtime = initializeDesktopRuntime()
+    application {
+        DesktopApplicationShell(runtime = runtime, isDaemon = isDaemon)
+    }
+}
+
+private fun initializeDesktopRuntime(): DesktopRuntimeContext {
 
     val appBackgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -216,114 +239,132 @@ fun main(args: Array<String>) {
         ),
     )
 
-    // 5. Compose Desktop Shell & Tray
-    val initialWindowBounds = resolveInitialWindowBounds(repository)
+    return DesktopRuntimeContext(
+        appBackgroundScope = appBackgroundScope,
+        repository = repository,
+        warehouseGateway = warehouseGateway,
+        apiClient = apiClient,
+        orchestrator = orchestrator,
+        localServer = localServer,
+        documentPrinter = documentPrinter,
+        autostartManager = autostartManager,
+        filePicker = filePicker,
+        backupManager = backupManager,
+        shutdownServices = ::shutdownServices,
+    )
+}
 
-    application {
-        var isWindowVisible by remember { mutableStateOf(!isDaemon) }
-        val windowState = rememberWindowState(
-            placement = initialWindowBounds.placement,
-            position = initialWindowBounds.position,
-            size = initialWindowBounds.size,
-        )
+@Composable
+private fun androidx.compose.ui.window.ApplicationScope.DesktopApplicationShell(
+    runtime: DesktopRuntimeContext,
+    isDaemon: Boolean,
+) {
+    val repository = runtime.repository
+    val orchestrator = runtime.orchestrator
+    val initialWindowBounds = remember(repository) { resolveInitialWindowBounds(repository) }
+    var isWindowVisible by remember { mutableStateOf(!isDaemon) }
+    val windowState = rememberWindowState(
+        placement = initialWindowBounds.placement,
+        position = initialWindowBounds.position,
+        size = initialWindowBounds.size,
+    )
 
-        @OptIn(FlowPreview::class)
-        LaunchedEffect(windowState) {
-            snapshotFlow {
-                captureWindowBoundsSnapshot(windowState)
-            }
-                .debounce(300L)
-                .collectLatest { bounds ->
-                    withContext(Dispatchers.IO) {
-                        persistWindowBoundsSnapshot(repository, bounds)
-                    }
-                }
+    @OptIn(FlowPreview::class)
+    LaunchedEffect(windowState) {
+        snapshotFlow {
+            captureWindowBoundsSnapshot(windowState)
         }
-
-        localServer.onShowWindowRequest = {
-            isWindowVisible = true
-        }
-
-        val trayState = rememberTrayState()
-
-        DisposableEffect(orchestrator) {
-            orchestrator.onNotification = { notif ->
-                val composeType = when (notif.type) {
-                    StorefrontNotificationType.ERROR -> Notification.Type.Error
-                    StorefrontNotificationType.WARNING -> Notification.Type.Warning
-                    StorefrontNotificationType.INFO -> Notification.Type.Info
+            .debounce(300L)
+            .collectLatest { bounds ->
+                withContext(Dispatchers.IO) {
+                    persistWindowBoundsSnapshot(repository, bounds)
                 }
-                trayState.sendNotification(
-                    Notification(
-                        title = notif.title,
-                        message = notif.message,
-                        type = composeType,
-                    )
-                )
             }
-            onDispose {
-                orchestrator.onNotification = null
+    }
+
+    runtime.localServer.onShowWindowRequest = {
+        isWindowVisible = true
+    }
+
+    val trayState = rememberTrayState()
+
+    DisposableEffect(orchestrator) {
+        orchestrator.onNotification = { notif ->
+            val composeType = when (notif.type) {
+                StorefrontNotificationType.ERROR -> Notification.Type.Error
+                StorefrontNotificationType.WARNING -> Notification.Type.Warning
+                StorefrontNotificationType.INFO -> Notification.Type.Info
             }
-        }
-
-        val trayIcon = remember { ColorPainter(OmnixColors.Navy) }
-
-        Tray(
-            state = trayState,
-            icon = trayIcon,
-            tooltip = "Omnix BackOffice Service",
-            onAction = { isWindowVisible = true },
-            menu = {
-                Item("Open Omnix BackOffice", onClick = { isWindowVisible = true })
-                Separator()
-                Item("Exit", onClick = {
-                    val snapshot = captureWindowBoundsSnapshot(windowState)
-                    appBackgroundScope.launch {
-                        persistWindowBoundsSnapshot(repository, snapshot)
-                    }
-                    shutdownServices()
-                    exitApplication()
-                })
-            },
-        )
-
-        Window(
-            visible = isWindowVisible,
-            onCloseRequest = {
-                val snapshot = captureWindowBoundsSnapshot(windowState)
-                appBackgroundScope.launch {
-                    persistWindowBoundsSnapshot(repository, snapshot)
-                }
-                when (DaemonLifecyclePolicy.resolveWindowCloseAction(repository)) {
-                    WindowCloseAction.MINIMIZE_TO_TRAY -> {
-                        isWindowVisible = false
-                    }
-                    WindowCloseAction.EXIT_APPLICATION -> {
-                        shutdownServices()
-                        exitApplication()
-                    }
-                }
-            },
-            state = windowState,
-            title = "Omnix BackOffice",
-        ) {
-            LaunchedEffect(Unit) {
-                window.minimumSize = Dimension(1080, 700)
-            }
-            App(
-                dependencies = AppDependencies(
-                    repository = repository,
-                    warehouseGateway = warehouseGateway,
-                    apiClient = apiClient,
-                    orchestrator = orchestrator,
-                    documentPrinter = documentPrinter,
-                    autostartController = autostartManager,
-                    filePicker = filePicker,
-                    backupController = backupManager,
+            trayState.sendNotification(
+                Notification(
+                    title = notif.title,
+                    message = notif.message,
+                    type = composeType,
                 ),
-                isWindowVisible = isWindowVisible,
             )
         }
+        onDispose {
+            orchestrator.onNotification = null
+        }
+    }
+
+    val trayIcon = remember { ColorPainter(OmnixColors.Navy) }
+
+    Tray(
+        state = trayState,
+        icon = trayIcon,
+        tooltip = "Omnix BackOffice Service",
+        onAction = { isWindowVisible = true },
+        menu = {
+            Item("Open Omnix BackOffice", onClick = { isWindowVisible = true })
+            Separator()
+            Item("Exit", onClick = {
+                val snapshot = captureWindowBoundsSnapshot(windowState)
+                runtime.appBackgroundScope.launch {
+                    persistWindowBoundsSnapshot(repository, snapshot)
+                }
+                runtime.shutdownServices()
+                exitApplication()
+            })
+        },
+    )
+
+    Window(
+        visible = isWindowVisible,
+        onCloseRequest = {
+            val snapshot = captureWindowBoundsSnapshot(windowState)
+            runtime.appBackgroundScope.launch {
+                persistWindowBoundsSnapshot(repository, snapshot)
+            }
+            when (DaemonLifecyclePolicy.resolveWindowCloseAction(repository)) {
+                WindowCloseAction.MINIMIZE_TO_TRAY -> {
+                    isWindowVisible = false
+                }
+                WindowCloseAction.EXIT_APPLICATION -> {
+                    runtime.shutdownServices()
+                    exitApplication()
+                }
+            }
+        },
+        state = windowState,
+        title = "Omnix BackOffice",
+    ) {
+        LaunchedEffect(Unit) {
+            window.minimumSize = Dimension(1080, 700)
+        }
+        App(
+            dependencies = AppDependencies(
+                repository = repository,
+                warehouseGateway = runtime.warehouseGateway,
+                apiClient = runtime.apiClient,
+                orchestrator = orchestrator,
+                documentPrinter = runtime.documentPrinter,
+                autostartController = runtime.autostartManager,
+                filePicker = runtime.filePicker,
+                backupController = runtime.backupManager,
+            ),
+            isWindowVisible = isWindowVisible,
+        )
     }
 }
 

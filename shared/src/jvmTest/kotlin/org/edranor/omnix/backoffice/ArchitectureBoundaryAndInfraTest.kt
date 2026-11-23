@@ -533,4 +533,42 @@ class ArchitectureBoundaryAndInfraTest {
             "StorefrontSyncOrchestrator should not reintroduce pass-through wrappers: ${offending.joinToString()}",
         )
     }
+
+    @Test
+    fun `BackofficeRepository has no unused-parameter suppressions and entry points stay concise`() {
+        val sharedRoot = listOf(File("src"), File("shared/src"))
+            .firstOrNull { it.exists() && it.isDirectory }
+            ?: error("Could not locate shared/src directory from ${File("").absolutePath}")
+        val repoRoot = sharedRoot.parentFile?.parentFile
+
+        val repoFile = File(sharedRoot, "commonMain/kotlin/org/edranor/omnix/backoffice/storefront/data/BackofficeRepository.kt")
+        assertTrue(repoFile.exists())
+        assertTrue(
+            !repoFile.readText().contains("UNUSED_PARAMETER"),
+            "BackofficeRepository should not retain dead parameters with @Suppress(\"UNUSED_PARAMETER\")",
+        )
+
+        val bulkPublishFile = File(sharedRoot, "commonMain/kotlin/org/edranor/omnix/backoffice/ui/listings/BulkPublishDialog.kt")
+        assertTrue(bulkPublishFile.exists())
+        val bulkLines = bulkPublishFile.readLines()
+        val bulkStart = bulkLines.indexOfFirst { it.contains("fun BulkPublishDialog(") }
+        val previewStart = bulkLines.indexOfFirst { it.contains("fun BulkPublishItemsPreview(") }
+        assertTrue(bulkStart >= 0 && previewStart > bulkStart)
+        assertTrue(
+            previewStart - bulkStart < 130,
+            "BulkPublishDialog should remain concise (<130 lines), was ${previewStart - bulkStart}",
+        )
+
+        val desktopMain = repoRoot?.let { File(it, "desktopApp/src/main/kotlin/org/edranor/omnix/backoffice/Main.kt") }
+        if (desktopMain != null && desktopMain.exists()) {
+            val mainLines = desktopMain.readLines()
+            val mainStart = mainLines.indexOfFirst { it.startsWith("fun main(") }
+            val initStart = mainLines.indexOfFirst { it.startsWith("private fun initializeDesktopRuntime(") }
+            assertTrue(mainStart >= 0 && initStart > mainStart)
+            assertTrue(
+                initStart - mainStart < 40,
+                "Desktop main() entry point should remain concise (<40 lines), was ${initStart - mainStart}",
+            )
+        }
+    }
 }
