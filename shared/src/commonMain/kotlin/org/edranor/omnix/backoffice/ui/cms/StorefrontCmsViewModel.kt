@@ -428,152 +428,176 @@ class StorefrontCmsViewModel(
         }
     }
 
+    private data class DerivedShippingRates(
+        val uk: Double,
+        val europe: Double,
+        val row: Double,
+    )
+
     internal suspend fun saveAndPublishInternal(): Result<Unit> = saveMutex.withLock {
         _uiState.update { it.copy(isSaving = true) }
         val state = _uiState.value
+        val rates = deriveShippingRates(state)
+        val payload = buildStorefrontConfigPayload(state, rates)
+        persistCmsSettingsLocally(state, rates, payload)
+        return@withLock publishConfigToRemote(payload)
+    }
 
-            val derivedUk = state.shippingRateOptions.firstOrNull {
-                it.id.contains("uk", ignoreCase = true) || it.label.contains("UK", ignoreCase = true)
-            }?.amount ?: state.shippingRateOptions.firstOrNull()?.amount ?: state.shippingUkRate
-            val derivedEurope = state.shippingRateOptions.firstOrNull {
-                it.id.contains("eu", ignoreCase = true) || it.label.contains("Europe", ignoreCase = true)
-            }?.amount ?: state.shippingEuropeRate
-            val derivedRow = state.shippingRateOptions.firstOrNull {
-                it.id.contains("row", ignoreCase = true) || it.label.contains("World", ignoreCase = true)
-            }?.amount ?: state.shippingRowRate
+    private fun deriveShippingRates(state: StorefrontCmsUiState): DerivedShippingRates {
+        val derivedUk = state.shippingRateOptions.firstOrNull {
+            it.id.contains("uk", ignoreCase = true) || it.label.contains("UK", ignoreCase = true)
+        }?.amount ?: state.shippingRateOptions.firstOrNull()?.amount ?: state.shippingUkRate
+        val derivedEurope = state.shippingRateOptions.firstOrNull {
+            it.id.contains("eu", ignoreCase = true) || it.label.contains("Europe", ignoreCase = true)
+        }?.amount ?: state.shippingEuropeRate
+        val derivedRow = state.shippingRateOptions.firstOrNull {
+            it.id.contains("row", ignoreCase = true) || it.label.contains("World", ignoreCase = true)
+        }?.amount ?: state.shippingRowRate
+        return DerivedShippingRates(uk = derivedUk, europe = derivedEurope, row = derivedRow)
+    }
 
-            val existingSnapshot = repository.getStorefrontConfigSnapshot()
-            val preservedMinimumBundleValue = repository.getMinimumBundleValue()
-            val preservedEmailTemplates = existingSnapshot?.emailTemplates ?: repository.loadEmailTemplatesConfig()
+    private fun buildStorefrontConfigPayload(
+        state: StorefrontCmsUiState,
+        rates: DerivedShippingRates,
+    ): StorefrontConfigPayload {
+        val existingSnapshot = repository.getStorefrontConfigSnapshot()
+        val preservedMinimumBundleValue = repository.getMinimumBundleValue()
+        val preservedEmailTemplates = existingSnapshot?.emailTemplates ?: repository.loadEmailTemplatesConfig()
 
-            val payload = StorefrontConfigPayload(
-                branding = StorefrontBranding(
-                    storeName = state.storeName,
-                    tagline = state.tagline,
-                    publicUrl = state.publicUrl.ifBlank { null },
-                    logoImageHash = state.logoImageHash.ifBlank { null },
-                    heroBannerImageHash = state.heroBannerImageHash.ifBlank { null },
-                    themePreset = state.themePreset,
-                    accentColorHex = state.accentColorHex,
-                ),
-                aboutPage = StorefrontAboutPage(
-                    headline = state.aboutHeadline,
-                    bodyMarkdown = state.aboutMarkdown,
-                ),
-                termsPage = StorefrontTermsPage(
-                    headline = state.termsHeadline,
-                    termsMarkdown = state.termsMarkdown,
-                    shippingAndReturnsMarkdown = state.shippingAndReturnsMarkdown,
-                    requireTermsAcknowledgementOnInquiry = state.requireTermsAcknowledgement,
-                ),
-                contactPage = StorefrontContactPage(
-                    headline = state.contactHeadline,
-                    bodyMarkdown = state.contactMarkdown,
-                    publicEmail = state.publicEmail.ifBlank { null },
-                    locationSummary = state.locationSummary.ifBlank { null },
-                    enableGeneralInquiryForm = state.enableInquiryForm,
-                ),
-                priceBands = state.priceBands,
-                shippingRates = ShippingRateConfig(
-                    options = state.shippingRateOptions,
-                    ukRate = derivedUk,
-                    europeRate = derivedEurope,
-                    restOfWorldRate = derivedRow,
-                    restrictedDestinationNotice = state.restrictedDestinationNotice,
-                    minimumBundleValue = preservedMinimumBundleValue,
-                ),
-                paymentMethods = PaymentMethodConfig(
-                    enableStripe = state.enableStripe,
-                    enablePaypal = state.enablePaypal,
-                    enableInvoice = state.enableInvoice,
-                    paypalEnvironment = state.paypalEnvironment,
-                    paypalClientId = state.paypalClientId.ifBlank { null },
-                    paypalClientSecret = state.paypalClientSecret.ifBlank { null },
-                    stripePublishableKey = state.stripePublishableKey.ifBlank { null },
-                    stripeSecretKey = state.stripeSecretKey.ifBlank { null },
-                ),
-                smtpConfig = SmtpServerConfig(
-                    host = state.smtpHost.ifBlank { null },
-                    port = state.smtpPort.replace("'", "").replace("\"", "").trim().toIntOrNull(),
-                    secure = state.smtpSecure,
-                    user = state.smtpUser.ifBlank { null },
-                    pass = state.smtpPass.ifBlank { null },
-                    from = state.smtpFrom.ifBlank { null },
-                ),
-                emailTemplates = preservedEmailTemplates,
-            )
+        return StorefrontConfigPayload(
+            branding = StorefrontBranding(
+                storeName = state.storeName,
+                tagline = state.tagline,
+                publicUrl = state.publicUrl.ifBlank { null },
+                logoImageHash = state.logoImageHash.ifBlank { null },
+                heroBannerImageHash = state.heroBannerImageHash.ifBlank { null },
+                themePreset = state.themePreset,
+                accentColorHex = state.accentColorHex,
+            ),
+            aboutPage = StorefrontAboutPage(
+                headline = state.aboutHeadline,
+                bodyMarkdown = state.aboutMarkdown,
+            ),
+            termsPage = StorefrontTermsPage(
+                headline = state.termsHeadline,
+                termsMarkdown = state.termsMarkdown,
+                shippingAndReturnsMarkdown = state.shippingAndReturnsMarkdown,
+                requireTermsAcknowledgementOnInquiry = state.requireTermsAcknowledgement,
+            ),
+            contactPage = StorefrontContactPage(
+                headline = state.contactHeadline,
+                bodyMarkdown = state.contactMarkdown,
+                publicEmail = state.publicEmail.ifBlank { null },
+                locationSummary = state.locationSummary.ifBlank { null },
+                enableGeneralInquiryForm = state.enableInquiryForm,
+            ),
+            priceBands = state.priceBands,
+            shippingRates = ShippingRateConfig(
+                options = state.shippingRateOptions,
+                ukRate = rates.uk,
+                europeRate = rates.europe,
+                restOfWorldRate = rates.row,
+                restrictedDestinationNotice = state.restrictedDestinationNotice,
+                minimumBundleValue = preservedMinimumBundleValue,
+            ),
+            paymentMethods = PaymentMethodConfig(
+                enableStripe = state.enableStripe,
+                enablePaypal = state.enablePaypal,
+                enableInvoice = state.enableInvoice,
+                paypalEnvironment = state.paypalEnvironment,
+                paypalClientId = state.paypalClientId.ifBlank { null },
+                paypalClientSecret = state.paypalClientSecret.ifBlank { null },
+                stripePublishableKey = state.stripePublishableKey.ifBlank { null },
+                stripeSecretKey = state.stripeSecretKey.ifBlank { null },
+            ),
+            smtpConfig = SmtpServerConfig(
+                host = state.smtpHost.ifBlank { null },
+                port = state.smtpPort.replace("'", "").replace("\"", "").trim().toIntOrNull(),
+                secure = state.smtpSecure,
+                user = state.smtpUser.ifBlank { null },
+                pass = state.smtpPass.ifBlank { null },
+                from = state.smtpFrom.ifBlank { null },
+            ),
+            emailTemplates = preservedEmailTemplates,
+        )
+    }
 
-            // 1. Atomically persist settings and full CMS payload snapshot locally (Single Source of Truth)
-            repository.transaction {
-                repository.setSetting(BackofficeSettingKeys.STOREFRONT_NAME, state.storeName)
-                repository.setSetting(BackofficeSettingKeys.STOREFRONT_TAGLINE, state.tagline)
-                repository.setSetting(BackofficeSettingKeys.STOREFRONT_PUBLIC_URL, state.publicUrl)
-                repository.setSetting(BackofficeSettingKeys.STOREFRONT_THEME, state.themePreset)
-                repository.setSetting(BackofficeSettingKeys.STOREFRONT_ACCENT, state.accentColorHex)
-                repository.setSetting(BackofficeSettingKeys.STOREFRONT_LOGO_HASH, state.logoImageHash)
-                repository.setSetting(BackofficeSettingKeys.STOREFRONT_BANNER_HASH, state.heroBannerImageHash)
-                repository.setShippingRateOptions(state.shippingRateOptions)
-                repository.setSetting(BackofficeSettingKeys.SHIPPING_RATE_UK, org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(derivedUk))
-                repository.setSetting(BackofficeSettingKeys.SHIPPING_RATE_EUROPE, org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(derivedEurope))
-                repository.setSetting(BackofficeSettingKeys.SHIPPING_RATE_ROW, org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(derivedRow))
-                repository.setSetting(BackofficeSettingKeys.SHIPPING_RESTRICTED_NOTICE, state.restrictedDestinationNotice)
-                repository.setSetting(BackofficeSettingKeys.PAYMENT_ENABLE_STRIPE, state.enableStripe.toString())
-                repository.setSetting(BackofficeSettingKeys.PAYMENT_ENABLE_PAYPAL, state.enablePaypal.toString())
-                repository.setSetting(BackofficeSettingKeys.PAYMENT_ENABLE_INVOICE, state.enableInvoice.toString())
-                repository.setSetting(BackofficeSettingKeys.PAYMENT_PAYPAL_ENV, state.paypalEnvironment)
-                repository.setSetting(BackofficeSettingKeys.PAYMENT_PAYPAL_CLIENT_ID, state.paypalClientId)
-                repository.setSetting(BackofficeSettingKeys.PAYMENT_PAYPAL_SECRET, state.paypalClientSecret)
-                repository.setSetting(BackofficeSettingKeys.PAYMENT_STRIPE_PUB, state.stripePublishableKey)
-                repository.setSetting(BackofficeSettingKeys.PAYMENT_STRIPE_SEC, state.stripeSecretKey)
+    private fun persistCmsSettingsLocally(
+        state: StorefrontCmsUiState,
+        rates: DerivedShippingRates,
+        payload: StorefrontConfigPayload,
+    ) {
+        repository.transaction {
+            repository.setSetting(BackofficeSettingKeys.STOREFRONT_NAME, state.storeName)
+            repository.setSetting(BackofficeSettingKeys.STOREFRONT_TAGLINE, state.tagline)
+            repository.setSetting(BackofficeSettingKeys.STOREFRONT_PUBLIC_URL, state.publicUrl)
+            repository.setSetting(BackofficeSettingKeys.STOREFRONT_THEME, state.themePreset)
+            repository.setSetting(BackofficeSettingKeys.STOREFRONT_ACCENT, state.accentColorHex)
+            repository.setSetting(BackofficeSettingKeys.STOREFRONT_LOGO_HASH, state.logoImageHash)
+            repository.setSetting(BackofficeSettingKeys.STOREFRONT_BANNER_HASH, state.heroBannerImageHash)
+            repository.setShippingRateOptions(state.shippingRateOptions)
+            repository.setSetting(BackofficeSettingKeys.SHIPPING_RATE_UK, org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(rates.uk))
+            repository.setSetting(BackofficeSettingKeys.SHIPPING_RATE_EUROPE, org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(rates.europe))
+            repository.setSetting(BackofficeSettingKeys.SHIPPING_RATE_ROW, org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(rates.row))
+            repository.setSetting(BackofficeSettingKeys.SHIPPING_RESTRICTED_NOTICE, state.restrictedDestinationNotice)
+            repository.setSetting(BackofficeSettingKeys.PAYMENT_ENABLE_STRIPE, state.enableStripe.toString())
+            repository.setSetting(BackofficeSettingKeys.PAYMENT_ENABLE_PAYPAL, state.enablePaypal.toString())
+            repository.setSetting(BackofficeSettingKeys.PAYMENT_ENABLE_INVOICE, state.enableInvoice.toString())
+            repository.setSetting(BackofficeSettingKeys.PAYMENT_PAYPAL_ENV, state.paypalEnvironment)
+            repository.setSetting(BackofficeSettingKeys.PAYMENT_PAYPAL_CLIENT_ID, state.paypalClientId)
+            repository.setSetting(BackofficeSettingKeys.PAYMENT_PAYPAL_SECRET, state.paypalClientSecret)
+            repository.setSetting(BackofficeSettingKeys.PAYMENT_STRIPE_PUB, state.stripePublishableKey)
+            repository.setSetting(BackofficeSettingKeys.PAYMENT_STRIPE_SEC, state.stripeSecretKey)
 
-                repository.setSetting(BackofficeSettingKeys.SMTP_HOST, state.smtpHost.trim())
-                repository.setSetting(BackofficeSettingKeys.SMTP_PORT, state.smtpPort.replace("'", "").replace("\"", "").trim())
-                repository.setSetting(BackofficeSettingKeys.SMTP_SECURE, state.smtpSecure.toString())
-                repository.setSetting(BackofficeSettingKeys.SMTP_USER, state.smtpUser.trim())
-                repository.setSetting(BackofficeSettingKeys.SMTP_PASS, state.smtpPass)
-                repository.setSetting(BackofficeSettingKeys.SMTP_FROM, state.smtpFrom.trim())
-                repository.saveStorefrontConfigSnapshot(payload)
-            }
+            repository.setSetting(BackofficeSettingKeys.SMTP_HOST, state.smtpHost.trim())
+            repository.setSetting(BackofficeSettingKeys.SMTP_PORT, state.smtpPort.replace("'", "").replace("\"", "").trim())
+            repository.setSetting(BackofficeSettingKeys.SMTP_SECURE, state.smtpSecure.toString())
+            repository.setSetting(BackofficeSettingKeys.SMTP_USER, state.smtpUser.trim())
+            repository.setSetting(BackofficeSettingKeys.SMTP_PASS, state.smtpPass)
+            repository.setSetting(BackofficeSettingKeys.SMTP_FROM, state.smtpFrom.trim())
+            repository.saveStorefrontConfigSnapshot(payload)
+        }
+    }
 
-            // 2. Publish to remote Storefront if reachable
-            val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
-            val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
-            return@withLock if (!baseUrl.isNullOrBlank() && !token.isNullOrBlank()) {
-                val res = apiClient.updateStorefrontConfig(baseUrl, token, payload)
-                if (res.isSuccess) {
-                    repository.setStorefrontConfigDirty(false)
-                    _uiState.update {
-                        it.copy(
-                            isSaving = false,
-                            feedbackMessage = "Storefront configuration & Price Bands published successfully!",
-                            isError = false,
-                        )
-                    }
-                    Result.success(Unit)
-                } else {
-                    repository.setStorefrontConfigDirty(true)
-                    val err = res.exceptionOrNull()?.message ?: "Remote sync failed"
-                    _uiState.update {
-                        it.copy(
-                            isSaving = false,
-                            feedbackMessage = "Saved locally. Remote sync failed: $err",
-                            isError = true,
-                        )
-                    }
-                    Result.failure(res.exceptionOrNull() ?: IllegalStateException(err))
-                }
-            } else {
-                repository.setStorefrontConfigDirty(true)
+    private suspend fun publishConfigToRemote(payload: StorefrontConfigPayload): Result<Unit> {
+        val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+        val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
+        return if (!baseUrl.isNullOrBlank() && !token.isNullOrBlank()) {
+            val res = apiClient.updateStorefrontConfig(baseUrl, token, payload)
+            if (res.isSuccess) {
+                repository.setStorefrontConfigDirty(false)
                 _uiState.update {
                     it.copy(
                         isSaving = false,
-                        feedbackMessage = "Saved locally. (Storefront URL or token not configured in Settings).",
+                        feedbackMessage = "Storefront configuration & Price Bands published successfully!",
                         isError = false,
                     )
                 }
                 Result.success(Unit)
+            } else {
+                repository.setStorefrontConfigDirty(true)
+                val err = res.exceptionOrNull()?.message ?: "Remote sync failed"
+                _uiState.update {
+                    it.copy(
+                        isSaving = false,
+                        feedbackMessage = "Saved locally. Remote sync failed: $err",
+                        isError = true,
+                    )
+                }
+                Result.failure(res.exceptionOrNull() ?: IllegalStateException(err))
             }
+        } else {
+            repository.setStorefrontConfigDirty(true)
+            _uiState.update {
+                it.copy(
+                    isSaving = false,
+                    feedbackMessage = "Saved locally. (Storefront URL or token not configured in Settings).",
+                    isError = false,
+                )
+            }
+            Result.success(Unit)
         }
+    }
 
     fun sendTestEmail(recipient: String) {
         scope.launch {

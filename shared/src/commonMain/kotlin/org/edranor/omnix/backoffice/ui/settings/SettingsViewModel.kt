@@ -228,7 +228,23 @@ class SettingsViewModel(
         }
     }
 
+    private data class LoadedSettingsRemoteContext(
+        val url: String,
+        val token: String,
+        val cachedPlugins: List<org.edranor.omnix.backoffice.storefront.domain.PluginStateDto>,
+    )
+
     private suspend fun executeLoadSettings(preserveFeedback: Boolean = false) {
+        if (!preserveFeedback) {
+            _feedbackState.value = SettingsFeedbackState()
+        }
+        val remoteContext = loadConnectivityAndPoliciesSettings()
+        loadPrintersTemplatesAndArchiveSettings()
+        loadBackupAndMirrorSettings()
+        refreshRemoteSettingsMetadata(remoteContext)
+    }
+
+    private suspend fun loadConnectivityAndPoliciesSettings(): LoadedSettingsRemoteContext {
         val url = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: "https://storefront.example.com"
         val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) ?: ""
         val cachedPulseKey = repository.getSetting(BackofficeSettingKeys.PULSE_API_KEY) ?: ""
@@ -247,7 +263,42 @@ class SettingsViewModel(
         val allowZeroPrice = repository.getBooleanSetting(BackofficeSettingKeys.ALLOW_ZERO_PRICE_ITEMS, false)
         val minBundleVal = repository.getMinimumBundleValue()
         val daemonPaused = repository.isDaemonPaused()
+        val showSold = repository.getBooleanSetting(BackofficeSettingKeys.LISTINGS_SHOW_SOLD_TAB, false)
+        val archiveWindow = repository.getStringSetting(BackofficeSettingKeys.LISTINGS_ARCHIVE_WINDOW, "90")
+        val cachedPlugins = runCatchingNonFatal("SettingsViewModel", "Load cached plugins snapshot", emptyList()) {
+            repository.getPluginsSnapshot()
+        }
 
+        _connectivityState.update {
+            it.copy(
+                keyManagementMessage = null,
+                isKeyManagementError = false,
+                storefrontUrl = url,
+                storefrontToken = token,
+                pulseApiKey = cachedPulseKey,
+                syncIntervalSeconds = interval,
+                warehouseDbPath = dbPath,
+                isDaemonRunning = !daemonPaused,
+                isAutostartSupported = autostartSupported,
+                isAutostartEnabled = autostartEnabled,
+                autostartCommand = command,
+                isWarehouseConnected = isWhAvailable,
+                connectedDatabases = dbNames,
+            )
+        }
+        _policiesState.update {
+            it.copy(
+                allowZeroPriceItems = allowZeroPrice,
+                minimumBundleValue = minBundleVal,
+                showSoldListingsTab = showSold,
+                listingsArchiveWindow = archiveWindow,
+                plugins = cachedPlugins.ifEmpty { it.plugins },
+            )
+        }
+        return LoadedSettingsRemoteContext(url = url, token = token, cachedPlugins = cachedPlugins)
+    }
+
+    private suspend fun loadPrintersTemplatesAndArchiveSettings() {
         val detectedPrinters = documentPrinter?.getAvailablePrinters() ?: emptyList()
         val savedDocPrinter = repository.getSetting(BackofficeSettingKeys.PRINTER_DOCUMENT) ?: "SYSTEM_DEFAULT"
         val savedLabelPrinter = repository.getSetting(BackofficeSettingKeys.PRINTER_LABEL) ?: "SYSTEM_DEFAULT"
@@ -287,82 +338,11 @@ class SettingsViewModel(
         val invFoot = repository.getSetting(BackofficeSettingKeys.INVOICE_FOOTER_NOTE)
             ?: MerchantDefaults.INVOICE_FOOTER_NOTE
 
-        val showSold = repository.getBooleanSetting(BackofficeSettingKeys.LISTINGS_SHOW_SOLD_TAB, false)
-        val archiveWindow = repository.getStringSetting(BackofficeSettingKeys.LISTINGS_ARCHIVE_WINDOW, "90")
-        val autoBackupEnabled = repository.getBooleanSetting(BackofficeSettingKeys.AUTO_BACKUP_ENABLED, true)
-        val customAutoBackupDir = repository.getSetting(BackofficeSettingKeys.AUTO_BACKUP_DIR)?.trim() ?: ""
-        val autoBackupIntervalHours = repository.getIntSetting(BackofficeSettingKeys.AUTO_BACKUP_INTERVAL_HOURS, 24).coerceIn(1, 720)
-        val autoBackupMaxRetained = repository.getIntSetting(BackofficeSettingKeys.AUTO_BACKUP_MAX_RETAINED, 14).coerceIn(1, 365)
-        val encCfg = runCatchingNonFatal("SettingsViewModel", "Load backup encryption config", null) {
-            repository.loadBackupEncryptionConfig()
-        }
-        backupController?.setEncryptionConfig(encCfg)
-        val includeWarehouseInAuto = runCatchingNonFatal("SettingsViewModel", "Check warehouse backup flag", false) {
-            repository.isBackupIncludeWarehouseEnabled()
-        }
-        val vaultEnabled = runCatchingNonFatal("SettingsViewModel", "Check storefront vault flag", false) {
-            repository.isStorefrontVaultEnabled()
-        }
-        val vaultLastUploadedMs = runCatchingNonFatal("SettingsViewModel", "Read vault last upload timestamp", null) {
-            repository.getVaultLastUploadedEpochMs()
-        }
-        runCatchingNonFatal("SettingsViewModel", "Apply auto-backup directory", Unit) {
-            backupController?.setAutoBackupDirectory(customAutoBackupDir.ifBlank { null })
-        }
-        val backups = runCatchingNonFatal("SettingsViewModel", "List local backups", emptyList()) {
-            backupController?.listLocalBackups().orEmpty()
-        }
-        val backupHealth = backupVaultCoordinator.computeCurrentBackupHealth()
-        lastBackupDiskScanMs = System.currentTimeMillis()
-        val cachedPlugins = runCatchingNonFatal("SettingsViewModel", "Load cached plugins snapshot", emptyList()) {
-            repository.getPluginsSnapshot()
-        }
-        val custCount = runCatchingNonFatal("SettingsViewModel", "Count storefront customers", 0L) {
-            repository.countStorefrontCustomers()
-        }
-        val ordCount = runCatchingNonFatal("SettingsViewModel", "Count storefront orders", 0L) {
-            repository.countStorefrontOrders()
-        }
-        val assetCount = runCatchingNonFatal("SettingsViewModel", "Count CMS assets", 0L) {
-            repository.countCmsAssets()
-        }
-        val hasCfg = runCatchingNonFatal("SettingsViewModel", "Check storefront config snapshot", false) {
-            repository.hasStorefrontConfigSnapshot()
-        }
         val savedOcfImportPath = repository.getSetting(BackofficeSettingKeys.OCF_IMPORT_PATH)?.takeIf { it.isNotBlank() }
             ?: repository.getSetting(BackofficeSettingKeys.DRUPAL_ARCHIVE_ORDERS_PATH)?.takeIf { it.isNotBlank() }
             ?: ""
         val savedShopExportPath = repository.getSetting(BackofficeSettingKeys.SHOP_EXPORT_PATH)?.takeIf { it.isNotBlank() } ?: ""
 
-        if (!preserveFeedback) {
-            _feedbackState.value = SettingsFeedbackState()
-        }
-        _connectivityState.update {
-            it.copy(
-                keyManagementMessage = null,
-                isKeyManagementError = false,
-                storefrontUrl = url,
-                storefrontToken = token,
-                pulseApiKey = cachedPulseKey,
-                syncIntervalSeconds = interval,
-                warehouseDbPath = dbPath,
-                isDaemonRunning = !daemonPaused,
-                isAutostartSupported = autostartSupported,
-                isAutostartEnabled = autostartEnabled,
-                autostartCommand = command,
-                isWarehouseConnected = isWhAvailable,
-                connectedDatabases = dbNames,
-            )
-        }
-        _policiesState.update {
-            it.copy(
-                allowZeroPriceItems = allowZeroPrice,
-                minimumBundleValue = minBundleVal,
-                showSoldListingsTab = showSold,
-                listingsArchiveWindow = archiveWindow,
-                plugins = cachedPlugins.ifEmpty { it.plugins },
-            )
-        }
         _printersAndTemplatesState.update {
             it.copy(
                 availablePrinters = detectedPrinters,
@@ -406,6 +386,47 @@ class SettingsViewModel(
                 shopExportPath = savedShopExportPath,
             )
         }
+    }
+
+    private suspend fun loadBackupAndMirrorSettings() {
+        val autoBackupEnabled = repository.getBooleanSetting(BackofficeSettingKeys.AUTO_BACKUP_ENABLED, true)
+        val customAutoBackupDir = repository.getSetting(BackofficeSettingKeys.AUTO_BACKUP_DIR)?.trim() ?: ""
+        val autoBackupIntervalHours = repository.getIntSetting(BackofficeSettingKeys.AUTO_BACKUP_INTERVAL_HOURS, 24).coerceIn(1, 720)
+        val autoBackupMaxRetained = repository.getIntSetting(BackofficeSettingKeys.AUTO_BACKUP_MAX_RETAINED, 14).coerceIn(1, 365)
+        val encCfg = runCatchingNonFatal("SettingsViewModel", "Load backup encryption config", null) {
+            repository.loadBackupEncryptionConfig()
+        }
+        backupController?.setEncryptionConfig(encCfg)
+        val includeWarehouseInAuto = runCatchingNonFatal("SettingsViewModel", "Check warehouse backup flag", false) {
+            repository.isBackupIncludeWarehouseEnabled()
+        }
+        val vaultEnabled = runCatchingNonFatal("SettingsViewModel", "Check storefront vault flag", false) {
+            repository.isStorefrontVaultEnabled()
+        }
+        val vaultLastUploadedMs = runCatchingNonFatal("SettingsViewModel", "Read vault last upload timestamp", null) {
+            repository.getVaultLastUploadedEpochMs()
+        }
+        runCatchingNonFatal("SettingsViewModel", "Apply auto-backup directory", Unit) {
+            backupController?.setAutoBackupDirectory(customAutoBackupDir.ifBlank { null })
+        }
+        val backups = runCatchingNonFatal("SettingsViewModel", "List local backups", emptyList()) {
+            backupController?.listLocalBackups().orEmpty()
+        }
+        val backupHealth = backupVaultCoordinator.computeCurrentBackupHealth()
+        lastBackupDiskScanMs = System.currentTimeMillis()
+        val custCount = runCatchingNonFatal("SettingsViewModel", "Count storefront customers", 0L) {
+            repository.countStorefrontCustomers()
+        }
+        val ordCount = runCatchingNonFatal("SettingsViewModel", "Count storefront orders", 0L) {
+            repository.countStorefrontOrders()
+        }
+        val assetCount = runCatchingNonFatal("SettingsViewModel", "Count CMS assets", 0L) {
+            repository.countCmsAssets()
+        }
+        val hasCfg = runCatchingNonFatal("SettingsViewModel", "Check storefront config snapshot", false) {
+            repository.hasStorefrontConfigSnapshot()
+        }
+
         _backupVaultState.update {
             it.copy(
                 databasePath = backupController?.databasePath ?: "",
@@ -429,22 +450,23 @@ class SettingsViewModel(
                 hasStorefrontConfigSnapshot = hasCfg,
             )
         }
+    }
 
-        if (url.isNotBlank() && token.isNotBlank()) {
-            val pluginsRes = apiClient.getPlugins(url, token)
-            val vaultStatusRes = apiClient.getVaultStatus(url, token)
-            val remotePlugins = pluginsRes.getOrNull()
-            if (remotePlugins != null && (cachedPlugins.isEmpty() || remotePlugins.any { it.isEnabled || it.config != null })) {
-                repository.savePluginsSnapshot(remotePlugins)
-            }
-            _policiesState.update { current ->
-                current.copy(plugins = remotePlugins ?: current.plugins)
-            }
-            _backupVaultState.update { current ->
-                current.copy(storefrontVaultRemoteStatus = vaultStatusRes.getOrNull() ?: current.storefrontVaultRemoteStatus)
-            }
-            connectivityCoordinator.fetchAndCacheApiKeys(url, token)
+    private suspend fun refreshRemoteSettingsMetadata(context: LoadedSettingsRemoteContext) {
+        if (context.url.isBlank() || context.token.isBlank()) return
+        val pluginsRes = apiClient.getPlugins(context.url, context.token)
+        val vaultStatusRes = apiClient.getVaultStatus(context.url, context.token)
+        val remotePlugins = pluginsRes.getOrNull()
+        if (remotePlugins != null && (context.cachedPlugins.isEmpty() || remotePlugins.any { it.isEnabled || it.config != null })) {
+            repository.savePluginsSnapshot(remotePlugins)
         }
+        _policiesState.update { current ->
+            current.copy(plugins = remotePlugins ?: current.plugins)
+        }
+        _backupVaultState.update { current ->
+            current.copy(storefrontVaultRemoteStatus = vaultStatusRes.getOrNull() ?: current.storefrontVaultRemoteStatus)
+        }
+        connectivityCoordinator.fetchAndCacheApiKeys(context.url, context.token)
     }
 
     fun savePrinterSettings(

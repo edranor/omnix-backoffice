@@ -245,6 +245,25 @@ internal class StorefrontEventProcessor(
         return Result.success(processedCount)
     }
 
+    private data class AutoHoldOrderContext(
+        val baseUrl: String,
+        val token: String,
+        val event: SyncEvent,
+        val inquiry: InquiryDetails?,
+        val resId: String,
+        val holdExpiresAt: String,
+        val buyerName: String,
+        val paymentMethod: String,
+        val isOnlinePaid: Boolean,
+        val resolvedDeliveryMethod: String?,
+        val orderPostageAmount: Double,
+        val sourceInquiryId: String?,
+        val sharedPaymentRef: String,
+        val targetReservationStatus: String,
+        val orderNotes: String?,
+        val itemCount: Int,
+    )
+
     private suspend fun handleAutoHoldFromOrderEvent(
         baseUrl: String,
         token: String,
@@ -253,173 +272,47 @@ internal class StorefrontEventProcessor(
         rawJson: String,
     ) {
         val inquiry = event.inquiryDetails
-        val bundleItems = inquiry?.bundleItems.orEmpty()
-
-        val targetItems = if (bundleItems.isNotEmpty()) {
-            bundleItems
-        } else {
-            val singleListing = repository.getListing(rawItemId)
-                ?: repository.getListingByStorefrontId(rawItemId)
-                ?: repository.getListingBySku(rawItemId)
-            listOf(
-                BundleItemSummary(
-                    inventoryItemId = singleListing?.inventory_item_id ?: rawItemId,
-                    sku = singleListing?.sku,
-                    title = singleListing?.listing_title_override ?: "Item Hold",
-                    askingPrice = inquiry?.agreedPrice ?: singleListing?.asking_price ?: 0.0,
-                ),
-            )
-        }
-
+        val targetItems = resolveOrderTargetItems(inquiry, rawItemId)
         val primaryBundleItem = targetItems.first()
-        val primaryListing = repository.getListing(primaryBundleItem.inventoryItemId)
-            ?: repository.getListingByStorefrontId(primaryBundleItem.inventoryItemId)
-            ?: repository.getListingBySku(primaryBundleItem.inventoryItemId)
+        val primaryListing = findListingByAnyId(primaryBundleItem.inventoryItemId)
         val resolvedPrimaryId = primaryListing?.inventory_item_id ?: primaryBundleItem.inventoryItemId
 
         val resId = "res_${event.eventId.removePrefix("evt_")}"
         val holdDays = (inquiry?.holdDurationDays ?: 14).coerceAtLeast(1)
         val holdExpiresAt = org.edranor.omnix.backoffice.platform.PlatformTime
             .addDaysToLocalDateIso(event.timestamp.take(10), holdDays.toLong()) + "T23:59:59"
-
-        val buyerName = inquiry?.senderName?.takeIf { it.isNotBlank() } ?: "Buyer Reservation"
-        val paymentMethod = PaymentMethod.normalizeDbCode(inquiry?.paymentMethod)
         val isOnlinePaid = inquiry?.orderStatus?.equals("PAID", ignoreCase = true) == true
-        val configuredRates = repository.getShippingRateOptions()
-        val zoneKey = inquiry?.shippingZone?.trim()
-        val matchedRateOption = if (!zoneKey.isNullOrBlank()) {
-            configuredRates.firstOrNull {
-                it.id.equals(zoneKey, ignoreCase = true) ||
-                    it.label.equals(zoneKey, ignoreCase = true) ||
-                    it.label.contains(zoneKey, ignoreCase = true)
-            }
-        } else {
-            configuredRates.firstOrNull()
-        }
-        val resolvedDeliveryMethod = matchedRateOption?.label
-            ?: zoneKey?.takeIf { it.isNotBlank() }
-        val orderPostageAmount = inquiry?.postageAmount ?: if (!zoneKey.isNullOrBlank()) {
-            matchedRateOption?.amount ?: when (zoneKey.uppercase()) {
-                "EUROPE", "EU" -> repository.getSetting(BackofficeSettingKeys.SHIPPING_RATE_EUROPE)?.toDoubleOrNull() ?: 4.00
-                "ROW", "REST_OF_WORLD", "WORLD" -> repository.getSetting(BackofficeSettingKeys.SHIPPING_RATE_ROW)?.toDoubleOrNull() ?: 6.00
-                "FREE", "NONE" -> 0.0
-                else -> configuredRates.firstOrNull()?.amount ?: 1.25
-            }
-        } else {
-            configuredRates.firstOrNull()?.amount ?: 1.25
-        }
+        val (resolvedDeliveryMethod, orderPostageAmount) = resolveOrderShippingAndPostage(inquiry)
+        val orderContext = AutoHoldOrderContext(
+            baseUrl = baseUrl,
+            token = token,
+            event = event,
+            inquiry = inquiry,
+            resId = resId,
+            holdExpiresAt = holdExpiresAt,
+            buyerName = inquiry?.senderName?.takeIf { it.isNotBlank() } ?: "Buyer Reservation",
+            paymentMethod = PaymentMethod.normalizeDbCode(inquiry?.paymentMethod),
+            isOnlinePaid = isOnlinePaid,
+            resolvedDeliveryMethod = resolvedDeliveryMethod,
+            orderPostageAmount = orderPostageAmount,
+            sourceInquiryId = if (repository.getInquiry(event.eventId) != null) event.eventId else null,
+            sharedPaymentRef = inquiry?.orderNumber?.takeIf { it.isNotBlank() } ?: "REF-$resId",
+            targetReservationStatus = if (isOnlinePaid) ReservationStatus.PAID_SOLD.name else ReservationStatus.PENDING_PAYMENT.name,
+            orderNotes = buildOrderNotes(inquiry, isOnlinePaid),
+            itemCount = targetItems.size,
+        )
 
-        val sourceInquiryId = if (repository.getInquiry(event.eventId) != null) event.eventId else null
-        val sharedPaymentRef = inquiry?.orderNumber?.takeIf { it.isNotBlank() } ?: "REF-$resId"
-        val targetListingStatus = if (isOnlinePaid) BackofficeListingStatus.SOLD.name else BackofficeListingStatus.RESERVED.name
-        val targetReservationStatus = if (isOnlinePaid) ReservationStatus.PAID_SOLD.name else ReservationStatus.PENDING_PAYMENT.name
-        val orderNotes = buildList {
-            inquiry?.message?.takeIf { it.isNotBlank() }?.let { add(it) }
-            if (isOnlinePaid) {
-                val pRef = inquiry?.paymentReference?.takeIf { it.isNotBlank() }
-                add(if (pRef != null) "[Online Payment Confirmed: $pRef]" else "[Online Payment Confirmed]")
-            }
-        }.joinToString(" ").ifBlank { null }
-        var totalAgreedPrice = 0.0
-
-        for ((index, bItem) in targetItems.withIndex()) {
-            val itemListing = repository.getListing(bItem.inventoryItemId)
-                ?: repository.getListingByStorefrontId(bItem.inventoryItemId)
-                ?: repository.getListingBySku(bItem.inventoryItemId)
-            val resolvedItemId = itemListing?.inventory_item_id ?: bItem.inventoryItemId
-            val resolvedSku = bItem.sku ?: itemListing?.sku ?: "UNKNOWN"
-            val itemTitle = bItem.title.takeIf { it.isNotBlank() }
-                ?: itemListing?.listing_title_override
-                ?: "Item Hold"
-            val itemPrice = if (targetItems.size == 1) {
-                inquiry?.agreedPrice ?: itemListing?.asking_price ?: bItem.askingPrice
-            } else {
-                bItem.askingPrice.takeIf { it > 0.0 } ?: itemListing?.asking_price ?: 0.0
-            }
-            totalAgreedPrice += itemPrice
-
-            if (isOnlinePaid) {
-                lifecycleCoordinator.transitionToSold(
-                    TransitionToSoldRequest(
-                        inventoryItemId = resolvedItemId,
-                        soldPrice = itemPrice,
-                        soldDate = event.timestamp,
-                        soldTo = buyerName,
-                        fallbackSku = resolvedSku,
-                        fallbackTitle = itemTitle,
-                        currency = itemListing?.currency ?: "GBP",
-                        syncRemote = !itemListing?.storefront_listing_id.isNullOrBlank(),
-                        baseUrlOverride = baseUrl,
-                        tokenOverride = token,
-                    ),
-                )
-            } else {
-                lifecycleCoordinator.transitionToReserved(
-                    inventoryItemId = resolvedItemId,
-                    timestamp = event.timestamp,
-                    fallbackSku = resolvedSku,
-                    fallbackTitle = itemTitle,
-                    agreedPrice = itemPrice,
-                    currency = itemListing?.currency ?: "GBP",
-                    syncRemote = !itemListing?.storefront_listing_id.isNullOrBlank(),
-                    baseUrlOverride = baseUrl,
-                    tokenOverride = token,
-                )
-            }
-
-            val itemResId = if (index == 0) resId else "${resId}_${index + 1}"
-            val itemPostage = if (index == 0) orderPostageAmount else 0.0
-
-            repository.saveReservation(
-                SaveReservationParams(
-                    reservationId = itemResId,
-                    inventoryItemId = resolvedItemId,
-                    storefrontListingId = itemListing?.storefront_listing_id,
-                    sku = resolvedSku,
-                    itemTitle = itemTitle,
-                    buyerName = buyerName,
-                    buyerEmail = inquiry?.senderEmail,
-                    buyerPostalAddress = inquiry?.postalAddress,
-                    paymentMethod = paymentMethod,
-                    agreedPrice = itemPrice,
-                    postageAmount = itemPostage,
-                    currency = itemListing?.currency ?: "GBP",
-                    paymentReference = sharedPaymentRef,
-                    status = targetReservationStatus,
-                    reservedAt = event.timestamp,
-                    holdExpiresAt = holdExpiresAt,
-                    completedAt = if (isOnlinePaid) event.timestamp else null,
-                    notes = orderNotes,
-                    sourceInquiryId = sourceInquiryId,
-                    deliveryMethod = resolvedDeliveryMethod,
-                ),
-            )
-
-            val orderNumberText = inquiry?.orderNumber?.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""
-            warehouseGateway.addProvenanceNote(
-                inventoryItemId = resolvedItemId,
-                note = if (isOnlinePaid) {
-                    "Order$orderNumberText paid online by $buyerName (${inquiry?.senderEmail ?: "no email"}) via $paymentMethod."
-                } else {
-                    "Order hold$orderNumberText placed by $buyerName (${inquiry?.senderEmail ?: "no email"}) via $paymentMethod."
-                },
-                title = if (isOnlinePaid) "Order Paid Online" else "Order Placed on Hold",
-            )
+        val totalAgreedPrice = targetItems.withIndex().sumOf { (index, bItem) ->
+            applyOrderItemHoldOrSale(orderContext, index, bItem)
         }
 
-        val orderNumberTag = inquiry?.orderNumber?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
-        val formattedTotal = org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(totalAgreedPrice)
-        val summaryDesc = if (isOnlinePaid) {
-            "Order$orderNumberTag (${targetItems.size} item(s)) paid online by $buyerName ($formattedTotal)."
-        } else if (targetItems.size > 1) {
-            "Basket order placed on hold$orderNumberTag (${targetItems.size} items) for $buyerName ($formattedTotal)."
-        } else {
-            val primaryLabel = resolveHumanItemLabel(
-                inventoryItemId = primaryListing?.inventory_item_id ?: resolvedPrimaryId,
-                sku = primaryListing?.sku ?: primaryBundleItem.sku,
-            )
-            "Order placed on hold$orderNumberTag for $buyerName ($primaryLabel, $formattedTotal)."
-        }
+        val summaryDesc = buildAutoHoldSummary(
+            context = orderContext,
+            primaryListing = primaryListing,
+            primaryBundleItem = primaryBundleItem,
+            resolvedPrimaryId = resolvedPrimaryId,
+            totalAgreedPrice = totalAgreedPrice,
+        )
 
         repository.logSyncEvent(
             eventId = event.eventId,
@@ -436,8 +329,175 @@ internal class StorefrontEventProcessor(
                 title = if (isOnlinePaid) "New Order Received" else "New Order Hold",
                 message = summaryDesc,
                 type = StorefrontNotificationType.INFO,
-            )
+            ),
         )
+    }
+
+    private fun findListingByAnyId(rawId: String) =
+        repository.getListing(rawId)
+            ?: repository.getListingByStorefrontId(rawId)
+            ?: repository.getListingBySku(rawId)
+
+    private fun resolveOrderTargetItems(
+        inquiry: InquiryDetails?,
+        rawItemId: String,
+    ): List<BundleItemSummary> {
+        val bundleItems = inquiry?.bundleItems.orEmpty()
+        if (bundleItems.isNotEmpty()) return bundleItems
+        val singleListing = findListingByAnyId(rawItemId)
+        return listOf(
+            BundleItemSummary(
+                inventoryItemId = singleListing?.inventory_item_id ?: rawItemId,
+                sku = singleListing?.sku,
+                title = singleListing?.listing_title_override ?: "Item Hold",
+                askingPrice = inquiry?.agreedPrice ?: singleListing?.asking_price ?: 0.0,
+            ),
+        )
+    }
+
+    private fun resolveOrderShippingAndPostage(inquiry: InquiryDetails?): Pair<String?, Double> {
+        val configuredRates = repository.getShippingRateOptions()
+        val zoneKey = inquiry?.shippingZone?.trim()
+        val matchedRateOption = if (!zoneKey.isNullOrBlank()) {
+            configuredRates.firstOrNull {
+                it.id.equals(zoneKey, ignoreCase = true) ||
+                    it.label.equals(zoneKey, ignoreCase = true) ||
+                    it.label.contains(zoneKey, ignoreCase = true)
+            }
+        } else {
+            configuredRates.firstOrNull()
+        }
+        val resolvedDeliveryMethod = matchedRateOption?.label ?: zoneKey?.takeIf { it.isNotBlank() }
+        val orderPostageAmount = inquiry?.postageAmount ?: if (!zoneKey.isNullOrBlank()) {
+            matchedRateOption?.amount ?: when (zoneKey.uppercase()) {
+                "EUROPE", "EU" -> repository.getSetting(BackofficeSettingKeys.SHIPPING_RATE_EUROPE)?.toDoubleOrNull() ?: 4.00
+                "ROW", "REST_OF_WORLD", "WORLD" -> repository.getSetting(BackofficeSettingKeys.SHIPPING_RATE_ROW)?.toDoubleOrNull() ?: 6.00
+                "FREE", "NONE" -> 0.0
+                else -> configuredRates.firstOrNull()?.amount ?: 1.25
+            }
+        } else {
+            configuredRates.firstOrNull()?.amount ?: 1.25
+        }
+        return resolvedDeliveryMethod to orderPostageAmount
+    }
+
+    private fun buildOrderNotes(inquiry: InquiryDetails?, isOnlinePaid: Boolean): String? =
+        buildList {
+            inquiry?.message?.takeIf { it.isNotBlank() }?.let { add(it) }
+            if (isOnlinePaid) {
+                val pRef = inquiry?.paymentReference?.takeIf { it.isNotBlank() }
+                add(if (pRef != null) "[Online Payment Confirmed: $pRef]" else "[Online Payment Confirmed]")
+            }
+        }.joinToString(" ").ifBlank { null }
+
+    private suspend fun applyOrderItemHoldOrSale(
+        ctx: AutoHoldOrderContext,
+        index: Int,
+        bItem: BundleItemSummary,
+    ): Double {
+        val itemListing = findListingByAnyId(bItem.inventoryItemId)
+        val resolvedItemId = itemListing?.inventory_item_id ?: bItem.inventoryItemId
+        val resolvedSku = bItem.sku ?: itemListing?.sku ?: "UNKNOWN"
+        val itemTitle = bItem.title.takeIf { it.isNotBlank() }
+            ?: itemListing?.listing_title_override
+            ?: "Item Hold"
+        val itemPrice = if (ctx.itemCount == 1) {
+            ctx.inquiry?.agreedPrice ?: itemListing?.asking_price ?: bItem.askingPrice
+        } else {
+            bItem.askingPrice.takeIf { it > 0.0 } ?: itemListing?.asking_price ?: 0.0
+        }
+
+        if (ctx.isOnlinePaid) {
+            lifecycleCoordinator.transitionToSold(
+                TransitionToSoldRequest(
+                    inventoryItemId = resolvedItemId,
+                    soldPrice = itemPrice,
+                    soldDate = ctx.event.timestamp,
+                    soldTo = ctx.buyerName,
+                    fallbackSku = resolvedSku,
+                    fallbackTitle = itemTitle,
+                    currency = itemListing?.currency ?: "GBP",
+                    syncRemote = !itemListing?.storefront_listing_id.isNullOrBlank(),
+                    baseUrlOverride = ctx.baseUrl,
+                    tokenOverride = ctx.token,
+                ),
+            )
+        } else {
+            lifecycleCoordinator.transitionToReserved(
+                inventoryItemId = resolvedItemId,
+                timestamp = ctx.event.timestamp,
+                fallbackSku = resolvedSku,
+                fallbackTitle = itemTitle,
+                agreedPrice = itemPrice,
+                currency = itemListing?.currency ?: "GBP",
+                syncRemote = !itemListing?.storefront_listing_id.isNullOrBlank(),
+                baseUrlOverride = ctx.baseUrl,
+                tokenOverride = ctx.token,
+            )
+        }
+
+        val itemResId = if (index == 0) ctx.resId else "${ctx.resId}_${index + 1}"
+        val itemPostage = if (index == 0) ctx.orderPostageAmount else 0.0
+        repository.saveReservation(
+            SaveReservationParams(
+                reservationId = itemResId,
+                inventoryItemId = resolvedItemId,
+                storefrontListingId = itemListing?.storefront_listing_id,
+                sku = resolvedSku,
+                itemTitle = itemTitle,
+                buyerName = ctx.buyerName,
+                buyerEmail = ctx.inquiry?.senderEmail,
+                buyerPostalAddress = ctx.inquiry?.postalAddress,
+                paymentMethod = ctx.paymentMethod,
+                agreedPrice = itemPrice,
+                postageAmount = itemPostage,
+                currency = itemListing?.currency ?: "GBP",
+                paymentReference = ctx.sharedPaymentRef,
+                status = ctx.targetReservationStatus,
+                reservedAt = ctx.event.timestamp,
+                holdExpiresAt = ctx.holdExpiresAt,
+                completedAt = if (ctx.isOnlinePaid) ctx.event.timestamp else null,
+                notes = ctx.orderNotes,
+                sourceInquiryId = ctx.sourceInquiryId,
+                deliveryMethod = ctx.resolvedDeliveryMethod,
+            ),
+        )
+
+        val orderNumberText = ctx.inquiry?.orderNumber?.takeIf { it.isNotBlank() }?.let { " $it" } ?: ""
+        warehouseGateway.addProvenanceNote(
+            inventoryItemId = resolvedItemId,
+            note = if (ctx.isOnlinePaid) {
+                "Order$orderNumberText paid online by ${ctx.buyerName} (${ctx.inquiry?.senderEmail ?: "no email"}) via ${ctx.paymentMethod}."
+            } else {
+                "Order hold$orderNumberText placed by ${ctx.buyerName} (${ctx.inquiry?.senderEmail ?: "no email"}) via ${ctx.paymentMethod}."
+            },
+            title = if (ctx.isOnlinePaid) "Order Paid Online" else "Order Placed on Hold",
+        )
+        return itemPrice
+    }
+
+    private suspend fun buildAutoHoldSummary(
+        context: AutoHoldOrderContext,
+        primaryListing: org.edranor.omnix.backoffice.database.Storefront_listing?,
+        primaryBundleItem: BundleItemSummary,
+        resolvedPrimaryId: String,
+        totalAgreedPrice: Double,
+    ): String {
+        val orderNumberTag = context.inquiry?.orderNumber?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
+        val formattedTotal = org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(totalAgreedPrice)
+        return when {
+            context.isOnlinePaid ->
+                "Order$orderNumberTag (${context.itemCount} item(s)) paid online by ${context.buyerName} ($formattedTotal)."
+            context.itemCount > 1 ->
+                "Basket order placed on hold$orderNumberTag (${context.itemCount} items) for ${context.buyerName} ($formattedTotal)."
+            else -> {
+                val primaryLabel = resolveHumanItemLabel(
+                    inventoryItemId = primaryListing?.inventory_item_id ?: resolvedPrimaryId,
+                    sku = primaryListing?.sku ?: primaryBundleItem.sku,
+                )
+                "Order placed on hold$orderNumberTag for ${context.buyerName} ($primaryLabel, $formattedTotal)."
+            }
+        }
     }
 
     suspend fun resolveHumanItemLabel(

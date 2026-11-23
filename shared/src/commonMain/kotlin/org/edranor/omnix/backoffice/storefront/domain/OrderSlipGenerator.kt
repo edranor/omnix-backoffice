@@ -118,52 +118,7 @@ object OrderSlipGenerator {
             .replace("{sku}", data.sku)
     }
 
-    fun generateOrderSlipHtml(data: OrderSlipData): String {
-        val totalFormatted = org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(data.totalAmount)
-        val priceFormatted = org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(data.effectiveItemsTotal)
-        val postageFormatted = org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(data.postageAmount)
-        val taxFormatted = org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(data.taxAmount)
-        val sym = data.currencySymbol
-        val rowsHtml = data.effectiveLineItems.joinToString("\n") { li ->
-            val liPrice = org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(li.price)
-            """
-                <tr>
-                    <td><strong>${escapeHtml(li.sku)}</strong></td>
-                    <td>${escapeHtml(li.title)}</td>
-                    <td class="amount-col">${escapeHtml(sym)}$liPrice</td>
-                </tr>
-            """.trimIndent()
-        }
-
-        val paymentMethodName = escapeHtml(
-            when (data.paymentMethod.trim().uppercase()) {
-                "CHEQUE" -> "Cheque"
-                "POSTAL_ORDER" -> "Postal Order"
-                "PAYPAL_INVOICE" -> if (data.isPaid) "PayPal" else "PayPal Invoice / Request"
-                "PAYPAL" -> "PayPal"
-                "STRIPE", "CARD" -> "Credit/Debit Card (Stripe)"
-                "BACS", "BANK_TRANSFER" -> "BACS Bank Transfer"
-                "CASH" -> "Cash"
-                else -> data.paymentMethod.replace('_', ' ')
-            }
-        )
-
-        val safeStoreName = escapeHtml(data.storeName)
-        val safeOrderRef = escapeHtml(data.orderRef)
-        val safeDate = escapeHtml(data.date)
-        val safeBuyerName = escapeHtml(data.buyerName)
-        val safeSku = escapeHtml(data.sku)
-        val safeSym = escapeHtml(sym)
-
-        val documentTitle = if (data.isPaid) "ORDER PACKING SLIP & RECEIPT" else "ORDER / HOLD SLIP"
-
-        return """
-            <!DOCTYPE html>
-            <html lang="en">
-            <head>
-                <meta charset="UTF-8">
-                <title>$documentTitle - $safeOrderRef</title>
-                <style>
+    private const val ORDER_SLIP_CSS = """
                     body {
                         font-family: 'Helvetica Neue', Arial, sans-serif;
                         color: #1a1a1a;
@@ -292,6 +247,118 @@ object OrderSlipGenerator {
                         body { padding: 0; }
                         .slip-container { border: none; padding: 0; }
                     }
+    """
+
+    private fun formatPaymentMethodLabel(paymentMethod: String, isPaid: Boolean): String =
+        when (paymentMethod.trim().uppercase()) {
+            "CHEQUE" -> "Cheque"
+            "POSTAL_ORDER" -> "Postal Order"
+            "PAYPAL_INVOICE" -> if (isPaid) "PayPal" else "PayPal Invoice / Request"
+            "PAYPAL" -> "PayPal"
+            "STRIPE", "CARD" -> "Credit/Debit Card (Stripe)"
+            "BACS", "BANK_TRANSFER" -> "BACS Bank Transfer"
+            "CASH" -> "Cash"
+            else -> paymentMethod.replace('_', ' ')
+        }
+
+    private fun buildOrderSlipLineItemRowsHtml(data: OrderSlipData): String {
+        val sym = data.currencySymbol
+        return data.effectiveLineItems.joinToString("\n") { li ->
+            val liPrice = org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(li.price)
+            """
+                <tr>
+                    <td><strong>${escapeHtml(li.sku)}</strong></td>
+                    <td>${escapeHtml(li.title)}</td>
+                    <td class="amount-col">${escapeHtml(sym)}$liPrice</td>
+                </tr>
+            """.trimIndent()
+        }
+    }
+
+    private fun buildOrderSlipInstructionsHtml(
+        data: OrderSlipData,
+        paymentMethodName: String,
+        safeOrderRef: String,
+    ): String {
+        val heading = if (data.isPaid) "Dispatch & Fulfillment Information:" else "Payment & Fulfillment Instructions:"
+        val body = if (data.isPaid) {
+            val customNote = escapeHtmlLines(interpolateSlipText(data.packingSlipFooterNote, data)?.takeIf { it.isNotBlank() })
+            val baseMsg = "Payment received with thanks via <strong>$paymentMethodName</strong>. This order is prepared for dispatch to the delivery address shown above. If you have any queries, please quote order reference <strong>$safeOrderRef</strong>."
+            if (customNote.isNotEmpty()) "$baseMsg<br>$customNote" else baseMsg
+        } else {
+            escapeHtmlLines(interpolateSlipText(data.sellerPaymentInstructions, data))
+                .ifEmpty { "Please send payment with the reference <strong>$safeOrderRef</strong>. Once payment clears, the item will be dispatched via insured post." }
+        }
+        return """
+            <div class="instructions">
+                <h3>$heading</h3>
+                <p>$body</p>
+            </div>
+        """.trimIndent()
+    }
+
+    private fun buildOrderSlipFooterHtml(
+        data: OrderSlipData,
+        paymentMethodName: String,
+        safeStoreName: String,
+        safeOrderRef: String,
+        safeBuyerName: String,
+        safeSku: String,
+        safeSym: String,
+        totalFormatted: String,
+    ): String = if (!data.isPaid) {
+        """
+            <div class="remittance-slip">
+                <div class="cut-notice">✂ Please detach and enclose this slip with your Cheque or Postal Order payment ✂</div>
+                <div class="parties">
+                    <div class="party-block">
+                        <div><strong>Buyer:</strong> $safeBuyerName</div>
+                        <div><strong>Order Ref:</strong> $safeOrderRef</div>
+                        <div><strong>Item SKU:</strong> $safeSku</div>
+                    </div>
+                    <div class="party-block order-meta">
+                        <div><strong>Total Enclosed:</strong> $safeSym$totalFormatted</div>
+                        <div><strong>Method:</strong> $paymentMethodName</div>
+                    </div>
+                </div>
+            </div>
+        """.trimIndent()
+    } else {
+        """
+            <div style="border-top: 1px solid #eee; padding-top: 16px; text-align: center; font-size: 12px; color: #666;">
+                Thank you for your order with $safeStoreName! Returns accepted within 10 days of receipt.
+            </div>
+        """.trimIndent()
+    }
+
+    fun generateOrderSlipHtml(data: OrderSlipData): String {
+        val totalFormatted = org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(data.totalAmount)
+        val priceFormatted = org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(data.effectiveItemsTotal)
+        val postageFormatted = org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(data.postageAmount)
+        val taxFormatted = org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(data.taxAmount)
+        val rowsHtml = buildOrderSlipLineItemRowsHtml(data)
+        val paymentMethodName = escapeHtml(formatPaymentMethodLabel(data.paymentMethod, data.isPaid))
+
+        val safeStoreName = escapeHtml(data.storeName)
+        val safeOrderRef = escapeHtml(data.orderRef)
+        val safeDate = escapeHtml(data.date)
+        val safeBuyerName = escapeHtml(data.buyerName)
+        val safeSku = escapeHtml(data.sku)
+        val safeSym = escapeHtml(data.currencySymbol)
+        val documentTitle = if (data.isPaid) "ORDER PACKING SLIP & RECEIPT" else "ORDER / HOLD SLIP"
+        val instructionsHtml = buildOrderSlipInstructionsHtml(data, paymentMethodName, safeOrderRef)
+        val footerHtml = buildOrderSlipFooterHtml(
+            data, paymentMethodName, safeStoreName, safeOrderRef, safeBuyerName, safeSku, safeSym, totalFormatted,
+        )
+
+        return """
+            <!DOCTYPE html>
+            <html lang="en">
+            <head>
+                <meta charset="UTF-8">
+                <title>$documentTitle - $safeOrderRef</title>
+                <style>
+$ORDER_SLIP_CSS
                 </style>
             </head>
             <body>
@@ -360,40 +427,9 @@ object OrderSlipGenerator {
                         </div>
                     </div>
 
-                    <div class="instructions">
-                        <h3>${if (data.isPaid) "Dispatch & Fulfillment Information:" else "Payment & Fulfillment Instructions:"}</h3>
-                        <p>${
-                            if (data.isPaid) {
-                                val customNote = escapeHtmlLines(interpolateSlipText(data.packingSlipFooterNote, data)?.takeIf { it.isNotBlank() })
-                                val baseMsg = "Payment received with thanks via <strong>$paymentMethodName</strong>. This order is prepared for dispatch to the delivery address shown above. If you have any queries, please quote order reference <strong>$safeOrderRef</strong>."
-                                if (customNote.isNotEmpty()) "$baseMsg<br>$customNote" else baseMsg
-                            } else {
-                                escapeHtmlLines(interpolateSlipText(data.sellerPaymentInstructions, data))
-                                    .ifEmpty { "Please send payment with the reference <strong>$safeOrderRef</strong>. Once payment clears, the item will be dispatched via insured post." }
-                            }
-                        }</p>
-                    </div>
+                    $instructionsHtml
 
-                    ${if (!data.isPaid) """
-                    <div class="remittance-slip">
-                        <div class="cut-notice">✂ Please detach and enclose this slip with your Cheque or Postal Order payment ✂</div>
-                        <div class="parties">
-                            <div class="party-block">
-                                <div><strong>Buyer:</strong> $safeBuyerName</div>
-                                <div><strong>Order Ref:</strong> $safeOrderRef</div>
-                                <div><strong>Item SKU:</strong> $safeSku</div>
-                            </div>
-                            <div class="party-block order-meta">
-                                <div><strong>Total Enclosed:</strong> $safeSym$totalFormatted</div>
-                                <div><strong>Method:</strong> $paymentMethodName</div>
-                            </div>
-                        </div>
-                    </div>
-                    """ else """
-                    <div style="border-top: 1px solid #eee; padding-top: 16px; text-align: center; font-size: 12px; color: #666;">
-                        Thank you for your order with $safeStoreName! Returns accepted within 10 days of receipt.
-                    </div>
-                    """}
+                    $footerHtml
                 </div>
             </body>
             </html>
