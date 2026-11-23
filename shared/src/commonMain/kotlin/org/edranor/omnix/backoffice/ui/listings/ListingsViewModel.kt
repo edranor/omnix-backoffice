@@ -38,13 +38,11 @@ import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.platform.BackofficeCloseable
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
-import org.edranor.omnix.backoffice.storefront.data.toDomain
 import kotlinx.serialization.json.contentOrNull
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeListing
-import org.edranor.omnix.backoffice.storefront.domain.ListingLifecycleCoordinator
-import org.edranor.omnix.backoffice.storefront.domain.ListingPublishOutcome
-import org.edranor.omnix.backoffice.storefront.domain.ListingValidationFailureKind
-import org.edranor.omnix.backoffice.storefront.domain.UnifiedOrderAggregator
+import org.edranor.omnix.backoffice.storefront.domain.LocalBackofficeEngine
+import org.edranor.omnix.backoffice.storefront.domain.LogSyncEventRequest
 import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
@@ -82,21 +80,28 @@ data class ListingsUiState(
 )
 
 class ListingsViewModel(
-    private val repository: BackofficeRepository,
-    private val warehouseGateway: WarehouseGateway,
-    private val apiClient: StorefrontApiClient,
+    private val engine: BackofficeEngine,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
 ) : BackofficeCloseable {
 
-    private val json = org.edranor.omnix.backoffice.util.BackofficeJson.Default
-    internal val lifecycleCoordinator = ListingLifecycleCoordinator(
-        repository = repository,
-        warehouseGateway = warehouseGateway,
-        apiClient = apiClient,
-        json = json,
+    constructor(
+        repository: BackofficeRepository,
+        warehouseGateway: WarehouseGateway,
+        apiClient: StorefrontApiClient,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
+    ) : this(
+        engine = LocalBackofficeEngine(
+            repository = repository,
+            warehouseGateway = warehouseGateway,
+            apiClient = apiClient,
+        ),
+        ioDispatcher = ioDispatcher,
+        scope = scope,
     )
-    internal val orderAggregator = UnifiedOrderAggregator(repository)
+
+    private val json = org.edranor.omnix.backoffice.util.BackofficeJson.Default
     private val _uiState = MutableStateFlow(ListingsUiState())
     val uiState: StateFlow<ListingsUiState> = _uiState.asStateFlow()
     private val publishMutex = Mutex()
@@ -120,7 +125,7 @@ class ListingsViewModel(
 
     fun toggleSoldTab() {
         val newShow = !_uiState.value.showSoldTab
-        repository.setSetting(BackofficeSettingKeys.LISTINGS_SHOW_SOLD_TAB, newShow.toString())
+        engine.setSetting(BackofficeSettingKeys.LISTINGS_SHOW_SOLD_TAB, newShow.toString())
         _uiState.update { current ->
             current.copy(
                 showSoldTab = newShow,
@@ -131,7 +136,7 @@ class ListingsViewModel(
     }
 
     fun setArchiveWindow(window: String) {
-        repository.setSetting(BackofficeSettingKeys.LISTINGS_ARCHIVE_WINDOW, window)
+        engine.setSetting(BackofficeSettingKeys.LISTINGS_ARCHIVE_WINDOW, window)
         loadData()
     }
 
@@ -167,7 +172,7 @@ class ListingsViewModel(
     }
 
     suspend fun getImageBytes(hash: String): ByteArray? =
-        warehouseGateway.getImageBytes(hash)
+        engine.getWarehouseImageBytes(hash)
 
     fun setBulkDialogOpen(open: Boolean) {
         _uiState.update { it.copy(isBulkDialogOpen = open) }
@@ -178,19 +183,19 @@ class ListingsViewModel(
             _uiState.update { it.copy(isLoading = true) }
             attemptedWarehouseEnrichmentIds.clear()
 
-            val boListings = orderAggregator.mergeListingsWithCompletedOrderItems(
-                existingListings = repository.getAllListings(),
-            ).map { it.toDomain() }
+            val boListings = engine.mergeListingsWithCompletedOrderItems(
+                existingListings = engine.getAllListings(),
+            )
             val boActiveItemIds = boListings
                 .filter { it.listingStatus == BackofficeListingStatus.ACTIVE.name }
                 .map { it.inventoryItemId }
                 .toSet()
-            val warehouseAvailable = warehouseGateway.isAvailable()
+            val warehouseAvailable = engine.isWarehouseAvailable()
             val warehouseItems = if (warehouseAvailable) {
-                warehouseGateway.getItemsForSale()
+                engine.getWarehouseItemsForSale()
             } else emptyList()
             val availableCountries = if (warehouseAvailable) {
-                warehouseGateway.getAvailableCountries().ifEmpty { listOf("Various") }
+                engine.getWarehouseAvailableCountries().ifEmpty { listOf("Various") }
             } else {
                 listOf("Various")
             }
@@ -208,7 +213,7 @@ class ListingsViewModel(
                 descriptions[item.inventoryItemId] = item.toDerivedDescription()
             }
 
-            val configuredArchiveWin = repository.getSetting(BackofficeSettingKeys.LISTINGS_ARCHIVE_WINDOW)?.trim('\'', '"', ' ')
+            val configuredArchiveWin = engine.getSetting(BackofficeSettingKeys.LISTINGS_ARCHIVE_WINDOW)?.trim('\'', '"', ' ')
             var archiveWin = configuredArchiveWin ?: "90"
 
             val activeCandidates = boListings.filter {
@@ -262,12 +267,12 @@ class ListingsViewModel(
                         "Failed to batch-load ${missingActiveIds.size} missing active warehouse item(s)",
                         Unit,
                     ) {
-                        whById.putAll(warehouseGateway.getItemsByIds(missingActiveIds))
+                        whById.putAll(engine.getWarehouseItemsByIds(missingActiveIds))
                     }
                 }
             }
 
-            val orderRefLookup = orderAggregator.buildOrderReferenceLookup()
+            val orderRefLookup = engine.buildOrderReferenceLookup()
             val prices = mutableMapOf<String, Double>()
             val orderRefs = mutableMapOf<String, String>()
 
@@ -383,13 +388,13 @@ class ListingsViewModel(
                 }
             }
 
-            if (idsNeedingWarehouse.isNotEmpty() && warehouseGateway.isAvailable()) {
+            if (idsNeedingWarehouse.isNotEmpty() && engine.isWarehouseAvailable()) {
                 val fetched = org.edranor.omnix.backoffice.util.runCatchingNonFatal(
                     "ListingsViewModel",
                     "Failed to enrich ${idsNeedingWarehouse.size} historical listing(s) from warehouse",
                     emptyMap(),
                 ) {
-                    warehouseGateway.getItemsByIds(idsNeedingWarehouse)
+                    engine.getWarehouseItemsByIds(idsNeedingWarehouse)
                 }
                 for ((id, whItem) in fetched) {
                     val desc = whItem.toDerivedDescription()
@@ -416,8 +421,7 @@ class ListingsViewModel(
     }
 
     internal val publishCoordinator = ListingsPublishCoordinator(
-        warehouseGateway = warehouseGateway,
-        lifecycleCoordinator = lifecycleCoordinator,
+        engine = engine,
         uiState = _uiState,
         ioDispatcher = ioDispatcher,
         scope = scope,
@@ -452,44 +456,46 @@ class ListingsViewModel(
 
     fun markSold(inventoryItemId: String, price: Double?) {
         scope.launch(ioDispatcher) {
-            val nowStr = BackofficeRepository.currentIsoTimestamp()
-            val listing = repository.getListing(inventoryItemId)
-            val whItem = if (warehouseGateway.isAvailable()) {
+            val nowStr = engine.currentIsoTimestamp()
+            val listing = engine.getListing(inventoryItemId)
+            val whItem = if (engine.isWarehouseAvailable()) {
                 org.edranor.omnix.backoffice.util.runCatchingNonFatal(
                     "ListingsViewModel",
                     "Failed to load warehouse item $inventoryItemId while marking sold",
                     null,
                 ) {
-                    warehouseGateway.getItemById(inventoryItemId)
+                    engine.getWarehouseItemById(inventoryItemId)
                 }
             } else null
             val effectivePrice = price?.takeIf { it > 0.0 }
-                ?: listing?.asking_price?.takeIf { it > 0.0 }
+                ?: listing?.askingPrice?.takeIf { it > 0.0 }
                 ?: whItem?.askingPrice?.takeIf { it > 0.0 }
                 ?: whItem?.purchasePrice?.takeIf { it > 0.0 }
                 ?: 0.0
 
             var remoteWarning: String? = null
-            lifecycleCoordinator.transitionToSold(
+            engine.transitionToSold(
                 org.edranor.omnix.backoffice.storefront.domain.TransitionToSoldRequest(
                     inventoryItemId = inventoryItemId,
                     soldPrice = effectivePrice,
                     soldDate = nowStr,
                     soldTo = "BackOffice Manual Sale",
                     fallbackSku = listing?.sku ?: whItem?.sku,
-                    fallbackTitle = listing?.listing_title_override ?: whItem?.title,
+                    fallbackTitle = listing?.listingTitleOverride ?: whItem?.title,
                     updateListingAskingPrice = true,
                     onRemoteWarning = { remoteWarning = it },
                 ),
             )
-            val displayRef = resolveListingDisplayRef(inventoryItemId, listing?.toDomain())
-            repository.logSyncEvent(
-                eventId = "evt_sold_${inventoryItemId}_${org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()}",
-                timestamp = nowStr,
-                eventType = "ITEM_SOLD",
-                inventoryItemId = inventoryItemId,
-                channel = listing?.target_channel ?: "DIRECT",
-                summary = "Marked $displayRef as SOLD (${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(effectivePrice, listing?.currency)}).",
+            val displayRef = resolveListingDisplayRef(inventoryItemId, listing)
+            engine.logSyncEvent(
+                LogSyncEventRequest(
+                    eventId = "evt_sold_${inventoryItemId}_${org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()}",
+                    timestamp = nowStr,
+                    eventType = "ITEM_SOLD",
+                    inventoryItemId = inventoryItemId,
+                    channel = listing?.targetChannel ?: "DIRECT",
+                    summary = "Marked $displayRef as SOLD (${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(effectivePrice, listing?.currency)}).",
+                ),
             )
             val warnSuffix = remoteWarning?.let { " (Storefront sync warning: $it)" }.orEmpty()
             _uiState.update {
@@ -503,9 +509,9 @@ class ListingsViewModel(
 
     fun markReserved(inventoryItemId: String) {
         scope.launch(ioDispatcher) {
-            val nowStr = BackofficeRepository.currentIsoTimestamp()
+            val nowStr = engine.currentIsoTimestamp()
             var remoteWarning: String? = null
-            val listing = lifecycleCoordinator.transitionToReserved(
+            val listing = engine.transitionToReserved(
                 org.edranor.omnix.backoffice.storefront.domain.TransitionToReservedRequest(
                     inventoryItemId = inventoryItemId,
                     timestamp = nowStr,
@@ -513,19 +519,21 @@ class ListingsViewModel(
                 ),
             )
 
-            warehouseGateway.addProvenanceNote(
+            engine.addWarehouseProvenanceNote(
                 inventoryItemId = inventoryItemId,
                 note = "Item placed on hold in BackOffice Listings.",
                 title = "Item Placed on Hold",
             )
-            val displayRef = resolveListingDisplayRef(inventoryItemId, listing?.toDomain())
-            repository.logSyncEvent(
-                eventId = "evt_hold_${inventoryItemId}_${org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()}",
-                timestamp = nowStr,
-                eventType = "ITEM_RESERVED",
-                inventoryItemId = inventoryItemId,
-                channel = listing?.target_channel ?: "DIRECT",
-                summary = "Placed $displayRef on hold.",
+            val displayRef = resolveListingDisplayRef(inventoryItemId, listing)
+            engine.logSyncEvent(
+                LogSyncEventRequest(
+                    eventId = "evt_hold_${inventoryItemId}_${org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()}",
+                    timestamp = nowStr,
+                    eventType = "ITEM_RESERVED",
+                    inventoryItemId = inventoryItemId,
+                    channel = listing?.targetChannel ?: "DIRECT",
+                    summary = "Placed $displayRef on hold.",
+                ),
             )
             if (remoteWarning != null) {
                 _uiState.update {
@@ -541,10 +549,10 @@ class ListingsViewModel(
     fun unreserveItem(inventoryItemId: String) {
         scope.launch(ioDispatcher) {
             _uiState.update { it.copy(isLoading = true) }
-            val nowStr = BackofficeRepository.currentIsoTimestamp()
+            val nowStr = engine.currentIsoTimestamp()
 
             var remoteWarning: String? = null
-            val listing = lifecycleCoordinator.transitionToActive(
+            val listing = engine.transitionToActive(
                 org.edranor.omnix.backoffice.storefront.domain.TransitionToActiveRequest(
                     inventoryItemId = inventoryItemId,
                     timestamp = nowStr,
@@ -553,20 +561,22 @@ class ListingsViewModel(
                 ),
             )
 
-            warehouseGateway.addProvenanceNote(
+            engine.addWarehouseProvenanceNote(
                 inventoryItemId = inventoryItemId,
                 note = "Item hold released: Restored to Active for-sale listing.",
                 title = "Hold Released",
             )
 
-            val displayRef = resolveListingDisplayRef(inventoryItemId, listing?.toDomain())
-            repository.logSyncEvent(
-                eventId = "evt_rel_${inventoryItemId}_${org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()}",
-                timestamp = nowStr,
-                eventType = "HOLD_RELEASED",
-                inventoryItemId = inventoryItemId,
-                channel = listing?.target_channel ?: "DIRECT",
-                summary = "Released hold on $displayRef; restored to Active status.",
+            val displayRef = resolveListingDisplayRef(inventoryItemId, listing)
+            engine.logSyncEvent(
+                LogSyncEventRequest(
+                    eventId = "evt_rel_${inventoryItemId}_${org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()}",
+                    timestamp = nowStr,
+                    eventType = "HOLD_RELEASED",
+                    inventoryItemId = inventoryItemId,
+                    channel = listing?.targetChannel ?: "DIRECT",
+                    summary = "Released hold on $displayRef; restored to Active status.",
+                ),
             )
 
             val warnSuffix = remoteWarning?.let { " (Storefront sync warning: $it)" }.orEmpty()
@@ -583,10 +593,10 @@ class ListingsViewModel(
     fun relistItem(inventoryItemId: String) {
         scope.launch(ioDispatcher) {
             _uiState.update { it.copy(isLoading = true) }
-            val nowStr = BackofficeRepository.currentIsoTimestamp()
+            val nowStr = engine.currentIsoTimestamp()
 
             var remoteWarning: String? = null
-            val listing = lifecycleCoordinator.transitionToActive(
+            val listing = engine.transitionToActive(
                 org.edranor.omnix.backoffice.storefront.domain.TransitionToActiveRequest(
                     inventoryItemId = inventoryItemId,
                     timestamp = nowStr,
@@ -594,20 +604,22 @@ class ListingsViewModel(
                 ),
             )
 
-            warehouseGateway.addProvenanceNote(
+            engine.addWarehouseProvenanceNote(
                 inventoryItemId = inventoryItemId,
                 note = "Item relisted: Sale reversed and returned to Active for-sale inventory.",
                 title = "Item Relisted",
             )
 
-            val displayRef = resolveListingDisplayRef(inventoryItemId, listing?.toDomain())
-            repository.logSyncEvent(
-                eventId = "evt_relist_${inventoryItemId}_${org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()}",
-                timestamp = nowStr,
-                eventType = "ITEM_RELISTED",
-                inventoryItemId = inventoryItemId,
-                channel = listing?.target_channel ?: "DIRECT",
-                summary = "Relisted $displayRef; returned to Active status.",
+            val displayRef = resolveListingDisplayRef(inventoryItemId, listing)
+            engine.logSyncEvent(
+                LogSyncEventRequest(
+                    eventId = "evt_relist_${inventoryItemId}_${org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()}",
+                    timestamp = nowStr,
+                    eventType = "ITEM_RELISTED",
+                    inventoryItemId = inventoryItemId,
+                    channel = listing?.targetChannel ?: "DIRECT",
+                    summary = "Relisted $displayRef; returned to Active status.",
+                ),
             )
 
             val warnSuffix = remoteWarning?.let { " (Storefront sync warning: $it)" }.orEmpty()
@@ -623,23 +635,25 @@ class ListingsViewModel(
 
     fun endListing(inventoryItemId: String) {
         scope.launch(ioDispatcher) {
-            val nowStr = BackofficeRepository.currentIsoTimestamp()
+            val nowStr = engine.currentIsoTimestamp()
             var remoteWarning: String? = null
-            val listing = lifecycleCoordinator.transitionToEnded(
+            val listing = engine.transitionToEnded(
                 org.edranor.omnix.backoffice.storefront.domain.TransitionToEndedRequest(
                     inventoryItemId = inventoryItemId,
                     timestamp = nowStr,
                     onRemoteWarning = { remoteWarning = it },
                 ),
             )
-            val displayRef = resolveListingDisplayRef(inventoryItemId, listing?.toDomain())
-            repository.logSyncEvent(
-                eventId = "evt_end_${inventoryItemId}_${org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()}",
-                timestamp = nowStr,
-                eventType = "LISTING_ENDED",
-                inventoryItemId = inventoryItemId,
-                channel = listing?.target_channel ?: "DIRECT",
-                summary = "Ended listing $displayRef and returned item to Owned status.",
+            val displayRef = resolveListingDisplayRef(inventoryItemId, listing)
+            engine.logSyncEvent(
+                LogSyncEventRequest(
+                    eventId = "evt_end_${inventoryItemId}_${org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()}",
+                    timestamp = nowStr,
+                    eventType = "LISTING_ENDED",
+                    inventoryItemId = inventoryItemId,
+                    channel = listing?.targetChannel ?: "DIRECT",
+                    summary = "Ended listing $displayRef and returned item to Owned status.",
+                ),
             )
             if (remoteWarning != null) {
                 _uiState.update {
@@ -652,7 +666,7 @@ class ListingsViewModel(
 
     fun clearSystemNotes(inventoryItemId: String? = null) {
         scope.launch(ioDispatcher) {
-            val cleared = warehouseGateway.clearSystemNotes(inventoryItemId)
+            val cleared = engine.clearWarehouseSystemNotes(inventoryItemId)
             val msg = if (!inventoryItemId.isNullOrBlank()) {
                 "Cleared $cleared system note(s) for item."
             } else {
@@ -670,16 +684,16 @@ class ListingsViewModel(
 
     private suspend fun resolveListingDisplayRef(
         inventoryItemId: String,
-        listing: BackofficeListing? = repository.getListing(inventoryItemId)?.toDomain(),
+        listing: BackofficeListing? = engine.getListing(inventoryItemId),
     ): String {
         listing?.sku?.takeIf { it.isNotBlank() }?.let { return it }
-        val whItem = if (warehouseGateway.isAvailable()) {
+        val whItem = if (engine.isWarehouseAvailable()) {
             org.edranor.omnix.backoffice.util.runCatchingNonFatal(
                 "ListingsViewModel",
                 "Failed to load warehouse item $inventoryItemId for display reference",
                 null,
             ) {
-                warehouseGateway.getItemById(inventoryItemId)
+                engine.getWarehouseItemById(inventoryItemId)
             }
         } else {
             null

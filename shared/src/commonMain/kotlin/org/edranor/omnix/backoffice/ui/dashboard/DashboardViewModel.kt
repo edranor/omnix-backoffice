@@ -34,15 +34,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.platform.BackofficeCloseable
 import org.edranor.omnix.backoffice.platform.BackupHealthSummary
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
-import org.edranor.omnix.backoffice.storefront.data.toDomain
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeSyncEvent
 import org.edranor.omnix.backoffice.storefront.domain.HealthResponse
+import org.edranor.omnix.backoffice.storefront.domain.LocalBackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.storefront.domain.SyncProgressState
 import org.edranor.omnix.backoffice.storefront.domain.extractPayloadDescription
@@ -82,19 +82,35 @@ data class DashboardUiState(
 )
 
 class DashboardViewModel(
-    private val repository: BackofficeRepository,
-    private val warehouseGateway: WarehouseGateway,
-    private val apiClient: StorefrontApiClient,
-    private val orchestrator: StorefrontSyncOrchestrator,
-    private val backupController: DatabaseBackupController? = null,
+    private val engine: BackofficeEngine,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
 ) : BackofficeCloseable {
 
+    constructor(
+        repository: BackofficeRepository,
+        warehouseGateway: WarehouseGateway,
+        apiClient: StorefrontApiClient,
+        orchestrator: StorefrontSyncOrchestrator,
+        backupController: DatabaseBackupController? = null,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
+    ) : this(
+        engine = LocalBackofficeEngine(
+            repository = repository,
+            warehouseGateway = warehouseGateway,
+            apiClient = apiClient,
+            orchestrator = orchestrator,
+            backupController = backupController,
+        ),
+        ioDispatcher = ioDispatcher,
+        scope = scope,
+    )
+
     private val json = org.edranor.omnix.backoffice.util.BackofficeJson.Default
     private val _uiState = MutableStateFlow(DashboardUiState())
     val uiState: StateFlow<DashboardUiState> = _uiState.asStateFlow()
-    val syncProgress: StateFlow<SyncProgressState> = orchestrator.syncProgress
+    val syncProgress: StateFlow<SyncProgressState> = engine.syncProgress
     @Volatile
     private var lastHealthCheckMs: Long = 0L
     @Volatile
@@ -109,14 +125,8 @@ class DashboardViewModel(
     }
 
     private suspend fun computeBackupHealthSafe(): BackupHealthSummary? {
-        val controller = backupController ?: return null
         return runCatchingNonFatal("DashboardViewModel", "Failed to compute backup health", null) {
-            controller.setEncryptionConfig(repository.loadBackupEncryptionConfig())
-            controller.setAutoBackupDirectory(repository.getSetting(BackofficeSettingKeys.AUTO_BACKUP_DIR)?.ifBlank { null })
-            val result = controller.computeBackupHealth(
-                lastExternalEncryptedEpochMs = repository.getLastExternalEncryptedBackupEpochMs(),
-                vaultLastUploadedEpochMs = repository.getVaultLastUploadedEpochMs(),
-            )
+            val result = engine.computeCurrentBackupHealth()
             lastBackupHealthCheckMs = org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()
             result
         }
@@ -125,18 +135,18 @@ class DashboardViewModel(
     fun refreshLocalStatus(includeBackupHealth: Boolean = false) {
         scope.launch(ioDispatcher) {
             val daemonPaused = runCatchingNonFatal("DashboardViewModel", "Failed to read daemon pause state", false) {
-                repository.isDaemonPaused()
+                engine.isDaemonPaused()
             }
             try {
-                val configuredPath = repository.getSetting(BackofficeSettingKeys.WAREHOUSE_DB_PATH)
+                val configuredPath = engine.getSetting(BackofficeSettingKeys.WAREHOUSE_DB_PATH)
                 if (!configuredPath.isNullOrBlank()) {
-                    warehouseGateway.setDatabasePath(configuredPath.trim())
+                    engine.setWarehouseDatabasePath(configuredPath.trim())
                 }
-                val warehouseAvailable = warehouseGateway.isAvailable()
-                val dbNames = warehouseGateway.getResolvedDatabaseNames()
+                val warehouseAvailable = engine.isWarehouseAvailable()
+                val dbNames = engine.getWarehouseDatabaseNames()
                 val effectiveDbName = when {
                     dbNames.isEmpty() -> {
-                        val fallback = configuredPath?.takeIf { it.isNotBlank() } ?: warehouseGateway.getResolvedDatabasePath()
+                        val fallback = configuredPath?.takeIf { it.isNotBlank() } ?: engine.getWarehouseDatabasePath()
                         fallback?.replace('\\', '/')
                             ?.substringAfterLast('/')
                             ?.takeIf { it.isNotBlank() }
@@ -150,11 +160,11 @@ class DashboardViewModel(
                 val nowMs = org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()
                 val shouldScanBackup = includeBackupHealth || (nowMs - lastBackupHealthCheckMs >= BACKUP_HEALTH_TTL_MS)
                 val bHealth = if (shouldScanBackup) computeBackupHealthSafe() else null
-                val sfUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
-                val sfToken = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
+                val sfUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+                val sfToken = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
                 if (!sfUrl.isNullOrBlank() && nowMs - lastHealthCheckMs >= HEALTH_CHECK_TTL_MS) {
                     lastHealthCheckMs = nowMs
-                    val healthRes = apiClient.getHealth(sfUrl, sfToken?.ifBlank { null })
+                    val healthRes = engine.getStorefrontHealth(sfUrl, sfToken?.ifBlank { null })
                     val sfHealth = healthRes.getOrWarn("DashboardViewModel", "Storefront health check failed")
                     _uiState.update { current ->
                         current.copy(
@@ -196,17 +206,17 @@ class DashboardViewModel(
         }
         scope.launch(ioDispatcher) {
             try {
-                val daemonPaused = repository.isDaemonPaused()
-                val configuredPath = repository.getSetting(BackofficeSettingKeys.WAREHOUSE_DB_PATH)
+                val daemonPaused = engine.isDaemonPaused()
+                val configuredPath = engine.getSetting(BackofficeSettingKeys.WAREHOUSE_DB_PATH)
                 if (!configuredPath.isNullOrBlank()) {
-                    warehouseGateway.setDatabasePath(configuredPath.trim())
+                    engine.setWarehouseDatabasePath(configuredPath.trim())
                 }
-                val warehouseAvailable = warehouseGateway.isAvailable()
+                val warehouseAvailable = engine.isWarehouseAvailable()
 
-                val dbNames = warehouseGateway.getResolvedDatabaseNames()
+                val dbNames = engine.getWarehouseDatabaseNames()
                 val effectiveDbName = when {
                     dbNames.isEmpty() -> {
-                        val fallback = configuredPath?.takeIf { it.isNotBlank() } ?: warehouseGateway.getResolvedDatabasePath()
+                        val fallback = configuredPath?.takeIf { it.isNotBlank() } ?: engine.getWarehouseDatabasePath()
                         fallback?.replace('\\', '/')
                             ?.substringAfterLast('/')
                             ?.takeIf { it.isNotBlank() }
@@ -217,45 +227,45 @@ class DashboardViewModel(
                     else -> "${dbNames.size} databases (${dbNames.take(2).joinToString(", ")}, +${dbNames.size - 2} more)"
                 }
 
-                val sfUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
-                val sfToken = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
+                val sfUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+                val sfToken = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
                 val healthResult = if (!sfUrl.isNullOrBlank()) {
                     lastHealthCheckMs = org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()
-                    apiClient.getHealth(sfUrl, sfToken?.ifBlank { null })
+                    engine.getStorefrontHealth(sfUrl, sfToken?.ifBlank { null })
                 } else null
                 val sfOnline = healthResult?.isSuccess == true
                 val sfHealth = healthResult?.getOrWarn("DashboardViewModel", "Storefront health check failed during refresh")
 
                 // Query BackOffice listings
-                val allListings = repository.getAllListings()
-                val activeListings = allListings.filter { it.listing_status == BackofficeListingStatus.ACTIVE.name }
+                val allListings = engine.getAllListings()
+                val activeListings = allListings.filter { it.listingStatus == BackofficeListingStatus.ACTIVE.name }
                 val activeCount = activeListings.size
-                val soldListings = allListings.filter { it.listing_status == BackofficeListingStatus.SOLD.name }
+                val soldListings = allListings.filter { it.listingStatus == BackofficeListingStatus.SOLD.name }
                 val soldCount = soldListings.size
-                val events = repository.getRecentSyncEvents(30L).map { it.toDomain() }
+                val events = engine.getRecentSyncEvents(30L)
                 val eventItemIds = events.mapNotNull { it.inventoryItemId?.takeIf { id -> id.isNotBlank() } }.distinct()
 
                 val missingPriceIds = (activeListings + soldListings)
-                    .filter { (it.asking_price ?: 0.0) <= 0.0 }
-                    .map { it.inventory_item_id }
+                    .filter { (it.askingPrice ?: 0.0) <= 0.0 }
+                    .map { it.inventoryItemId }
                 val batchLookupIds = (missingPriceIds + eventItemIds).distinct()
                 val batchWhItems = if (warehouseAvailable && batchLookupIds.isNotEmpty()) {
                     runCatchingNonFatal("DashboardViewModel", "Failed to batch-load warehouse items for dashboard", emptyMap()) {
-                        warehouseGateway.getItemsByIds(batchLookupIds)
+                        engine.getWarehouseItemsByIds(batchLookupIds)
                     }
                 } else {
                     emptyMap()
                 }
 
                 val activeVal = activeListings.sumOf { listing ->
-                    val p = listing.asking_price
-                    if (p != null && p > 0.0) p else (batchWhItems[listing.inventory_item_id]?.askingPrice ?: 0.0)
+                    val p = listing.askingPrice
+                    if (p != null && p > 0.0) p else (batchWhItems[listing.inventoryItemId]?.askingPrice ?: 0.0)
                 }
 
-                val activeIds = activeListings.map { it.inventory_item_id }.toSet()
+                val activeIds = activeListings.map { it.inventoryItemId }.toSet()
                 val exceptionsInWarehouse = if (warehouseAvailable) {
                     runCatchingNonFatal("DashboardViewModel", "Failed to count warehouse validation exceptions", 0) {
-                        warehouseGateway.getItemsForSale().count {
+                        engine.getWarehouseItemsForSale().count {
                             it.status == WarehouseItemStatus.FOR_SALE_INVALID.name &&
                                 !activeIds.contains(it.inventoryItemId) &&
                                 it.storefrontStatus != BackofficeListingStatus.ACTIVE.name
@@ -264,8 +274,8 @@ class DashboardViewModel(
                 } else 0
 
                 // Inquiries & Reservations
-                val allInquiries = repository.getAllInquiries().map { it.toDomain() }
-                val allReservations = repository.getAllReservations().map { it.toDomain() }
+                val allInquiries = engine.getAllInquiries()
+                val allReservations = engine.getAllReservations()
                 val unreadInquiries = allInquiries.count { isInquiryActionableUnread(it, allReservations) }
                 val orderGroups = buildReservationGroups(allReservations)
                 val pendingHolds = orderGroups.count { it.typedStatus == ReservationStatus.PENDING_PAYMENT }
@@ -281,11 +291,11 @@ class DashboardViewModel(
                         ?: sfHealth?.metrics?.shopFloor?.soldLast30Days ?: 0
                 }
                 val soldRevenue = soldListings.sumOf { listing ->
-                    val p = listing.asking_price
-                    if (p != null && p > 0.0) p else (batchWhItems[listing.inventory_item_id]?.askingPrice ?: 0.0)
+                    val p = listing.askingPrice
+                    if (p != null && p > 0.0) p else (batchWhItems[listing.inventoryItemId]?.askingPrice ?: 0.0)
                 }
 
-                val listingsById = allListings.associateBy { it.inventory_item_id }
+                val listingsById = allListings.associateBy { it.inventoryItemId }
                 val descriptions = mutableMapOf<String, String>()
                 for (itemId in eventItemIds) {
                     val whItem = batchWhItems[itemId]
@@ -306,7 +316,7 @@ class DashboardViewModel(
                         inventoryItemId = itemId,
                         itemDescription = itemDesc,
                         sku = sku,
-                        listingId = listing?.storefront_listing_id,
+                        listingId = listing?.storefrontListingId,
                     )
                     if (cleanSummary == event.summary) event else event.copy(summary = cleanSummary)
                 }
@@ -342,13 +352,13 @@ class DashboardViewModel(
             } catch (e: Exception) {
                 BackofficeLogger.warn("DashboardViewModel", "Dashboard refresh failed: ${e.message ?: e::class.simpleName}", e)
                 val daemonPaused = runCatchingNonFatal("DashboardViewModel", "Failed to read daemon pause setting after refresh error", false) {
-                    repository.getSetting(BackofficeSettingKeys.SYNC_DAEMON_PAUSED)?.trim()?.toBooleanStrictOrNull() ?: false
+                    engine.getSetting(BackofficeSettingKeys.SYNC_DAEMON_PAUSED)?.trim()?.toBooleanStrictOrNull() ?: false
                 }
                 val dbAvail = runCatchingNonFatal("DashboardViewModel", "Failed to check warehouse availability after refresh error", false) {
-                    warehouseGateway.isAvailable()
+                    engine.isWarehouseAvailable()
                 }
                 val dbNames = runCatchingNonFatal("DashboardViewModel", "Failed to list warehouse DB names after refresh error", emptyList()) {
-                    warehouseGateway.getResolvedDatabaseNames()
+                    engine.getWarehouseDatabaseNames()
                 }
                 _uiState.update { current ->
                     current.copy(
@@ -365,18 +375,18 @@ class DashboardViewModel(
 
     fun triggerSyncNow() {
         scope.launch {
-            val sfUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
-            val sfToken = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
+            val sfUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+            val sfToken = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
             if (sfUrl.isNullOrBlank() || sfToken.isNullOrBlank()) {
                 _uiState.update { it.copy(statusMessage = "Storefront connection not configured.") }
                 return@launch
             }
 
             _uiState.update { it.copy(isLoading = true, statusMessage = "Sync in progress...") }
-            val result = orchestrator.runSyncCycle(sfUrl, sfToken, reconcileCatalog = true)
+            val result = engine.runSyncCycle(sfUrl, sfToken, reconcileCatalog = true)
             if (result.isSuccess) {
                 val syncResult = result.getOrThrow()
-                val isOffline = orchestrator.syncProgress.value.lastSummary == "Storefront offline"
+                val isOffline = engine.syncProgress.value.lastSummary == "Storefront offline"
                 val msg = if (isOffline) {
                     "Storefront is currently offline."
                 } else {

@@ -30,6 +30,7 @@ import org.edranor.omnix.backoffice.server.BackofficeLocalApiServer
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.storefront.domain.LocalBackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.util.BackofficeLogger
 import org.edranor.omnix.backoffice.util.getOrWarn
@@ -53,6 +54,7 @@ class BackofficeServiceHost private constructor(
     val backupManager: SqliteDatabaseBackupManager?,
     val apiClient: StorefrontApiClient,
     val orchestrator: StorefrontSyncOrchestrator,
+    val engine: LocalBackofficeEngine,
     val localServer: BackofficeLocalApiServer,
     val localServerStarted: Boolean,
 ) : AutoCloseable {
@@ -161,6 +163,14 @@ class BackofficeServiceHost private constructor(
                 )
             }
 
+            val engine = LocalBackofficeEngine(
+                repository = repository,
+                warehouseGateway = warehouseGateway,
+                apiClient = apiClient,
+                orchestrator = orchestrator,
+                backupController = backupManager,
+            )
+
             val host = BackofficeServiceHost(
                 config = config,
                 backgroundScope = backgroundScope,
@@ -170,6 +180,7 @@ class BackofficeServiceHost private constructor(
                 backupManager = backupManager,
                 apiClient = apiClient,
                 orchestrator = orchestrator,
+                engine = engine,
                 localServer = localServer,
                 localServerStarted = localServerStartResult.isSuccess,
             )

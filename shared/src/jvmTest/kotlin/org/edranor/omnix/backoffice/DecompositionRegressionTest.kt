@@ -539,7 +539,7 @@ class DecompositionRegressionTest : DecompositionRegressionTestBase() {
             File(sharedRoot, "commonMain/kotlin"),
             File(sharedRoot, "jvmMain/kotlin"),
         )
-        val directCallPattern = Regex("""repository\.(saveListing|saveReservation|saveInquiry)\(\s*+(?!Save(Listing|Reservation|Inquiry)Params)""")
+        val directCallPattern = Regex("""repository\.(saveListing|saveReservation|saveInquiry)\(\s*+(?!Save(Listing|Reservation|Inquiry)Params|params\s*\))""")
         val settingsCallPattern = Regex("""\.(saveTemplateSettings|saveConnectivitySettings)\(\s*+(?!Save(Template|Connectivity)SettingsParams\b|(params|templateDraft)\s*[,)]|params\s*=)""")
         val offending = mutableListOf<String>()
         for (root in prodRoots) {

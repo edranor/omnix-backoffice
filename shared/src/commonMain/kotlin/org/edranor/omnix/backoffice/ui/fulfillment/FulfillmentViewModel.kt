@@ -38,19 +38,12 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
-import org.edranor.omnix.backoffice.storefront.data.SaveReservationParams
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
-import org.edranor.omnix.backoffice.storefront.data.toDomain
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeInquiry
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeReservation
-import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails
-import org.edranor.omnix.backoffice.storefront.domain.ListingLifecycleCoordinator
-import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
-import org.edranor.omnix.backoffice.storefront.domain.ListingPricing
-import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto
+import org.edranor.omnix.backoffice.storefront.domain.LocalBackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
-import org.edranor.omnix.backoffice.storefront.domain.UnifiedOrderAggregator
-import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontOrderRequest
 import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
 import org.edranor.omnix.backoffice.platform.BackofficeCloseable
 import org.edranor.omnix.backoffice.platform.PlatformTime
@@ -60,32 +53,41 @@ import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 import kotlin.random.Random
 
 class FulfillmentViewModel(
-    private val repository: BackofficeRepository,
-    private val warehouseGateway: WarehouseGateway,
-    private val apiClient: StorefrontApiClient,
+    private val engine: BackofficeEngine,
     private val documentPrinter: DocumentPrinter? = null,
-    private val orchestrator: StorefrontSyncOrchestrator? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
 ) : BackofficeCloseable {
+
+    constructor(
+        repository: BackofficeRepository,
+        warehouseGateway: WarehouseGateway,
+        apiClient: StorefrontApiClient,
+        documentPrinter: DocumentPrinter? = null,
+        orchestrator: StorefrontSyncOrchestrator? = null,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
+    ) : this(
+        engine = LocalBackofficeEngine(
+            repository = repository,
+            warehouseGateway = warehouseGateway,
+            apiClient = apiClient,
+            orchestrator = orchestrator,
+        ),
+        documentPrinter = documentPrinter,
+        ioDispatcher = ioDispatcher,
+        scope = scope,
+    )
+
     override fun close() {
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
     private val json = BackofficeJson.Default
-    internal val lifecycleCoordinator = ListingLifecycleCoordinator(
-        repository = repository,
-        warehouseGateway = warehouseGateway,
-        apiClient = apiClient,
-        json = json,
-    )
-    internal val orderAggregator = UnifiedOrderAggregator(repository)
     private val _uiState = MutableStateFlow(FulfillmentUiState())
     val uiState: StateFlow<FulfillmentUiState> = _uiState.asStateFlow()
 
     internal val reservationCoordinator = FulfillmentReservationCoordinator(
-        repository = repository,
-        apiClient = apiClient,
-        lifecycleCoordinator = lifecycleCoordinator,
+        engine = engine,
         json = json,
         uiState = _uiState,
         scope = scope,
@@ -94,9 +96,7 @@ class FulfillmentViewModel(
     )
 
     internal val documentCoordinator = FulfillmentDocumentCoordinator(
-        repository = repository,
-        warehouseGateway = warehouseGateway,
-        apiClient = apiClient,
+        engine = engine,
         documentPrinter = documentPrinter,
         json = json,
         scope = scope,
@@ -147,33 +147,24 @@ class FulfillmentViewModel(
     fun syncAndLoad() {
         loadData()
         scope.launch {
-            val sfUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
-            val sfToken = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
+            val sfUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+            val sfToken = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
             if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank()) {
-                if (repository.getSetting(BackofficeSettingKeys.STOREFRONT_NAME).isNullOrBlank()) {
+                if (engine.getSetting(BackofficeSettingKeys.STOREFRONT_NAME).isNullOrBlank()) {
                     org.edranor.omnix.backoffice.util.runCatchingNonFatal("FulfillmentViewModel", "Failed to preload storefront config during refresh", Unit) {
-                        val config = apiClient.getStorefrontConfig(sfUrl, sfToken)
+                        val config = engine.getStorefrontConfig(sfUrl, sfToken)
                             .getOrWarn("FulfillmentViewModel", "Failed to preload storefront config")
                         if (config != null) {
-                            repository.setSetting(BackofficeSettingKeys.STOREFRONT_NAME, config.branding.storeName)
-                            repository.setSetting(BackofficeSettingKeys.STOREFRONT_TAGLINE, config.branding.tagline)
+                            engine.setSetting(BackofficeSettingKeys.STOREFRONT_NAME, config.branding.storeName)
+                            engine.setSetting(BackofficeSettingKeys.STOREFRONT_TAGLINE, config.branding.tagline)
                         }
                     }
                 }
-                val polled = orchestrator?.eventProcessor?.pollSyncUpdates(sfUrl, sfToken)?.getOrDefault(0) ?: 0
+                val polled = engine.pollSyncUpdates(sfUrl, sfToken).getOrDefault(0)
                 val isLoopback = sfUrl.contains("127.0.0.1") || sfUrl.contains("localhost")
                 var remoteOrdersUpdated = false
                 if (!isLoopback) {
-                    val ordersRes = if (orchestrator != null) {
-                        orchestrator.masterMirrorService.refreshOrders(sfUrl, sfToken)
-                    } else {
-                        apiClient.getOrders(sfUrl, sfToken).also { r ->
-                            if (r.isSuccess) {
-                                repository.upsertStorefrontOrders(r.getOrThrow())
-                            }
-                        }
-                    }
-                    remoteOrdersUpdated = ordersRes.isSuccess
+                    remoteOrdersUpdated = engine.refreshRemoteOrders(sfUrl, sfToken).isSuccess
                 }
                 if (polled > 0 || remoteOrdersUpdated) {
                     loadData()
@@ -187,14 +178,14 @@ class FulfillmentViewModel(
             if (_uiState.value.reservations.isEmpty() && _uiState.value.inquiries.isEmpty()) {
                 _uiState.update { it.copy(isLoading = true) }
             }
-            val inquiries = repository.getAllInquiries().map { it.toDomain() }
-            val localReservations = repository.getAllReservations()
-            val mergedReservations = orderAggregator.mergeReservationsWithMirrorAndArchive(
+            val inquiries = engine.getAllInquiries()
+            val localReservations = engine.getAllReservations()
+            val mergedReservations = engine.mergeReservationsWithMirrorAndArchive(
                 localReservations = localReservations,
-                mirroredOrders = repository.getAllStorefrontOrders(),
-            ).map { it.toDomain() }
+                mirroredOrders = engine.getAllStorefrontOrders(),
+            )
             val reservationGroups = buildReservationGroups(mergedReservations)
-            val shippingOptions = repository.getShippingRateOptions()
+            val shippingOptions = engine.getShippingRateOptions()
 
             _uiState.update { current ->
                 val currentSelInquiry = current.selectedInquiry
@@ -284,10 +275,10 @@ class FulfillmentViewModel(
             val itemId = inquiry.inventoryItemId
             val sku = inquiry.sku
             val itemSummary = if (!itemId.isNullOrBlank()) {
-                warehouseGateway.getItemById(itemId)
+                engine.getWarehouseItemById(itemId)
             } else if (!sku.isNullOrBlank()) {
-                val listing = repository.getListingBySku(sku)
-                if (listing != null) warehouseGateway.getItemById(listing.inventory_item_id) else null
+                val listing = engine.getListingBySku(sku)
+                if (listing != null) engine.getWarehouseItemById(listing.inventoryItemId) else null
             } else null
 
             val isReserved = checkIsItemReserved(inquiry, itemSummary)
@@ -342,12 +333,12 @@ class FulfillmentViewModel(
 
         // 4. BackOffice listing status
         val listing = if (itemId != null) {
-            repository.getListing(itemId)
+            engine.getListing(itemId)
         } else if (sku != null) {
-            repository.getListingBySku(sku)
+            engine.getListingBySku(sku)
         } else null
 
-        val listingStatus = BackofficeListingStatus.fromRaw(listing?.listing_status)
+        val listingStatus = BackofficeListingStatus.fromRaw(listing?.listingStatus)
         if (listingStatus == BackofficeListingStatus.RESERVED || listingStatus == BackofficeListingStatus.SOLD) {
             return true
         }
@@ -357,8 +348,8 @@ class FulfillmentViewModel(
 
     fun saveInquiryNotes(inquiryId: String, notes: String) {
         scope.launch {
-            val inquiry = repository.getInquiry(inquiryId) ?: return@launch
-            repository.updateInquiryStatus(
+            val inquiry = engine.getInquiry(inquiryId) ?: return@launch
+            engine.updateInquiryStatus(
                 inquiryId = inquiryId,
                 status = inquiry.status,
                 sellerReplyNotes = notes,
@@ -370,11 +361,11 @@ class FulfillmentViewModel(
 
     fun updateInquiryStatus(inquiryId: String, newStatus: String) {
         scope.launch {
-            val inquiry = repository.getInquiry(inquiryId) ?: return@launch
-            repository.updateInquiryStatus(
+            val inquiry = engine.getInquiry(inquiryId) ?: return@launch
+            engine.updateInquiryStatus(
                 inquiryId = inquiryId,
                 status = newStatus,
-                sellerReplyNotes = inquiry.seller_reply_notes,
+                sellerReplyNotes = inquiry.sellerReplyNotes,
             )
             loadData()
             _uiState.update { it.copy(feedbackMessage = "Enquiry status updated to $newStatus.") }
@@ -391,10 +382,10 @@ class FulfillmentViewModel(
             val itemId = inquiry.inventoryItemId
             val sku = inquiry.sku
             val itemSummary = if (!itemId.isNullOrBlank()) {
-                warehouseGateway.getItemById(itemId)
+                engine.getWarehouseItemById(itemId)
             } else if (!sku.isNullOrBlank()) {
-                val listing = repository.getListingBySku(sku)
-                if (listing != null) warehouseGateway.getItemById(listing.inventory_item_id) else null
+                val listing = engine.getListingBySku(sku)
+                if (listing != null) engine.getWarehouseItemById(listing.inventoryItemId) else null
             } else null
 
             if (checkIsItemReserved(inquiry, itemSummary)) {

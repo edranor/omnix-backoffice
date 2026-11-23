@@ -25,17 +25,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import org.edranor.omnix.backoffice.storefront.domain.ListingLifecycleCoordinator
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.ListingPublishOutcome
 import org.edranor.omnix.backoffice.storefront.domain.ListingValidationFailureKind
 import org.edranor.omnix.backoffice.storefront.domain.WarehouseItemStatus
-import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 import org.edranor.omnix.backoffice.warehouse.WarehouseValidationFix
 
 internal class ListingsPublishCoordinator(
-    private val warehouseGateway: WarehouseGateway,
-    private val lifecycleCoordinator: ListingLifecycleCoordinator,
+    private val engine: BackofficeEngine,
     private val uiState: MutableStateFlow<ListingsUiState>,
     private val ioDispatcher: CoroutineDispatcher,
     private val scope: CoroutineScope,
@@ -62,7 +60,7 @@ internal class ListingsPublishCoordinator(
         }
 
         try {
-            val outcome = lifecycleCoordinator.publishWarehouseItem(
+            val outcome = engine.publishWarehouseItem(
                 org.edranor.omnix.backoffice.storefront.domain.PublishWarehouseItemRequest(
                     item = item,
                     askingPriceOverride = askingPrice,
@@ -122,8 +120,8 @@ internal class ListingsPublishCoordinator(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            warehouseGateway.markItemStatus(item.inventoryItemId, WarehouseItemStatus.FOR_SALE_INVALID.name)
-            warehouseGateway.addProvenanceNote(
+            engine.markWarehouseItemStatus(item.inventoryItemId, WarehouseItemStatus.FOR_SALE_INVALID.name)
+            engine.addWarehouseProvenanceNote(
                 inventoryItemId = item.inventoryItemId,
                 note = "Publishing error: ${e.message}",
                 title = "Publishing Pipeline Error",
@@ -154,8 +152,8 @@ internal class ListingsPublishCoordinator(
     ) {
         scope.launch(ioDispatcher) {
             uiState.update { it.copy(isLoading = true) }
-            warehouseGateway.applyValidationFixes(fix)
-            val refreshed = warehouseGateway.getItemById(item.inventoryItemId)
+            engine.applyWarehouseValidationFixes(fix)
+            val refreshed = engine.getWarehouseItemById(item.inventoryItemId)
                 ?: item.copy(
                     title = fix.title?.takeIf { it.isNotBlank() } ?: item.title,
                     countryName = fix.countryName?.takeIf { it.isNotBlank() } ?: item.countryName,
@@ -184,8 +182,8 @@ internal class ListingsPublishCoordinator(
     fun dismissToOwned(inventoryItemId: String) {
         scope.launch(ioDispatcher) {
             uiState.update { it.copy(isLoading = true) }
-            warehouseGateway.markItemStatus(inventoryItemId, WarehouseItemStatus.OWNED.name)
-            warehouseGateway.addProvenanceNote(
+            engine.markWarehouseItemStatus(inventoryItemId, WarehouseItemStatus.OWNED.name)
+            engine.addWarehouseProvenanceNote(
                 inventoryItemId = inventoryItemId,
                 note = "Validation exception dismissed: Item returned to Owned inventory status.",
                 title = "Validation Exception Dismissed",
@@ -207,8 +205,8 @@ internal class ListingsPublishCoordinator(
             if (ids.isEmpty()) return@launch
             uiState.update { it.copy(isLoading = true) }
             for (id in ids) {
-                warehouseGateway.markItemStatus(id, WarehouseItemStatus.OWNED.name)
-                warehouseGateway.addProvenanceNote(
+                engine.markWarehouseItemStatus(id, WarehouseItemStatus.OWNED.name)
+                engine.addWarehouseProvenanceNote(
                     inventoryItemId = id,
                     note = "Validation exception dismissed in bulk: Item returned to Owned inventory status.",
                     title = "Validation Exception Dismissed",
@@ -236,7 +234,7 @@ internal class ListingsPublishCoordinator(
                 stateSnapshot.selectedItemIds.contains(it.inventoryItemId)
             }
 
-            val allowZeroPrice = lifecycleCoordinator.isZeroPriceAllowed()
+            val allowZeroPrice = engine.isZeroPriceAllowed()
             var count = 0
             var skipped = 0
             for (item in selectedItems) {

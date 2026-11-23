@@ -8,20 +8,16 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
-import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
-import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeInquiry
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeReservation
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipData
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipLineItem
 import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontOrderRequest
 import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
-import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 
 internal class FulfillmentDocumentCoordinator(
-    private val repository: BackofficeRepository,
-    private val warehouseGateway: WarehouseGateway,
-    private val apiClient: StorefrontApiClient,
+    private val engine: BackofficeEngine,
     private val documentPrinter: DocumentPrinter?,
     private val json: Json,
     private val scope: CoroutineScope,
@@ -33,13 +29,13 @@ internal class FulfillmentDocumentCoordinator(
         reservations: List<BackofficeReservation>,
     ): Map<String, org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary> {
         val itemIds = reservations.map { it.inventoryItemId }.filter { it.isNotBlank() }.distinct()
-        if (itemIds.isEmpty() || !warehouseGateway.isAvailable()) return emptyMap()
+        if (itemIds.isEmpty() || !engine.isWarehouseAvailable()) return emptyMap()
         return org.edranor.omnix.backoffice.util.runCatchingNonFatal(
             "FulfillmentDocuments",
             "Failed to batch-load ${itemIds.size} warehouse item(s) for document generation",
             emptyMap(),
         ) {
-            warehouseGateway.getItemsByIds(itemIds)
+            engine.getWarehouseItemsByIds(itemIds)
         }
     }
 
@@ -74,8 +70,8 @@ internal class FulfillmentDocumentCoordinator(
             )
 
             if (documentPrinter != null) {
-                val docPrinterSetting = repository.getSetting(BackofficeSettingKeys.PRINTER_DOCUMENT)
-                val isDirect = repository.getSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE)?.uppercase() == "DIRECT"
+                val docPrinterSetting = engine.getSetting(BackofficeSettingKeys.PRINTER_DOCUMENT)
+                val isDirect = engine.getSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE)?.uppercase() == "DIRECT"
                 val ok = documentPrinter.printDocumentPdf(orderData, docPrinterSetting, isDirect)
                 if (ok) {
                     val msg = if (isDirect && !docPrinterSetting.isNullOrBlank() && docPrinterSetting != "PDF_VIEWER") {
@@ -127,15 +123,15 @@ internal class FulfillmentDocumentCoordinator(
                 deliveryMethod = deliveryMethod,
             )
 
-            val invoicePrefix = repository.getSetting(BackofficeSettingKeys.INVOICE_PREFIX) ?: "INV-"
-            val dueDays = repository.getSetting(BackofficeSettingKeys.INVOICE_DUE_DAYS)?.toIntOrNull() ?: 7
-            val vatNumber = repository.getSetting(BackofficeSettingKeys.INVOICE_VAT_NUMBER)?.takeIf { it.isNotBlank() }
-            val bankName = repository.getSetting(BackofficeSettingKeys.INVOICE_BANK_NAME) ?: ""
-            val accountName = repository.getSetting(BackofficeSettingKeys.INVOICE_BANK_ACCOUNT_NAME) ?: ""
-            val sortCode = repository.getSetting(BackofficeSettingKeys.INVOICE_BANK_SORT_CODE) ?: ""
-            val accountNumber = repository.getSetting(BackofficeSettingKeys.INVOICE_BANK_ACCOUNT_NUMBER) ?: ""
-            val iban = repository.getSetting(BackofficeSettingKeys.INVOICE_BANK_IBAN) ?: ""
-            val footerNote = repository.getSetting(BackofficeSettingKeys.INVOICE_FOOTER_NOTE)
+            val invoicePrefix = engine.getSetting(BackofficeSettingKeys.INVOICE_PREFIX) ?: "INV-"
+            val dueDays = engine.getSetting(BackofficeSettingKeys.INVOICE_DUE_DAYS)?.toIntOrNull() ?: 7
+            val vatNumber = engine.getSetting(BackofficeSettingKeys.INVOICE_VAT_NUMBER)?.takeIf { it.isNotBlank() }
+            val bankName = engine.getSetting(BackofficeSettingKeys.INVOICE_BANK_NAME) ?: ""
+            val accountName = engine.getSetting(BackofficeSettingKeys.INVOICE_BANK_ACCOUNT_NAME) ?: ""
+            val sortCode = engine.getSetting(BackofficeSettingKeys.INVOICE_BANK_SORT_CODE) ?: ""
+            val accountNumber = engine.getSetting(BackofficeSettingKeys.INVOICE_BANK_ACCOUNT_NUMBER) ?: ""
+            val iban = engine.getSetting(BackofficeSettingKeys.INVOICE_BANK_IBAN) ?: ""
+            val footerNote = engine.getSetting(BackofficeSettingKeys.INVOICE_FOOTER_NOTE)
 
             val bankDetails = buildString {
                 if (bankName.isNotBlank()) append("Bank: $bankName\n")
@@ -162,9 +158,9 @@ internal class FulfillmentDocumentCoordinator(
             var printedOk = true
             if (openPdf) {
                 if (documentPrinter != null) {
-                    val invoicePrinterSetting = repository.getSetting(BackofficeSettingKeys.PRINTER_INVOICE).takeIf { !it.isNullOrBlank() && it != "SYSTEM_DEFAULT" }
-                        ?: repository.getSetting(BackofficeSettingKeys.PRINTER_DOCUMENT)
-                    val isDirect = repository.getSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE)?.uppercase() == "DIRECT"
+                    val invoicePrinterSetting = engine.getSetting(BackofficeSettingKeys.PRINTER_INVOICE).takeIf { !it.isNullOrBlank() && it != "SYSTEM_DEFAULT" }
+                        ?: engine.getSetting(BackofficeSettingKeys.PRINTER_DOCUMENT)
+                    val isDirect = engine.getSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE)?.uppercase() == "DIRECT"
                     printedOk = documentPrinter.printInvoicePdf(invoiceOrderData, invoicePrinterSetting, isDirect)
                 } else {
                     printedOk = false
@@ -175,11 +171,11 @@ internal class FulfillmentDocumentCoordinator(
             var emailWarning: String? = null
             if (sendEmailToBuyer) {
                 val cleanOrderRef = orderRef.removePrefix("REF-")
-                val sfUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
-                val sfToken = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
+                val sfUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+                val sfToken = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
                 if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && cleanOrderRef.startsWith("ORD-", ignoreCase = true)) {
                     try {
-                        val resp = apiClient.updateOrder(
+                        val resp = engine.updateRemoteOrder(
                             baseUrl = sfUrl,
                             token = sfToken,
                             request = UpdateStorefrontOrderRequest(
@@ -205,7 +201,7 @@ internal class FulfillmentDocumentCoordinator(
                 val curNotes = res.notes ?: ""
                 if (!curNotes.contains("[Invoice $invNumber")) {
                     val newNotes = if (curNotes.isBlank()) noteEntry else "$curNotes $noteEntry"
-                    repository.updateReservationStatus(
+                    engine.updateReservationStatus(
                         reservationId = res.reservationId,
                         status = res.status,
                         completedAt = res.completedAt,
@@ -262,8 +258,8 @@ internal class FulfillmentDocumentCoordinator(
             )
 
             if (documentPrinter != null) {
-                val docPrinterSetting = repository.getSetting(BackofficeSettingKeys.PRINTER_DOCUMENT)
-                val isDirect = repository.getSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE)?.uppercase() == "DIRECT"
+                val docPrinterSetting = engine.getSetting(BackofficeSettingKeys.PRINTER_DOCUMENT)
+                val isDirect = engine.getSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE)?.uppercase() == "DIRECT"
                 val ok = documentPrinter.printPickingListPdf(orderData, docPrinterSetting, isDirect)
                 if (ok) {
                     val msg = if (isDirect && !docPrinterSetting.isNullOrBlank() && docPrinterSetting != "PDF_VIEWER") {
@@ -321,8 +317,8 @@ internal class FulfillmentDocumentCoordinator(
 
             val totalItems = ordersData.sumOf { it.effectiveLineItems.size }
             if (documentPrinter != null) {
-                val docPrinterSetting = repository.getSetting(BackofficeSettingKeys.PRINTER_DOCUMENT)
-                val isDirect = repository.getSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE)?.uppercase() == "DIRECT"
+                val docPrinterSetting = engine.getSetting(BackofficeSettingKeys.PRINTER_DOCUMENT)
+                val isDirect = engine.getSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE)?.uppercase() == "DIRECT"
                 val ok = documentPrinter.printBatchPickingListPdf(ordersData, docPrinterSetting, isDirect)
                 if (ok) {
                     val msg = if (isDirect && !docPrinterSetting.isNullOrBlank() && docPrinterSetting != "PDF_VIEWER") {
@@ -371,8 +367,8 @@ internal class FulfillmentDocumentCoordinator(
             )
 
             if (documentPrinter != null) {
-                val labelPrinterSetting = repository.getSetting(BackofficeSettingKeys.PRINTER_LABEL)
-                val isDirect = repository.getSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE)?.uppercase() == "DIRECT"
+                val labelPrinterSetting = engine.getSetting(BackofficeSettingKeys.PRINTER_LABEL)
+                val isDirect = engine.getSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE)?.uppercase() == "DIRECT"
                 val ok = documentPrinter.printShippingLabel(orderData, labelPrinterSetting, isDirect)
                 if (ok) {
                     val msg = if (isDirect && !labelPrinterSetting.isNullOrBlank() && labelPrinterSetting != "PDF_VIEWER") {
@@ -399,30 +395,30 @@ internal class FulfillmentDocumentCoordinator(
         isPaid: Boolean,
         deliveryMethod: String?,
     ): OrderSlipData {
-        val returnEnabled = repository.getBooleanSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.SHIPPING_LABEL_RETURN_ENABLED, true)
-        val returnName = repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.SHIPPING_LABEL_RETURN_NAME)?.takeIf { it.isNotBlank() }
-            ?: repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.STOREFRONT_NAME)
+        val returnEnabled = engine.getBooleanSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.SHIPPING_LABEL_RETURN_ENABLED, true)
+        val returnName = engine.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.SHIPPING_LABEL_RETURN_NAME)?.takeIf { it.isNotBlank() }
+            ?: engine.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.STOREFRONT_NAME)
             ?: org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME
-        val returnAddress = repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.SHIPPING_LABEL_RETURN_ADDRESS)?.takeIf { it.isNotBlank() }
-            ?: repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.SELLER_POSTAL_ADDRESS)
+        val returnAddress = engine.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.SHIPPING_LABEL_RETURN_ADDRESS)?.takeIf { it.isNotBlank() }
+            ?: engine.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.SELLER_POSTAL_ADDRESS)
             ?: org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.RETURN_ADDRESS
-        val labelFooterNote = repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.SHIPPING_LABEL_FOOTER_NOTE)
+        val labelFooterNote = engine.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.SHIPPING_LABEL_FOOTER_NOTE)
             ?: org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.SHIPPING_LABEL_FOOTER_NOTE
-        val printOrderRef = repository.getBooleanSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.SHIPPING_LABEL_PRINT_ORDER_REF, true)
+        val printOrderRef = engine.getBooleanSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.SHIPPING_LABEL_PRINT_ORDER_REF, true)
 
-        val slipHeader = repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.PACKING_SLIP_HEADER)?.takeIf { it.isNotBlank() }
-            ?: repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.STOREFRONT_NAME)
+        val slipHeader = engine.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.PACKING_SLIP_HEADER)?.takeIf { it.isNotBlank() }
+            ?: engine.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.STOREFRONT_NAME)
             ?: org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME
-        val slipTagline = repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.PACKING_SLIP_TAGLINE)?.takeIf { it.isNotBlank() }
-            ?: repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.STOREFRONT_TAGLINE)
+        val slipTagline = engine.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.PACKING_SLIP_TAGLINE)?.takeIf { it.isNotBlank() }
+            ?: engine.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.STOREFRONT_TAGLINE)
             ?: org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_TAGLINE
-        val slipInstructions = repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.PACKING_SLIP_INSTRUCTIONS)?.takeIf { it.isNotBlank() }
-            ?: repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.SELLER_PAYMENT_INSTRUCTIONS)
+        val slipInstructions = engine.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.PACKING_SLIP_INSTRUCTIONS)?.takeIf { it.isNotBlank() }
+            ?: engine.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.SELLER_PAYMENT_INSTRUCTIONS)
             ?: org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.PACKING_SLIP_INSTRUCTIONS
-        val slipFooterNote = repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.PACKING_SLIP_FOOTER_NOTE)
+        val slipFooterNote = engine.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.PACKING_SLIP_FOOTER_NOTE)
             ?: org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.PACKING_SLIP_FOOTER_NOTE
-        val remittanceHoldsOnly = repository.getBooleanSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.PACKING_SLIP_REMITTANCE_HOLDS_ONLY, true)
-        val showTaxOnSlip = repository.getBooleanSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.PACKING_SLIP_SHOW_TAX, false)
+        val remittanceHoldsOnly = engine.getBooleanSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.PACKING_SLIP_REMITTANCE_HOLDS_ONLY, true)
+        val showTaxOnSlip = engine.getBooleanSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.PACKING_SLIP_SHOW_TAX, false)
 
         return OrderSlipData(
             storeName = slipHeader,
@@ -461,9 +457,9 @@ internal class FulfillmentDocumentCoordinator(
         sku: String?,
         itemTitle: String?,
     ): String {
-        val storeName = repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.STOREFRONT_NAME)
+        val storeName = engine.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.STOREFRONT_NAME)
             ?: org.edranor.omnix.backoffice.storefront.data.MerchantDefaults.STORE_NAME
-        val emailTemplates = repository.loadEmailTemplatesConfig()
+        val emailTemplates = engine.loadEmailTemplatesConfig()
         val rawSubjectTpl = emailTemplates.enquiryReplySubject
         val rawBodyTpl = emailTemplates.enquiryReplyBody
 
@@ -498,7 +494,7 @@ internal class FulfillmentDocumentCoordinator(
     fun resolveInquiryDisplayRef(inquiry: BackofficeInquiry): String {
         inquiry.sku?.takeIf { it.isNotBlank() }?.let { return it }
         val itemId = inquiry.inventoryItemId?.takeIf { it.isNotBlank() } ?: return "item"
-        val listing = repository.getListing(itemId)
+        val listing = engine.getListing(itemId)
         return listing?.sku?.takeIf { it.isNotBlank() }
             ?: listing?.toDerivedDescription(json)
             ?: "item"

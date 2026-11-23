@@ -599,4 +599,41 @@ class ArchitectureBoundaryAndInfraTest {
             "UI files must use pure domain models instead of SQLDelight generated database rows:\n${offending.joinToString("\n")}",
         )
     }
+
+    @Test
+    fun `runtime storefront and BackofficeAppSession have zero Compose imports`() {
+        val sharedRoot = listOf(File("src"), File("shared/src"))
+            .firstOrNull { it.exists() && it.isDirectory }
+            ?: error("Could not locate shared/src directory from ${File("").absolutePath}")
+
+        val targets = listOf(
+            "commonMain/kotlin/org/edranor/omnix/backoffice/storefront",
+            "jvmMain/kotlin/org/edranor/omnix/backoffice/runtime",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/BackofficeAppSession.kt",
+        )
+        val offending = mutableListOf<String>()
+        targets.forEach { rel ->
+            val targetFile = File(sharedRoot, rel)
+            if (targetFile.exists()) {
+                val files = if (targetFile.isDirectory) {
+                    targetFile.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+                } else {
+                    listOf(targetFile)
+                }
+                files.forEach { file ->
+                    file.readLines().forEachIndexed { idx, line ->
+                        val trimmed = line.trim()
+                        if (trimmed.startsWith("import androidx.compose.")) {
+                            offending += "${file.relativeTo(sharedRoot).path}:${idx + 1}: $trimmed"
+                        }
+                    }
+                }
+            }
+        }
+
+        assertTrue(
+            offending.isEmpty(),
+            "Headless engine, runtime, and BackofficeAppSession must not depend on Compose:\n${offending.joinToString("\n")}",
+        )
+    }
 }
