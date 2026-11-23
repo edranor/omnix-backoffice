@@ -7,17 +7,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
-import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import org.edranor.omnix.backoffice.storefront.data.MerchantDefaults
-import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.EmailTemplatesConfig
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipData
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipLineItem
 
 internal class SettingsTemplatesAndPrintCoordinator(
-    private val repository: BackofficeRepository,
-    private val apiClient: StorefrontApiClient,
+    private val engine: BackofficeEngine,
     private val documentPrinter: DocumentPrinter?,
     private val scope: CoroutineScope,
     private val state: MutableStateFlow<PrintersAndTemplatesState>,
@@ -31,10 +29,10 @@ internal class SettingsTemplatesAndPrintCoordinator(
         outputMode: String,
     ) {
         scope.launch {
-            repository.setSetting(BackofficeSettingKeys.PRINTER_DOCUMENT, documentPrinter)
-            repository.setSetting(BackofficeSettingKeys.PRINTER_LABEL, labelPrinter)
-            repository.setSetting(BackofficeSettingKeys.PRINTER_INVOICE, invoicePrinter)
-            repository.setSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE, outputMode)
+            engine.setSetting(BackofficeSettingKeys.PRINTER_DOCUMENT, documentPrinter)
+            engine.setSetting(BackofficeSettingKeys.PRINTER_LABEL, labelPrinter)
+            engine.setSetting(BackofficeSettingKeys.PRINTER_INVOICE, invoicePrinter)
+            engine.setSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE, outputMode)
             state.update {
                 it.copy(
                     documentPrinter = documentPrinter,
@@ -53,15 +51,15 @@ internal class SettingsTemplatesAndPrintCoordinator(
     fun saveInvoiceSettings(params: SaveInvoiceSettingsParams) {
         val dueDays = params.dueDaysText.toIntOrNull() ?: 7
         scope.launch {
-            repository.setSetting(BackofficeSettingKeys.INVOICE_PREFIX, params.prefix.trim())
-            repository.setSetting(BackofficeSettingKeys.INVOICE_DUE_DAYS, dueDays.toString())
-            repository.setSetting(BackofficeSettingKeys.INVOICE_VAT_NUMBER, params.vatNumber.trim())
-            repository.setSetting(BackofficeSettingKeys.INVOICE_BANK_NAME, params.bankName.trim())
-            repository.setSetting(BackofficeSettingKeys.INVOICE_BANK_ACCOUNT_NAME, params.accountName.trim())
-            repository.setSetting(BackofficeSettingKeys.INVOICE_BANK_SORT_CODE, params.sortCode.trim())
-            repository.setSetting(BackofficeSettingKeys.INVOICE_BANK_ACCOUNT_NUMBER, params.accountNumber.trim())
-            repository.setSetting(BackofficeSettingKeys.INVOICE_BANK_IBAN, params.iban.trim())
-            repository.setSetting(BackofficeSettingKeys.INVOICE_FOOTER_NOTE, params.footerNote.trim())
+            engine.setSetting(BackofficeSettingKeys.INVOICE_PREFIX, params.prefix.trim())
+            engine.setSetting(BackofficeSettingKeys.INVOICE_DUE_DAYS, dueDays.toString())
+            engine.setSetting(BackofficeSettingKeys.INVOICE_VAT_NUMBER, params.vatNumber.trim())
+            engine.setSetting(BackofficeSettingKeys.INVOICE_BANK_NAME, params.bankName.trim())
+            engine.setSetting(BackofficeSettingKeys.INVOICE_BANK_ACCOUNT_NAME, params.accountName.trim())
+            engine.setSetting(BackofficeSettingKeys.INVOICE_BANK_SORT_CODE, params.sortCode.trim())
+            engine.setSetting(BackofficeSettingKeys.INVOICE_BANK_ACCOUNT_NUMBER, params.accountNumber.trim())
+            engine.setSetting(BackofficeSettingKeys.INVOICE_BANK_IBAN, params.iban.trim())
+            engine.setSetting(BackofficeSettingKeys.INVOICE_FOOTER_NOTE, params.footerNote.trim())
 
             state.update {
                 it.copy(
@@ -161,24 +159,24 @@ internal class SettingsTemplatesAndPrintCoordinator(
         onSaved: (() -> Unit)? = null,
     ) {
         scope.launch {
-            repository.setSetting(BackofficeSettingKeys.SHIPPING_LABEL_RETURN_ENABLED, params.shippingLabelReturnEnabled.toString())
-            repository.setSetting(BackofficeSettingKeys.SHIPPING_LABEL_RETURN_NAME, params.shippingLabelReturnName.trim())
-            repository.setSetting(BackofficeSettingKeys.SHIPPING_LABEL_RETURN_ADDRESS, params.shippingLabelReturnAddress.trim())
-            repository.setSetting(BackofficeSettingKeys.SHIPPING_LABEL_FOOTER_NOTE, params.shippingLabelFooterNote.trim())
-            repository.setSetting(BackofficeSettingKeys.SHIPPING_LABEL_PRINT_ORDER_REF, params.shippingLabelPrintOrderRef.toString())
+            engine.setSetting(BackofficeSettingKeys.SHIPPING_LABEL_RETURN_ENABLED, params.shippingLabelReturnEnabled.toString())
+            engine.setSetting(BackofficeSettingKeys.SHIPPING_LABEL_RETURN_NAME, params.shippingLabelReturnName.trim())
+            engine.setSetting(BackofficeSettingKeys.SHIPPING_LABEL_RETURN_ADDRESS, params.shippingLabelReturnAddress.trim())
+            engine.setSetting(BackofficeSettingKeys.SHIPPING_LABEL_FOOTER_NOTE, params.shippingLabelFooterNote.trim())
+            engine.setSetting(BackofficeSettingKeys.SHIPPING_LABEL_PRINT_ORDER_REF, params.shippingLabelPrintOrderRef.toString())
 
-            repository.setSetting(BackofficeSettingKeys.PACKING_SLIP_HEADER, params.packingSlipHeader.trim())
-            repository.setSetting(BackofficeSettingKeys.PACKING_SLIP_TAGLINE, params.packingSlipTagline.trim())
-            repository.setSetting(BackofficeSettingKeys.PACKING_SLIP_INSTRUCTIONS, params.packingSlipInstructions.trim())
-            repository.setSetting(BackofficeSettingKeys.PACKING_SLIP_FOOTER_NOTE, params.packingSlipFooterNote.trim())
-            repository.setSetting(BackofficeSettingKeys.PACKING_SLIP_REMITTANCE_HOLDS_ONLY, params.packingSlipRemittanceForHoldsOnly.toString())
-            repository.setSetting(BackofficeSettingKeys.PACKING_SLIP_SHOW_TAX, params.packingSlipShowTax.toString())
+            engine.setSetting(BackofficeSettingKeys.PACKING_SLIP_HEADER, params.packingSlipHeader.trim())
+            engine.setSetting(BackofficeSettingKeys.PACKING_SLIP_TAGLINE, params.packingSlipTagline.trim())
+            engine.setSetting(BackofficeSettingKeys.PACKING_SLIP_INSTRUCTIONS, params.packingSlipInstructions.trim())
+            engine.setSetting(BackofficeSettingKeys.PACKING_SLIP_FOOTER_NOTE, params.packingSlipFooterNote.trim())
+            engine.setSetting(BackofficeSettingKeys.PACKING_SLIP_REMITTANCE_HOLDS_ONLY, params.packingSlipRemittanceForHoldsOnly.toString())
+            engine.setSetting(BackofficeSettingKeys.PACKING_SLIP_SHOW_TAX, params.packingSlipShowTax.toString())
 
             if (params.shippingLabelReturnAddress.isNotBlank()) {
-                repository.setSetting(BackofficeSettingKeys.SELLER_POSTAL_ADDRESS, params.shippingLabelReturnAddress.trim())
+                engine.setSetting(BackofficeSettingKeys.SELLER_POSTAL_ADDRESS, params.shippingLabelReturnAddress.trim())
             }
             if (params.packingSlipInstructions.isNotBlank()) {
-                repository.setSetting(BackofficeSettingKeys.SELLER_PAYMENT_INSTRUCTIONS, params.packingSlipInstructions.trim())
+                engine.setSetting(BackofficeSettingKeys.SELLER_PAYMENT_INSTRUCTIONS, params.packingSlipInstructions.trim())
             }
 
             val templates = EmailTemplatesConfig(
@@ -191,8 +189,8 @@ internal class SettingsTemplatesAndPrintCoordinator(
                 enquiryReplySubject = params.emailEnquirySubject.trim(),
                 enquiryReplyBody = params.emailEnquiryBody,
             )
-            repository.saveEmailTemplatesConfig(templates)
-            val localUpdated = repository.updateStorefrontConfigSnapshot { current ->
+            engine.saveEmailTemplatesConfig(templates)
+            val localUpdated = engine.updateStorefrontConfigSnapshot { current ->
                 current.copy(emailTemplates = templates)
             }
 
@@ -201,10 +199,10 @@ internal class SettingsTemplatesAndPrintCoordinator(
             var remoteWarning: String? = null
             if (sfUrl.isNotBlank() && sfToken.isNotBlank()) {
                 try {
-                    val payloadToPush = if (repository.isStorefrontConfigDirty()) {
+                    val payloadToPush = if (engine.isStorefrontConfigDirty()) {
                         localUpdated
                     } else {
-                        val cfgRes = apiClient.getStorefrontConfig(sfUrl, sfToken)
+                        val cfgRes = engine.getStorefrontConfig(sfUrl, sfToken)
                         if (cfgRes.isSuccess) {
                             cfgRes.getOrThrow().copy(emailTemplates = templates)
                         } else {
@@ -213,25 +211,25 @@ internal class SettingsTemplatesAndPrintCoordinator(
                         }
                     }
                     if (payloadToPush != null) {
-                        val updRes = apiClient.updateStorefrontConfig(sfUrl, sfToken, payloadToPush)
+                        val updRes = engine.updateStorefrontConfig(sfUrl, sfToken, payloadToPush)
                         if (updRes.isSuccess) {
-                            repository.saveStorefrontConfigSnapshot(updRes.getOrThrow())
-                            repository.setStorefrontConfigDirty(false)
+                            engine.saveStorefrontConfigSnapshot(updRes.getOrThrow())
+                            engine.setStorefrontConfigDirty(false)
                         } else {
-                            repository.setStorefrontConfigDirty(true)
+                            engine.setStorefrontConfigDirty(true)
                             remoteWarning = updRes.exceptionOrNull()?.message
                         }
                     } else {
-                        repository.setStorefrontConfigDirty(true)
+                        engine.setStorefrontConfigDirty(true)
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    repository.setStorefrontConfigDirty(true)
+                    engine.setStorefrontConfigDirty(true)
                     remoteWarning = e.message
                 }
             } else {
-                repository.setStorefrontConfigDirty(true)
+                engine.setStorefrontConfigDirty(true)
             }
 
             val warnSuffix = remoteWarning?.takeIf { it.isNotBlank() }?.let { " (Storefront sync warning: $it)" }.orEmpty()

@@ -87,8 +87,11 @@ class BackofficeAppSessionTest {
 
         override suspend fun pollSyncUpdates(baseUrl: String, token: String): Result<Int> = Result.success(0)
         override suspend fun reloadLocalMirrors() {}
+        override fun stopSyncLoop() {}
         override suspend fun stopSyncLoopAndAwait() {}
         override fun startSyncLoop(baseUrlProvider: () -> String?, tokenProvider: () -> String?, intervalMs: Long) {}
+        override suspend fun reconcileCatalog(baseUrl: String, token: String): Result<Int> = Result.success(0)
+        override suspend fun pushSyncHeartbeat(baseUrl: String, token: String, syncStatus: String, lastSummary: String) {}
         override suspend fun restoreStorefrontFromLocalMaster(baseUrl: String, token: String): Result<MasterRestoreSummary> =
             Result.failure(UnsupportedOperationException())
 
@@ -109,6 +112,17 @@ class BackofficeAppSessionTest {
 
         override fun buildOrderReferenceLookup(): UnifiedOrderAggregator.OrderReferenceLookup =
             UnifiedOrderAggregator.OrderReferenceLookup(emptyMap(), emptyMap())
+
+        override fun updateListingStatus(inventoryItemId: String, listingStatus: String, askingPrice: Double, lastSyncedAt: String) {}
+        override suspend fun getRemoteListings(
+            baseUrl: String,
+            token: String,
+            status: String?,
+        ): Result<List<org.edranor.omnix.backoffice.storefront.domain.StorefrontRemoteListing>> = Result.success(emptyList())
+
+        override suspend fun pushRemoteStatusUpdate(
+            request: org.edranor.omnix.backoffice.storefront.domain.PushRemoteStatusUpdateRequest,
+        ): Result<org.edranor.omnix.backoffice.storefront.domain.ListingResponse>? = null
 
         override suspend fun transitionToSold(request: TransitionToSoldRequest): BackofficeListing? = null
         override suspend fun transitionToReserved(request: TransitionToReservedRequest): BackofficeListing? = null
@@ -133,6 +147,16 @@ class BackofficeAppSessionTest {
         override suspend fun clearWarehouseSystemNotes(inventoryItemId: String?): Int = 0
         override suspend fun applyWarehouseValidationFixes(fix: WarehouseValidationFix): Boolean = false
         override suspend fun markWarehouseItemStatus(inventoryItemId: String, status: String) {}
+        override suspend fun updateWarehouseStorefrontTracking(
+            inventoryItemId: String,
+            storefrontListingId: String,
+            sku: String?,
+            status: String,
+            askingPrice: Double?,
+            showcaseUrl: String?,
+        ) {}
+
+        override suspend fun clearAllWarehouseStorefrontTracking(): Int = 0
         override suspend fun isZeroPriceAllowed(): Boolean = false
         override suspend fun publishWarehouseItem(request: PublishWarehouseItemRequest): ListingPublishOutcome =
             ListingPublishOutcome.RemoteRejected("unsupported", isConnectivityFailure = false)
@@ -147,6 +171,7 @@ class BackofficeAppSessionTest {
         override fun getInquiry(inquiryId: String): BackofficeInquiry? = null
         override fun updateInquiryStatus(inquiryId: String, status: String, sellerReplyNotes: String?) {}
         override fun getAllReservations(): List<BackofficeReservation> = emptyList()
+        override fun getReservationForInventoryItem(inventoryItemId: String): BackofficeReservation? = null
         override fun saveReservation(params: SaveReservationParams) {}
         override fun updateReservationStatus(reservationId: String, status: String, completedAt: String?, notes: String?) {}
         override fun updateReservationDispatch(
@@ -176,6 +201,28 @@ class BackofficeAppSessionTest {
         ): Result<Unit> = Result.success(Unit)
 
         override fun getAllStorefrontCustomers(): List<StorefrontCustomerDto> = emptyList()
+        override fun upsertStorefrontCustomers(customers: List<StorefrontCustomerDto>) {}
+        override suspend fun refreshRemoteCustomers(baseUrl: String, token: String): Result<List<StorefrontCustomerDto>> =
+            Result.success(emptyList())
+
+        override suspend fun updateRemoteCustomer(
+            baseUrl: String,
+            token: String,
+            request: org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontCustomerRequest,
+        ): Result<Unit> = Result.success(Unit)
+
+        override suspend fun importOcfArchiveToLocalMirror(
+            rawJson: String,
+        ): org.edranor.omnix.backoffice.storefront.domain.LocalMirrorImportSummary =
+            throw UnsupportedOperationException()
+
+        override suspend fun importOcfArchiveRemote(
+            baseUrl: String,
+            token: String,
+            rawJson: String,
+        ): Result<org.edranor.omnix.backoffice.storefront.domain.OcfMigrationResponse> =
+            Result.failure(UnsupportedOperationException())
+
         override fun getAllStorefrontOrders(): List<StorefrontOrderDto> = emptyList()
         override fun upsertStorefrontOrders(orders: List<StorefrontOrderDto>) {}
         override fun countStorefrontCustomers(): Long = 0L
@@ -183,14 +230,18 @@ class BackofficeAppSessionTest {
         override fun countCmsAssets(): Long = 0L
         override fun getStorefrontConfigSnapshot(): StorefrontConfigPayload? = null
         override fun aggregateStorefrontOrders(
+            mirroredOrders: List<StorefrontOrderDto>?,
             completedOnly: Boolean,
             requireBuyerEmailForReservations: Boolean,
             includeSoldListings: Boolean,
             includeArchiveFile: Boolean,
             truncateDatesToIsoDay: Boolean,
+            baseUrl: String,
         ): List<StorefrontOrderDto> = emptyList()
 
         override fun getSetting(key: String): String? = settings[key]
+        override fun getStringSetting(key: String, defaultValue: String): String = settings[key] ?: defaultValue
+        override fun getIntSetting(key: String, defaultValue: Int): Int = settings[key]?.toIntOrNull() ?: defaultValue
         override fun getBooleanSetting(key: String, defaultValue: Boolean): Boolean =
             settings[key]?.toBooleanStrictOrNull() ?: defaultValue
 
@@ -198,14 +249,126 @@ class BackofficeAppSessionTest {
             settings[key] = value
         }
 
+        override fun runSettingsTransaction(block: () -> Unit) = block()
         override fun isDaemonPaused(): Boolean = false
         override fun isDaemonServiceActive(): Boolean = true
         override fun currentIsoTimestamp(): String = PlatformTime.currentIsoTimestamp()
+        override fun getMinimumBundleValue(): Double = 0.0
+        override fun setMinimumBundleValue(value: Double) {}
         override fun loadEmailTemplatesConfig(): EmailTemplatesConfig = EmailTemplatesConfig()
+        override fun saveEmailTemplatesConfig(config: EmailTemplatesConfig) {}
         override fun getShippingRateOptions(): List<ShippingRateOption> = ShippingRateConfig.defaultShippingRateOptions()
+        override fun setShippingRateOptions(options: List<ShippingRateOption>) {}
+        override fun hasStorefrontConfigSnapshot(): Boolean = false
+        override fun saveStorefrontConfigSnapshot(payload: StorefrontConfigPayload) {}
+        override fun updateStorefrontConfigSnapshot(
+            transform: (StorefrontConfigPayload) -> StorefrontConfigPayload,
+        ): StorefrontConfigPayload = transform(
+            StorefrontConfigPayload(
+                branding = org.edranor.omnix.backoffice.storefront.domain.StorefrontBranding(storeName = "Test Store"),
+                aboutPage = org.edranor.omnix.backoffice.storefront.domain.StorefrontAboutPage(),
+                contactPage = org.edranor.omnix.backoffice.storefront.domain.StorefrontContactPage(),
+                termsPage = org.edranor.omnix.backoffice.storefront.domain.StorefrontTermsPage(),
+            ),
+        )
+
+        override fun isStorefrontConfigDirty(): Boolean = false
+        override fun setStorefrontConfigDirty(dirty: Boolean) {}
+        override suspend fun updateStorefrontConfig(
+            baseUrl: String,
+            token: String,
+            payload: StorefrontConfigPayload,
+        ): Result<StorefrontConfigPayload> = Result.success(payload)
+
+        override suspend fun sendTestEmail(baseUrl: String, token: String, recipient: String): Result<String> =
+            Result.success("Sent")
+
+        override fun getCmsAssetBytes(hash: String): ByteArray? = null
+        override fun saveCmsAsset(hash: String, contentType: String, data: ByteArray) {}
+        override suspend fun fetchRemoteImageBytes(baseUrl: String, pathOrUrl: String): Result<ByteArray> =
+            Result.failure(UnsupportedOperationException())
+
+        override suspend fun uploadRemoteImage(
+            baseUrl: String,
+            token: String,
+            hash: String,
+            bytes: ByteArray,
+            mimeType: String,
+        ): Result<Unit> = Result.success(Unit)
+
+        override fun getPluginsSnapshot(): List<org.edranor.omnix.backoffice.storefront.domain.PluginStateDto> = emptyList()
+        override fun savePluginsSnapshot(plugins: List<org.edranor.omnix.backoffice.storefront.domain.PluginStateDto>) {}
+        override suspend fun getRemotePlugins(
+            baseUrl: String,
+            token: String,
+        ): Result<List<org.edranor.omnix.backoffice.storefront.domain.PluginStateDto>> = Result.success(emptyList())
+
+        override suspend fun updateRemotePlugin(
+            baseUrl: String,
+            token: String,
+            request: org.edranor.omnix.backoffice.storefront.domain.UpdatePluginRequest,
+        ): Result<org.edranor.omnix.backoffice.storefront.domain.PluginStateDto> =
+            Result.failure(UnsupportedOperationException())
+
+        override suspend fun getRemoteVaultStatus(
+            baseUrl: String,
+            token: String,
+        ): Result<org.edranor.omnix.backoffice.storefront.domain.VaultSnapshotStatusDto> =
+            Result.failure(UnsupportedOperationException())
+
+        override suspend fun uploadVaultBackup(
+            baseUrl: String,
+            token: String,
+            encryptedBytes: ByteArray,
+            sha256Hex: String,
+            keyFingerprint: String,
+        ): Result<org.edranor.omnix.backoffice.storefront.domain.VaultUploadResponseDto> =
+            Result.failure(UnsupportedOperationException())
+
+        override suspend fun downloadLatestVaultBackup(baseUrl: String, token: String): Result<ByteArray> =
+            Result.failure(UnsupportedOperationException())
+
+        override suspend fun getApiKeysStatus(
+            baseUrl: String,
+            token: String,
+            ensurePulseKey: Boolean,
+        ): Result<org.edranor.omnix.backoffice.storefront.domain.ApiKeysStatusResponse> =
+            Result.failure(UnsupportedOperationException())
+
+        override suspend fun rotateApiKey(
+            baseUrl: String,
+            token: String,
+            target: String,
+            newKey: String?,
+        ): Result<org.edranor.omnix.backoffice.storefront.domain.RotateApiKeyResponse> =
+            Result.failure(UnsupportedOperationException())
+
+        override suspend fun purgeAllRemoteListings(
+            baseUrl: String,
+            token: String,
+            purge: Boolean,
+            purgeOrders: Boolean,
+            purgeCustomers: Boolean,
+        ): Result<org.edranor.omnix.backoffice.storefront.domain.PurgeListingsResponse> =
+            Result.failure(UnsupportedOperationException())
+
+        override fun clearAllStorefrontRecords() {}
+        override suspend fun exportShopData(
+            options: org.edranor.omnix.backoffice.export.ShopExportOptions,
+        ): org.edranor.omnix.backoffice.export.ShopExportResult = throw UnsupportedOperationException()
+
         override fun loadBackupEncryptionConfig() = null
         override fun saveBackupEncryptionConfig(config: org.edranor.omnix.backoffice.platform.BackupEncryptionConfig) {}
+        override fun setEncryptLocalSnapshots(enabled: Boolean) {}
+        override fun isBackupIncludeWarehouseEnabled(): Boolean = false
+        override fun setBackupIncludeWarehouseEnabled(enabled: Boolean) {}
+        override fun isStorefrontVaultEnabled(): Boolean = false
+        override fun setStorefrontVaultEnabled(enabled: Boolean) {}
+        override fun getVaultLastUploadedEpochMs(): Long? = null
+        override fun recordVaultLastUploadedEpochMs(epochMs: Long) {}
+        override fun recordExternalEncryptedBackupEpochMs(epochMs: Long) {}
         override suspend fun computeCurrentBackupHealth(): BackupHealthSummary? = null
+        override suspend fun computeDetailedBackupHealth(): BackupHealthSummary = BackupHealthSummary()
     }
 
     @After
@@ -291,7 +454,7 @@ class BackofficeAppSessionTest {
     }
 
     @Test
-    fun `fromDependencies wires dashboard listings and fulfillment from standalone engine without orchestrator`() = runTest {
+    fun `fromDependencies wires all 7 ViewModels from standalone engine without concrete backend dependencies`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         Dispatchers.setMain(dispatcher)
         val engine = FakeBackofficeEngine()
@@ -305,6 +468,10 @@ class BackofficeAppSessionTest {
             assertTrue(session.dashboard != null, "Expected DashboardViewModel when standalone BackofficeEngine is provided")
             assertTrue(session.listings != null, "Expected ListingsViewModel when standalone BackofficeEngine is provided")
             assertTrue(session.fulfillment != null, "Expected FulfillmentViewModel when standalone BackofficeEngine is provided")
+            assertTrue(session.customers != null, "Expected CustomersViewModel when standalone BackofficeEngine is provided")
+            assertTrue(session.reports != null, "Expected ReportsViewModel when standalone BackofficeEngine is provided")
+            assertTrue(session.cms != null, "Expected StorefrontCmsViewModel when standalone BackofficeEngine is provided")
+            assertTrue(session.settings != null, "Expected SettingsViewModel when standalone BackofficeEngine is provided")
         } finally {
             session.close()
         }

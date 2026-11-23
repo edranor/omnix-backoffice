@@ -30,12 +30,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
-import org.edranor.omnix.backoffice.storefront.domain.OcfArchiveParser
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
+import org.edranor.omnix.backoffice.storefront.domain.LocalBackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.expandUserHomePath
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontCustomerDto
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
-import org.edranor.omnix.backoffice.storefront.domain.UnifiedOrderAggregator
 import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontCustomerRequest
 import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 import org.edranor.omnix.backoffice.platform.BackofficeCloseable
@@ -61,36 +61,51 @@ data class CustomersUiState(
 }
 
 class CustomersViewModel(
-    private val repository: BackofficeRepository,
-    private val apiClient: StorefrontApiClient,
-    private val orchestrator: StorefrontSyncOrchestrator? = null,
+    private val engine: BackofficeEngine,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
-    private val warehouseGateway: WarehouseGateway? = null,
 ) : BackofficeCloseable {
+
+    constructor(
+        repository: BackofficeRepository,
+        apiClient: StorefrontApiClient,
+        orchestrator: StorefrontSyncOrchestrator? = null,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
+        warehouseGateway: WarehouseGateway? = null,
+    ) : this(
+        engine = LocalBackofficeEngine(
+            repository = repository,
+            warehouseGateway = warehouseGateway,
+            apiClient = apiClient,
+            orchestrator = orchestrator,
+        ),
+        ioDispatcher = ioDispatcher,
+        scope = scope,
+    )
+
     override fun close() {
         kotlinx.coroutines.CancellationException("CustomersViewModel closed").let { scope.coroutineContext[kotlinx.coroutines.Job]?.cancel(it) }
     }
     private val _uiState = MutableStateFlow(CustomersUiState())
     val uiState: StateFlow<CustomersUiState> = _uiState.asStateFlow()
-    internal val orderAggregator = UnifiedOrderAggregator(repository)
 
     init {
         scope.launch {
             runCatchingNonFatal("CustomersViewModel", "Warm up cached customers and orders", Unit) {
-                val savedImportPath = repository.getSetting(BackofficeSettingKeys.OCF_IMPORT_PATH)?.takeIf { it.isNotBlank() }
-                    ?: repository.getSetting(BackofficeSettingKeys.DRUPAL_ARCHIVE_ORDERS_PATH)?.takeIf { it.isNotBlank() }
+                val savedImportPath = engine.getSetting(BackofficeSettingKeys.OCF_IMPORT_PATH)?.takeIf { it.isNotBlank() }
+                    ?: engine.getSetting(BackofficeSettingKeys.DRUPAL_ARCHIVE_ORDERS_PATH)?.takeIf { it.isNotBlank() }
                     ?: ""
                 if (savedImportPath.isNotEmpty()) {
                     _uiState.update { it.copy(ocfImportPath = savedImportPath) }
                 }
-                val cached = repository.getAllStorefrontCustomers()
+                val cached = engine.getAllStorefrontCustomers()
                 if (cached.isNotEmpty()) {
                     applyCustomersList(cached)
                 }
-                val cachedOrders = repository.getAllStorefrontOrders()
+                val cachedOrders = engine.getAllStorefrontOrders()
                 if (cachedOrders.isNotEmpty()) {
-                    val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: ""
+                    val baseUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: ""
                     val mergedOrders = mergeWithLocalAndArchiveOrders(cachedOrders, baseUrl)
                     _uiState.update { current ->
                         current.copy(
@@ -101,9 +116,9 @@ class CustomersViewModel(
                 }
             }
         }
-        if (orchestrator != null) {
-            scope.launch {
-                orchestrator.customers.collect { syncedCustomers ->
+        scope.launch {
+            engine.customers.collect { syncedCustomers ->
+                if (syncedCustomers.isNotEmpty()) {
                     applyCustomersList(syncedCustomers)
                 }
             }
@@ -113,15 +128,15 @@ class CustomersViewModel(
 
     fun loadCustomers() {
         scope.launch {
-            val localCustomers = repository.getAllStorefrontCustomers()
+            val localCustomers = engine.getAllStorefrontCustomers()
             if (localCustomers.isNotEmpty()) {
                 applyCustomersList(localCustomers)
             }
-            val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
-            val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
+            val baseUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+            val token = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
             if (baseUrl.isNullOrBlank() || token.isNullOrBlank()) {
                 val mergedOfflineOrders = mergeWithLocalAndArchiveOrders(
-                    repository.getAllStorefrontOrders(),
+                    engine.getAllStorefrontOrders(),
                     baseUrl.orEmpty(),
                 )
                 _uiState.update { current ->
@@ -134,20 +149,9 @@ class CustomersViewModel(
                 return@launch
             }
             _uiState.update { it.copy(isLoading = true) }
-            val res = if (orchestrator != null) {
-                orchestrator.masterMirrorService.refreshCustomers(baseUrl, token)
-            } else {
-                apiClient.getCustomers(baseUrl, token).also { r ->
-                    if (r.isSuccess) {
-                        repository.upsertStorefrontCustomers(r.getOrThrow())
-                    }
-                }
-            }
-            val ordersRes = apiClient.getOrders(baseUrl, token)
-            if (ordersRes.isSuccess) {
-                repository.upsertStorefrontOrders(ordersRes.getOrThrow())
-            }
-            val mirroredOrders = repository.getAllStorefrontOrders()
+            val res = engine.refreshRemoteCustomers(baseUrl, token)
+            engine.refreshRemoteOrders(baseUrl, token)
+            val mirroredOrders = engine.getAllStorefrontOrders()
             val mergedOrders = mergeWithLocalAndArchiveOrders(mirroredOrders, baseUrl)
             _uiState.update { current ->
                 current.copy(
@@ -156,11 +160,11 @@ class CustomersViewModel(
                 )
             }
             if (res.isSuccess) {
-                val refreshed = repository.getAllStorefrontCustomers().ifEmpty { res.getOrThrow() }
+                val refreshed = engine.getAllStorefrontCustomers().ifEmpty { res.getOrThrow() }
                 applyCustomersList(refreshed)
                 _uiState.update { it.copy(isLoading = false) }
             } else {
-                val fallbackCustomers = repository.getAllStorefrontCustomers()
+                val fallbackCustomers = engine.getAllStorefrontCustomers()
                 if (fallbackCustomers.isNotEmpty()) {
                     applyCustomersList(fallbackCustomers)
                 }
@@ -182,7 +186,7 @@ class CustomersViewModel(
     private fun mergeWithLocalAndArchiveOrders(
         remoteOrders: List<StorefrontOrderDto>,
         baseUrl: String,
-    ): List<StorefrontOrderDto> = orderAggregator.aggregateStorefrontOrders(
+    ): List<StorefrontOrderDto> = engine.aggregateStorefrontOrders(
         mirroredOrders = remoteOrders,
         completedOnly = false,
         requireBuyerEmailForReservations = true,
@@ -286,28 +290,18 @@ class CustomersViewModel(
 
             try {
                 val rawJson = PlatformFiles.readText(targetPath)
-                val existingListingsBySku = repository.getAllListings().associateBy { it.sku }
-                val mirrorSummary = OcfArchiveParser.applyToLocalMirror(
-                    rawJson = rawJson,
-                    warehouseGateway = warehouseGateway,
-                    existingListingsBySku = existingListingsBySku,
-                    existingConfig = repository.getStorefrontConfigSnapshot(),
-                    upsertCustomers = { repository.upsertStorefrontCustomers(it) },
-                    upsertOrders = { repository.upsertStorefrontOrders(it) },
-                    saveConfig = { repository.saveStorefrontConfigSnapshot(it) },
-                )
+                val mirrorSummary = engine.importOcfArchiveToLocalMirror(rawJson)
                 val parsed = mirrorSummary.parsed
-                orchestrator?.reloadLocalMirrors()
-                repository.setSetting(BackofficeSettingKeys.OCF_IMPORT_PATH, absPath)
+                engine.setSetting(BackofficeSettingKeys.OCF_IMPORT_PATH, absPath)
 
-                val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)?.trim().orEmpty()
-                val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)?.trim().orEmpty()
+                val baseUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL)?.trim().orEmpty()
+                val token = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)?.trim().orEmpty()
                 val canPushRemote = baseUrl.isNotBlank() &&
                     !baseUrl.contains("example.com", ignoreCase = true) &&
                     token.isNotBlank()
 
                 if (canPushRemote) {
-                    val remoteRes = apiClient.importOcfArchive(baseUrl, token, rawJson)
+                    val remoteRes = engine.importOcfArchiveRemote(baseUrl, token, rawJson)
                     loadCustomers()
                     if (remoteRes.isFailure) {
                         _uiState.update {
@@ -321,7 +315,7 @@ class CustomersViewModel(
                     }
 
                     val summary = remoteRes.getOrThrow()
-                    orchestrator?.pushSyncHeartbeat(
+                    engine.pushSyncHeartbeat(
                         baseUrl = baseUrl,
                         token = token,
                         syncStatus = "ok",
@@ -360,12 +354,12 @@ class CustomersViewModel(
 
     fun setInvoiceApproval(customer: StorefrontCustomerDto, approved: Boolean) {
         scope.launch {
-            val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
-            val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
+            val baseUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+            val token = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
             if (baseUrl.isNullOrBlank() || token.isNullOrBlank()) return@launch
 
             val isDenial = !approved && customer.invoiceRequested && !customer.invoiceApproved
-            val res = apiClient.updateCustomer(
+            val res = engine.updateRemoteCustomer(
                 baseUrl = baseUrl,
                 token = token,
                 request = UpdateStorefrontCustomerRequest(
@@ -375,7 +369,7 @@ class CustomersViewModel(
                 ),
             )
             if (res.isSuccess) {
-                repository.upsertStorefrontCustomers(
+                engine.upsertStorefrontCustomers(
                     listOf(
                         customer.copy(
                             invoiceApproved = approved,
@@ -409,8 +403,8 @@ class CustomersViewModel(
 
     fun setCustomerBlocked(customer: StorefrontCustomerDto, blocked: Boolean) {
         scope.launch {
-            val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
-            val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
+            val baseUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+            val token = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
             if (baseUrl.isNullOrBlank() || token.isNullOrBlank()) return@launch
 
             val newStatus = if (blocked) {
@@ -418,7 +412,7 @@ class CustomersViewModel(
             } else {
                 org.edranor.omnix.backoffice.storefront.domain.CustomerStatus.ACTIVE.name
             }
-            val res = apiClient.updateCustomer(
+            val res = engine.updateRemoteCustomer(
                 baseUrl = baseUrl,
                 token = token,
                 request = UpdateStorefrontCustomerRequest(
@@ -427,7 +421,7 @@ class CustomersViewModel(
                 ),
             )
             if (res.isSuccess) {
-                repository.upsertStorefrontCustomers(listOf(customer.copy(status = newStatus)))
+                engine.upsertStorefrontCustomers(listOf(customer.copy(status = newStatus)))
                 loadCustomers()
                 _uiState.update {
                     it.copy(
@@ -452,11 +446,11 @@ class CustomersViewModel(
 
     fun saveCustomerNotes(customer: StorefrontCustomerDto, notes: String) {
         scope.launch {
-            val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
-            val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
+            val baseUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+            val token = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
             if (baseUrl.isNullOrBlank() || token.isNullOrBlank()) return@launch
 
-            val res = apiClient.updateCustomer(
+            val res = engine.updateRemoteCustomer(
                 baseUrl = baseUrl,
                 token = token,
                 request = UpdateStorefrontCustomerRequest(
@@ -465,7 +459,7 @@ class CustomersViewModel(
                 ),
             )
             if (res.isSuccess) {
-                repository.upsertStorefrontCustomers(listOf(customer.copy(notes = notes)))
+                engine.upsertStorefrontCustomers(listOf(customer.copy(notes = notes)))
                 loadCustomers()
                 _uiState.update {
                     it.copy(
@@ -496,11 +490,11 @@ class CustomersViewModel(
             return
         }
         scope.launch {
-            val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
-            val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
+            val baseUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+            val token = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
             if (baseUrl.isNullOrBlank() || token.isNullOrBlank()) return@launch
 
-            val res = apiClient.updateCustomer(
+            val res = engine.updateRemoteCustomer(
                 baseUrl = baseUrl,
                 token = token,
                 request = UpdateStorefrontCustomerRequest(

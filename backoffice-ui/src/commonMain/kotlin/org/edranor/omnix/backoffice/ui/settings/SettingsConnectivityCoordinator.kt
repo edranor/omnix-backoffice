@@ -11,21 +11,14 @@ import kotlinx.coroutines.launch
 import org.edranor.omnix.backoffice.platform.BackgroundServiceController
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
 import org.edranor.omnix.backoffice.platform.generateBackupRecoveryPassphrase
-import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
-import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.platform.PlatformCrypto
 import org.edranor.omnix.backoffice.storefront.domain.ApiKeysStatusResponse
-import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
-import org.edranor.omnix.backoffice.util.BackofficeLogger
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.util.runCatchingNonFatal
-import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 
 internal class SettingsConnectivityCoordinator(
-    private val repository: BackofficeRepository,
-    private val warehouseGateway: WarehouseGateway,
-    private val apiClient: StorefrontApiClient,
-    private val orchestrator: StorefrontSyncOrchestrator?,
+    private val engine: BackofficeEngine,
     private val autostartController: BackgroundServiceController?,
     private val backupController: DatabaseBackupController?,
     private val scope: CoroutineScope,
@@ -45,12 +38,12 @@ internal class SettingsConnectivityCoordinator(
 
     suspend fun fetchAndCacheApiKeys(url: String, token: String): ApiKeysStatusResponse? {
         if (url.isBlank() || token.isBlank()) return null
-        val keysStatus = apiClient.getApiKeysStatus(url.trim(), token.trim(), ensurePulseKey = true)
+        val keysStatus = engine.getApiKeysStatus(url.trim(), token.trim(), ensurePulseKey = true)
             .getOrWarn("SettingsConnectivity", "Failed to fetch API keys status")
             ?: return null
         val fetchedPulse = keysStatus.pulseApiKey?.trim()?.takeIf { it.isNotBlank() }
         if (fetchedPulse != null) {
-            repository.setSetting(BackofficeSettingKeys.PULSE_API_KEY, fetchedPulse)
+            engine.setSetting(BackofficeSettingKeys.PULSE_API_KEY, fetchedPulse)
         }
         state.update { current ->
             current.copy(
@@ -64,9 +57,9 @@ internal class SettingsConnectivityCoordinator(
 
     fun validateAndSetDbPath(newPath: String, onChanged: (() -> Unit)? = null) {
         scope.launch {
-            warehouseGateway.setDatabasePath(newPath.trim())
-            val available = warehouseGateway.isAvailable()
-            val dbNames = if (available) warehouseGateway.getResolvedDatabaseNames() else emptyList()
+            engine.setWarehouseDatabasePath(newPath.trim())
+            val available = engine.isWarehouseAvailable()
+            val dbNames = if (available) engine.getWarehouseDatabaseNames() else emptyList()
             state.update {
                 it.copy(
                     warehouseDbPath = newPath.trim(),
@@ -82,7 +75,7 @@ internal class SettingsConnectivityCoordinator(
                 isError = !available,
             )
             if (available) {
-                repository.setSetting(BackofficeSettingKeys.WAREHOUSE_DB_PATH, newPath.trim())
+                engine.setSetting(BackofficeSettingKeys.WAREHOUSE_DB_PATH, newPath.trim())
             }
             onChanged?.invoke()
         }
@@ -106,17 +99,17 @@ internal class SettingsConnectivityCoordinator(
 
     fun toggleDaemon(running: Boolean, onChanged: (() -> Unit)? = null) {
         scope.launch {
-            repository.setSetting(BackofficeSettingKeys.SYNC_DAEMON_PAUSED, (!running).toString())
+            engine.setSetting(BackofficeSettingKeys.SYNC_DAEMON_PAUSED, (!running).toString())
             if (running) {
-                orchestrator?.startSyncLoop(
-                    baseUrlProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
-                    tokenProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
+                engine.startSyncLoop(
+                    baseUrlProvider = { engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
+                    tokenProvider = { engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
                     intervalMs = (state.value.syncIntervalSeconds * 1000L),
                 )
                 state.update { it.copy(isDaemonRunning = true) }
                 feedbackState.value = SettingsFeedbackState("Daemon sync engine started.", isError = false)
             } else {
-                orchestrator?.stopSyncLoop()
+                engine.stopSyncLoop()
                 state.update { it.copy(isDaemonRunning = false) }
                 feedbackState.value = SettingsFeedbackState("Daemon sync engine stopped.", isError = false)
             }
@@ -143,7 +136,7 @@ internal class SettingsConnectivityCoordinator(
             val cleanAutoDir = customAutoBackupDir.trim()
             val cleanAutoHours = autoBackupIntervalHours.coerceIn(1, 720)
             val cleanAutoRetained = autoBackupMaxRetained.coerceIn(1, 365)
-            if (autoBackupEnabled && backupVaultCoordinator.isLeavingDefaultBackupDir(cleanAutoDir) && repository.loadBackupEncryptionConfig() == null) {
+            if (autoBackupEnabled && backupVaultCoordinator.isLeavingDefaultBackupDir(cleanAutoDir) && engine.loadBackupEncryptionConfig() == null) {
                 backupVaultState.update {
                     it.copy(
                         showEncryptionSetupPrompt = true,
@@ -179,24 +172,24 @@ internal class SettingsConnectivityCoordinator(
                 feedbackState.value = SettingsFeedbackState(backupConfigError, isError = true)
                 return@launch
             }
-            val previousUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)?.trim()
+            val previousUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL)?.trim()
             val cleanBundle = minimumBundleValue.coerceAtLeast(0.0)
-            repository.setSetting(BackofficeSettingKeys.STOREFRONT_URL, cleanUrl)
-            repository.setSetting(BackofficeSettingKeys.STOREFRONT_TOKEN, cleanToken)
-            repository.setSetting(BackofficeSettingKeys.STOREFRONT_SYNC_INTERVAL, intervalSeconds.toString())
-            repository.setSetting(BackofficeSettingKeys.WAREHOUSE_DB_PATH, dbPath.trim())
-            repository.setMinimumBundleValue(cleanBundle)
+            engine.setSetting(BackofficeSettingKeys.STOREFRONT_URL, cleanUrl)
+            engine.setSetting(BackofficeSettingKeys.STOREFRONT_TOKEN, cleanToken)
+            engine.setSetting(BackofficeSettingKeys.STOREFRONT_SYNC_INTERVAL, intervalSeconds.toString())
+            engine.setSetting(BackofficeSettingKeys.WAREHOUSE_DB_PATH, dbPath.trim())
+            engine.setMinimumBundleValue(cleanBundle)
 
             if (!previousUrl.isNullOrBlank() && !previousUrl.equals(cleanUrl, ignoreCase = true)) {
-                repository.setSetting(BackofficeSettingKeys.STOREFRONT_SYNC_CURSOR, "")
-                repository.setSetting(BackofficeSettingKeys.LAST_SYNCED_STOREFRONT_URL, "")
-                repository.setSetting(BackofficeSettingKeys.PULSE_API_KEY, "")
+                engine.setSetting(BackofficeSettingKeys.STOREFRONT_SYNC_CURSOR, "")
+                engine.setSetting(BackofficeSettingKeys.LAST_SYNCED_STOREFRONT_URL, "")
+                engine.setSetting(BackofficeSettingKeys.PULSE_API_KEY, "")
                 state.update { it.copy(pulseApiKey = "", pulseKeySource = "none") }
             }
 
-            warehouseGateway.setDatabasePath(dbPath.trim())
-            val isWhAvailable = warehouseGateway.isAvailable()
-            val dbNames = if (isWhAvailable) warehouseGateway.getResolvedDatabaseNames() else emptyList()
+            engine.setWarehouseDatabasePath(dbPath.trim())
+            val isWhAvailable = engine.isWarehouseAvailable()
+            val dbNames = if (isWhAvailable) engine.getWarehouseDatabaseNames() else emptyList()
 
             syncMinimumBundleValueToStorefront(cleanUrl, cleanToken, cleanBundle)
             if (cleanUrl.isNotBlank() && cleanToken.isNotBlank()) {
@@ -204,14 +197,14 @@ internal class SettingsConnectivityCoordinator(
             }
 
             if (state.value.isDaemonRunning) {
-                orchestrator?.startSyncLoop(
-                    baseUrlProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
-                    tokenProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
+                engine.startSyncLoop(
+                    baseUrlProvider = { engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
+                    tokenProvider = { engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
                     intervalMs = (intervalSeconds * 1000L),
                 )
             } else if (cleanUrl.isNotBlank() && cleanToken.isNotBlank()) {
                 runCatchingNonFatal("SettingsConnectivity", "Immediate sync cycle after saving connectivity", Unit) {
-                    orchestrator?.runSyncCycle(cleanUrl, cleanToken, reconcileCatalog = true)
+                    engine.runSyncCycle(cleanUrl, cleanToken, reconcileCatalog = true)
                 }
             }
 
@@ -254,7 +247,7 @@ internal class SettingsConnectivityCoordinator(
         onResetComplete: (() -> Unit)? = null,
     ) {
         scope.launch {
-            repository.setSetting(BackofficeSettingKeys.SYNC_DAEMON_PAUSED, "true")
+            engine.setSetting(BackofficeSettingKeys.SYNC_DAEMON_PAUSED, "true")
             state.update {
                 it.copy(
                     isDaemonRunning = false,
@@ -265,7 +258,7 @@ internal class SettingsConnectivityCoordinator(
                 feedbackMessage = "Stopping sync daemon, delisting Storefront & clearing BackOffice state...",
                 isError = false,
             )
-            orchestrator?.stopSyncLoopAndAwait()
+            engine.stopSyncLoopAndAwait()
             runCatchingNonFatal("SettingsConnectivity", "Create pre-reset safety snapshot", null) {
                 backupController?.createSafetySnapshot("backoffice-pre-reset")
             }
@@ -275,9 +268,9 @@ internal class SettingsConnectivityCoordinator(
             var ordersCleared = 0
             var customersCleared = 0
             if (url.isNotBlank() && token.isNotBlank()) {
-                val purgeRes = apiClient.purgeAllListings(
-                    url,
-                    token,
+                val purgeRes = engine.purgeAllRemoteListings(
+                    baseUrl = url,
+                    token = token,
                     purge = true,
                     purgeOrders = flushOrders,
                     purgeCustomers = flushCustomers,
@@ -289,8 +282,8 @@ internal class SettingsConnectivityCoordinator(
                     customersCleared = resp.clearedCustomersCount
                 }
             }
-            repository.clearAllStorefrontRecords()
-            val whCleared = warehouseGateway.clearAllStorefrontTracking()
+            engine.clearAllStorefrontRecords()
+            val whCleared = engine.clearAllWarehouseStorefrontTracking()
             state.update { it.copy(isResettingStorefront = false) }
             driftAndArchiveState.update { it.copy(auditIssues = emptyList()) }
             feedbackState.value = SettingsFeedbackState(
@@ -315,7 +308,7 @@ internal class SettingsConnectivityCoordinator(
             val url = (urlOverride ?: state.value.storefrontUrl).trim()
             val token = (tokenOverride ?: state.value.storefrontToken).trim()
 
-            val res = apiClient.getHealth(url, token)
+            val res = engine.getStorefrontHealth(url, token)
             if (res.isSuccess) {
                 fetchAndCacheApiKeys(url, token)
                 state.update {
@@ -378,12 +371,12 @@ internal class SettingsConnectivityCoordinator(
                 )
             }
             val candidateKey = generateSecureToken("omnix_sk_")
-            val rotateRes = apiClient.rotateApiKey(cleanUrl, cleanToken, target = "storefront", newKey = candidateKey)
+            val rotateRes = engine.rotateApiKey(cleanUrl, cleanToken, target = "storefront", newKey = candidateKey)
 
             val committedKey = if (rotateRes.isSuccess) {
                 rotateRes.getOrThrow().storefrontApiKey?.trim()?.takeIf { it.isNotBlank() } ?: candidateKey
             } else {
-                val probeRes = apiClient.getApiKeysStatus(cleanUrl, candidateKey, ensurePulseKey = false)
+                val probeRes = engine.getApiKeysStatus(cleanUrl, candidateKey, ensurePulseKey = false)
                 if (probeRes.isSuccess) {
                     candidateKey
                 } else {
@@ -400,12 +393,12 @@ internal class SettingsConnectivityCoordinator(
                 }
             }
 
-            repository.setSetting(BackofficeSettingKeys.STOREFRONT_URL, cleanUrl)
-            repository.setSetting(BackofficeSettingKeys.STOREFRONT_TOKEN, committedKey)
+            engine.setSetting(BackofficeSettingKeys.STOREFRONT_URL, cleanUrl)
+            engine.setSetting(BackofficeSettingKeys.STOREFRONT_TOKEN, committedKey)
             if (state.value.isDaemonRunning) {
-                orchestrator?.startSyncLoop(
-                    baseUrlProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
-                    tokenProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
+                engine.startSyncLoop(
+                    baseUrlProvider = { engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
+                    tokenProvider = { engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
                     intervalMs = (state.value.syncIntervalSeconds * 1000L),
                 )
             }
@@ -450,11 +443,11 @@ internal class SettingsConnectivityCoordinator(
                 )
             }
             val candidateKey = generateSecureToken("omnix_pk_")
-            val rotateRes = apiClient.rotateApiKey(cleanUrl, cleanToken, target = "pulse", newKey = candidateKey)
+            val rotateRes = engine.rotateApiKey(cleanUrl, cleanToken, target = "pulse", newKey = candidateKey)
 
             if (rotateRes.isSuccess) {
                 val newPulseKey = rotateRes.getOrThrow().pulseApiKey?.trim()?.takeIf { it.isNotBlank() } ?: candidateKey
-                repository.setSetting(BackofficeSettingKeys.PULSE_API_KEY, newPulseKey)
+                engine.setSetting(BackofficeSettingKeys.PULSE_API_KEY, newPulseKey)
                 val okMsg = "Omnix Pulse API Key regenerated. Please re-pair your Omnix Pulse mobile app(s) using the updated QR code."
                 state.update {
                     it.copy(

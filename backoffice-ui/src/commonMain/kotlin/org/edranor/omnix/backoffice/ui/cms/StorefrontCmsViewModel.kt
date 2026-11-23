@@ -32,6 +32,8 @@ import kotlinx.coroutines.sync.withLock
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
+import org.edranor.omnix.backoffice.storefront.domain.LocalBackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.PaymentMethodConfig
 import org.edranor.omnix.backoffice.storefront.domain.PriceBandConfig
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateConfig
@@ -48,11 +50,26 @@ import org.edranor.omnix.backoffice.platform.PlatformFiles
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontTermsPage
 
 class StorefrontCmsViewModel(
-    private val repository: BackofficeRepository,
-    private val apiClient: StorefrontApiClient,
+    private val engine: BackofficeEngine,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
 ) : BackofficeCloseable {
+
+    constructor(
+        repository: BackofficeRepository,
+        apiClient: StorefrontApiClient,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
+    ) : this(
+        engine = LocalBackofficeEngine(
+            repository = repository,
+            warehouseGateway = null,
+            apiClient = apiClient,
+        ),
+        ioDispatcher = ioDispatcher,
+        scope = scope,
+    )
+
     override fun close() {
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
@@ -60,8 +77,7 @@ class StorefrontCmsViewModel(
     val uiState: StateFlow<StorefrontCmsUiState> = _uiState.asStateFlow()
     private val saveMutex = Mutex()
     internal val mediaCoordinator = CmsAssetAndMediaCoordinator(
-        repository = repository,
-        apiClient = apiClient,
+        engine = engine,
         uiState = _uiState,
         scope = scope,
     )
@@ -275,33 +291,33 @@ class StorefrontCmsViewModel(
             _uiState.update { it.copy(isLoading = true) }
 
             // 1. First populate from backoffice settings if saved locally
-            val localStoreName = repository.getSetting(BackofficeSettingKeys.STOREFRONT_NAME)
-            val localTagline = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TAGLINE)
-            val localPublicUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_PUBLIC_URL)
-            val localTheme = repository.getSetting(BackofficeSettingKeys.STOREFRONT_THEME)
-            val localAccent = repository.getSetting(BackofficeSettingKeys.STOREFRONT_ACCENT)
-            val localLogo = repository.getSetting(BackofficeSettingKeys.STOREFRONT_LOGO_HASH)
-            val localBanner = repository.getSetting(BackofficeSettingKeys.STOREFRONT_BANNER_HASH)
-            val localUkRate = repository.getSetting(BackofficeSettingKeys.SHIPPING_RATE_UK)?.toDoubleOrNull()
-            val localEuropeRate = repository.getSetting(BackofficeSettingKeys.SHIPPING_RATE_EUROPE)?.toDoubleOrNull()
-            val localRowRate = repository.getSetting(BackofficeSettingKeys.SHIPPING_RATE_ROW)?.toDoubleOrNull()
-            val localRestrictedNotice = repository.getSetting(BackofficeSettingKeys.SHIPPING_RESTRICTED_NOTICE)
-            val localShippingOptions = repository.getShippingRateOptions()
-            val localEnableStripe = repository.getSetting(BackofficeSettingKeys.PAYMENT_ENABLE_STRIPE)?.toBooleanStrictOrNull()
-            val localEnablePaypal = repository.getSetting(BackofficeSettingKeys.PAYMENT_ENABLE_PAYPAL)?.toBooleanStrictOrNull()
-            val localEnableInvoice = repository.getSetting(BackofficeSettingKeys.PAYMENT_ENABLE_INVOICE)?.toBooleanStrictOrNull()
-            val localPaypalEnv = repository.getSetting(BackofficeSettingKeys.PAYMENT_PAYPAL_ENV)
-            val localPaypalClientId = repository.getSetting(BackofficeSettingKeys.PAYMENT_PAYPAL_CLIENT_ID)
-            val localPaypalSecret = repository.getSetting(BackofficeSettingKeys.PAYMENT_PAYPAL_SECRET)
-            val localStripePub = repository.getSetting(BackofficeSettingKeys.PAYMENT_STRIPE_PUB)
-            val localStripeSec = repository.getSetting(BackofficeSettingKeys.PAYMENT_STRIPE_SEC)
+            val localStoreName = engine.getSetting(BackofficeSettingKeys.STOREFRONT_NAME)
+            val localTagline = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TAGLINE)
+            val localPublicUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_PUBLIC_URL)
+            val localTheme = engine.getSetting(BackofficeSettingKeys.STOREFRONT_THEME)
+            val localAccent = engine.getSetting(BackofficeSettingKeys.STOREFRONT_ACCENT)
+            val localLogo = engine.getSetting(BackofficeSettingKeys.STOREFRONT_LOGO_HASH)
+            val localBanner = engine.getSetting(BackofficeSettingKeys.STOREFRONT_BANNER_HASH)
+            val localUkRate = engine.getSetting(BackofficeSettingKeys.SHIPPING_RATE_UK)?.toDoubleOrNull()
+            val localEuropeRate = engine.getSetting(BackofficeSettingKeys.SHIPPING_RATE_EUROPE)?.toDoubleOrNull()
+            val localRowRate = engine.getSetting(BackofficeSettingKeys.SHIPPING_RATE_ROW)?.toDoubleOrNull()
+            val localRestrictedNotice = engine.getSetting(BackofficeSettingKeys.SHIPPING_RESTRICTED_NOTICE)
+            val localShippingOptions = engine.getShippingRateOptions()
+            val localEnableStripe = engine.getSetting(BackofficeSettingKeys.PAYMENT_ENABLE_STRIPE)?.toBooleanStrictOrNull()
+            val localEnablePaypal = engine.getSetting(BackofficeSettingKeys.PAYMENT_ENABLE_PAYPAL)?.toBooleanStrictOrNull()
+            val localEnableInvoice = engine.getSetting(BackofficeSettingKeys.PAYMENT_ENABLE_INVOICE)?.toBooleanStrictOrNull()
+            val localPaypalEnv = engine.getSetting(BackofficeSettingKeys.PAYMENT_PAYPAL_ENV)
+            val localPaypalClientId = engine.getSetting(BackofficeSettingKeys.PAYMENT_PAYPAL_CLIENT_ID)
+            val localPaypalSecret = engine.getSetting(BackofficeSettingKeys.PAYMENT_PAYPAL_SECRET)
+            val localStripePub = engine.getSetting(BackofficeSettingKeys.PAYMENT_STRIPE_PUB)
+            val localStripeSec = engine.getSetting(BackofficeSettingKeys.PAYMENT_STRIPE_SEC)
 
-            val localSmtpHost = repository.getSetting(BackofficeSettingKeys.SMTP_HOST)
-            val localSmtpPort = repository.getSetting(BackofficeSettingKeys.SMTP_PORT)
-            val localSmtpSecure = repository.getSetting(BackofficeSettingKeys.SMTP_SECURE)?.toBooleanStrictOrNull()
-            val localSmtpUser = repository.getSetting(BackofficeSettingKeys.SMTP_USER)
-            val localSmtpPass = repository.getSetting(BackofficeSettingKeys.SMTP_PASS)
-            val localSmtpFrom = repository.getSetting(BackofficeSettingKeys.SMTP_FROM)
+            val localSmtpHost = engine.getSetting(BackofficeSettingKeys.SMTP_HOST)
+            val localSmtpPort = engine.getSetting(BackofficeSettingKeys.SMTP_PORT)
+            val localSmtpSecure = engine.getSetting(BackofficeSettingKeys.SMTP_SECURE)?.toBooleanStrictOrNull()
+            val localSmtpUser = engine.getSetting(BackofficeSettingKeys.SMTP_USER)
+            val localSmtpPass = engine.getSetting(BackofficeSettingKeys.SMTP_PASS)
+            val localSmtpFrom = engine.getSetting(BackofficeSettingKeys.SMTP_FROM)
 
             _uiState.update { current ->
                 current.copy(
@@ -335,22 +351,22 @@ class StorefrontCmsViewModel(
             }
 
             // 2. Hydrate from mirrored Storefront JSON snapshot if present
-            val localSnapshot = repository.getStorefrontConfigSnapshot()
+            val localSnapshot = engine.getStorefrontConfigSnapshot()
             if (localSnapshot != null) {
                 applyPayloadToState(localSnapshot)
             }
 
             // 3. Push dirty local edits or pull from storefront cloud if connected
-            val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
-            val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
+            val baseUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+            val token = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
             if (!baseUrl.isNullOrBlank() && !token.isNullOrBlank()) {
-                if (repository.isStorefrontConfigDirty() && localSnapshot != null) {
-                    val pushRes = apiClient.updateStorefrontConfig(baseUrl, token, localSnapshot)
+                if (engine.isStorefrontConfigDirty() && localSnapshot != null) {
+                    val pushRes = engine.updateStorefrontConfig(baseUrl, token, localSnapshot)
                     if (pushRes.isSuccess) {
-                        repository.setStorefrontConfigDirty(false)
+                        engine.setStorefrontConfigDirty(false)
                     }
                 } else {
-                    val res = apiClient.getStorefrontConfig(baseUrl, token)
+                    val res = engine.getStorefrontConfig(baseUrl, token)
                     if (res.isSuccess) {
                         val remote = res.getOrThrow()
                         val isRemoteFactoryDefault = remote.branding.storeName == "Omnix Storefront" &&
@@ -362,7 +378,7 @@ class StorefrontCmsViewModel(
                                 localSnapshot.termsPage.termsMarkdown.isNotBlank()
                             )
                         if (!isRemoteFactoryDefault || !isLocalCustomized) {
-                            repository.saveStorefrontConfigSnapshot(remote)
+                            engine.saveStorefrontConfigSnapshot(remote)
                             applyPayloadToState(remote)
                             cacheMissingCmsAssets(baseUrl, remote)
                         }
@@ -462,9 +478,9 @@ class StorefrontCmsViewModel(
         state: StorefrontCmsUiState,
         rates: DerivedShippingRates,
     ): StorefrontConfigPayload {
-        val existingSnapshot = repository.getStorefrontConfigSnapshot()
-        val preservedMinimumBundleValue = repository.getMinimumBundleValue()
-        val preservedEmailTemplates = existingSnapshot?.emailTemplates ?: repository.loadEmailTemplatesConfig()
+        val existingSnapshot = engine.getStorefrontConfigSnapshot()
+        val preservedMinimumBundleValue = engine.getMinimumBundleValue()
+        val preservedEmailTemplates = existingSnapshot?.emailTemplates ?: engine.loadEmailTemplatesConfig()
 
         return StorefrontConfigPayload(
             branding = StorefrontBranding(
@@ -529,45 +545,45 @@ class StorefrontCmsViewModel(
         rates: DerivedShippingRates,
         payload: StorefrontConfigPayload,
     ) {
-        repository.transaction {
-            repository.setSetting(BackofficeSettingKeys.STOREFRONT_NAME, state.storeName)
-            repository.setSetting(BackofficeSettingKeys.STOREFRONT_TAGLINE, state.tagline)
-            repository.setSetting(BackofficeSettingKeys.STOREFRONT_PUBLIC_URL, state.publicUrl)
-            repository.setSetting(BackofficeSettingKeys.STOREFRONT_THEME, state.themePreset)
-            repository.setSetting(BackofficeSettingKeys.STOREFRONT_ACCENT, state.accentColorHex)
-            repository.setSetting(BackofficeSettingKeys.STOREFRONT_LOGO_HASH, state.logoImageHash)
-            repository.setSetting(BackofficeSettingKeys.STOREFRONT_BANNER_HASH, state.heroBannerImageHash)
-            repository.setShippingRateOptions(state.shippingRateOptions)
-            repository.setSetting(BackofficeSettingKeys.SHIPPING_RATE_UK, org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(rates.uk))
-            repository.setSetting(BackofficeSettingKeys.SHIPPING_RATE_EUROPE, org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(rates.europe))
-            repository.setSetting(BackofficeSettingKeys.SHIPPING_RATE_ROW, org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(rates.row))
-            repository.setSetting(BackofficeSettingKeys.SHIPPING_RESTRICTED_NOTICE, state.restrictedDestinationNotice)
-            repository.setSetting(BackofficeSettingKeys.PAYMENT_ENABLE_STRIPE, state.enableStripe.toString())
-            repository.setSetting(BackofficeSettingKeys.PAYMENT_ENABLE_PAYPAL, state.enablePaypal.toString())
-            repository.setSetting(BackofficeSettingKeys.PAYMENT_ENABLE_INVOICE, state.enableInvoice.toString())
-            repository.setSetting(BackofficeSettingKeys.PAYMENT_PAYPAL_ENV, state.paypalEnvironment)
-            repository.setSetting(BackofficeSettingKeys.PAYMENT_PAYPAL_CLIENT_ID, state.paypalClientId)
-            repository.setSetting(BackofficeSettingKeys.PAYMENT_PAYPAL_SECRET, state.paypalClientSecret)
-            repository.setSetting(BackofficeSettingKeys.PAYMENT_STRIPE_PUB, state.stripePublishableKey)
-            repository.setSetting(BackofficeSettingKeys.PAYMENT_STRIPE_SEC, state.stripeSecretKey)
+        engine.runSettingsTransaction {
+            engine.setSetting(BackofficeSettingKeys.STOREFRONT_NAME, state.storeName)
+            engine.setSetting(BackofficeSettingKeys.STOREFRONT_TAGLINE, state.tagline)
+            engine.setSetting(BackofficeSettingKeys.STOREFRONT_PUBLIC_URL, state.publicUrl)
+            engine.setSetting(BackofficeSettingKeys.STOREFRONT_THEME, state.themePreset)
+            engine.setSetting(BackofficeSettingKeys.STOREFRONT_ACCENT, state.accentColorHex)
+            engine.setSetting(BackofficeSettingKeys.STOREFRONT_LOGO_HASH, state.logoImageHash)
+            engine.setSetting(BackofficeSettingKeys.STOREFRONT_BANNER_HASH, state.heroBannerImageHash)
+            engine.setShippingRateOptions(state.shippingRateOptions)
+            engine.setSetting(BackofficeSettingKeys.SHIPPING_RATE_UK, org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(rates.uk))
+            engine.setSetting(BackofficeSettingKeys.SHIPPING_RATE_EUROPE, org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(rates.europe))
+            engine.setSetting(BackofficeSettingKeys.SHIPPING_RATE_ROW, org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(rates.row))
+            engine.setSetting(BackofficeSettingKeys.SHIPPING_RESTRICTED_NOTICE, state.restrictedDestinationNotice)
+            engine.setSetting(BackofficeSettingKeys.PAYMENT_ENABLE_STRIPE, state.enableStripe.toString())
+            engine.setSetting(BackofficeSettingKeys.PAYMENT_ENABLE_PAYPAL, state.enablePaypal.toString())
+            engine.setSetting(BackofficeSettingKeys.PAYMENT_ENABLE_INVOICE, state.enableInvoice.toString())
+            engine.setSetting(BackofficeSettingKeys.PAYMENT_PAYPAL_ENV, state.paypalEnvironment)
+            engine.setSetting(BackofficeSettingKeys.PAYMENT_PAYPAL_CLIENT_ID, state.paypalClientId)
+            engine.setSetting(BackofficeSettingKeys.PAYMENT_PAYPAL_SECRET, state.paypalClientSecret)
+            engine.setSetting(BackofficeSettingKeys.PAYMENT_STRIPE_PUB, state.stripePublishableKey)
+            engine.setSetting(BackofficeSettingKeys.PAYMENT_STRIPE_SEC, state.stripeSecretKey)
 
-            repository.setSetting(BackofficeSettingKeys.SMTP_HOST, state.smtpHost.trim())
-            repository.setSetting(BackofficeSettingKeys.SMTP_PORT, state.smtpPort.replace("'", "").replace("\"", "").trim())
-            repository.setSetting(BackofficeSettingKeys.SMTP_SECURE, state.smtpSecure.toString())
-            repository.setSetting(BackofficeSettingKeys.SMTP_USER, state.smtpUser.trim())
-            repository.setSetting(BackofficeSettingKeys.SMTP_PASS, state.smtpPass)
-            repository.setSetting(BackofficeSettingKeys.SMTP_FROM, state.smtpFrom.trim())
-            repository.saveStorefrontConfigSnapshot(payload)
+            engine.setSetting(BackofficeSettingKeys.SMTP_HOST, state.smtpHost.trim())
+            engine.setSetting(BackofficeSettingKeys.SMTP_PORT, state.smtpPort.replace("'", "").replace("\"", "").trim())
+            engine.setSetting(BackofficeSettingKeys.SMTP_SECURE, state.smtpSecure.toString())
+            engine.setSetting(BackofficeSettingKeys.SMTP_USER, state.smtpUser.trim())
+            engine.setSetting(BackofficeSettingKeys.SMTP_PASS, state.smtpPass)
+            engine.setSetting(BackofficeSettingKeys.SMTP_FROM, state.smtpFrom.trim())
+            engine.saveStorefrontConfigSnapshot(payload)
         }
     }
 
     private suspend fun publishConfigToRemote(payload: StorefrontConfigPayload): Result<Unit> {
-        val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
-        val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
+        val baseUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+        val token = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
         return if (!baseUrl.isNullOrBlank() && !token.isNullOrBlank()) {
-            val res = apiClient.updateStorefrontConfig(baseUrl, token, payload)
+            val res = engine.updateStorefrontConfig(baseUrl, token, payload)
             if (res.isSuccess) {
-                repository.setStorefrontConfigDirty(false)
+                engine.setStorefrontConfigDirty(false)
                 _uiState.update {
                     it.copy(
                         isSaving = false,
@@ -577,7 +593,7 @@ class StorefrontCmsViewModel(
                 }
                 Result.success(Unit)
             } else {
-                repository.setStorefrontConfigDirty(true)
+                engine.setStorefrontConfigDirty(true)
                 val err = res.exceptionOrNull()?.message ?: "Remote sync failed"
                 _uiState.update {
                     it.copy(
@@ -589,7 +605,7 @@ class StorefrontCmsViewModel(
                 Result.failure(res.exceptionOrNull() ?: IllegalStateException(err))
             }
         } else {
-            repository.setStorefrontConfigDirty(true)
+            engine.setStorefrontConfigDirty(true)
             _uiState.update {
                 it.copy(
                     isSaving = false,
@@ -629,8 +645,8 @@ class StorefrontCmsViewModel(
                 return@launch
             }
 
-            val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: ""
-            val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) ?: ""
+            val baseUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: ""
+            val token = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) ?: ""
             if (baseUrl.isBlank() || token.isBlank()) {
                 _uiState.update {
                     it.copy(
@@ -642,7 +658,7 @@ class StorefrontCmsViewModel(
                 return@launch
             }
 
-            val result = apiClient.sendTestEmail(baseUrl, token, to)
+            val result = engine.sendTestEmail(baseUrl, token, to)
             if (result.isSuccess) {
                 _uiState.update {
                     it.copy(

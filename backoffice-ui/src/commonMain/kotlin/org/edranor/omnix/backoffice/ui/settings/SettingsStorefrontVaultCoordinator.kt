@@ -8,23 +8,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import org.edranor.omnix.backoffice.platform.BackupHealthSummary
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
 import org.edranor.omnix.backoffice.platform.PlatformFiles
 import org.edranor.omnix.backoffice.platform.generateBackupRecoveryPassphrase
 import org.edranor.omnix.backoffice.platform.sha256Hex
-import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
-import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
-import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
-import org.edranor.omnix.backoffice.storefront.domain.computeCurrentBackupHealth
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.util.runCatchingNonFatal
-import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 
 internal class SettingsStorefrontVaultCoordinator(
-    private val repository: BackofficeRepository,
-    private val warehouseGateway: WarehouseGateway,
-    private val apiClient: StorefrontApiClient,
-    private val orchestrator: StorefrontSyncOrchestrator?,
+    private val engine: BackofficeEngine,
     private val backupController: DatabaseBackupController?,
     private val scope: CoroutineScope,
     private val state: MutableStateFlow<BackupAndVaultState>,
@@ -39,7 +31,7 @@ internal class SettingsStorefrontVaultCoordinator(
     }
 
     suspend fun executeSetStorefrontVaultEnabled(enabled: Boolean) {
-        val encCfg = repository.loadBackupEncryptionConfig()
+        val encCfg = engine.loadBackupEncryptionConfig()
         if (enabled && encCfg == null) {
             state.update {
                 it.copy(
@@ -54,8 +46,8 @@ internal class SettingsStorefrontVaultCoordinator(
             )
             return
         }
-        repository.setStorefrontVaultEnabled(enabled)
-        val health = computeCurrentBackupHealth(repository, backupController)
+        engine.setStorefrontVaultEnabled(enabled)
+        val health = engine.computeDetailedBackupHealth()
         state.update {
             it.copy(
                 storefrontVaultEnabled = enabled,
@@ -81,8 +73,8 @@ internal class SettingsStorefrontVaultCoordinator(
             return
         }
         scope.launch {
-            val url = (repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: connectivityState.value.storefrontUrl).trim()
-            val token = (repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) ?: connectivityState.value.storefrontToken).trim()
+            val url = (engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: connectivityState.value.storefrontUrl).trim()
+            val token = (engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) ?: connectivityState.value.storefrontToken).trim()
             if (url.isBlank() || token.isBlank()) {
                 feedbackState.value = SettingsFeedbackState(
                     feedbackMessage = "Configure Storefront URL and Storefront API Key before uploading to Storefront Vault.",
@@ -90,7 +82,7 @@ internal class SettingsStorefrontVaultCoordinator(
                 )
                 return@launch
             }
-            val encCfg = repository.loadBackupEncryptionConfig()
+            val encCfg = engine.loadBackupEncryptionConfig()
             if (encCfg == null) {
                 state.update {
                     it.copy(
@@ -129,7 +121,7 @@ internal class SettingsStorefrontVaultCoordinator(
                 }
                 val bytes = PlatformFiles.readBytes(tempVaultPath)
                 val sha = sha256Hex(bytes)
-                val upRes = apiClient.uploadVaultBackup(
+                val upRes = engine.uploadVaultBackup(
                     baseUrl = url,
                     token = token,
                     encryptedBytes = bytes,
@@ -138,11 +130,11 @@ internal class SettingsStorefrontVaultCoordinator(
                 )
                 if (upRes.isSuccess) {
                     val nowMs = org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()
-                    repository.recordVaultLastUploadedEpochMs(nowMs)
-                    repository.recordExternalEncryptedBackupEpochMs(nowMs)
-                    val remoteStatus = apiClient.getVaultStatus(url, token)
+                    engine.recordVaultLastUploadedEpochMs(nowMs)
+                    engine.recordExternalEncryptedBackupEpochMs(nowMs)
+                    val remoteStatus = engine.getRemoteVaultStatus(url, token)
                         .getOrWarn("SettingsStorefrontVault", "Failed to refresh vault status after upload")
-                    val health = computeCurrentBackupHealth(repository, backupController)
+                    val health = engine.computeDetailedBackupHealth()
                     state.update {
                         it.copy(
                             isUploadingToVault = false,
@@ -199,7 +191,7 @@ internal class SettingsStorefrontVaultCoordinator(
             val tempFilePath = PlatformFiles.createTempFile("omnix-vault-dl-", ".omnixbak")
             val passphraseChars = passphrase.toCharArray()
             try {
-                val dlRes = apiClient.downloadLatestVaultBackup(cleanUrl, cleanToken)
+                val dlRes = engine.downloadLatestVaultBackup(cleanUrl, cleanToken)
                 if (dlRes.isFailure) {
                     state.update { it.copy(isRestoringFromVault = false) }
                     feedbackState.value = SettingsFeedbackState(
@@ -209,8 +201,8 @@ internal class SettingsStorefrontVaultCoordinator(
                     return@launch
                 }
                 PlatformFiles.writeBytes(tempFilePath, dlRes.getOrThrow())
-                val wasDaemonRunning = connectivityState.value.isDaemonRunning && !repository.isDaemonPaused()
-                orchestrator?.stopSyncLoopAndAwait()
+                val wasDaemonRunning = connectivityState.value.isDaemonRunning && !engine.isDaemonPaused()
+                engine.stopSyncLoopAndAwait()
                 val restoreRes = controller.restoreFromBackup(
                     backupPath = tempFilePath,
                     passphrase = passphraseChars,
@@ -219,28 +211,28 @@ internal class SettingsStorefrontVaultCoordinator(
                 )
                 if (restoreRes.isSuccess) {
                     val stats = restoreRes.getOrThrow()
-                    repository.setSetting(BackofficeSettingKeys.STOREFRONT_URL, cleanUrl)
-                    repository.setSetting(BackofficeSettingKeys.STOREFRONT_TOKEN, cleanToken)
+                    engine.setSetting(BackofficeSettingKeys.STOREFRONT_URL, cleanUrl)
+                    engine.setSetting(BackofficeSettingKeys.STOREFRONT_TOKEN, cleanToken)
                     val recoveredCfg = stats.recoveredEncryptionConfig
-                    if (recoveredCfg != null && repository.loadBackupEncryptionConfig() == null) {
-                        repository.saveBackupEncryptionConfig(recoveredCfg)
+                    if (recoveredCfg != null && engine.loadBackupEncryptionConfig() == null) {
+                        engine.saveBackupEncryptionConfig(recoveredCfg)
                         controller.setEncryptionConfig(recoveredCfg)
                     }
-                    val activeCfg = repository.loadBackupEncryptionConfig()
-                    orchestrator?.reloadLocalMirrors()
+                    val activeCfg = engine.loadBackupEncryptionConfig()
+                    engine.reloadLocalMirrors()
                     val backups = controller.listLocalBackups()
-                    val health = computeCurrentBackupHealth(repository, backupController)
+                    val health = engine.computeDetailedBackupHealth()
                     val custCount = runCatchingNonFatal("StorefrontVault", "Count restored customers", stats.customerCount) {
-                        repository.countStorefrontCustomers()
+                        engine.countStorefrontCustomers()
                     }
                     val ordCount = runCatchingNonFatal("StorefrontVault", "Count restored orders", stats.orderCount) {
-                        repository.countStorefrontOrders()
+                        engine.countStorefrontOrders()
                     }
                     val assetCount = runCatchingNonFatal("StorefrontVault", "Count restored CMS assets", stats.assetCount) {
-                        repository.countCmsAssets()
+                        engine.countCmsAssets()
                     }
                     val hasCfg = runCatchingNonFatal("StorefrontVault", "Check restored config snapshot", false) {
-                        repository.getStorefrontConfigSnapshot() != null
+                        engine.getStorefrontConfigSnapshot() != null
                     }
                     executeLoadSettings(true)
                     state.update {
@@ -260,19 +252,19 @@ internal class SettingsStorefrontVaultCoordinator(
                         feedbackMessage = "Restored from Storefront Vault! (${stats.listingCount} listings, $custCount customers, $ordCount orders, $assetCount CMS assets).",
                         isError = false,
                     )
-                    if (wasDaemonRunning && !repository.isDaemonPaused()) {
-                        orchestrator?.startSyncLoop(
-                            baseUrlProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
-                            tokenProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
+                    if (wasDaemonRunning && !engine.isDaemonPaused()) {
+                        engine.startSyncLoop(
+                            baseUrlProvider = { engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
+                            tokenProvider = { engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
                             intervalMs = (connectivityState.value.syncIntervalSeconds * 1000L),
                         )
                     }
                     onRestored?.invoke()
                 } else {
-                    if (wasDaemonRunning && !repository.isDaemonPaused()) {
-                        orchestrator?.startSyncLoop(
-                            baseUrlProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
-                            tokenProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
+                    if (wasDaemonRunning && !engine.isDaemonPaused()) {
+                        engine.startSyncLoop(
+                            baseUrlProvider = { engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
+                            tokenProvider = { engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
                             intervalMs = (connectivityState.value.syncIntervalSeconds * 1000L),
                         )
                     }
@@ -293,8 +285,8 @@ internal class SettingsStorefrontVaultCoordinator(
         onRebuilt: (() -> Unit)? = null,
     ) {
         scope.launch {
-            val url = (repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: connectivityState.value.storefrontUrl).trim()
-            val token = (repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) ?: connectivityState.value.storefrontToken).trim()
+            val url = (engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: connectivityState.value.storefrontUrl).trim()
+            val token = (engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) ?: connectivityState.value.storefrontToken).trim()
             if (url.isBlank() || token.isBlank()) {
                 feedbackState.value = SettingsFeedbackState(
                     feedbackMessage = "Configure Storefront URL and Storefront API Key before rebuilding Storefront.",
@@ -309,13 +301,7 @@ internal class SettingsStorefrontVaultCoordinator(
                 isError = false,
             )
 
-            val activeOrchestrator = orchestrator ?: StorefrontSyncOrchestrator(
-                apiClient = apiClient,
-                repository = repository,
-                warehouseGateway = warehouseGateway,
-                scope = scope,
-            )
-            val res = activeOrchestrator.restoreStorefrontFromLocalMaster(url, token)
+            val res = engine.restoreStorefrontFromLocalMaster(url, token)
             if (res.isSuccess) {
                 val s = res.getOrThrow()
                 val warnNote = if (s.warnings.isNotEmpty()) {

@@ -36,8 +36,9 @@ import org.edranor.omnix.backoffice.platform.PlatformFiles
 import org.edranor.omnix.backoffice.platform.PlatformTime
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
+import org.edranor.omnix.backoffice.storefront.domain.LocalBackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto
-import org.edranor.omnix.backoffice.storefront.domain.UnifiedOrderAggregator
 import org.edranor.omnix.backoffice.util.BackofficeJson
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import kotlin.math.abs
@@ -71,19 +72,37 @@ data class ReportsUiState(
 }
 
 class ReportsViewModel(
-    private val repository: BackofficeRepository,
-    private val warehouseGateway: WarehouseGateway,
-    private val apiClient: StorefrontApiClient,
+    private val engine: BackofficeEngine,
     private val documentPrinter: DocumentPrinter? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
     private val referenceDateProvider: () -> String = { PlatformTime.currentLocalDateIso() },
 ) : BackofficeCloseable {
+
+    constructor(
+        repository: BackofficeRepository,
+        warehouseGateway: WarehouseGateway,
+        apiClient: StorefrontApiClient,
+        documentPrinter: DocumentPrinter? = null,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
+        referenceDateProvider: () -> String = { PlatformTime.currentLocalDateIso() },
+    ) : this(
+        engine = LocalBackofficeEngine(
+            repository = repository,
+            warehouseGateway = warehouseGateway,
+            apiClient = apiClient,
+        ),
+        documentPrinter = documentPrinter,
+        ioDispatcher = ioDispatcher,
+        scope = scope,
+        referenceDateProvider = referenceDateProvider,
+    )
+
     override fun close() {
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
     }
     private val json = BackofficeJson.Default
-    internal val orderAggregator = UnifiedOrderAggregator(repository)
 
     private val _uiState = MutableStateFlow(ReportsUiState())
     val uiState: StateFlow<ReportsUiState> = _uiState.asStateFlow()
@@ -96,18 +115,15 @@ class ReportsViewModel(
         scope.launch {
             _uiState.update { it.copy(isLoading = true, feedbackMessage = null, isError = false) }
             try {
-                val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: ""
-                val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) ?: ""
+                val baseUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: ""
+                val token = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) ?: ""
 
                 val remoteOrders = if (baseUrl.isNotBlank() && token.isNotBlank()) {
-                    val fetched = apiClient.getOrders(baseUrl, token)
+                    engine.refreshRemoteOrders(baseUrl, token)
                         .getOrWarn("ReportsViewModel", "Failed to fetch remote storefront orders for reports")
-                    if (!fetched.isNullOrEmpty()) {
-                        repository.upsertStorefrontOrders(fetched)
-                    }
-                    repository.getAllStorefrontOrders()
+                    engine.getAllStorefrontOrders()
                 } else {
-                    repository.getAllStorefrontOrders()
+                    engine.getAllStorefrontOrders()
                 }
 
                 val unifiedOrders = gatherCompletedOrders(remoteOrders, baseUrl)
@@ -177,7 +193,7 @@ class ReportsViewModel(
     private fun gatherCompletedOrders(
         remoteOrders: List<StorefrontOrderDto>,
         baseUrl: String,
-    ): List<StorefrontOrderDto> = orderAggregator.aggregateStorefrontOrders(
+    ): List<StorefrontOrderDto> = engine.aggregateStorefrontOrders(
         mirroredOrders = remoteOrders,
         completedOnly = true,
         requireBuyerEmailForReservations = false,
@@ -193,13 +209,13 @@ class ReportsViewModel(
             .filter { it.isNotBlank() }
             .distinct()
 
-        val whById = if (allItemIds.isNotEmpty() && warehouseGateway.isAvailable()) {
+        val whById = if (allItemIds.isNotEmpty() && engine.isWarehouseAvailable()) {
             org.edranor.omnix.backoffice.util.runCatchingNonFatal(
                 "ReportsViewModel",
                 "Failed to batch-load ${allItemIds.size} warehouse item(s) for report enrichment",
                 emptyMap(),
             ) {
-                warehouseGateway.getItemsByIds(allItemIds)
+                engine.getWarehouseItemsByIds(allItemIds)
             }
         } else {
             emptyMap()
@@ -209,7 +225,7 @@ class ReportsViewModel(
             "Failed to load listings for report enrichment",
             emptyMap(),
         ) {
-            repository.getAllListings().associateBy { it.inventory_item_id }
+            engine.getAllListings().associateBy { it.inventoryItemId }
         }
 
         val result = mutableListOf<SalesReportLineItem>()
@@ -532,8 +548,8 @@ class ReportsViewModel(
         val sym = state.currencySymbol
         val cols = state.visibleColumns
         val sum = state.summary
-        val storeName = repository.getSetting(BackofficeSettingKeys.PACKING_SLIP_HEADER)?.takeIf { it.isNotBlank() }
-            ?: repository.getSetting(BackofficeSettingKeys.STOREFRONT_NAME) ?: "Omnix BackOffice"
+        val storeName = engine.getSetting(BackofficeSettingKeys.PACKING_SLIP_HEADER)?.takeIf { it.isNotBlank() }
+            ?: engine.getSetting(BackofficeSettingKeys.STOREFRONT_NAME) ?: "Omnix BackOffice"
 
         val safeStoreName = escapeHtml(storeName)
         val safeTemplateTitle = state.selectedTemplate.title

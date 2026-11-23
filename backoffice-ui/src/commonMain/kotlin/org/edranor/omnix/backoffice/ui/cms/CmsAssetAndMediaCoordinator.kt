@@ -27,15 +27,13 @@ import kotlinx.coroutines.launch
 import org.edranor.omnix.backoffice.platform.PlatformCollections
 import org.edranor.omnix.backoffice.platform.PlatformCrypto
 import org.edranor.omnix.backoffice.platform.PlatformFiles
-import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
-import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontConfigPayload
 import org.edranor.omnix.backoffice.util.BackofficeLogger
 
 internal class CmsAssetAndMediaCoordinator(
-    private val repository: BackofficeRepository,
-    private val apiClient: StorefrontApiClient,
+    private val engine: BackofficeEngine,
     private val uiState: MutableStateFlow<StorefrontCmsUiState>,
     private val scope: CoroutineScope,
 ) {
@@ -68,11 +66,11 @@ internal class CmsAssetAndMediaCoordinator(
             regex.findAll(md).forEach { addHash(it.groupValues[1]) }
         }
         for (hash in hashes) {
-            if (repository.getCmsAssetBytes(hash) == null) {
-                val bytes = apiClient.fetchImageBytes(baseUrl, hash)
+            if (engine.getCmsAssetBytes(hash) == null) {
+                val bytes = engine.fetchRemoteImageBytes(baseUrl, hash)
                     .getOrWarn("CmsAssetCoordinator", "Failed to fetch CMS image $hash")
                 if (bytes != null && bytes.isNotEmpty()) {
-                    repository.saveCmsAsset(hash = hash, data = bytes)
+                    engine.saveCmsAsset(hash = hash, data = bytes)
                 }
             }
         }
@@ -85,7 +83,7 @@ internal class CmsAssetAndMediaCoordinator(
 
         val cleanHash = key.removePrefix("/api/v1/images/").substringBefore("?").trim()
         if (cleanHash.isNotEmpty()) {
-            val localAsset = repository.getCmsAssetBytes(cleanHash)
+            val localAsset = engine.getCmsAssetBytes(cleanHash)
             if (localAsset != null && localAsset.isNotEmpty()) {
                 imageCache[key] = localAsset
                 imageCache[cleanHash] = localAsset
@@ -94,13 +92,13 @@ internal class CmsAssetAndMediaCoordinator(
             }
         }
 
-        val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)?.takeIf { it.isNotBlank() } ?: "http://localhost:5173"
-        val fetched = apiClient.fetchImageBytes(baseUrl, key)
+        val baseUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL)?.takeIf { it.isNotBlank() } ?: "http://localhost:5173"
+        val fetched = engine.fetchRemoteImageBytes(baseUrl, key)
             .getOrWarn("CmsAssetCoordinator", "Failed to fetch preview image '$key'")
         if (fetched != null && fetched.isNotEmpty()) {
             imageCache[key] = fetched
             if (cleanHash.length >= 16 && !cleanHash.contains('/')) {
-                repository.saveCmsAsset(hash = cleanHash, data = fetched)
+                engine.saveCmsAsset(hash = cleanHash, data = fetched)
             }
             return fetched
         }
@@ -177,14 +175,14 @@ internal class CmsAssetAndMediaCoordinator(
                 val imagePath = "/api/v1/images/$hash"
 
                 // Persist locally in BackOffice DB + memory cache immediately
-                repository.saveCmsAsset(hash = hash, contentType = mimeType, data = bytes)
+                engine.saveCmsAsset(hash = hash, contentType = mimeType, data = bytes)
                 imageCache[imagePath] = bytes
                 imageCache[hash] = bytes
 
-                val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
-                val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
+                val baseUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+                val token = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
                 if (!baseUrl.isNullOrBlank() && !token.isNullOrBlank()) {
-                    val uploadRes = apiClient.uploadImage(baseUrl, token, hash, bytes, mimeType)
+                    val uploadRes = engine.uploadRemoteImage(baseUrl, token, hash, bytes, mimeType)
                     if (uploadRes.isFailure) {
                         uiState.update {
                             it.copy(
@@ -289,14 +287,14 @@ internal class CmsAssetAndMediaCoordinator(
                 val hash = computeSha256Hex(bytes)
                 val fileName = cleanPath.substringAfterLast('/').substringAfterLast('\\')
                 val mimeType = detectMimeType(fileName)
-                repository.saveCmsAsset(hash = hash, contentType = mimeType, data = bytes)
+                engine.saveCmsAsset(hash = hash, contentType = mimeType, data = bytes)
                 imageCache[hash] = bytes
                 imageCache["/api/v1/images/$hash"] = bytes
 
-                val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
-                val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
+                val baseUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+                val token = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
                 if (!baseUrl.isNullOrBlank() && !token.isNullOrBlank()) {
-                    val uploadRes = apiClient.uploadImage(baseUrl, token, hash, bytes, mimeType)
+                    val uploadRes = engine.uploadRemoteImage(baseUrl, token, hash, bytes, mimeType)
                     if (uploadRes.isFailure) {
                         uiState.update {
                             it.copy(

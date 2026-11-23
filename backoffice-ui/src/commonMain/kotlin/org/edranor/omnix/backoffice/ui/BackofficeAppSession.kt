@@ -155,7 +155,7 @@ class BackofficeAppSession(
             val backupController = dependencies.backupController
 
             val engine = dependencies.engine
-                ?: if (repository != null && warehouseGateway != null && apiClient != null) {
+                ?: if (repository != null && apiClient != null) {
                     LocalBackofficeEngine(
                         repository = repository,
                         warehouseGateway = warehouseGateway,
@@ -183,24 +183,25 @@ class BackofficeAppSession(
                 )
             } else null
 
-            val customersViewModel = if (repository != null && apiClient != null) {
-                CustomersViewModel(repository, apiClient, orchestrator, ioDispatcher = ioDispatcher)
+            val customersViewModel = if (engine != null) {
+                CustomersViewModel(engine = engine, ioDispatcher = ioDispatcher)
             } else null
 
-            val reportsViewModel = if (repository != null && warehouseGateway != null && apiClient != null) {
-                ReportsViewModel(repository, warehouseGateway, apiClient, documentPrinter, ioDispatcher = ioDispatcher)
+            val reportsViewModel = if (engine != null) {
+                ReportsViewModel(
+                    engine = engine,
+                    documentPrinter = documentPrinter,
+                    ioDispatcher = ioDispatcher,
+                )
             } else null
 
-            val cmsViewModel = if (repository != null && apiClient != null) {
-                StorefrontCmsViewModel(repository, apiClient, ioDispatcher = ioDispatcher)
+            val cmsViewModel = if (engine != null) {
+                StorefrontCmsViewModel(engine = engine, ioDispatcher = ioDispatcher)
             } else null
 
-            val settingsViewModel = if (repository != null && warehouseGateway != null && apiClient != null) {
+            val settingsViewModel = if (engine != null) {
                 SettingsViewModel(
-                    repository = repository,
-                    warehouseGateway = warehouseGateway,
-                    apiClient = apiClient,
-                    orchestrator = orchestrator,
+                    engine = engine,
                     autostartController = autostartController,
                     documentPrinter = documentPrinter,
                     ioDispatcher = ioDispatcher,

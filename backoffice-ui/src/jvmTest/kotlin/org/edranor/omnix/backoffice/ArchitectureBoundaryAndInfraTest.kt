@@ -664,4 +664,29 @@ class ArchitectureBoundaryAndInfraTest {
             "Expected backoffice-daemon headless entrypoint to set failOnApiPortConflict = true",
         )
     }
+
+    @Test
+    fun `all ViewModels and UI coordinators depend on BackofficeEngine instead of concrete backend fields`() {
+        val uiRoot = File(repoRoot(), "backoffice-ui/src/commonMain/kotlin/org/edranor/omnix/backoffice/ui")
+        assertTrue(uiRoot.exists() && uiRoot.isDirectory)
+
+        val forbiddenFieldRegex = Regex(
+            """private\s+val\s+\w+\s*:\s*(BackofficeRepository|WarehouseGateway|StorefrontApiClient|StorefrontSyncOrchestrator)\b""",
+        )
+        val offending = mutableListOf<String>()
+        uiRoot.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .forEach { file ->
+                file.readLines().forEachIndexed { idx, line ->
+                    val trimmed = line.trim()
+                    if (!trimmed.startsWith("//") && forbiddenFieldRegex.containsMatchIn(trimmed)) {
+                        offending += "${file.relativeTo(repoRoot()).path}:${idx + 1}: $trimmed"
+                    }
+                }
+            }
+        assertTrue(
+            offending.isEmpty(),
+            "All UI ViewModels and coordinators must depend on BackofficeEngine rather than concrete backend fields:\n${offending.joinToString("\n")}",
+        )
+    }
 }

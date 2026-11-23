@@ -9,15 +9,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
-import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
-import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateConfig
 import org.edranor.omnix.backoffice.storefront.domain.UpdatePluginRequest
 import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 
 internal class SettingsPoliciesCoordinator(
-    private val repository: BackofficeRepository,
-    private val apiClient: StorefrontApiClient,
+    private val engine: BackofficeEngine,
     private val scope: CoroutineScope,
     private val state: MutableStateFlow<PoliciesAndPluginsState>,
     private val connectivityState: StateFlow<ConnectivitySettingsState>,
@@ -26,19 +24,19 @@ internal class SettingsPoliciesCoordinator(
     fun loadPlugins() {
         scope.launch {
             val cached = runCatchingNonFatal("SettingsPolicies", "Load cached plugins snapshot", emptyList()) {
-                repository.getPluginsSnapshot()
+                engine.getPluginsSnapshot()
             }
             if (cached.isNotEmpty()) {
                 state.update { it.copy(plugins = cached) }
             }
-            val url = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: ""
-            val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) ?: ""
+            val url = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: ""
+            val token = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) ?: ""
             if (url.isNotBlank() && token.isNotBlank()) {
                 state.update { it.copy(isLoadingPlugins = true) }
-                val pluginsRes = apiClient.getPlugins(url, token)
+                val pluginsRes = engine.getRemotePlugins(url, token)
                 val remotePlugins = pluginsRes.getOrWarn("SettingsPolicies", "Failed to load plugins")
                 if (remotePlugins != null) {
-                    repository.savePluginsSnapshot(remotePlugins)
+                    engine.savePluginsSnapshot(remotePlugins)
                 }
                 state.update {
                     it.copy(
@@ -52,12 +50,12 @@ internal class SettingsPoliciesCoordinator(
 
     fun activatePlugin(pluginId: String) {
         scope.launch {
-            val url = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: ""
-            val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) ?: ""
+            val url = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: ""
+            val token = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) ?: ""
             if (url.isBlank() || token.isBlank()) return@launch
 
             state.update { it.copy(isSavingPlugin = true) }
-            val res = apiClient.updatePlugin(
+            val res = engine.updateRemotePlugin(
                 baseUrl = url,
                 token = token,
                 request = UpdatePluginRequest(
@@ -67,10 +65,10 @@ internal class SettingsPoliciesCoordinator(
                 ),
             )
             if (res.isSuccess) {
-                val pluginsRes = apiClient.getPlugins(url, token)
+                val pluginsRes = engine.getRemotePlugins(url, token)
                 val updatedPlugins = pluginsRes.getOrWarn("SettingsPolicies", "Failed to refresh plugins after activation")
                 if (updatedPlugins != null) {
-                    repository.savePluginsSnapshot(updatedPlugins)
+                    engine.savePluginsSnapshot(updatedPlugins)
                 }
                 state.update {
                     it.copy(
@@ -97,12 +95,12 @@ internal class SettingsPoliciesCoordinator(
         config: JsonObject,
     ) {
         scope.launch {
-            val url = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: ""
-            val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) ?: ""
+            val url = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: ""
+            val token = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) ?: ""
             if (url.isBlank() || token.isBlank()) return@launch
 
             state.update { it.copy(isSavingPlugin = true) }
-            val res = apiClient.updatePlugin(
+            val res = engine.updateRemotePlugin(
                 baseUrl = url,
                 token = token,
                 request = UpdatePluginRequest(
@@ -111,10 +109,10 @@ internal class SettingsPoliciesCoordinator(
                 ),
             )
             if (res.isSuccess) {
-                val pluginsRes = apiClient.getPlugins(url, token)
+                val pluginsRes = engine.getRemotePlugins(url, token)
                 val updatedPlugins = pluginsRes.getOrWarn("SettingsPolicies", "Failed to refresh plugins after config save")
                 if (updatedPlugins != null) {
-                    repository.savePluginsSnapshot(updatedPlugins)
+                    engine.savePluginsSnapshot(updatedPlugins)
                 }
                 state.update {
                     it.copy(
@@ -138,7 +136,7 @@ internal class SettingsPoliciesCoordinator(
 
     fun toggleAllowZeroPriceItems(allow: Boolean) {
         scope.launch {
-            repository.setSetting(BackofficeSettingKeys.ALLOW_ZERO_PRICE_ITEMS, allow.toString())
+            engine.setSetting(BackofficeSettingKeys.ALLOW_ZERO_PRICE_ITEMS, allow.toString())
             state.update { it.copy(allowZeroPriceItems = allow) }
             feedbackState.value = SettingsFeedbackState(
                 feedbackMessage = if (allow) "Zero-price listings permitted." else "Zero-price listings prohibited.",
@@ -149,7 +147,7 @@ internal class SettingsPoliciesCoordinator(
 
     fun setShowSoldListingsTab(enabled: Boolean) {
         scope.launch {
-            repository.setSetting(BackofficeSettingKeys.LISTINGS_SHOW_SOLD_TAB, enabled.toString())
+            engine.setSetting(BackofficeSettingKeys.LISTINGS_SHOW_SOLD_TAB, enabled.toString())
             state.update { it.copy(showSoldListingsTab = enabled) }
             feedbackState.value = SettingsFeedbackState(
                 feedbackMessage = if (enabled) "Sold & Archive tab enabled in Listings Manager." else "Sold & Archive tab hidden in Listings Manager.",
@@ -160,7 +158,7 @@ internal class SettingsPoliciesCoordinator(
 
     fun setListingsArchiveWindow(window: String) {
         scope.launch {
-            repository.setSetting(BackofficeSettingKeys.LISTINGS_ARCHIVE_WINDOW, window)
+            engine.setSetting(BackofficeSettingKeys.LISTINGS_ARCHIVE_WINDOW, window)
             val label = when (window) {
                 "30" -> "30 Days"
                 "60" -> "60 Days"
@@ -179,7 +177,7 @@ internal class SettingsPoliciesCoordinator(
     fun updateThresholdSettings(minBundleValue: Double) {
         scope.launch {
             val cleanBundle = minBundleValue.coerceAtLeast(0.0)
-            repository.setSetting(BackofficeSettingKeys.MINIMUM_BUNDLE_VALUE, cleanBundle.toString())
+            engine.setSetting(BackofficeSettingKeys.MINIMUM_BUNDLE_VALUE, cleanBundle.toString())
             state.update { it.copy(minimumBundleValue = cleanBundle) }
         }
     }
@@ -189,18 +187,18 @@ internal class SettingsPoliciesCoordinator(
         token: String,
         cleanBundle: Double,
     ) {
-        val localUpdated = repository.updateStorefrontConfigSnapshot { cfg ->
+        val localUpdated = engine.updateStorefrontConfigSnapshot { cfg ->
             val currentShipping = cfg.shippingRates ?: ShippingRateConfig()
             cfg.copy(shippingRates = currentShipping.copy(minimumBundleValue = cleanBundle))
         }
         if (url.isBlank() || token.isBlank()) {
-            repository.setStorefrontConfigDirty(true)
+            engine.setStorefrontConfigDirty(true)
             return
         }
-        val payloadToPush = if (repository.isStorefrontConfigDirty()) {
+        val payloadToPush = if (engine.isStorefrontConfigDirty()) {
             localUpdated
         } else {
-            val remote = apiClient.getStorefrontConfig(url, token)
+            val remote = engine.getStorefrontConfig(url, token)
                 .getOrWarn("SettingsPolicies", "Failed to fetch remote storefront config before bundle sync")
             if (remote != null) {
                 val currentShipping = remote.shippingRates ?: ShippingRateConfig()
@@ -209,12 +207,12 @@ internal class SettingsPoliciesCoordinator(
                 localUpdated
             }
         }
-        val updRes = apiClient.updateStorefrontConfig(url, token, payloadToPush)
+        val updRes = engine.updateStorefrontConfig(url, token, payloadToPush)
         if (updRes.isSuccess) {
-            repository.saveStorefrontConfigSnapshot(updRes.getOrThrow())
-            repository.setStorefrontConfigDirty(false)
+            engine.saveStorefrontConfigSnapshot(updRes.getOrThrow())
+            engine.setStorefrontConfigDirty(false)
         } else {
-            repository.setStorefrontConfigDirty(true)
+            engine.setStorefrontConfigDirty(true)
         }
     }
 
@@ -224,7 +222,7 @@ internal class SettingsPoliciesCoordinator(
     ) {
         scope.launch {
             val cleanBundle = minimumBundleValue.coerceAtLeast(0.0)
-            repository.setMinimumBundleValue(cleanBundle)
+            engine.setMinimumBundleValue(cleanBundle)
             state.update { it.copy(minimumBundleValue = cleanBundle) }
             feedbackState.value = SettingsFeedbackState(
                 feedbackMessage = "Storefront policies saved successfully.",

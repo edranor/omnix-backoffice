@@ -15,17 +15,14 @@ import org.edranor.omnix.backoffice.platform.DatabaseBackupController
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
 import org.edranor.omnix.backoffice.platform.createBackupEncryptionConfig
 import org.edranor.omnix.backoffice.platform.generateBackupRecoveryPassphrase
-import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
-import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
-import org.edranor.omnix.backoffice.storefront.domain.computeCurrentBackupHealth
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.expandUserHomePath
 import org.edranor.omnix.backoffice.platform.PlatformFiles
 import org.edranor.omnix.backoffice.platform.PlatformTime
 import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 
 internal class SettingsBackupVaultCoordinator(
-    private val repository: BackofficeRepository,
-    private val orchestrator: StorefrontSyncOrchestrator?,
+    private val engine: BackofficeEngine,
     private val documentPrinter: DocumentPrinter?,
     private val backupController: DatabaseBackupController?,
     private val scope: CoroutineScope,
@@ -37,8 +34,7 @@ internal class SettingsBackupVaultCoordinator(
     private val onEnableStorefrontVaultRequested: suspend () -> Unit,
 ) {
     private val restoreCoordinator = SettingsBackupRestoreCoordinator(
-        repository = repository,
-        orchestrator = orchestrator,
+        engine = engine,
         backupController = backupController,
         scope = scope,
         state = state,
@@ -48,7 +44,7 @@ internal class SettingsBackupVaultCoordinator(
     )
 
     suspend fun computeCurrentBackupHealth(): BackupHealthSummary {
-        return computeCurrentBackupHealth(repository, backupController)
+        return engine.computeDetailedBackupHealth()
     }
 
     fun isLeavingDefaultBackupDir(cleanDir: String): Boolean {
@@ -77,10 +73,10 @@ internal class SettingsBackupVaultCoordinator(
         }
         val cleanHours = intervalHours.coerceIn(1, 720)
         val cleanRetained = maxRetained.coerceIn(1, 365)
-        repository.setSetting(BackofficeSettingKeys.AUTO_BACKUP_ENABLED, enabled.toString())
-        repository.setSetting(BackofficeSettingKeys.AUTO_BACKUP_DIR, cleanDir)
-        repository.setSetting(BackofficeSettingKeys.AUTO_BACKUP_INTERVAL_HOURS, cleanHours.toString())
-        repository.setSetting(BackofficeSettingKeys.AUTO_BACKUP_MAX_RETAINED, cleanRetained.toString())
+        engine.setSetting(BackofficeSettingKeys.AUTO_BACKUP_ENABLED, enabled.toString())
+        engine.setSetting(BackofficeSettingKeys.AUTO_BACKUP_DIR, cleanDir)
+        engine.setSetting(BackofficeSettingKeys.AUTO_BACKUP_INTERVAL_HOURS, cleanHours.toString())
+        engine.setSetting(BackofficeSettingKeys.AUTO_BACKUP_MAX_RETAINED, cleanRetained.toString())
         backupController?.setAutoBackupDirectory(cleanDir.ifBlank { null })
         return null
     }
@@ -133,7 +129,7 @@ internal class SettingsBackupVaultCoordinator(
                     encryptLocalSnapshots = encryptLocalSnapshots,
                     kdfIterations = kdfIterations,
                 )
-                repository.saveBackupEncryptionConfig(cfg)
+                engine.saveBackupEncryptionConfig(cfg)
                 backupController?.setEncryptionConfig(cfg)
 
                 val pending = state.value.pendingEncryptionAction
@@ -213,7 +209,7 @@ internal class SettingsBackupVaultCoordinator(
             )
             return
         }
-        val cfg = repository.loadBackupEncryptionConfig() ?: run {
+        val cfg = engine.loadBackupEncryptionConfig() ?: run {
             feedbackState.value = SettingsFeedbackState(
                 feedbackMessage = "Set up backup encryption first before printing an Emergency Recovery Sheet.",
                 isError = true,
@@ -224,7 +220,7 @@ internal class SettingsBackupVaultCoordinator(
             state.update { it.copy(isGeneratingRecoverySheet = true) }
             val sheetData = BackupRecoverySheetData(
                 storeName = printersAndTemplatesState.value.packingSlipHeader.ifBlank { "Omnix BackOffice" },
-                storefrontUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: connectivityState.value.storefrontUrl,
+                storefrontUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: connectivityState.value.storefrontUrl,
                 keyFingerprint = cfg.keyFingerprint,
                 createdDate = PlatformTime.currentLocalDateIso(),
                 recoveryPassphrase = passphraseToPrint?.trim()?.takeIf { it.isNotEmpty() },
@@ -251,7 +247,7 @@ internal class SettingsBackupVaultCoordinator(
 
     fun setEncryptLocalSnapshots(enabled: Boolean) {
         scope.launch {
-            val existing = repository.loadBackupEncryptionConfig()
+            val existing = engine.loadBackupEncryptionConfig()
             if (enabled && existing == null) {
                 state.update {
                     it.copy(
@@ -265,10 +261,10 @@ internal class SettingsBackupVaultCoordinator(
                 )
                 return@launch
             }
-            repository.setEncryptLocalSnapshots(enabled)
+            engine.setEncryptLocalSnapshots(enabled)
             if (existing != null) {
                 val updated = existing.copy(encryptLocalSnapshots = enabled)
-                repository.saveBackupEncryptionConfig(updated)
+                engine.saveBackupEncryptionConfig(updated)
                 backupController?.setEncryptionConfig(updated)
             }
             val health = computeCurrentBackupHealth()
@@ -291,7 +287,7 @@ internal class SettingsBackupVaultCoordinator(
 
     fun setIncludeWarehouseInAutoBackups(enabled: Boolean) {
         scope.launch {
-            repository.setBackupIncludeWarehouseEnabled(enabled)
+            engine.setBackupIncludeWarehouseEnabled(enabled)
             state.update { it.copy(includeWarehouseInAutoBackups = enabled) }
             feedbackState.value = SettingsFeedbackState(
                 feedbackMessage = if (enabled) {
@@ -344,7 +340,7 @@ internal class SettingsBackupVaultCoordinator(
             }
         }
 
-        val encCfg = repository.loadBackupEncryptionConfig()
+        val encCfg = engine.loadBackupEncryptionConfig()
         backupController?.setEncryptionConfig(encCfg)
 
         if (enabled && isLeavingDefaultBackupDir(cleanDir) && encCfg == null) {
@@ -390,7 +386,7 @@ internal class SettingsBackupVaultCoordinator(
 
         var createdBackup: BackupFileInfo? = null
         var backupError: String? = null
-        val includeWarehouse = repository.isBackupIncludeWarehouseEnabled()
+        val includeWarehouse = engine.isBackupIncludeWarehouseEnabled()
         if (enabled && runIfDue && backupController != null) {
             val res = backupController.ensureScheduledAutoBackup(
                 intervalHours = cleanHours,
@@ -409,7 +405,7 @@ internal class SettingsBackupVaultCoordinator(
                         val defaultParent = backupController.defaultAutoBackupDirectoryPath
                             .takeIf { it.isNotBlank() }?.let { PlatformFiles.canonicalPath(it) }
                         if (writtenParent != null && writtenParent != defaultParent) {
-                            repository.recordExternalEncryptedBackupEpochMs(createdBackup.modifiedAtEpochMillis)
+                            engine.recordExternalEncryptedBackupEpochMs(createdBackup.modifiedAtEpochMillis)
                         }
                     }
                 }
@@ -504,7 +500,7 @@ internal class SettingsBackupVaultCoordinator(
             }
         }
 
-        val encCfg = repository.loadBackupEncryptionConfig()
+        val encCfg = engine.loadBackupEncryptionConfig()
         controller.setEncryptionConfig(encCfg)
         if (encrypt && encCfg == null) {
             state.update {
@@ -553,7 +549,7 @@ internal class SettingsBackupVaultCoordinator(
                     topo == BackupStorageTopology.CLOUD_SYNCED_FOLDER ||
                     topo == BackupStorageTopology.SEPARATE_OR_REMOVABLE_VOLUME
                 ) {
-                    repository.recordExternalEncryptedBackupEpochMs(info.modifiedAtEpochMillis)
+                    engine.recordExternalEncryptedBackupEpochMs(info.modifiedAtEpochMillis)
                 }
             }
             val health = computeCurrentBackupHealth()

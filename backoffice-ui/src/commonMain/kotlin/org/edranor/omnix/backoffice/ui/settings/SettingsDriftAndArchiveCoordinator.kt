@@ -8,45 +8,27 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import org.edranor.omnix.backoffice.export.ShopDataExporter
 import org.edranor.omnix.backoffice.export.ShopExportOptions
-import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
-import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
-import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails
-import org.edranor.omnix.backoffice.storefront.domain.ListingLifecycleCoordinator
-import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeListingStatus
-import org.edranor.omnix.backoffice.storefront.domain.ListingPricing
-import org.edranor.omnix.backoffice.storefront.domain.OcfArchiveParser
-import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.storefront.domain.expandUserHomePath
 import org.edranor.omnix.backoffice.platform.PlatformFiles
-import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 
 internal class SettingsDriftAndArchiveCoordinator(
-    private val repository: BackofficeRepository,
-    private val warehouseGateway: WarehouseGateway,
-    private val apiClient: StorefrontApiClient,
-    private val orchestrator: StorefrontSyncOrchestrator?,
+    private val engine: BackofficeEngine,
     private val scope: CoroutineScope,
     private val state: MutableStateFlow<DriftAndArchiveState>,
     private val connectivityState: StateFlow<ConnectivitySettingsState>,
     private val feedbackState: MutableStateFlow<SettingsFeedbackState>,
     private val onMirrorCountsUpdated: (customerCount: Long, orderCount: Long) -> Unit,
 ) {
-    internal val lifecycleCoordinator = ListingLifecycleCoordinator(
-        repository = repository,
-        warehouseGateway = warehouseGateway,
-        apiClient = apiClient,
-    )
-
     fun runDriftAudit() {
         scope.launch {
             state.update { it.copy(isAuditing = true, auditIssues = emptyList()) }
             val url = connectivityState.value.storefrontUrl
             val token = connectivityState.value.storefrontToken
 
-            val res = apiClient.getListings(url, token, status = "all")
+            val res = engine.getRemoteListings(url, token, status = "all")
             if (res.isFailure) {
                 state.update { it.copy(isAuditing = false) }
                 feedbackState.value = SettingsFeedbackState(
@@ -59,13 +41,13 @@ internal class SettingsDriftAndArchiveCoordinator(
             val remoteListings = res.getOrThrow()
             val issues = mutableListOf<AuditIssue>()
             val remoteItemIds = remoteListings.mapNotNull { it.inventoryItemId?.takeIf(String::isNotBlank) }.distinct()
-            val warehouseById = if (remoteItemIds.isNotEmpty() && warehouseGateway.isAvailable()) {
+            val warehouseById = if (remoteItemIds.isNotEmpty() && engine.isWarehouseAvailable()) {
                 org.edranor.omnix.backoffice.util.runCatchingNonFatal(
                     "SettingsDriftAudit",
                     "Failed to batch-load ${remoteItemIds.size} warehouse item(s) for drift audit",
                     emptyMap(),
                 ) {
-                    warehouseGateway.getItemsByIds(remoteItemIds)
+                    engine.getWarehouseItemsByIds(remoteItemIds)
                 }
             } else {
                 emptyMap()
@@ -130,7 +112,7 @@ internal class SettingsDriftAndArchiveCoordinator(
 
                 // Check Ghost Holds
                 if (BackofficeListingStatus.fromRaw(remote.status) == BackofficeListingStatus.RESERVED) {
-                    val activeReservation = repository.getReservationForInventoryItem(itemId)
+                    val activeReservation = engine.getReservationForInventoryItem(itemId)
                     if (activeReservation == null || activeReservation.status != ReservationStatus.PENDING_PAYMENT.name) {
                         issues.add(
                             AuditIssue(
@@ -158,7 +140,6 @@ internal class SettingsDriftAndArchiveCoordinator(
     }
 
     fun reconcileCatalog() {
-        if (orchestrator == null) return
         scope.launch {
             state.update { it.copy(isAuditing = true) }
             feedbackState.value = SettingsFeedbackState(
@@ -167,7 +148,7 @@ internal class SettingsDriftAndArchiveCoordinator(
             )
             val url = connectivityState.value.storefrontUrl
             val token = connectivityState.value.storefrontToken
-            val result = orchestrator.catalogSyncService.reconcileCatalog(url, token)
+            val result = engine.reconcileCatalog(url, token)
             if (result.isSuccess) {
                 val count = result.getOrThrow()
                 state.update { it.copy(isAuditing = false) }
@@ -193,7 +174,7 @@ internal class SettingsDriftAndArchiveCoordinator(
             when (action) {
                 "RE_SYNC_PRICE" -> {
                     if (issue.localPrice != null && issue.inventoryItemId != null) {
-                        val res = lifecycleCoordinator.pushRemoteStatusUpdate(
+                        val res = engine.pushRemoteStatusUpdate(
                             org.edranor.omnix.backoffice.storefront.domain.PushRemoteStatusUpdateRequest(
                                 inventoryItemId = issue.inventoryItemId,
                                 targetStatus = issue.remoteStatus,
@@ -206,13 +187,13 @@ internal class SettingsDriftAndArchiveCoordinator(
                             ),
                         )
                         if (res?.isSuccess == true) {
-                            repository.updateListingStatus(
+                            engine.updateListingStatus(
                                 inventoryItemId = issue.inventoryItemId,
                                 listingStatus = issue.remoteStatus,
                                 askingPrice = issue.localPrice,
-                                lastSyncedAt = BackofficeRepository.currentIsoTimestamp(),
+                                lastSyncedAt = engine.currentIsoTimestamp(),
                             )
-                            warehouseGateway.updateStorefrontTracking(
+                            engine.updateWarehouseStorefrontTracking(
                                 inventoryItemId = issue.inventoryItemId,
                                 storefrontListingId = issue.storefrontListingId,
                                 sku = issue.sku,
@@ -233,7 +214,7 @@ internal class SettingsDriftAndArchiveCoordinator(
                     }
                 }
                 "FORCE_TAKEDOWN" -> {
-                    val res = lifecycleCoordinator.pushRemoteStatusUpdate(
+                    val res = engine.pushRemoteStatusUpdate(
                         org.edranor.omnix.backoffice.storefront.domain.PushRemoteStatusUpdateRequest(
                             inventoryItemId = issue.inventoryItemId ?: "ORPHAN",
                             targetStatus = "INACTIVE",
@@ -247,7 +228,7 @@ internal class SettingsDriftAndArchiveCoordinator(
                     )
                     if (res?.isSuccess == true) {
                         if (!issue.inventoryItemId.isNullOrBlank()) {
-                            lifecycleCoordinator.transitionToEnded(
+                            engine.transitionToEnded(
                                 org.edranor.omnix.backoffice.storefront.domain.TransitionToEndedRequest(
                                     inventoryItemId = issue.inventoryItemId,
                                     storefrontListingIdOverride = issue.storefrontListingId,
@@ -268,7 +249,7 @@ internal class SettingsDriftAndArchiveCoordinator(
                 }
                 "RELEASE_GHOST_HOLD" -> {
                     val itemId = issue.inventoryItemId
-                    val res = lifecycleCoordinator.pushRemoteStatusUpdate(
+                    val res = engine.pushRemoteStatusUpdate(
                         org.edranor.omnix.backoffice.storefront.domain.PushRemoteStatusUpdateRequest(
                             inventoryItemId = itemId ?: "",
                             targetStatus = BackofficeListingStatus.ACTIVE.name,
@@ -282,7 +263,7 @@ internal class SettingsDriftAndArchiveCoordinator(
                     )
                     if (res?.isSuccess == true) {
                         if (!itemId.isNullOrBlank()) {
-                            lifecycleCoordinator.transitionToActive(
+                            engine.transitionToActive(
                                 org.edranor.omnix.backoffice.storefront.domain.TransitionToActiveRequest(
                                     inventoryItemId = itemId,
                                     fallbackStorefrontId = issue.storefrontListingId,
@@ -334,32 +315,22 @@ internal class SettingsDriftAndArchiveCoordinator(
 
             try {
                 val rawJson = PlatformFiles.readText(targetPath)
-                val existingListingsBySku = repository.getAllListings().associateBy { it.sku }
-                val mirrorSummary = OcfArchiveParser.applyToLocalMirror(
-                    rawJson = rawJson,
-                    warehouseGateway = warehouseGateway,
-                    existingListingsBySku = existingListingsBySku,
-                    existingConfig = repository.getStorefrontConfigSnapshot(),
-                    upsertCustomers = { repository.upsertStorefrontCustomers(it) },
-                    upsertOrders = { repository.upsertStorefrontOrders(it) },
-                    saveConfig = { repository.saveStorefrontConfigSnapshot(it) },
-                )
+                val mirrorSummary = engine.importOcfArchiveToLocalMirror(rawJson)
                 val parsed = mirrorSummary.parsed
-                orchestrator?.reloadLocalMirrors()
-                repository.setSetting(BackofficeSettingKeys.OCF_IMPORT_PATH, absPath)
+                engine.setSetting(BackofficeSettingKeys.OCF_IMPORT_PATH, absPath)
 
-                val custCount = repository.countStorefrontCustomers()
-                val ordCount = repository.countStorefrontOrders()
+                val custCount = engine.countStorefrontCustomers()
+                val ordCount = engine.countStorefrontOrders()
                 onMirrorCountsUpdated(custCount, ordCount)
 
-                val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)?.trim().orEmpty()
-                val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)?.trim().orEmpty()
+                val baseUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL)?.trim().orEmpty()
+                val token = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)?.trim().orEmpty()
                 val canPushRemote = baseUrl.isNotBlank() &&
                     !baseUrl.contains("example.com", ignoreCase = true) &&
                     token.isNotBlank()
 
                 if (canPushRemote) {
-                    val remoteRes = apiClient.importOcfArchive(baseUrl, token, rawJson)
+                    val remoteRes = engine.importOcfArchiveRemote(baseUrl, token, rawJson)
                     if (remoteRes.isFailure) {
                         state.update { it.copy(isImportingArchive = false) }
                         feedbackState.value = SettingsFeedbackState(
@@ -370,7 +341,7 @@ internal class SettingsDriftAndArchiveCoordinator(
                         return@launch
                     }
                     val summary = remoteRes.getOrThrow()
-                    orchestrator?.pushSyncHeartbeat(
+                    engine.pushSyncHeartbeat(
                         baseUrl = baseUrl,
                         token = token,
                         syncStatus = "ok",
@@ -391,6 +362,8 @@ internal class SettingsDriftAndArchiveCoordinator(
                     )
                 }
                 onImported?.invoke()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 state.update { it.copy(isImportingArchive = false) }
                 feedbackState.value = SettingsFeedbackState(
@@ -426,21 +399,22 @@ internal class SettingsDriftAndArchiveCoordinator(
             )
 
             try {
-                val exporter = ShopDataExporter(repository = repository, warehouseGateway = warehouseGateway)
-                val result = exporter.export(
+                val result = engine.exportShopData(
                     ShopExportOptions(
                         outputDirectory = expandedDir,
                         includeImages = stateSnapshot.shopExportIncludeImages,
                         createZipArchive = stateSnapshot.shopExportCreateZip,
                     ),
                 )
-                repository.setSetting(BackofficeSettingKeys.SHOP_EXPORT_PATH, expandedDir)
+                engine.setSetting(BackofficeSettingKeys.SHOP_EXPORT_PATH, expandedDir)
                 val imgPart = if (result.imageCount > 0) ", ${result.imageCount} image(s)" else ""
                 state.update { it.copy(isExportingShopData = false) }
                 feedbackState.value = SettingsFeedbackState(
                     feedbackMessage = "Open Shop Data exported to ${result.outputPath} (${result.productCount} item(s), ${result.customerCount} customer(s), ${result.orderCount} order(s), ${result.pageCount} page(s)$imgPart).",
                     isError = false,
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 state.update { it.copy(isExportingShopData = false) }
                 feedbackState.value = SettingsFeedbackState(

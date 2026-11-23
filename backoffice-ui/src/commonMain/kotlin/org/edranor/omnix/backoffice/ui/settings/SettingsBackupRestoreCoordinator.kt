@@ -6,10 +6,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
-import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
-import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
-import org.edranor.omnix.backoffice.storefront.domain.computeCurrentBackupHealth
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 
 /**
@@ -17,8 +15,7 @@ import org.edranor.omnix.backoffice.util.runCatchingNonFatal
  * database restore orchestration for [SettingsBackupVaultCoordinator].
  */
 internal class SettingsBackupRestoreCoordinator(
-    private val repository: BackofficeRepository,
-    private val orchestrator: StorefrontSyncOrchestrator?,
+    private val engine: BackofficeEngine,
     private val backupController: DatabaseBackupController?,
     private val scope: CoroutineScope,
     private val state: MutableStateFlow<BackupAndVaultState>,
@@ -42,7 +39,7 @@ internal class SettingsBackupRestoreCoordinator(
             )
             val res = controller.createSafetySnapshot("backoffice-manual")
             val backups = controller.listLocalBackups()
-            val health = computeCurrentBackupHealth(repository, backupController)
+            val health = engine.computeDetailedBackupHealth()
             if (res.isSuccess) {
                 val info = res.getOrThrow()
                 state.update {
@@ -136,8 +133,8 @@ internal class SettingsBackupRestoreCoordinator(
                 feedbackMessage = "Validating & restoring backoffice.db from backup (safety snapshot will be created first)...",
                 isError = false,
             )
-            val wasDaemonRunning = connectivityState.value.isDaemonRunning && !repository.isDaemonPaused()
-            orchestrator?.stopSyncLoopAndAwait()
+            val wasDaemonRunning = connectivityState.value.isDaemonRunning && !engine.isDaemonPaused()
+            engine.stopSyncLoopAndAwait()
             val passphraseChars = passphrase?.takeIf { it.isNotEmpty() }?.toCharArray()
             val res = try {
                 controller.restoreFromBackup(
@@ -152,25 +149,25 @@ internal class SettingsBackupRestoreCoordinator(
             if (res.isSuccess) {
                 val stats = res.getOrThrow()
                 val recoveredCfg = stats.recoveredEncryptionConfig
-                if (recoveredCfg != null && repository.loadBackupEncryptionConfig() == null) {
-                    repository.saveBackupEncryptionConfig(recoveredCfg)
+                if (recoveredCfg != null && engine.loadBackupEncryptionConfig() == null) {
+                    engine.saveBackupEncryptionConfig(recoveredCfg)
                     controller.setEncryptionConfig(recoveredCfg)
                 }
-                val activeCfg = repository.loadBackupEncryptionConfig()
-                orchestrator?.reloadLocalMirrors()
+                val activeCfg = engine.loadBackupEncryptionConfig()
+                engine.reloadLocalMirrors()
                 val backups = controller.listLocalBackups()
-                val health = computeCurrentBackupHealth(repository, backupController)
+                val health = engine.computeDetailedBackupHealth()
                 val custCount = runCatchingNonFatal("BackupVault", "Count restored customers", stats.customerCount) {
-                    repository.countStorefrontCustomers()
+                    engine.countStorefrontCustomers()
                 }
                 val ordCount = runCatchingNonFatal("BackupVault", "Count restored orders", stats.orderCount) {
-                    repository.countStorefrontOrders()
+                    engine.countStorefrontOrders()
                 }
                 val assetCount = runCatchingNonFatal("BackupVault", "Count restored CMS assets", stats.assetCount) {
-                    repository.countCmsAssets()
+                    engine.countCmsAssets()
                 }
                 val hasCfg = runCatchingNonFatal("BackupVault", "Check restored config snapshot", false) {
-                    repository.getStorefrontConfigSnapshot() != null
+                    engine.getStorefrontConfigSnapshot() != null
                 }
                 val whNote = if (stats.restoredWarehouseFiles.isNotEmpty()) {
                     " Restored ${stats.restoredWarehouseFiles.size} Omnix warehouse DB(s)."
@@ -194,19 +191,19 @@ internal class SettingsBackupRestoreCoordinator(
                     feedbackMessage = "Database restored! (${stats.listingCount} listings, $custCount customers, $ordCount orders, $assetCount CMS assets).$whNote Safety snapshot captured.",
                     isError = false,
                 )
-                if (wasDaemonRunning && !repository.isDaemonPaused()) {
-                    orchestrator?.startSyncLoop(
-                        baseUrlProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
-                        tokenProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
+                if (wasDaemonRunning && !engine.isDaemonPaused()) {
+                    engine.startSyncLoop(
+                        baseUrlProvider = { engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
+                        tokenProvider = { engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
                         intervalMs = (connectivityState.value.syncIntervalSeconds * 1000L),
                     )
                 }
                 onRestored?.invoke()
             } else {
-                if (wasDaemonRunning && !repository.isDaemonPaused()) {
-                    orchestrator?.startSyncLoop(
-                        baseUrlProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
-                        tokenProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
+                if (wasDaemonRunning && !engine.isDaemonPaused()) {
+                    engine.startSyncLoop(
+                        baseUrlProvider = { engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
+                        tokenProvider = { engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
                         intervalMs = (connectivityState.value.syncIntervalSeconds * 1000L),
                     )
                 }

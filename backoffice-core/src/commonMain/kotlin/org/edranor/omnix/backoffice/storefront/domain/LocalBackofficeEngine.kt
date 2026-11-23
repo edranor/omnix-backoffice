@@ -21,6 +21,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
+import org.edranor.omnix.backoffice.export.ShopDataExporter
+import org.edranor.omnix.backoffice.export.ShopExportOptions
+import org.edranor.omnix.backoffice.export.ShopExportResult
 import org.edranor.omnix.backoffice.platform.BackupEncryptionConfig
 import org.edranor.omnix.backoffice.platform.BackupHealthSummary
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
@@ -39,19 +42,23 @@ import org.edranor.omnix.backoffice.warehouse.WarehouseValidationFix
  */
 class LocalBackofficeEngine(
     private val repository: BackofficeRepository,
-    private val warehouseGateway: WarehouseGateway,
+    private val warehouseGateway: WarehouseGateway? = null,
     private val apiClient: StorefrontApiClient,
     private val orchestrator: StorefrontSyncOrchestrator? = null,
     private val backupController: DatabaseBackupController? = null,
     private val json: Json = BackofficeJson.Default,
 ) : BackofficeEngine {
 
-    private val lifecycleCoordinator = ListingLifecycleCoordinator(
-        repository = repository,
-        warehouseGateway = warehouseGateway,
-        apiClient = apiClient,
-        json = json,
-    )
+    private val lifecycleCoordinator: ListingLifecycleCoordinator? by lazy {
+        warehouseGateway?.let { gateway ->
+            ListingLifecycleCoordinator(
+                repository = repository,
+                warehouseGateway = gateway,
+                apiClient = apiClient,
+                json = json,
+            )
+        }
+    }
     private val orderAggregator = UnifiedOrderAggregator(repository)
     private val fallbackSyncGeneration = MutableStateFlow(0L)
     private val fallbackSyncProgress = MutableStateFlow(SyncProgressState())
@@ -86,6 +93,10 @@ class LocalBackofficeEngine(
         orchestrator?.reloadLocalMirrors()
     }
 
+    override fun stopSyncLoop() {
+        orchestrator?.stopSyncLoop()
+    }
+
     override suspend fun stopSyncLoopAndAwait() {
         orchestrator?.stopSyncLoopAndAwait()
     }
@@ -98,14 +109,48 @@ class LocalBackofficeEngine(
         orchestrator?.startSyncLoop(baseUrlProvider, tokenProvider, intervalMs)
     }
 
+    override suspend fun reconcileCatalog(baseUrl: String, token: String): Result<Int> {
+        val activeOrchestrator = orchestrator ?: return Result.failure(
+            IllegalStateException("StorefrontSyncOrchestrator is not configured."),
+        )
+        return activeOrchestrator.catalogSyncService.reconcileCatalog(baseUrl, token)
+    }
+
+    override suspend fun pushSyncHeartbeat(
+        baseUrl: String,
+        token: String,
+        syncStatus: String,
+        lastSummary: String,
+    ) {
+        orchestrator?.pushSyncHeartbeat(
+            baseUrl = baseUrl,
+            token = token,
+            syncStatus = syncStatus,
+            lastSummary = lastSummary,
+        )
+    }
+
     override suspend fun restoreStorefrontFromLocalMaster(
         baseUrl: String,
         token: String,
     ): Result<MasterRestoreSummary> {
-        val activeOrchestrator = orchestrator ?: return Result.failure(
-            IllegalStateException("StorefrontSyncOrchestrator is not configured."),
+        val activeOrchestrator = orchestrator
+        if (activeOrchestrator != null) {
+            return activeOrchestrator.restoreStorefrontFromLocalMaster(baseUrl, token)
+        }
+        val gateway = warehouseGateway ?: return Result.failure(
+            IllegalStateException("WarehouseGateway is not configured."),
         )
-        return activeOrchestrator.restoreStorefrontFromLocalMaster(baseUrl, token)
+        val transientOrchestrator = StorefrontSyncOrchestrator(
+            apiClient = apiClient,
+            repository = repository,
+            warehouseGateway = gateway,
+        )
+        return try {
+            transientOrchestrator.restoreStorefrontFromLocalMaster(baseUrl, token)
+        } finally {
+            transientOrchestrator.close()
+        }
     }
 
     override suspend fun getStorefrontHealth(baseUrl: String, token: String?): Result<HealthResponse> =
@@ -128,55 +173,105 @@ class LocalBackofficeEngine(
     override fun buildOrderReferenceLookup(): UnifiedOrderAggregator.OrderReferenceLookup =
         orderAggregator.buildOrderReferenceLookup()
 
+    override fun updateListingStatus(
+        inventoryItemId: String,
+        listingStatus: String,
+        askingPrice: Double,
+        lastSyncedAt: String,
+    ) = repository.updateListingStatus(
+        inventoryItemId = inventoryItemId,
+        listingStatus = listingStatus,
+        askingPrice = askingPrice,
+        lastSyncedAt = lastSyncedAt,
+    )
+
+    override suspend fun getRemoteListings(
+        baseUrl: String,
+        token: String,
+        status: String?,
+    ): Result<List<StorefrontRemoteListing>> =
+        apiClient.getListings(baseUrl, token, status = status)
+
+    override suspend fun pushRemoteStatusUpdate(request: PushRemoteStatusUpdateRequest): Result<ListingResponse>? =
+        lifecycleCoordinator?.pushRemoteStatusUpdate(request)
+
     override suspend fun transitionToSold(request: TransitionToSoldRequest): BackofficeListing? =
-        lifecycleCoordinator.transitionToSold(request)?.toDomain()
+        lifecycleCoordinator?.transitionToSold(request)?.toDomain()
 
     override suspend fun transitionToReserved(request: TransitionToReservedRequest): BackofficeListing? =
-        lifecycleCoordinator.transitionToReserved(request)?.toDomain()
+        lifecycleCoordinator?.transitionToReserved(request)?.toDomain()
 
     override suspend fun transitionToActive(request: TransitionToActiveRequest): BackofficeListing? =
-        lifecycleCoordinator.transitionToActive(request)?.toDomain()
+        lifecycleCoordinator?.transitionToActive(request)?.toDomain()
 
     override suspend fun transitionToEnded(request: TransitionToEndedRequest): BackofficeListing? =
-        lifecycleCoordinator.transitionToEnded(request)?.toDomain()
+        lifecycleCoordinator?.transitionToEnded(request)?.toDomain()
 
-    override suspend fun isWarehouseAvailable(): Boolean = warehouseGateway.isAvailable()
+    override suspend fun isWarehouseAvailable(): Boolean = warehouseGateway?.isAvailable() ?: false
 
-    override suspend fun getWarehouseDatabaseNames(): List<String> = warehouseGateway.getResolvedDatabaseNames()
+    override suspend fun getWarehouseDatabaseNames(): List<String> =
+        warehouseGateway?.getResolvedDatabaseNames().orEmpty()
 
-    override suspend fun getWarehouseDatabasePath(): String? = warehouseGateway.getResolvedDatabasePath()
+    override suspend fun getWarehouseDatabasePath(): String? = warehouseGateway?.getResolvedDatabasePath()
 
-    override suspend fun setWarehouseDatabasePath(path: String) = warehouseGateway.setDatabasePath(path)
-
-    override suspend fun getWarehouseItemsForSale(): List<WarehouseItemSummary> = warehouseGateway.getItemsForSale()
-
-    override suspend fun getWarehouseItemById(inventoryItemId: String): WarehouseItemSummary? =
-        warehouseGateway.getItemById(inventoryItemId)
-
-    override suspend fun getWarehouseItemsByIds(inventoryItemIds: Collection<String>): Map<String, WarehouseItemSummary> =
-        warehouseGateway.getItemsByIds(inventoryItemIds)
-
-    override suspend fun getWarehouseAvailableCountries(): List<String> = warehouseGateway.getAvailableCountries()
-
-    override suspend fun getWarehouseImageBytes(hash: String): ByteArray? = warehouseGateway.getImageBytes(hash)
-
-    override suspend fun addWarehouseProvenanceNote(inventoryItemId: String, note: String, title: String): Boolean =
-        warehouseGateway.addProvenanceNote(inventoryItemId, note, title)
-
-    override suspend fun clearWarehouseSystemNotes(inventoryItemId: String?): Int =
-        warehouseGateway.clearSystemNotes(inventoryItemId)
-
-    override suspend fun applyWarehouseValidationFixes(fix: WarehouseValidationFix): Boolean =
-        warehouseGateway.applyValidationFixes(fix)
-
-    override suspend fun markWarehouseItemStatus(inventoryItemId: String, status: String) {
-        warehouseGateway.markItemStatus(inventoryItemId, status)
+    override suspend fun setWarehouseDatabasePath(path: String) {
+        warehouseGateway?.setDatabasePath(path)
     }
 
-    override suspend fun isZeroPriceAllowed(): Boolean = lifecycleCoordinator.isZeroPriceAllowed()
+    override suspend fun getWarehouseItemsForSale(): List<WarehouseItemSummary> =
+        warehouseGateway?.getItemsForSale().orEmpty()
+
+    override suspend fun getWarehouseItemById(inventoryItemId: String): WarehouseItemSummary? =
+        warehouseGateway?.getItemById(inventoryItemId)
+
+    override suspend fun getWarehouseItemsByIds(inventoryItemIds: Collection<String>): Map<String, WarehouseItemSummary> =
+        warehouseGateway?.getItemsByIds(inventoryItemIds).orEmpty()
+
+    override suspend fun getWarehouseAvailableCountries(): List<String> =
+        warehouseGateway?.getAvailableCountries().orEmpty()
+
+    override suspend fun getWarehouseImageBytes(hash: String): ByteArray? =
+        warehouseGateway?.getImageBytes(hash)
+
+    override suspend fun addWarehouseProvenanceNote(inventoryItemId: String, note: String, title: String): Boolean =
+        warehouseGateway?.addProvenanceNote(inventoryItemId, note, title) ?: false
+
+    override suspend fun clearWarehouseSystemNotes(inventoryItemId: String?): Int =
+        warehouseGateway?.clearSystemNotes(inventoryItemId) ?: 0
+
+    override suspend fun applyWarehouseValidationFixes(fix: WarehouseValidationFix): Boolean =
+        warehouseGateway?.applyValidationFixes(fix) ?: false
+
+    override suspend fun markWarehouseItemStatus(inventoryItemId: String, status: String) {
+        warehouseGateway?.markItemStatus(inventoryItemId, status)
+    }
+
+    override suspend fun updateWarehouseStorefrontTracking(
+        inventoryItemId: String,
+        storefrontListingId: String,
+        sku: String?,
+        status: String,
+        askingPrice: Double?,
+        showcaseUrl: String?,
+    ) {
+        warehouseGateway?.updateStorefrontTracking(
+            inventoryItemId = inventoryItemId,
+            storefrontListingId = storefrontListingId,
+            sku = sku,
+            status = status,
+            askingPrice = askingPrice,
+            showcaseUrl = showcaseUrl,
+        )
+    }
+
+    override suspend fun clearAllWarehouseStorefrontTracking(): Int =
+        warehouseGateway?.clearAllStorefrontTracking() ?: 0
+
+    override suspend fun isZeroPriceAllowed(): Boolean = lifecycleCoordinator?.isZeroPriceAllowed() ?: false
 
     override suspend fun publishWarehouseItem(request: PublishWarehouseItemRequest): ListingPublishOutcome =
-        lifecycleCoordinator.publishWarehouseItem(request)
+        lifecycleCoordinator?.publishWarehouseItem(request)
+            ?: ListingPublishOutcome.RemoteRejected("WarehouseGateway is not configured.", isConnectivityFailure = false)
 
     override fun getRecentSyncEvents(limit: Long): List<BackofficeSyncEvent> =
         repository.getRecentSyncEvents(limit).map { it.toDomain() }
@@ -204,6 +299,9 @@ class LocalBackofficeEngine(
 
     override fun getAllReservations(): List<BackofficeReservation> =
         repository.getAllReservations().map { it.toDomain() }
+
+    override fun getReservationForInventoryItem(inventoryItemId: String): BackofficeReservation? =
+        repository.getReservationForInventoryItem(inventoryItemId)?.toDomain()
 
     override fun saveReservation(params: SaveReservationParams) =
         repository.saveReservation(params)
@@ -269,6 +367,53 @@ class LocalBackofficeEngine(
     override fun getAllStorefrontCustomers(): List<StorefrontCustomerDto> =
         repository.getAllStorefrontCustomers()
 
+    override fun upsertStorefrontCustomers(customers: List<StorefrontCustomerDto>) =
+        repository.upsertStorefrontCustomers(customers)
+
+    override suspend fun refreshRemoteCustomers(
+        baseUrl: String,
+        token: String,
+    ): Result<List<StorefrontCustomerDto>> {
+        val activeOrchestrator = orchestrator
+        if (activeOrchestrator != null) {
+            return activeOrchestrator.masterMirrorService.refreshCustomers(baseUrl, token)
+        }
+        return apiClient.getCustomers(baseUrl, token).also { res ->
+            if (res.isSuccess) {
+                repository.upsertStorefrontCustomers(res.getOrThrow())
+            }
+        }
+    }
+
+    override suspend fun updateRemoteCustomer(
+        baseUrl: String,
+        token: String,
+        request: UpdateStorefrontCustomerRequest,
+    ): Result<Unit> = apiClient.updateCustomer(baseUrl, token, request)
+
+    override suspend fun importOcfArchiveToLocalMirror(
+        rawJson: String,
+    ): LocalMirrorImportSummary {
+        val existingListingsBySku = repository.getAllListings().associateBy { it.sku }
+        val summary = OcfArchiveParser.applyToLocalMirror(
+            rawJson = rawJson,
+            warehouseGateway = warehouseGateway,
+            existingListingsBySku = existingListingsBySku,
+            existingConfig = repository.getStorefrontConfigSnapshot(),
+            upsertCustomers = { repository.upsertStorefrontCustomers(it) },
+            upsertOrders = { repository.upsertStorefrontOrders(it) },
+            saveConfig = { repository.saveStorefrontConfigSnapshot(it) },
+        )
+        orchestrator?.reloadLocalMirrors()
+        return summary
+    }
+
+    override suspend fun importOcfArchiveRemote(
+        baseUrl: String,
+        token: String,
+        rawJson: String,
+    ): Result<OcfMigrationResponse> = apiClient.importOcfArchive(baseUrl, token, rawJson)
+
     override fun getAllStorefrontOrders(): List<StorefrontOrderDto> =
         repository.getAllStorefrontOrders()
 
@@ -285,25 +430,37 @@ class LocalBackofficeEngine(
         repository.getStorefrontConfigSnapshot()
 
     override fun aggregateStorefrontOrders(
+        mirroredOrders: List<StorefrontOrderDto>?,
         completedOnly: Boolean,
         requireBuyerEmailForReservations: Boolean,
         includeSoldListings: Boolean,
         includeArchiveFile: Boolean,
         truncateDatesToIsoDay: Boolean,
+        baseUrl: String,
     ): List<StorefrontOrderDto> = orderAggregator.aggregateStorefrontOrders(
+        mirroredOrders = mirroredOrders ?: repository.getAllStorefrontOrders(),
         completedOnly = completedOnly,
         requireBuyerEmailForReservations = requireBuyerEmailForReservations,
         includeSoldListings = includeSoldListings,
         includeArchiveFile = includeArchiveFile,
         truncateDatesToIsoDay = truncateDatesToIsoDay,
+        baseUrl = baseUrl,
     )
 
     override fun getSetting(key: String): String? = repository.getSetting(key)
+
+    override fun getStringSetting(key: String, defaultValue: String): String =
+        repository.getStringSetting(key, defaultValue)
+
+    override fun getIntSetting(key: String, defaultValue: Int): Int =
+        repository.getIntSetting(key, defaultValue)
 
     override fun getBooleanSetting(key: String, defaultValue: Boolean): Boolean =
         repository.getBooleanSetting(key, defaultValue)
 
     override fun setSetting(key: String, value: String) = repository.setSetting(key, value)
+
+    override fun runSettingsTransaction(block: () -> Unit) = repository.transaction { block() }
 
     override fun isDaemonPaused(): Boolean = repository.isDaemonPaused()
 
@@ -311,15 +468,158 @@ class LocalBackofficeEngine(
 
     override fun currentIsoTimestamp(): String = BackofficeRepository.currentIsoTimestamp()
 
+    override fun getMinimumBundleValue(): Double = repository.getMinimumBundleValue()
+
+    override fun setMinimumBundleValue(value: Double) = repository.setMinimumBundleValue(value)
+
     override fun loadEmailTemplatesConfig(): EmailTemplatesConfig = repository.loadEmailTemplatesConfig()
+
+    override fun saveEmailTemplatesConfig(config: EmailTemplatesConfig) =
+        repository.saveEmailTemplatesConfig(config)
 
     override fun getShippingRateOptions(): List<ShippingRateOption> = repository.getShippingRateOptions()
 
-    override fun loadBackupEncryptionConfig(): BackupEncryptionConfig? = repository.loadBackupEncryptionConfig()
+    override fun setShippingRateOptions(options: List<ShippingRateOption>) =
+        repository.setShippingRateOptions(options)
+
+    override fun hasStorefrontConfigSnapshot(): Boolean = repository.hasStorefrontConfigSnapshot()
+
+    override fun saveStorefrontConfigSnapshot(payload: StorefrontConfigPayload) =
+        repository.saveStorefrontConfigSnapshot(payload)
+
+    override fun updateStorefrontConfigSnapshot(
+        transform: (StorefrontConfigPayload) -> StorefrontConfigPayload,
+    ): StorefrontConfigPayload = repository.updateStorefrontConfigSnapshot(transform)
+
+    override fun isStorefrontConfigDirty(): Boolean = repository.isStorefrontConfigDirty()
+
+    override fun setStorefrontConfigDirty(dirty: Boolean) = repository.setStorefrontConfigDirty(dirty)
+
+    override suspend fun updateStorefrontConfig(
+        baseUrl: String,
+        token: String,
+        payload: StorefrontConfigPayload,
+    ): Result<StorefrontConfigPayload> = apiClient.updateStorefrontConfig(baseUrl, token, payload)
+
+    override suspend fun sendTestEmail(baseUrl: String, token: String, recipient: String): Result<String> =
+        apiClient.sendTestEmail(baseUrl, token, recipient)
+
+    override fun getCmsAssetBytes(hash: String): ByteArray? = repository.getCmsAssetBytes(hash)
+
+    override fun saveCmsAsset(hash: String, contentType: String, data: ByteArray) =
+        repository.saveCmsAsset(hash = hash, contentType = contentType, data = data)
+
+    override suspend fun fetchRemoteImageBytes(baseUrl: String, pathOrUrl: String): Result<ByteArray> =
+        apiClient.fetchImageBytes(baseUrl, pathOrUrl)
+
+    override suspend fun uploadRemoteImage(
+        baseUrl: String,
+        token: String,
+        hash: String,
+        bytes: ByteArray,
+        mimeType: String,
+    ): Result<Unit> = apiClient.uploadImage(baseUrl, token, hash, bytes, mimeType)
+
+    override fun getPluginsSnapshot(): List<PluginStateDto> = repository.getPluginsSnapshot()
+
+    override fun savePluginsSnapshot(plugins: List<PluginStateDto>) = repository.savePluginsSnapshot(plugins)
+
+    override suspend fun getRemotePlugins(baseUrl: String, token: String): Result<List<PluginStateDto>> =
+        apiClient.getPlugins(baseUrl, token)
+
+    override suspend fun updateRemotePlugin(
+        baseUrl: String,
+        token: String,
+        request: UpdatePluginRequest,
+    ): Result<PluginStateDto> = apiClient.updatePlugin(baseUrl, token, request)
+
+    override suspend fun getRemoteVaultStatus(baseUrl: String, token: String): Result<VaultSnapshotStatusDto> =
+        apiClient.getVaultStatus(baseUrl, token)
+
+    override suspend fun uploadVaultBackup(
+        baseUrl: String,
+        token: String,
+        encryptedBytes: ByteArray,
+        sha256Hex: String,
+        keyFingerprint: String,
+    ): Result<VaultUploadResponseDto> = apiClient.uploadVaultBackup(
+        baseUrl = baseUrl,
+        token = token,
+        encryptedBytes = encryptedBytes,
+        sha256Hex = sha256Hex,
+        keyFingerprint = keyFingerprint,
+    )
+
+    override suspend fun downloadLatestVaultBackup(baseUrl: String, token: String): Result<ByteArray> =
+        apiClient.downloadLatestVaultBackup(baseUrl, token)
+
+    override suspend fun getApiKeysStatus(
+        baseUrl: String,
+        token: String,
+        ensurePulseKey: Boolean,
+    ): Result<ApiKeysStatusResponse> = apiClient.getApiKeysStatus(baseUrl, token, ensurePulseKey)
+
+    override suspend fun rotateApiKey(
+        baseUrl: String,
+        token: String,
+        target: String,
+        newKey: String?,
+    ): Result<RotateApiKeyResponse> = apiClient.rotateApiKey(baseUrl, token, target, newKey)
+
+    override suspend fun purgeAllRemoteListings(
+        baseUrl: String,
+        token: String,
+        purge: Boolean,
+        purgeOrders: Boolean,
+        purgeCustomers: Boolean,
+    ): Result<PurgeListingsResponse> = apiClient.purgeAllListings(
+        baseUrl = baseUrl,
+        token = token,
+        purge = purge,
+        purgeOrders = purgeOrders,
+        purgeCustomers = purgeCustomers,
+    )
+
+    override fun clearAllStorefrontRecords() = repository.clearAllStorefrontRecords()
+
+    override suspend fun exportShopData(options: ShopExportOptions): ShopExportResult {
+        val gateway = warehouseGateway
+            ?: throw IllegalStateException("WarehouseGateway is not configured.")
+        val exporter = ShopDataExporter(repository = repository, warehouseGateway = gateway)
+        return exporter.export(options)
+    }
+
+    override fun loadBackupEncryptionConfig(): BackupEncryptionConfig? =
+        repository.loadBackupEncryptionConfig()
 
     override fun saveBackupEncryptionConfig(config: BackupEncryptionConfig) =
         repository.saveBackupEncryptionConfig(config)
 
+    override fun setEncryptLocalSnapshots(enabled: Boolean) =
+        repository.setEncryptLocalSnapshots(enabled)
+
+    override fun isBackupIncludeWarehouseEnabled(): Boolean =
+        repository.isBackupIncludeWarehouseEnabled()
+
+    override fun setBackupIncludeWarehouseEnabled(enabled: Boolean) =
+        repository.setBackupIncludeWarehouseEnabled(enabled)
+
+    override fun isStorefrontVaultEnabled(): Boolean = repository.isStorefrontVaultEnabled()
+
+    override fun setStorefrontVaultEnabled(enabled: Boolean) =
+        repository.setStorefrontVaultEnabled(enabled)
+
+    override fun getVaultLastUploadedEpochMs(): Long? = repository.getVaultLastUploadedEpochMs()
+
+    override fun recordVaultLastUploadedEpochMs(epochMs: Long) =
+        repository.recordVaultLastUploadedEpochMs(epochMs)
+
+    override fun recordExternalEncryptedBackupEpochMs(epochMs: Long) =
+        repository.recordExternalEncryptedBackupEpochMs(epochMs)
+
     override suspend fun computeCurrentBackupHealth(): BackupHealthSummary? =
         computeCurrentBackupHealthOrNull(repository, backupController)
+
+    override suspend fun computeDetailedBackupHealth(): BackupHealthSummary =
+        computeCurrentBackupHealth(repository, backupController)
 }
