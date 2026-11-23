@@ -20,26 +20,38 @@ package org.edranor.omnix.backoffice.storefront.domain
 import org.edranor.omnix.backoffice.platform.BackupHealthSummary
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
+import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 
 /**
  * Shared backup health computation kept in the domain layer so UI coordinators
  * and helper files do not duplicate repository/backup health wiring.
  */
+suspend fun computeCurrentBackupHealthOrNull(
+    repository: BackofficeRepository,
+    backupController: DatabaseBackupController?,
+): BackupHealthSummary? {
+    val controller = backupController ?: return null
+    return runCatchingNonFatal(
+        "BackupHealth",
+        "Failed to compute current backup health",
+        null,
+    ) {
+        controller.setEncryptionConfig(repository.loadBackupEncryptionConfig())
+        controller.setAutoBackupDirectory(repository.getSetting(BackofficeSettingKeys.AUTO_BACKUP_DIR)?.ifBlank { null })
+        controller.computeBackupHealth(
+            lastExternalEncryptedEpochMs = repository.getLastExternalEncryptedBackupEpochMs(),
+            vaultLastUploadedEpochMs = repository.getVaultLastUploadedEpochMs(),
+        )
+    }
+}
+
 suspend fun computeCurrentBackupHealth(
     repository: BackofficeRepository,
     backupController: DatabaseBackupController?,
 ): BackupHealthSummary {
-    return runCatchingNonFatal(
-        "BackupHealth",
-        "Failed to compute current backup health",
-        BackupHealthSummary(isEncryptionConfigured = repository.loadBackupEncryptionConfig() != null),
-    ) {
-        backupController?.computeBackupHealth(
-            lastExternalEncryptedEpochMs = repository.getLastExternalEncryptedBackupEpochMs(),
-            vaultLastUploadedEpochMs = repository.getVaultLastUploadedEpochMs(),
-        ) ?: BackupHealthSummary(
+    return computeCurrentBackupHealthOrNull(repository, backupController)
+        ?: BackupHealthSummary(
             isEncryptionConfigured = repository.loadBackupEncryptionConfig() != null,
         )
-    }
 }

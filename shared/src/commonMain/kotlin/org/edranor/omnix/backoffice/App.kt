@@ -37,6 +37,7 @@ import org.edranor.omnix.backoffice.platform.DocumentPrinter
 import org.edranor.omnix.backoffice.platform.PlatformFilePicker
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.theme.OmnixBackofficeTheme
 import org.edranor.omnix.backoffice.ui.BackofficeAppSession
@@ -64,6 +65,7 @@ data class AppDependencies(
     val warehouseGateway: WarehouseGateway? = null,
     val apiClient: StorefrontApiClient? = null,
     val orchestrator: StorefrontSyncOrchestrator? = null,
+    val engine: BackofficeEngine? = null,
     val documentPrinter: DocumentPrinter? = null,
     val autostartController: BackgroundServiceController? = null,
     val filePicker: PlatformFilePicker? = null,

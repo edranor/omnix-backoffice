@@ -71,16 +71,15 @@ class BackofficeAppSession(
     private val _isWindowVisible = MutableStateFlow(initialWindowVisible)
     val isWindowVisible: StateFlow<Boolean> = _isWindowVisible.asStateFlow()
 
-    internal val viewModels: AppViewModels
-        get() = AppViewModels(
-            dashboard = dashboard,
-            listings = listings,
-            fulfillment = fulfillment,
-            customers = customers,
-            reports = reports,
-            cms = cms,
-            settings = settings,
-        )
+    internal val viewModels: AppViewModels = AppViewModels(
+        dashboard = dashboard,
+        listings = listings,
+        fulfillment = fulfillment,
+        customers = customers,
+        reports = reports,
+        cms = cms,
+        settings = settings,
+    )
 
     init {
         if (syncStatusPort != null) {
@@ -155,17 +154,18 @@ class BackofficeAppSession(
             val autostartController = dependencies.autostartController
             val backupController = dependencies.backupController
 
-            val engine = if (repository != null && warehouseGateway != null && apiClient != null) {
-                LocalBackofficeEngine(
-                    repository = repository,
-                    warehouseGateway = warehouseGateway,
-                    apiClient = apiClient,
-                    orchestrator = orchestrator,
-                    backupController = backupController,
-                )
-            } else {
-                null
-            }
+            val engine = dependencies.engine
+                ?: if (repository != null && warehouseGateway != null && apiClient != null) {
+                    LocalBackofficeEngine(
+                        repository = repository,
+                        warehouseGateway = warehouseGateway,
+                        apiClient = apiClient,
+                        orchestrator = orchestrator,
+                        backupController = backupController,
+                    )
+                } else {
+                    null
+                }
 
             val dashboardViewModel = if (engine != null && orchestrator != null) {
                 DashboardViewModel(engine = engine, ioDispatcher = ioDispatcher)

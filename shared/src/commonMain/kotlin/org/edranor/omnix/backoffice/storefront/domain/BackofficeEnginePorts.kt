@@ -72,9 +72,7 @@ interface ListingCatalogPort {
 
     fun getListingBySku(sku: String): BackofficeListing?
 
-    fun mergeListingsWithCompletedOrderItems(
-        existingListings: List<BackofficeListing> = getAllListings(),
-    ): List<BackofficeListing>
+    fun getMergedListingsWithCompletedOrderItems(): List<BackofficeListing>
 
     fun buildOrderReferenceLookup(): UnifiedOrderAggregator.OrderReferenceLookup
 
@@ -108,13 +106,9 @@ interface ListingCatalogPort {
 
     suspend fun clearWarehouseSystemNotes(inventoryItemId: String? = null): Int
 
-    suspend fun updateWarehouseValidationFixes(inventoryItemId: String, fix: WarehouseValidationFix): Boolean
-
     suspend fun applyWarehouseValidationFixes(fix: WarehouseValidationFix): Boolean
 
     suspend fun markWarehouseItemStatus(inventoryItemId: String, status: String)
-
-    suspend fun dismissWarehouseItemToOwned(inventoryItemId: String)
 
     suspend fun isZeroPriceAllowed(): Boolean
 
@@ -157,10 +151,7 @@ interface FulfillmentPort {
 
     fun updateReservationPostage(reservationId: String, postageAmount: Double)
 
-    fun mergeReservationsWithMirrorAndArchive(
-        localReservations: List<BackofficeReservation>,
-        mirroredOrders: List<StorefrontOrderDto>,
-    ): List<BackofficeReservation>
+    fun getMergedReservationsWithMirrorAndArchive(): List<BackofficeReservation>
 
     suspend fun getStorefrontConfig(baseUrl: String, token: String): Result<StorefrontConfigPayload>
 
@@ -218,7 +209,7 @@ interface SettingsAndBackupPort {
 
     fun saveBackupEncryptionConfig(config: BackupEncryptionConfig)
 
-    suspend fun computeCurrentBackupHealth(): BackupHealthSummary
+    suspend fun computeCurrentBackupHealth(): BackupHealthSummary?
 }
 
 interface BackofficeEngine :

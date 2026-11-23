@@ -183,9 +183,7 @@ class ListingsViewModel(
             _uiState.update { it.copy(isLoading = true) }
             attemptedWarehouseEnrichmentIds.clear()
 
-            val boListings = engine.mergeListingsWithCompletedOrderItems(
-                existingListings = engine.getAllListings(),
-            )
+            val boListings = engine.getMergedListingsWithCompletedOrderItems()
             val boActiveItemIds = boListings
                 .filter { it.listingStatus == BackofficeListingStatus.ACTIVE.name }
                 .map { it.inventoryItemId }

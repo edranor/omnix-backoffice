@@ -17,7 +17,6 @@
 
 package org.edranor.omnix.backoffice.ui
 
-import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,10 +30,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.edranor.omnix.backoffice.AppNavigationDestination
-import org.edranor.omnix.backoffice.database.BackofficeDatabase
 import org.edranor.omnix.backoffice.platform.BackupHealthSummary
 import org.edranor.omnix.backoffice.platform.PlatformTime
-import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.SaveReservationParams
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeInquiry
@@ -66,7 +63,6 @@ import org.edranor.omnix.backoffice.ui.listings.ListingsViewModel
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 import org.edranor.omnix.backoffice.warehouse.WarehouseValidationFix
 import org.junit.After
-import org.junit.Before
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -106,8 +102,10 @@ class BackofficeAppSessionTest {
 
         override fun getListing(inventoryItemId: String): BackofficeListing? = null
         override fun getListingBySku(sku: String): BackofficeListing? = null
-        override fun mergeListingsWithCompletedOrderItems(existingListings: List<BackofficeListing>): List<BackofficeListing> =
-            existingListings
+        override fun getMergedListingsWithCompletedOrderItems(): List<BackofficeListing> {
+            getAllListingsCalls++
+            return emptyList()
+        }
 
         override fun buildOrderReferenceLookup(): UnifiedOrderAggregator.OrderReferenceLookup =
             UnifiedOrderAggregator.OrderReferenceLookup(emptyMap(), emptyMap())
@@ -133,10 +131,8 @@ class BackofficeAppSessionTest {
         override suspend fun getWarehouseImageBytes(hash: String): ByteArray? = null
         override suspend fun addWarehouseProvenanceNote(inventoryItemId: String, note: String, title: String): Boolean = true
         override suspend fun clearWarehouseSystemNotes(inventoryItemId: String?): Int = 0
-        override suspend fun updateWarehouseValidationFixes(inventoryItemId: String, fix: WarehouseValidationFix): Boolean = false
         override suspend fun applyWarehouseValidationFixes(fix: WarehouseValidationFix): Boolean = false
         override suspend fun markWarehouseItemStatus(inventoryItemId: String, status: String) {}
-        override suspend fun dismissWarehouseItemToOwned(inventoryItemId: String) {}
         override suspend fun isZeroPriceAllowed(): Boolean = false
         override suspend fun publishWarehouseItem(request: PublishWarehouseItemRequest): ListingPublishOutcome =
             ListingPublishOutcome.RemoteRejected("unsupported", isConnectivityFailure = false)
@@ -165,10 +161,7 @@ class BackofficeAppSessionTest {
 
         override fun extendReservationHold(reservationId: String, holdExpiresAt: String) {}
         override fun updateReservationPostage(reservationId: String, postageAmount: Double) {}
-        override fun mergeReservationsWithMirrorAndArchive(
-            localReservations: List<BackofficeReservation>,
-            mirroredOrders: List<StorefrontOrderDto>,
-        ): List<BackofficeReservation> = localReservations
+        override fun getMergedReservationsWithMirrorAndArchive(): List<BackofficeReservation> = emptyList()
 
         override suspend fun getStorefrontConfig(baseUrl: String, token: String): Result<StorefrontConfigPayload> =
             Result.failure(UnsupportedOperationException())
@@ -212,23 +205,12 @@ class BackofficeAppSessionTest {
         override fun getShippingRateOptions(): List<ShippingRateOption> = ShippingRateConfig.defaultShippingRateOptions()
         override fun loadBackupEncryptionConfig() = null
         override fun saveBackupEncryptionConfig(config: org.edranor.omnix.backoffice.platform.BackupEncryptionConfig) {}
-        override suspend fun computeCurrentBackupHealth(): BackupHealthSummary = BackupHealthSummary()
-    }
-
-    private lateinit var driver: JdbcSqliteDriver
-    private lateinit var repository: BackofficeRepository
-
-    @Before
-    fun setUp() {
-        driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
-        BackofficeDatabase.Schema.create(driver)
-        repository = BackofficeRepository(BackofficeDatabase(driver))
+        override suspend fun computeCurrentBackupHealth(): BackupHealthSummary? = null
     }
 
     @After
     fun tearDown() {
         Dispatchers.resetMain()
-        driver.close()
     }
 
     @Test

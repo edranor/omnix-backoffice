@@ -179,11 +179,7 @@ class FulfillmentViewModel(
                 _uiState.update { it.copy(isLoading = true) }
             }
             val inquiries = engine.getAllInquiries()
-            val localReservations = engine.getAllReservations()
-            val mergedReservations = engine.mergeReservationsWithMirrorAndArchive(
-                localReservations = localReservations,
-                mirroredOrders = engine.getAllStorefrontOrders(),
-            )
+            val mergedReservations = engine.getMergedReservationsWithMirrorAndArchive()
             val reservationGroups = buildReservationGroups(mergedReservations)
             val shippingOptions = engine.getShippingRateOptions()
 

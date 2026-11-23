@@ -196,6 +196,7 @@ private fun ApplicationScope.DesktopApplicationShell(
                 warehouseGateway = host.warehouseGateway,
                 apiClient = host.apiClient,
                 orchestrator = orchestrator,
+                engine = host.engine,
                 documentPrinter = adapters.documentPrinter,
                 autostartController = adapters.autostartManager,
                 filePicker = adapters.filePicker,

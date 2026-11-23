@@ -28,7 +28,6 @@ import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.SaveReservationParams
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.data.toDomain
-import org.edranor.omnix.backoffice.storefront.data.toSqlDelightRow
 import org.edranor.omnix.backoffice.util.BackofficeJson
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
@@ -121,9 +120,9 @@ class LocalBackofficeEngine(
     override fun getListingBySku(sku: String): BackofficeListing? =
         repository.getListingBySku(sku)?.toDomain()
 
-    override fun mergeListingsWithCompletedOrderItems(existingListings: List<BackofficeListing>): List<BackofficeListing> =
+    override fun getMergedListingsWithCompletedOrderItems(): List<BackofficeListing> =
         orderAggregator.mergeListingsWithCompletedOrderItems(
-            existingListings = existingListings.map { it.toSqlDelightRow() },
+            existingListings = repository.getAllListings(),
         ).map { it.toDomain() }
 
     override fun buildOrderReferenceLookup(): UnifiedOrderAggregator.OrderReferenceLookup =
@@ -167,18 +166,11 @@ class LocalBackofficeEngine(
     override suspend fun clearWarehouseSystemNotes(inventoryItemId: String?): Int =
         warehouseGateway.clearSystemNotes(inventoryItemId)
 
-    override suspend fun updateWarehouseValidationFixes(inventoryItemId: String, fix: WarehouseValidationFix): Boolean =
-        warehouseGateway.applyValidationFixes(fix)
-
     override suspend fun applyWarehouseValidationFixes(fix: WarehouseValidationFix): Boolean =
         warehouseGateway.applyValidationFixes(fix)
 
     override suspend fun markWarehouseItemStatus(inventoryItemId: String, status: String) {
         warehouseGateway.markItemStatus(inventoryItemId, status)
-    }
-
-    override suspend fun dismissWarehouseItemToOwned(inventoryItemId: String) {
-        warehouseGateway.markItemStatus(inventoryItemId, WarehouseItemStatus.OWNED.name)
     }
 
     override suspend fun isZeroPriceAllowed(): Boolean = lifecycleCoordinator.isZeroPriceAllowed()
@@ -247,13 +239,11 @@ class LocalBackofficeEngine(
     override fun updateReservationPostage(reservationId: String, postageAmount: Double) =
         repository.updateReservationPostage(reservationId, postageAmount)
 
-    override fun mergeReservationsWithMirrorAndArchive(
-        localReservations: List<BackofficeReservation>,
-        mirroredOrders: List<StorefrontOrderDto>,
-    ): List<BackofficeReservation> = orderAggregator.mergeReservationsWithMirrorAndArchive(
-        localReservations = localReservations.map { it.toSqlDelightRow() },
-        mirroredOrders = mirroredOrders,
-    ).map { it.toDomain() }
+    override fun getMergedReservationsWithMirrorAndArchive(): List<BackofficeReservation> =
+        orderAggregator.mergeReservationsWithMirrorAndArchive(
+            localReservations = repository.getAllReservations(),
+            mirroredOrders = repository.getAllStorefrontOrders(),
+        ).map { it.toDomain() }
 
     override suspend fun getStorefrontConfig(baseUrl: String, token: String): Result<StorefrontConfigPayload> =
         apiClient.getStorefrontConfig(baseUrl, token)
@@ -330,6 +320,6 @@ class LocalBackofficeEngine(
     override fun saveBackupEncryptionConfig(config: BackupEncryptionConfig) =
         repository.saveBackupEncryptionConfig(config)
 
-    override suspend fun computeCurrentBackupHealth(): BackupHealthSummary =
-        computeCurrentBackupHealth(repository, backupController)
+    override suspend fun computeCurrentBackupHealth(): BackupHealthSummary? =
+        computeCurrentBackupHealthOrNull(repository, backupController)
 }
