@@ -83,11 +83,6 @@ import org.edranor.omnix.backoffice.storefront.domain.VaultUploadResponseDto
 import org.edranor.omnix.backoffice.platform.PlatformCollections
 import org.edranor.omnix.backoffice.util.BackofficeJson
 
-@Serializable
-private data class TestEmailRequest(
-    val recipient: String,
-)
-
 class StorefrontApiClient(
     internal val client: HttpClient = HttpClient {
         followRedirects = false
@@ -384,135 +379,44 @@ class StorefrontApiClient(
     }
 
     suspend fun getHealth(baseUrl: String, token: String? = null): Result<HealthResponse> =
-        requestDecoded(
-            baseUrl = baseUrl,
-            httpMethod = HttpMethod.Get,
-            path = "/api/v1/health",
-            token = token,
-            deserializer = HealthResponse.serializer(),
-            operation = "Health check",
-            noCache = true,
-        ) {
-            timeout {
-                requestTimeoutMillis = 4_000L
-                connectTimeoutMillis = 3_000L
-                socketTimeoutMillis = 4_000L
-            }
-        }
+        getHealthImpl(baseUrl, token)
 
     suspend fun getStorefrontConfig(baseUrl: String, token: String): Result<StorefrontConfigPayload> =
-        requestDecoded(
-            baseUrl = baseUrl,
-            httpMethod = HttpMethod.Get,
-            path = "/api/v1/storefront",
-            token = token,
-            deserializer = StorefrontConfigPayload.serializer(),
-            operation = "Get storefront config",
-        )
+        getStorefrontConfigImpl(baseUrl, token)
 
     suspend fun updateStorefrontConfig(
         baseUrl: String,
         token: String,
         config: StorefrontConfigPayload,
     ): Result<StorefrontConfigPayload> =
-        requestJson(
-            baseUrl = baseUrl,
-            httpMethod = HttpMethod.Put,
-            path = "/api/v1/storefront",
-            token = token,
-            requestSerializer = StorefrontConfigPayload.serializer(),
-            requestBody = config,
-            responseDeserializer = StorefrontConfigPayload.serializer(),
-            expectedStatuses = STATUS_OK_OR_NO_CONTENT,
-            operation = "Update storefront config",
-            blankFallback = { config },
-        )
-
+        updateStorefrontConfigImpl(baseUrl, token, config)
 
     suspend fun getPlugins(
         baseUrl: String,
         token: String,
     ): Result<List<PluginStateDto>> =
-        requestDecoded(
-            baseUrl = baseUrl,
-            httpMethod = HttpMethod.Get,
-            path = "/api/v1/plugins",
-            token = token,
-            deserializer = PluginsListResponse.serializer(),
-            operation = "GET /api/v1/plugins",
-        ).map { it.plugins }
+        getPluginsImpl(baseUrl, token)
 
     suspend fun updatePlugin(
         baseUrl: String,
         token: String,
         request: UpdatePluginRequest,
     ): Result<PluginStateDto> =
-        requestJson(
-            baseUrl = baseUrl,
-            httpMethod = HttpMethod.Put,
-            path = "/api/v1/plugins",
-            token = token,
-            requestSerializer = UpdatePluginRequest.serializer(),
-            requestBody = request,
-            responseDeserializer = UpdatePluginResponse.serializer(),
-            operation = "PUT /api/v1/plugins",
-        ).mapCatching { parsed ->
-            if (parsed.success && parsed.plugin != null) {
-                parsed.plugin
-            } else {
-                throw IllegalStateException(parsed.message ?: "Failed to update plugin.")
-            }
-        }
+        updatePluginImpl(baseUrl, token, request)
 
     suspend fun sendTestEmail(
         baseUrl: String,
         token: String,
         recipient: String,
-    ): Result<String> = runApiCall {
-        val encodedBody = json.encodeToString(
-            TestEmailRequest.serializer(),
-            TestEmailRequest(recipient = recipient.trim()),
-        )
-        val response = executeRequest(
-            baseUrl = baseUrl,
-            httpMethod = HttpMethod.Post,
-            path = "/api/v1/system/test-email",
-            token = token,
-        ) {
-            contentType(ContentType.Application.Json)
-            setBody(encodedBody)
-        }
-        val body = safeBodyAsText(response)
-        if (response.status == HttpStatusCode.OK) {
-            val msg = try {
-                json.parseToJsonElement(body).jsonObject["message"]?.jsonPrimitive?.content ?: body
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                org.edranor.omnix.backoffice.util.BackofficeLogger.debug("StorefrontApiClient", "Non-JSON test-email response body: ${e.message ?: e::class.simpleName}")
-                body
-            }
-            Result.success(msg)
-        } else {
-            Result.failure(IllegalStateException(extractErrorMessage(response.status, body)))
-        }
-    }
+    ): Result<String> =
+        sendTestEmailImpl(baseUrl, token, recipient)
 
     suspend fun getApiKeysStatus(
         baseUrl: String,
         token: String,
         ensurePulseKey: Boolean = true,
     ): Result<ApiKeysStatusResponse> =
-        requestDecoded(
-            baseUrl = baseUrl,
-            httpMethod = HttpMethod.Get,
-            path = "/api/v1/auth/keys",
-            token = token,
-            deserializer = ApiKeysStatusResponse.serializer(),
-            noCache = true,
-        ) {
-            parameter("ensurePulseKey", ensurePulseKey.toString())
-        }
+        getApiKeysStatusImpl(baseUrl, token, ensurePulseKey)
 
     suspend fun rotateApiKey(
         baseUrl: String,
@@ -520,16 +424,7 @@ class StorefrontApiClient(
         target: String,
         newKey: String? = null,
     ): Result<RotateApiKeyResponse> =
-        requestJson(
-            baseUrl = baseUrl,
-            httpMethod = HttpMethod.Post,
-            path = "/api/v1/auth/keys",
-            token = token,
-            requestSerializer = RotateApiKeyRequest.serializer(),
-            requestBody = RotateApiKeyRequest(target = target, newKey = newKey),
-            responseDeserializer = RotateApiKeyResponse.serializer(),
-            noCache = true,
-        )
+        rotateApiKeyImpl(baseUrl, token, target, newKey)
 
 
 

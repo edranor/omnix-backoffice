@@ -1274,18 +1274,31 @@ class DecompositionRegressionTest {
 
         val boundedFiles = listOf(
             "commonMain/kotlin/org/edranor/omnix/backoffice/storefront/data/BackofficeRepository.kt" to 700,
-            "jvmMain/kotlin/org/edranor/omnix/backoffice/platform/SqliteDatabaseBackupManager.jvm.kt" to 850,
+            "jvmMain/kotlin/org/edranor/omnix/backoffice/platform/SqliteDatabaseBackupManager.jvm.kt" to 700,
+            "jvmMain/kotlin/org/edranor/omnix/backoffice/platform/OmnixBackupCrypto.jvm.kt" to 560,
             "jvmMain/kotlin/org/edranor/omnix/backoffice/warehouse/SqliteWarehouseGateway.jvm.kt" to 500,
+            "jvmMain/kotlin/org/edranor/omnix/backoffice/warehouse/WarehouseWriteOperations.jvm.kt" to 560,
+            "commonMain/kotlin/org/edranor/omnix/backoffice/export/ShopDataExporter.kt" to 500,
+            "commonMain/kotlin/org/edranor/omnix/backoffice/storefront/data/StorefrontApiClient.kt" to 640,
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/settings/SettingsBackupVaultCoordinator.kt" to 660,
             "commonMain/kotlin/org/edranor/omnix/backoffice/ui/settings/TemplatesLayoutTab.kt" to 700,
             "commonMain/kotlin/org/edranor/omnix/backoffice/ui/cms/StorefrontCmsViewModel.kt" to 720,
             "commonMain/kotlin/org/edranor/omnix/backoffice/ui/fulfillment/FulfillmentViewModel.kt" to 560,
             "commonMain/kotlin/org/edranor/omnix/backoffice/ui/settings/ConnectivitySettingsTab.kt" to 680,
             "commonMain/kotlin/org/edranor/omnix/backoffice/ui/customers/CustomersScreen.kt" to 420,
-            "commonMain/kotlin/org/edranor/omnix/backoffice/storefront/domain/ListingLifecycleCoordinator.kt" to 880,
+            "commonMain/kotlin/org/edranor/omnix/backoffice/storefront/domain/ListingLifecycleCoordinator.kt" to 730,
             "commonMain/kotlin/org/edranor/omnix/backoffice/ui/fulfillment/OrdersAndHoldsTab.kt" to 450,
             "commonMain/kotlin/org/edranor/omnix/backoffice/storefront/domain/StorefrontCatalogSyncService.kt" to 720,
             "commonMain/kotlin/org/edranor/omnix/backoffice/ui/settings/BackupAndVaultSection.kt" to 680,
             "commonMain/kotlin/org/edranor/omnix/backoffice/ui/listings/ListingsViewModel.kt" to 720,
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/listings/ZeroPriceWarningDialog.kt" to 250,
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/dashboard/DashboardScreen.kt" to 460,
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/listings/InventoryDetailsDialog.kt" to 570,
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/cms/CmsBrandingTab.kt" to 370,
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/fulfillment/InquiriesInboxTab.kt" to 360,
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/cms/CmsContentPagesTab.kt" to 430,
+            "commonMain/kotlin/org/edranor/omnix/backoffice/ui/listings/ListingsManagerScreen.kt" to 520,
+            "commonMain/kotlin/org/edranor/omnix/backoffice/App.kt" to 320,
         )
         for ((relPath, maxLines) in boundedFiles) {
             val file = File(sharedRoot, relPath)
@@ -1303,7 +1316,7 @@ class DecompositionRegressionTest {
             Triple("commonMain/kotlin/org/edranor/omnix/backoffice/export/ShopDataExporter.kt", "fun export(", 80),
             Triple("commonMain/kotlin/org/edranor/omnix/backoffice/ui/settings/ConnectivitySettingsTab.kt", "fun ConnectivitySettingsTab(", 180),
             Triple("commonMain/kotlin/org/edranor/omnix/backoffice/ui/cms/CmsBrandingTab.kt", "fun BrandingTab(", 60),
-            Triple("commonMain/kotlin/org/edranor/omnix/backoffice/ui/listings/ZeroPriceWarningDialog.kt", "fun ValidationFixDialog(", 350),
+            Triple("commonMain/kotlin/org/edranor/omnix/backoffice/ui/listings/ValidationFixDialog.kt", "fun ValidationFixDialog(", 350),
             Triple("commonMain/kotlin/org/edranor/omnix/backoffice/ui/reports/ReportsScreen.kt", "fun ReportsScreen(", 60),
             Triple("commonMain/kotlin/org/edranor/omnix/backoffice/ui/fulfillment/OrdersAndHoldsTab.kt", "fun ReservationsTable(", 140),
         )
@@ -1841,8 +1854,8 @@ class DecompositionRegressionTest {
             Triple("commonMain/kotlin/org/edranor/omnix/backoffice/App.kt", "fun App(", 200),
             Triple("commonMain/kotlin/org/edranor/omnix/backoffice/ui/dashboard/DashboardScreen.kt", "fun DashboardScreen(", 200),
             Triple("commonMain/kotlin/org/edranor/omnix/backoffice/ui/listings/InventoryDetailsDialog.kt", "fun InventoryDetailsDialog(", 200),
-            Triple("commonMain/kotlin/org/edranor/omnix/backoffice/ui/fulfillment/InquiriesInboxTab.kt", "private fun InquiryDetailPanel(", 200),
-            Triple("commonMain/kotlin/org/edranor/omnix/backoffice/ui/listings/ZeroPriceWarningDialog.kt", "fun ValidationFixDialog(", 200),
+            Triple("commonMain/kotlin/org/edranor/omnix/backoffice/ui/fulfillment/InquiryDetailPanel.kt", "internal fun InquiryDetailPanel(", 200),
+            Triple("commonMain/kotlin/org/edranor/omnix/backoffice/ui/listings/ValidationFixDialog.kt", "fun ValidationFixDialog(", 200),
         )
         for ((relPath, signaturePrefix, maxLines) in budgets) {
             val lines = File(sharedRoot, relPath).readLines()
