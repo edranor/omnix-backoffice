@@ -77,6 +77,7 @@ data class SaveInquiryParams(
     val receivedAt: String,
 )
 
+@kotlinx.serialization.Serializable
 data class SaveReservationParams(
     val reservationId: String,
     val inventoryItemId: String,

@@ -44,6 +44,7 @@ import org.edranor.omnix.backoffice.database.Storefront_listing
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.HealthResponse
 import org.edranor.omnix.backoffice.storefront.domain.ListingLifecycleCoordinator
 import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
@@ -88,6 +89,7 @@ class BackofficeLocalApiServer(
     private val storefrontBaseUrlProvider: () -> String? = { null },
     private val storefrontTokenProvider: () -> String? = { null },
     var onShowWindowRequest: (() -> Unit)? = null,
+    private val engine: BackofficeEngine? = null,
 ) {
     private val json = org.edranor.omnix.backoffice.util.BackofficeJson.Default
 
@@ -126,6 +128,7 @@ class BackofficeLocalApiServer(
                 registerSystemRoutes()
                 registerListingRoutes()
                 registerSyncRoutes()
+                this@BackofficeLocalApiServer.engine?.let { registerEngineRpcRoutes(it, json) }
             }
         }.start(wait = wait)
     }
@@ -152,13 +155,16 @@ class BackofficeLocalApiServer(
     }
 
     private fun Application.installLoopbackAndAuthGuard() {
+        val enforceLoopbackHostHeader = host.trim().lowercase() in ALLOWED_LOOPBACK_HOSTS
         intercept(ApplicationCallPipeline.Plugins) {
-            val hostHeader = call.request.headers[HttpHeaders.Host]?.trim().orEmpty()
-            val normalizedHost = normalizeLoopbackHostHeader(hostHeader)
-            if (normalizedHost !in ALLOWED_LOOPBACK_HOSTS) {
-                call.respond(HttpStatusCode.Forbidden, mapOf("error" to "Forbidden Host header"))
-                finish()
-                return@intercept
+            if (enforceLoopbackHostHeader) {
+                val hostHeader = call.request.headers[HttpHeaders.Host]?.trim().orEmpty()
+                val normalizedHost = normalizeLoopbackHostHeader(hostHeader)
+                if (normalizedHost !in ALLOWED_LOOPBACK_HOSTS) {
+                    call.respond(HttpStatusCode.Forbidden, mapOf("error" to "Forbidden Host header"))
+                    finish()
+                    return@intercept
+                }
             }
 
             val hasBrowserHeader = FORBIDDEN_BROWSER_HEADERS.any { headerName ->

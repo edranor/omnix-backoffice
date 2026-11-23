@@ -143,6 +143,13 @@ class BackofficeServiceHost private constructor(
                 warehouseGateway = warehouseGateway,
                 backupController = backupManager,
             )
+            val engine = LocalBackofficeEngine(
+                repository = repository,
+                warehouseGateway = warehouseGateway,
+                apiClient = apiClient,
+                orchestrator = orchestrator,
+                backupController = backupManager,
+            )
 
             val localServer = BackofficeLocalApiServer(
                 port = config.apiPort,
@@ -152,6 +159,7 @@ class BackofficeServiceHost private constructor(
                 apiClient = apiClient,
                 storefrontBaseUrlProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
                 storefrontTokenProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
+                engine = engine,
             )
             val localServerStartResult = localServer.startIfAvailable(wait = false)
             if (localServerStartResult.isFailure) {
@@ -198,14 +206,6 @@ class BackofficeServiceHost private constructor(
                 )
             }
 
-            val engine = LocalBackofficeEngine(
-                repository = repository,
-                warehouseGateway = warehouseGateway,
-                apiClient = apiClient,
-                orchestrator = orchestrator,
-                backupController = backupManager,
-            )
-
             val host = BackofficeServiceHost(
                 config = config,
                 backgroundScope = backgroundScope,
@@ -236,6 +236,9 @@ class BackofficeServiceHost private constructor(
             seedSettingIfBlank(repository, BackofficeSettingKeys.WAREHOUSE_DB_PATH, config.bootstrapWarehouseDbPath)
             seedSettingIfBlank(repository, BackofficeSettingKeys.STOREFRONT_URL, config.bootstrapStorefrontUrl)
             seedSettingIfBlank(repository, BackofficeSettingKeys.STOREFRONT_TOKEN, config.bootstrapStorefrontToken)
+            config.apiToken?.trim()?.takeIf { it.isNotEmpty() }?.let { explicitToken ->
+                repository.setSetting(BackofficeSettingKeys.LOCAL_IPC_TOKEN, explicitToken)
+            }
         }
 
         private fun seedSettingIfBlank(

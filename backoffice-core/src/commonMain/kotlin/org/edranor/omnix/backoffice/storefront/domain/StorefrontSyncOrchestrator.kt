@@ -37,6 +37,7 @@ import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 
+@kotlinx.serialization.Serializable
 data class SyncProgressState(
     val isSyncing: Boolean = false,
     val phase: String = "",

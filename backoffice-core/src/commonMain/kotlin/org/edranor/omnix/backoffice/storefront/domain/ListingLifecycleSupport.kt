@@ -17,6 +17,7 @@
 
 package org.edranor.omnix.backoffice.storefront.domain
 
+import kotlinx.serialization.Serializable
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
@@ -40,25 +41,30 @@ data class PublishWarehouseItemRequest(
     val onBeforePublish: ((assignedSku: String) -> Unit)? = null,
 )
 
+@Serializable
 enum class ListingValidationFailureKind {
     ZERO_PRICE,
     MISSING_IMAGES,
     MISSING_CATALOG_METADATA,
 }
 
+@Serializable
 sealed class ListingPublishOutcome {
+    @Serializable
     data class Published(
         val response: ListingResponse,
         val payload: ListingPayload,
         val payloadJson: String,
     ) : ListingPublishOutcome()
 
+    @Serializable
     data class ValidationFailed(
         val kind: ListingValidationFailureKind,
         val message: String,
         val details: List<String> = emptyList(),
     ) : ListingPublishOutcome()
 
+    @Serializable
     data class RemoteRejected(
         val errorDetail: String,
         val isConnectivityFailure: Boolean,

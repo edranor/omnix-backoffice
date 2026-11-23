@@ -253,6 +253,7 @@ data class OcfMigrationResponse(
     val updatedPages: Boolean = false,
 )
 
+@Serializable
 data class ParsedOcfCommerceData(
     val document: OcfDocument,
     val customers: List<StorefrontCustomerDto>,
@@ -261,6 +262,7 @@ data class ParsedOcfCommerceData(
     val synthesizedFromSoldItems: Boolean = false,
 )
 
+@Serializable
 data class LocalMirrorImportSummary(
     val parsed: ParsedOcfCommerceData,
     val updatedLocalPages: Boolean,

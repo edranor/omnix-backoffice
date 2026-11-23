@@ -140,6 +140,9 @@ Built strictly on standard JVM `javax.crypto` / `java.security` APIs (zero nativ
 # Run pure headless daemon (no Compose/UI)
 ./gradlew :backoffice-daemon:run
 
+# Run desktop UI as a thin remote client connected to a headless daemon (LAN/NAS/Tailscale)
+./gradlew :desktopApp:run --args="--remote-url=http://127.0.0.1:8090 --remote-token=<token>"
+
 # Package native OS installer (.deb, .dmg, or .msi)
 ./gradlew :desktopApp:packageDistributionForCurrentOS
 

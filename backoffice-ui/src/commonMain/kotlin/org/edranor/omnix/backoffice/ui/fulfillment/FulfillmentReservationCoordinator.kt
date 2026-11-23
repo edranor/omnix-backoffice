@@ -150,7 +150,7 @@ internal class FulfillmentReservationCoordinator(
         }
     }
 
-    fun getRelatedOrderReservations(reservation: BackofficeReservation): List<BackofficeReservation> {
+    suspend fun getRelatedOrderReservations(reservation: BackofficeReservation): List<BackofficeReservation> {
         val targetRef = resolveOrderReference(reservation)
         val targetStatus = reservation.status.uppercase()
         val matching = engine.getAllReservations().filter {

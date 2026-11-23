@@ -18,6 +18,7 @@
 package org.edranor.omnix.backoffice.storefront.domain
 
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.Serializable
 import org.edranor.omnix.backoffice.export.ShopExportOptions
 import org.edranor.omnix.backoffice.export.ShopExportResult
 import org.edranor.omnix.backoffice.platform.BackupEncryptionConfig
@@ -26,6 +27,7 @@ import org.edranor.omnix.backoffice.storefront.data.SaveReservationParams
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 import org.edranor.omnix.backoffice.warehouse.WarehouseValidationFix
 
+@Serializable
 data class LogSyncEventRequest(
     val eventId: String,
     val timestamp: String,
@@ -51,15 +53,11 @@ interface SyncStatusPort {
 
     suspend fun reloadLocalMirrors()
 
-    fun stopSyncLoop()
+    suspend fun stopSyncLoop()
 
     suspend fun stopSyncLoopAndAwait()
 
-    fun startSyncLoop(
-        baseUrlProvider: () -> String?,
-        tokenProvider: () -> String?,
-        intervalMs: Long,
-    )
+    suspend fun startSyncLoop(intervalMs: Long)
 
     suspend fun reconcileCatalog(baseUrl: String, token: String): Result<Int>
 
@@ -79,17 +77,17 @@ interface SyncStatusPort {
 }
 
 interface ListingCatalogPort {
-    fun getAllListings(): List<BackofficeListing>
+    suspend fun getAllListings(): List<BackofficeListing>
 
-    fun getListing(inventoryItemId: String): BackofficeListing?
+    suspend fun getListing(inventoryItemId: String): BackofficeListing?
 
-    fun getListingBySku(sku: String): BackofficeListing?
+    suspend fun getListingBySku(sku: String): BackofficeListing?
 
-    fun getMergedListingsWithCompletedOrderItems(): List<BackofficeListing>
+    suspend fun getMergedListingsWithCompletedOrderItems(): List<BackofficeListing>
 
-    fun buildOrderReferenceLookup(): UnifiedOrderAggregator.OrderReferenceLookup
+    suspend fun buildOrderReferenceLookup(): UnifiedOrderAggregator.OrderReferenceLookup
 
-    fun updateListingStatus(
+    suspend fun updateListingStatus(
         inventoryItemId: String,
         listingStatus: String,
         askingPrice: Double,
@@ -155,30 +153,30 @@ interface ListingCatalogPort {
 }
 
 interface FulfillmentPort {
-    fun getRecentSyncEvents(limit: Long): List<BackofficeSyncEvent>
+    suspend fun getRecentSyncEvents(limit: Long): List<BackofficeSyncEvent>
 
-    fun logSyncEvent(request: LogSyncEventRequest)
+    suspend fun logSyncEvent(request: LogSyncEventRequest)
 
-    fun getAllInquiries(): List<BackofficeInquiry>
+    suspend fun getAllInquiries(): List<BackofficeInquiry>
 
-    fun getInquiry(inquiryId: String): BackofficeInquiry?
+    suspend fun getInquiry(inquiryId: String): BackofficeInquiry?
 
-    fun updateInquiryStatus(inquiryId: String, status: String, sellerReplyNotes: String?)
+    suspend fun updateInquiryStatus(inquiryId: String, status: String, sellerReplyNotes: String?)
 
-    fun getAllReservations(): List<BackofficeReservation>
+    suspend fun getAllReservations(): List<BackofficeReservation>
 
-    fun getReservationForInventoryItem(inventoryItemId: String): BackofficeReservation?
+    suspend fun getReservationForInventoryItem(inventoryItemId: String): BackofficeReservation?
 
-    fun saveReservation(params: SaveReservationParams)
+    suspend fun saveReservation(params: SaveReservationParams)
 
-    fun updateReservationStatus(
+    suspend fun updateReservationStatus(
         reservationId: String,
         status: String,
         completedAt: String?,
         notes: String?,
     )
 
-    fun updateReservationDispatch(
+    suspend fun updateReservationDispatch(
         reservationId: String,
         status: String,
         completedAt: String?,
@@ -188,11 +186,11 @@ interface FulfillmentPort {
         notes: String?,
     )
 
-    fun extendReservationHold(reservationId: String, holdExpiresAt: String)
+    suspend fun extendReservationHold(reservationId: String, holdExpiresAt: String)
 
-    fun updateReservationPostage(reservationId: String, postageAmount: Double)
+    suspend fun updateReservationPostage(reservationId: String, postageAmount: Double)
 
-    fun getMergedReservationsWithMirrorAndArchive(): List<BackofficeReservation>
+    suspend fun getMergedReservationsWithMirrorAndArchive(): List<BackofficeReservation>
 
     suspend fun getStorefrontConfig(baseUrl: String, token: String): Result<StorefrontConfigPayload>
 
@@ -206,9 +204,9 @@ interface FulfillmentPort {
 }
 
 interface CustomerOrderPort {
-    fun getAllStorefrontCustomers(): List<StorefrontCustomerDto>
+    suspend fun getAllStorefrontCustomers(): List<StorefrontCustomerDto>
 
-    fun upsertStorefrontCustomers(customers: List<StorefrontCustomerDto>)
+    suspend fun upsertStorefrontCustomers(customers: List<StorefrontCustomerDto>)
 
     suspend fun refreshRemoteCustomers(baseUrl: String, token: String): Result<List<StorefrontCustomerDto>>
 
@@ -226,19 +224,19 @@ interface CustomerOrderPort {
         rawJson: String,
     ): Result<OcfMigrationResponse>
 
-    fun getAllStorefrontOrders(): List<StorefrontOrderDto>
+    suspend fun getAllStorefrontOrders(): List<StorefrontOrderDto>
 
-    fun upsertStorefrontOrders(orders: List<StorefrontOrderDto>)
+    suspend fun upsertStorefrontOrders(orders: List<StorefrontOrderDto>)
 
-    fun countStorefrontCustomers(): Long
+    suspend fun countStorefrontCustomers(): Long
 
-    fun countStorefrontOrders(): Long
+    suspend fun countStorefrontOrders(): Long
 
-    fun countCmsAssets(): Long
+    suspend fun countCmsAssets(): Long
 
-    fun getStorefrontConfigSnapshot(): StorefrontConfigPayload?
+    suspend fun getStorefrontConfigSnapshot(): StorefrontConfigPayload?
 
-    fun aggregateStorefrontOrders(
+    suspend fun aggregateStorefrontOrders(
         mirroredOrders: List<StorefrontOrderDto>? = null,
         completedOnly: Boolean = false,
         requireBuyerEmailForReservations: Boolean = false,
@@ -250,47 +248,43 @@ interface CustomerOrderPort {
 }
 
 interface SettingsAndBackupPort {
-    fun getSetting(key: String): String?
+    suspend fun getSetting(key: String): String?
 
-    fun getStringSetting(key: String, defaultValue: String): String
+    suspend fun getStringSetting(key: String, defaultValue: String): String
 
-    fun getIntSetting(key: String, defaultValue: Int): Int
+    suspend fun getIntSetting(key: String, defaultValue: Int): Int
 
-    fun getBooleanSetting(key: String, defaultValue: Boolean = false): Boolean
+    suspend fun getBooleanSetting(key: String, defaultValue: Boolean = false): Boolean
 
-    fun setSetting(key: String, value: String)
+    suspend fun setSetting(key: String, value: String)
 
-    fun runSettingsTransaction(block: () -> Unit)
+    suspend fun saveSettingsBatch(entries: Map<String, String>)
 
-    fun isDaemonPaused(): Boolean
+    suspend fun isDaemonPaused(): Boolean
 
-    fun isDaemonServiceActive(): Boolean
+    suspend fun isDaemonServiceActive(): Boolean
 
     fun currentIsoTimestamp(): String
 
-    fun getMinimumBundleValue(): Double
+    suspend fun getMinimumBundleValue(): Double
 
-    fun setMinimumBundleValue(value: Double)
+    suspend fun setMinimumBundleValue(value: Double)
 
-    fun loadEmailTemplatesConfig(): EmailTemplatesConfig
+    suspend fun loadEmailTemplatesConfig(): EmailTemplatesConfig
 
-    fun saveEmailTemplatesConfig(config: EmailTemplatesConfig)
+    suspend fun saveEmailTemplatesConfig(config: EmailTemplatesConfig)
 
-    fun getShippingRateOptions(): List<ShippingRateOption>
+    suspend fun getShippingRateOptions(): List<ShippingRateOption>
 
-    fun setShippingRateOptions(options: List<ShippingRateOption>)
+    suspend fun setShippingRateOptions(options: List<ShippingRateOption>)
 
-    fun hasStorefrontConfigSnapshot(): Boolean
+    suspend fun hasStorefrontConfigSnapshot(): Boolean
 
-    fun saveStorefrontConfigSnapshot(payload: StorefrontConfigPayload)
+    suspend fun saveStorefrontConfigSnapshot(payload: StorefrontConfigPayload)
 
-    fun updateStorefrontConfigSnapshot(
-        transform: (StorefrontConfigPayload) -> StorefrontConfigPayload,
-    ): StorefrontConfigPayload
+    suspend fun isStorefrontConfigDirty(): Boolean
 
-    fun isStorefrontConfigDirty(): Boolean
-
-    fun setStorefrontConfigDirty(dirty: Boolean)
+    suspend fun setStorefrontConfigDirty(dirty: Boolean)
 
     suspend fun updateStorefrontConfig(
         baseUrl: String,
@@ -300,9 +294,9 @@ interface SettingsAndBackupPort {
 
     suspend fun sendTestEmail(baseUrl: String, token: String, recipient: String): Result<String>
 
-    fun getCmsAssetBytes(hash: String): ByteArray?
+    suspend fun getCmsAssetBytes(hash: String): ByteArray?
 
-    fun saveCmsAsset(hash: String, contentType: String = "image/jpeg", data: ByteArray)
+    suspend fun saveCmsAsset(hash: String, contentType: String = "image/jpeg", data: ByteArray)
 
     suspend fun fetchRemoteImageBytes(baseUrl: String, pathOrUrl: String): Result<ByteArray>
 
@@ -314,9 +308,9 @@ interface SettingsAndBackupPort {
         mimeType: String = "image/jpeg",
     ): Result<Unit>
 
-    fun getPluginsSnapshot(): List<PluginStateDto>
+    suspend fun getPluginsSnapshot(): List<PluginStateDto>
 
-    fun savePluginsSnapshot(plugins: List<PluginStateDto>)
+    suspend fun savePluginsSnapshot(plugins: List<PluginStateDto>)
 
     suspend fun getRemotePlugins(baseUrl: String, token: String): Result<List<PluginStateDto>>
 
@@ -359,29 +353,29 @@ interface SettingsAndBackupPort {
         purgeCustomers: Boolean = false,
     ): Result<PurgeListingsResponse>
 
-    fun clearAllStorefrontRecords()
+    suspend fun clearAllStorefrontRecords()
 
     suspend fun exportShopData(options: ShopExportOptions): ShopExportResult
 
-    fun loadBackupEncryptionConfig(): BackupEncryptionConfig?
+    suspend fun loadBackupEncryptionConfig(): BackupEncryptionConfig?
 
-    fun saveBackupEncryptionConfig(config: BackupEncryptionConfig)
+    suspend fun saveBackupEncryptionConfig(config: BackupEncryptionConfig)
 
-    fun setEncryptLocalSnapshots(enabled: Boolean)
+    suspend fun setEncryptLocalSnapshots(enabled: Boolean)
 
-    fun isBackupIncludeWarehouseEnabled(): Boolean
+    suspend fun isBackupIncludeWarehouseEnabled(): Boolean
 
-    fun setBackupIncludeWarehouseEnabled(enabled: Boolean)
+    suspend fun setBackupIncludeWarehouseEnabled(enabled: Boolean)
 
-    fun isStorefrontVaultEnabled(): Boolean
+    suspend fun isStorefrontVaultEnabled(): Boolean
 
-    fun setStorefrontVaultEnabled(enabled: Boolean)
+    suspend fun setStorefrontVaultEnabled(enabled: Boolean)
 
-    fun getVaultLastUploadedEpochMs(): Long?
+    suspend fun getVaultLastUploadedEpochMs(): Long?
 
-    fun recordVaultLastUploadedEpochMs(epochMs: Long)
+    suspend fun recordVaultLastUploadedEpochMs(epochMs: Long)
 
-    fun recordExternalEncryptedBackupEpochMs(epochMs: Long)
+    suspend fun recordExternalEncryptedBackupEpochMs(epochMs: Long)
 
     suspend fun computeCurrentBackupHealth(): BackupHealthSummary?
 
@@ -394,3 +388,20 @@ interface BackofficeEngine :
     FulfillmentPort,
     CustomerOrderPort,
     SettingsAndBackupPort
+
+suspend fun BackofficeEngine.updateStorefrontConfigSnapshot(
+    transform: (StorefrontConfigPayload) -> StorefrontConfigPayload,
+): StorefrontConfigPayload {
+    val current = getStorefrontConfigSnapshot() ?: StorefrontConfigPayload(
+        branding = StorefrontBranding(
+            storeName = getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.STOREFRONT_NAME)
+                ?: "Omnix Storefront",
+        ),
+        aboutPage = StorefrontAboutPage(),
+        termsPage = StorefrontTermsPage(),
+        contactPage = StorefrontContactPage(),
+    )
+    val updated = transform(current)
+    saveStorefrontConfigSnapshot(updated)
+    return updated
+}

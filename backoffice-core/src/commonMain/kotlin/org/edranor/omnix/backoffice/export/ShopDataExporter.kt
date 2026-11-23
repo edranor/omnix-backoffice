@@ -45,15 +45,18 @@ import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontPayloadBuilder
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontRemoteListing
 import org.edranor.omnix.backoffice.storefront.domain.UnifiedOrderAggregator
+import kotlinx.serialization.Serializable
 import org.edranor.omnix.backoffice.util.BackofficeJson
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 
+@Serializable
 data class ShopExportOptions(
     val outputDirectory: String,
     val includeImages: Boolean = false,
     val createZipArchive: Boolean = false,
 )
 
+@Serializable
 data class ShopExportResult(
     val outputPath: String,
     val productCount: Int,

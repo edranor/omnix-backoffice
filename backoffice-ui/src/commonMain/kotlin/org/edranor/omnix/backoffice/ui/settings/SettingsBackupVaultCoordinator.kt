@@ -58,7 +58,7 @@ internal class SettingsBackupVaultCoordinator(
         }
     }
 
-    fun applyAutoBackupConfiguration(
+    suspend fun applyAutoBackupConfiguration(
         enabled: Boolean,
         customDirectory: String,
         intervalHours: Int,
@@ -209,14 +209,14 @@ internal class SettingsBackupVaultCoordinator(
             )
             return
         }
-        val cfg = engine.loadBackupEncryptionConfig() ?: run {
-            feedbackState.value = SettingsFeedbackState(
-                feedbackMessage = "Set up backup encryption first before printing an Emergency Recovery Sheet.",
-                isError = true,
-            )
-            return
-        }
         scope.launch {
+            val cfg = engine.loadBackupEncryptionConfig() ?: run {
+                feedbackState.value = SettingsFeedbackState(
+                    feedbackMessage = "Set up backup encryption first before printing an Emergency Recovery Sheet.",
+                    isError = true,
+                )
+                return@launch
+            }
             state.update { it.copy(isGeneratingRecoverySheet = true) }
             val sheetData = BackupRecoverySheetData(
                 storeName = printersAndTemplatesState.value.packingSlipHeader.ifBlank { "Omnix BackOffice" },

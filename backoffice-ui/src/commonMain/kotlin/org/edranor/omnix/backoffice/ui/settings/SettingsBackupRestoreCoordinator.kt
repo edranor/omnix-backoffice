@@ -192,20 +192,12 @@ internal class SettingsBackupRestoreCoordinator(
                     isError = false,
                 )
                 if (wasDaemonRunning && !engine.isDaemonPaused()) {
-                    engine.startSyncLoop(
-                        baseUrlProvider = { engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
-                        tokenProvider = { engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
-                        intervalMs = (connectivityState.value.syncIntervalSeconds * 1000L),
-                    )
+                    engine.startSyncLoop(intervalMs = (connectivityState.value.syncIntervalSeconds * 1000L))
                 }
                 onRestored?.invoke()
             } else {
                 if (wasDaemonRunning && !engine.isDaemonPaused()) {
-                    engine.startSyncLoop(
-                        baseUrlProvider = { engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
-                        tokenProvider = { engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
-                        intervalMs = (connectivityState.value.syncIntervalSeconds * 1000L),
-                    )
+                    engine.startSyncLoop(intervalMs = (connectivityState.value.syncIntervalSeconds * 1000L))
                 }
                 val backups = runCatchingNonFatal("BackupVault", "List local backups after failed restore", emptyList()) {
                     controller.listLocalBackups()

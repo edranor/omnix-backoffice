@@ -12,6 +12,7 @@ import kotlinx.serialization.json.JsonObject
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateConfig
 import org.edranor.omnix.backoffice.storefront.domain.UpdatePluginRequest
+import org.edranor.omnix.backoffice.storefront.domain.updateStorefrontConfigSnapshot
 import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 
 internal class SettingsPoliciesCoordinator(

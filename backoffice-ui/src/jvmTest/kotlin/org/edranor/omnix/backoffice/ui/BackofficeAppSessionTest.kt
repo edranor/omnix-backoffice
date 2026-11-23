@@ -87,9 +87,9 @@ class BackofficeAppSessionTest {
 
         override suspend fun pollSyncUpdates(baseUrl: String, token: String): Result<Int> = Result.success(0)
         override suspend fun reloadLocalMirrors() {}
-        override fun stopSyncLoop() {}
+        override suspend fun stopSyncLoop() {}
         override suspend fun stopSyncLoopAndAwait() {}
-        override fun startSyncLoop(baseUrlProvider: () -> String?, tokenProvider: () -> String?, intervalMs: Long) {}
+        override suspend fun startSyncLoop(intervalMs: Long) {}
         override suspend fun reconcileCatalog(baseUrl: String, token: String): Result<Int> = Result.success(0)
         override suspend fun pushSyncHeartbeat(baseUrl: String, token: String, syncStatus: String, lastSummary: String) {}
         override suspend fun restoreStorefrontFromLocalMaster(baseUrl: String, token: String): Result<MasterRestoreSummary> =
@@ -98,22 +98,22 @@ class BackofficeAppSessionTest {
         override suspend fun getStorefrontHealth(baseUrl: String, token: String?): Result<HealthResponse> =
             Result.failure(UnsupportedOperationException())
 
-        override fun getAllListings(): List<BackofficeListing> {
+        override suspend fun getAllListings(): List<BackofficeListing> {
             getAllListingsCalls++
             return emptyList()
         }
 
-        override fun getListing(inventoryItemId: String): BackofficeListing? = null
-        override fun getListingBySku(sku: String): BackofficeListing? = null
-        override fun getMergedListingsWithCompletedOrderItems(): List<BackofficeListing> {
+        override suspend fun getListing(inventoryItemId: String): BackofficeListing? = null
+        override suspend fun getListingBySku(sku: String): BackofficeListing? = null
+        override suspend fun getMergedListingsWithCompletedOrderItems(): List<BackofficeListing> {
             getAllListingsCalls++
             return emptyList()
         }
 
-        override fun buildOrderReferenceLookup(): UnifiedOrderAggregator.OrderReferenceLookup =
+        override suspend fun buildOrderReferenceLookup(): UnifiedOrderAggregator.OrderReferenceLookup =
             UnifiedOrderAggregator.OrderReferenceLookup(emptyMap(), emptyMap())
 
-        override fun updateListingStatus(inventoryItemId: String, listingStatus: String, askingPrice: Double, lastSyncedAt: String) {}
+        override suspend fun updateListingStatus(inventoryItemId: String, listingStatus: String, askingPrice: Double, lastSyncedAt: String) {}
         override suspend fun getRemoteListings(
             baseUrl: String,
             token: String,
@@ -161,20 +161,20 @@ class BackofficeAppSessionTest {
         override suspend fun publishWarehouseItem(request: PublishWarehouseItemRequest): ListingPublishOutcome =
             ListingPublishOutcome.RemoteRejected("unsupported", isConnectivityFailure = false)
 
-        override fun getRecentSyncEvents(limit: Long): List<BackofficeSyncEvent> = emptyList()
-        override fun logSyncEvent(request: LogSyncEventRequest) {}
-        override fun getAllInquiries(): List<BackofficeInquiry> {
+        override suspend fun getRecentSyncEvents(limit: Long): List<BackofficeSyncEvent> = emptyList()
+        override suspend fun logSyncEvent(request: LogSyncEventRequest) {}
+        override suspend fun getAllInquiries(): List<BackofficeInquiry> {
             getAllInquiriesCalls++
             return emptyList()
         }
 
-        override fun getInquiry(inquiryId: String): BackofficeInquiry? = null
-        override fun updateInquiryStatus(inquiryId: String, status: String, sellerReplyNotes: String?) {}
-        override fun getAllReservations(): List<BackofficeReservation> = emptyList()
-        override fun getReservationForInventoryItem(inventoryItemId: String): BackofficeReservation? = null
-        override fun saveReservation(params: SaveReservationParams) {}
-        override fun updateReservationStatus(reservationId: String, status: String, completedAt: String?, notes: String?) {}
-        override fun updateReservationDispatch(
+        override suspend fun getInquiry(inquiryId: String): BackofficeInquiry? = null
+        override suspend fun updateInquiryStatus(inquiryId: String, status: String, sellerReplyNotes: String?) {}
+        override suspend fun getAllReservations(): List<BackofficeReservation> = emptyList()
+        override suspend fun getReservationForInventoryItem(inventoryItemId: String): BackofficeReservation? = null
+        override suspend fun saveReservation(params: SaveReservationParams) {}
+        override suspend fun updateReservationStatus(reservationId: String, status: String, completedAt: String?, notes: String?) {}
+        override suspend fun updateReservationDispatch(
             reservationId: String,
             status: String,
             completedAt: String?,
@@ -184,9 +184,9 @@ class BackofficeAppSessionTest {
             notes: String?,
         ) {}
 
-        override fun extendReservationHold(reservationId: String, holdExpiresAt: String) {}
-        override fun updateReservationPostage(reservationId: String, postageAmount: Double) {}
-        override fun getMergedReservationsWithMirrorAndArchive(): List<BackofficeReservation> = emptyList()
+        override suspend fun extendReservationHold(reservationId: String, holdExpiresAt: String) {}
+        override suspend fun updateReservationPostage(reservationId: String, postageAmount: Double) {}
+        override suspend fun getMergedReservationsWithMirrorAndArchive(): List<BackofficeReservation> = emptyList()
 
         override suspend fun getStorefrontConfig(baseUrl: String, token: String): Result<StorefrontConfigPayload> =
             Result.failure(UnsupportedOperationException())
@@ -200,8 +200,8 @@ class BackofficeAppSessionTest {
             request: UpdateStorefrontOrderRequest,
         ): Result<Unit> = Result.success(Unit)
 
-        override fun getAllStorefrontCustomers(): List<StorefrontCustomerDto> = emptyList()
-        override fun upsertStorefrontCustomers(customers: List<StorefrontCustomerDto>) {}
+        override suspend fun getAllStorefrontCustomers(): List<StorefrontCustomerDto> = emptyList()
+        override suspend fun upsertStorefrontCustomers(customers: List<StorefrontCustomerDto>) {}
         override suspend fun refreshRemoteCustomers(baseUrl: String, token: String): Result<List<StorefrontCustomerDto>> =
             Result.success(emptyList())
 
@@ -223,13 +223,13 @@ class BackofficeAppSessionTest {
         ): Result<org.edranor.omnix.backoffice.storefront.domain.OcfMigrationResponse> =
             Result.failure(UnsupportedOperationException())
 
-        override fun getAllStorefrontOrders(): List<StorefrontOrderDto> = emptyList()
-        override fun upsertStorefrontOrders(orders: List<StorefrontOrderDto>) {}
-        override fun countStorefrontCustomers(): Long = 0L
-        override fun countStorefrontOrders(): Long = 0L
-        override fun countCmsAssets(): Long = 0L
-        override fun getStorefrontConfigSnapshot(): StorefrontConfigPayload? = null
-        override fun aggregateStorefrontOrders(
+        override suspend fun getAllStorefrontOrders(): List<StorefrontOrderDto> = emptyList()
+        override suspend fun upsertStorefrontOrders(orders: List<StorefrontOrderDto>) {}
+        override suspend fun countStorefrontCustomers(): Long = 0L
+        override suspend fun countStorefrontOrders(): Long = 0L
+        override suspend fun countCmsAssets(): Long = 0L
+        override suspend fun getStorefrontConfigSnapshot(): StorefrontConfigPayload? = null
+        override suspend fun aggregateStorefrontOrders(
             mirroredOrders: List<StorefrontOrderDto>?,
             completedOnly: Boolean,
             requireBuyerEmailForReservations: Boolean,
@@ -239,41 +239,33 @@ class BackofficeAppSessionTest {
             baseUrl: String,
         ): List<StorefrontOrderDto> = emptyList()
 
-        override fun getSetting(key: String): String? = settings[key]
-        override fun getStringSetting(key: String, defaultValue: String): String = settings[key] ?: defaultValue
-        override fun getIntSetting(key: String, defaultValue: Int): Int = settings[key]?.toIntOrNull() ?: defaultValue
-        override fun getBooleanSetting(key: String, defaultValue: Boolean): Boolean =
+        override suspend fun getSetting(key: String): String? = settings[key]
+        override suspend fun getStringSetting(key: String, defaultValue: String): String = settings[key] ?: defaultValue
+        override suspend fun getIntSetting(key: String, defaultValue: Int): Int = settings[key]?.toIntOrNull() ?: defaultValue
+        override suspend fun getBooleanSetting(key: String, defaultValue: Boolean): Boolean =
             settings[key]?.toBooleanStrictOrNull() ?: defaultValue
 
-        override fun setSetting(key: String, value: String) {
+        override suspend fun setSetting(key: String, value: String) {
             settings[key] = value
         }
 
-        override fun runSettingsTransaction(block: () -> Unit) = block()
-        override fun isDaemonPaused(): Boolean = false
-        override fun isDaemonServiceActive(): Boolean = true
-        override fun currentIsoTimestamp(): String = PlatformTime.currentIsoTimestamp()
-        override fun getMinimumBundleValue(): Double = 0.0
-        override fun setMinimumBundleValue(value: Double) {}
-        override fun loadEmailTemplatesConfig(): EmailTemplatesConfig = EmailTemplatesConfig()
-        override fun saveEmailTemplatesConfig(config: EmailTemplatesConfig) {}
-        override fun getShippingRateOptions(): List<ShippingRateOption> = ShippingRateConfig.defaultShippingRateOptions()
-        override fun setShippingRateOptions(options: List<ShippingRateOption>) {}
-        override fun hasStorefrontConfigSnapshot(): Boolean = false
-        override fun saveStorefrontConfigSnapshot(payload: StorefrontConfigPayload) {}
-        override fun updateStorefrontConfigSnapshot(
-            transform: (StorefrontConfigPayload) -> StorefrontConfigPayload,
-        ): StorefrontConfigPayload = transform(
-            StorefrontConfigPayload(
-                branding = org.edranor.omnix.backoffice.storefront.domain.StorefrontBranding(storeName = "Test Store"),
-                aboutPage = org.edranor.omnix.backoffice.storefront.domain.StorefrontAboutPage(),
-                contactPage = org.edranor.omnix.backoffice.storefront.domain.StorefrontContactPage(),
-                termsPage = org.edranor.omnix.backoffice.storefront.domain.StorefrontTermsPage(),
-            ),
-        )
+        override suspend fun saveSettingsBatch(entries: Map<String, String>) {
+            settings.putAll(entries)
+        }
 
-        override fun isStorefrontConfigDirty(): Boolean = false
-        override fun setStorefrontConfigDirty(dirty: Boolean) {}
+        override suspend fun isDaemonPaused(): Boolean = false
+        override suspend fun isDaemonServiceActive(): Boolean = true
+        override fun currentIsoTimestamp(): String = PlatformTime.currentIsoTimestamp()
+        override suspend fun getMinimumBundleValue(): Double = 0.0
+        override suspend fun setMinimumBundleValue(value: Double) {}
+        override suspend fun loadEmailTemplatesConfig(): EmailTemplatesConfig = EmailTemplatesConfig()
+        override suspend fun saveEmailTemplatesConfig(config: EmailTemplatesConfig) {}
+        override suspend fun getShippingRateOptions(): List<ShippingRateOption> = ShippingRateConfig.defaultShippingRateOptions()
+        override suspend fun setShippingRateOptions(options: List<ShippingRateOption>) {}
+        override suspend fun hasStorefrontConfigSnapshot(): Boolean = false
+        override suspend fun saveStorefrontConfigSnapshot(payload: StorefrontConfigPayload) {}
+        override suspend fun isStorefrontConfigDirty(): Boolean = false
+        override suspend fun setStorefrontConfigDirty(dirty: Boolean) {}
         override suspend fun updateStorefrontConfig(
             baseUrl: String,
             token: String,
@@ -283,8 +275,8 @@ class BackofficeAppSessionTest {
         override suspend fun sendTestEmail(baseUrl: String, token: String, recipient: String): Result<String> =
             Result.success("Sent")
 
-        override fun getCmsAssetBytes(hash: String): ByteArray? = null
-        override fun saveCmsAsset(hash: String, contentType: String, data: ByteArray) {}
+        override suspend fun getCmsAssetBytes(hash: String): ByteArray? = null
+        override suspend fun saveCmsAsset(hash: String, contentType: String, data: ByteArray) {}
         override suspend fun fetchRemoteImageBytes(baseUrl: String, pathOrUrl: String): Result<ByteArray> =
             Result.failure(UnsupportedOperationException())
 
@@ -296,8 +288,8 @@ class BackofficeAppSessionTest {
             mimeType: String,
         ): Result<Unit> = Result.success(Unit)
 
-        override fun getPluginsSnapshot(): List<org.edranor.omnix.backoffice.storefront.domain.PluginStateDto> = emptyList()
-        override fun savePluginsSnapshot(plugins: List<org.edranor.omnix.backoffice.storefront.domain.PluginStateDto>) {}
+        override suspend fun getPluginsSnapshot(): List<org.edranor.omnix.backoffice.storefront.domain.PluginStateDto> = emptyList()
+        override suspend fun savePluginsSnapshot(plugins: List<org.edranor.omnix.backoffice.storefront.domain.PluginStateDto>) {}
         override suspend fun getRemotePlugins(
             baseUrl: String,
             token: String,
@@ -352,21 +344,21 @@ class BackofficeAppSessionTest {
         ): Result<org.edranor.omnix.backoffice.storefront.domain.PurgeListingsResponse> =
             Result.failure(UnsupportedOperationException())
 
-        override fun clearAllStorefrontRecords() {}
+        override suspend fun clearAllStorefrontRecords() {}
         override suspend fun exportShopData(
             options: org.edranor.omnix.backoffice.export.ShopExportOptions,
         ): org.edranor.omnix.backoffice.export.ShopExportResult = throw UnsupportedOperationException()
 
-        override fun loadBackupEncryptionConfig() = null
-        override fun saveBackupEncryptionConfig(config: org.edranor.omnix.backoffice.platform.BackupEncryptionConfig) {}
-        override fun setEncryptLocalSnapshots(enabled: Boolean) {}
-        override fun isBackupIncludeWarehouseEnabled(): Boolean = false
-        override fun setBackupIncludeWarehouseEnabled(enabled: Boolean) {}
-        override fun isStorefrontVaultEnabled(): Boolean = false
-        override fun setStorefrontVaultEnabled(enabled: Boolean) {}
-        override fun getVaultLastUploadedEpochMs(): Long? = null
-        override fun recordVaultLastUploadedEpochMs(epochMs: Long) {}
-        override fun recordExternalEncryptedBackupEpochMs(epochMs: Long) {}
+        override suspend fun loadBackupEncryptionConfig() = null
+        override suspend fun saveBackupEncryptionConfig(config: org.edranor.omnix.backoffice.platform.BackupEncryptionConfig) {}
+        override suspend fun setEncryptLocalSnapshots(enabled: Boolean) {}
+        override suspend fun isBackupIncludeWarehouseEnabled(): Boolean = false
+        override suspend fun setBackupIncludeWarehouseEnabled(enabled: Boolean) {}
+        override suspend fun isStorefrontVaultEnabled(): Boolean = false
+        override suspend fun setStorefrontVaultEnabled(enabled: Boolean) {}
+        override suspend fun getVaultLastUploadedEpochMs(): Long? = null
+        override suspend fun recordVaultLastUploadedEpochMs(epochMs: Long) {}
+        override suspend fun recordExternalEncryptedBackupEpochMs(epochMs: Long) {}
         override suspend fun computeCurrentBackupHealth(): BackupHealthSummary? = null
         override suspend fun computeDetailedBackupHealth(): BackupHealthSummary = BackupHealthSummary()
     }
@@ -474,6 +466,57 @@ class BackofficeAppSessionTest {
             assertTrue(session.settings != null, "Expected SettingsViewModel when standalone BackofficeEngine is provided")
         } finally {
             session.close()
+        }
+    }
+
+    @Test
+    fun `BackofficeAppSession runs all 7 ViewModels over HTTP via RemoteBackofficeEngine against live host`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val tempDir = java.nio.file.Files.createTempDirectory("omnix-ui-remote-session-test").toFile()
+        val freePort = java.net.ServerSocket(0).use { it.localPort }
+        val apiToken = "omnix_ui_remote_token_12345"
+        val host = org.edranor.omnix.backoffice.runtime.BackofficeServiceHost.start(
+            org.edranor.omnix.backoffice.runtime.BackofficeRuntimeConfig(
+                dbFile = java.io.File(tempDir, "backoffice.db"),
+                apiHost = "127.0.0.1",
+                apiPort = freePort,
+                apiToken = apiToken,
+                headless = true,
+                enableStartupAutoBackup = false,
+                enableSyncLoop = false,
+                registerShutdownHook = false,
+                failOnApiPortConflict = true,
+            ),
+        )
+        host.repository.setSetting(
+            org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.STOREFRONT_NAME,
+            "Remote Session Shop",
+        )
+        val remoteEngine = org.edranor.omnix.backoffice.storefront.domain.RemoteBackofficeEngine(
+            baseUrl = "http://127.0.0.1:$freePort",
+            token = apiToken,
+            startStatePolling = false,
+        )
+        val session = BackofficeAppSession.fromDependencies(
+            dependencies = org.edranor.omnix.backoffice.AppDependencies(engine = remoteEngine),
+            initialWindowVisible = false,
+            ioDispatcher = dispatcher,
+        )
+        try {
+            assertTrue(session.dashboard != null)
+            assertTrue(session.listings != null)
+            assertTrue(session.fulfillment != null)
+            assertTrue(session.customers != null)
+            assertTrue(session.reports != null)
+            assertTrue(session.cms != null)
+            assertTrue(session.settings != null)
+            assertEquals("Remote Session Shop", remoteEngine.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.STOREFRONT_NAME))
+        } finally {
+            session.close()
+            remoteEngine.close()
+            host.close()
+            tempDir.deleteRecursively()
         }
     }
 }

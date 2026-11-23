@@ -13,6 +13,7 @@ import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.EmailTemplatesConfig
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipData
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipLineItem
+import org.edranor.omnix.backoffice.storefront.domain.updateStorefrontConfigSnapshot
 
 internal class SettingsTemplatesAndPrintCoordinator(
     private val engine: BackofficeEngine,

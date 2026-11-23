@@ -183,7 +183,7 @@ class CustomersViewModel(
         }
     }
 
-    private fun mergeWithLocalAndArchiveOrders(
+    private suspend fun mergeWithLocalAndArchiveOrders(
         remoteOrders: List<StorefrontOrderDto>,
         baseUrl: String,
     ): List<StorefrontOrderDto> = engine.aggregateStorefrontOrders(

@@ -101,11 +101,7 @@ internal class SettingsConnectivityCoordinator(
         scope.launch {
             engine.setSetting(BackofficeSettingKeys.SYNC_DAEMON_PAUSED, (!running).toString())
             if (running) {
-                engine.startSyncLoop(
-                    baseUrlProvider = { engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
-                    tokenProvider = { engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
-                    intervalMs = (state.value.syncIntervalSeconds * 1000L),
-                )
+                engine.startSyncLoop(intervalMs = (state.value.syncIntervalSeconds * 1000L))
                 state.update { it.copy(isDaemonRunning = true) }
                 feedbackState.value = SettingsFeedbackState("Daemon sync engine started.", isError = false)
             } else {
@@ -197,11 +193,7 @@ internal class SettingsConnectivityCoordinator(
             }
 
             if (state.value.isDaemonRunning) {
-                engine.startSyncLoop(
-                    baseUrlProvider = { engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
-                    tokenProvider = { engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
-                    intervalMs = (intervalSeconds * 1000L),
-                )
+                engine.startSyncLoop(intervalMs = (intervalSeconds * 1000L))
             } else if (cleanUrl.isNotBlank() && cleanToken.isNotBlank()) {
                 runCatchingNonFatal("SettingsConnectivity", "Immediate sync cycle after saving connectivity", Unit) {
                     engine.runSyncCycle(cleanUrl, cleanToken, reconcileCatalog = true)
@@ -396,11 +388,7 @@ internal class SettingsConnectivityCoordinator(
             engine.setSetting(BackofficeSettingKeys.STOREFRONT_URL, cleanUrl)
             engine.setSetting(BackofficeSettingKeys.STOREFRONT_TOKEN, committedKey)
             if (state.value.isDaemonRunning) {
-                engine.startSyncLoop(
-                    baseUrlProvider = { engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
-                    tokenProvider = { engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
-                    intervalMs = (state.value.syncIntervalSeconds * 1000L),
-                )
+                engine.startSyncLoop(intervalMs = (state.value.syncIntervalSeconds * 1000L))
             }
 
             val okMsg = "Storefront API Key regenerated, encrypted in Storefront DB, and updated in BackOffice."

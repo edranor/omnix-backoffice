@@ -62,7 +62,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -98,10 +100,11 @@ internal fun InquiryDetailPanel(
     onPrintOrderSlip: (() -> Unit)? = null,
     onIssueInvoice: (() -> Unit)? = null,
     onPrintShippingLabel: (() -> Unit)? = null,
-    onBuildMailtoUrl: ((String, String, String?, String?) -> String)? = null,
+    onBuildMailtoUrl: (suspend (String, String, String?, String?) -> String)? = null,
 ) {
     var notesText by remember(inquiry.inquiryId) { mutableStateOf(inquiry.sellerReplyNotes ?: "") }
     val uriHandler = LocalUriHandler.current
+    val coroutineScope = rememberCoroutineScope()
     val derivedDescription = remember(itemSummary) { itemSummary?.toDerivedDescription() }
     val primaryTitle = inquiry.itemTitle ?: itemSummary?.title ?: derivedDescription ?: "Item Enquiry"
 
@@ -128,17 +131,19 @@ internal fun InquiryDetailPanel(
             primaryTitle = primaryTitle,
             onReplyViaEmail = {
                 val senderEmail = inquiry.senderEmail ?: return@InquiryMessageCard
-                val mailto = onBuildMailtoUrl?.invoke(
-                    senderEmail,
-                    inquiry.senderName,
-                    inquiry.sku ?: itemSummary?.sku,
-                    primaryTitle,
-                ) ?: "mailto:$senderEmail"
-                org.edranor.omnix.backoffice.util.runCatchingNonFatal(
-                    "InquiryDetailPanel",
-                    "Failed to open mailto URI",
-                    Unit,
-                ) { uriHandler.openUri(mailto) }
+                coroutineScope.launch {
+                    val mailto = onBuildMailtoUrl?.invoke(
+                        senderEmail,
+                        inquiry.senderName,
+                        inquiry.sku ?: itemSummary?.sku,
+                        primaryTitle,
+                    ) ?: "mailto:$senderEmail"
+                    org.edranor.omnix.backoffice.util.runCatchingNonFatal(
+                        "InquiryDetailPanel",
+                        "Failed to open mailto URI",
+                        Unit,
+                    ) { uriHandler.openUri(mailto) }
+                }
             },
             modifier = Modifier
                 .weight(1f)

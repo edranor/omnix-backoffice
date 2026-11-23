@@ -183,13 +183,16 @@ class FulfillmentViewModel(
             val reservationGroups = buildReservationGroups(mergedReservations)
             val shippingOptions = engine.getShippingRateOptions()
 
+            val currentSnapshot = _uiState.value
+            val currentSelInquiry = currentSnapshot.selectedInquiry
+            val selectedInquiry = if (currentSelInquiry != null) {
+                inquiries.find { it.inquiryId == currentSelInquiry.inquiryId } ?: inquiries.firstOrNull()
+            } else {
+                inquiries.firstOrNull()
+            }
+            val selectedInquiryReserved = checkIsItemReserved(selectedInquiry, currentSnapshot.selectedInquiryItem, mergedReservations)
+
             _uiState.update { current ->
-                val currentSelInquiry = current.selectedInquiry
-                val selectedInquiry = if (currentSelInquiry != null) {
-                    inquiries.find { it.inquiryId == currentSelInquiry.inquiryId } ?: inquiries.firstOrNull()
-                } else {
-                    inquiries.firstOrNull()
-                }
                 val hasActionable = reservationGroups.any { it.isActionable }
                 val effectiveFilter = if (
                     !hasActionable &&
@@ -211,7 +214,7 @@ class FulfillmentViewModel(
                     filteredReservationGroups = applyReservationGroupFilter(reservationGroups, effectiveFilter, current.searchQuery),
                     shippingRateOptions = shippingOptions,
                     selectedInquiry = selectedInquiry,
-                    isSelectedInquiryReserved = checkIsItemReserved(selectedInquiry, current.selectedInquiryItem, mergedReservations),
+                    isSelectedInquiryReserved = selectedInquiryReserved,
                     isLoading = false,
                 )
             }
@@ -287,7 +290,7 @@ class FulfillmentViewModel(
         }
     }
 
-    fun checkIsItemReserved(
+    suspend fun checkIsItemReserved(
         inquiry: BackofficeInquiry?,
         itemSummary: WarehouseItemSummary? = _uiState.value.selectedInquiryItem,
         reservations: List<BackofficeReservation> = _uiState.value.reservations,
@@ -369,12 +372,12 @@ class FulfillmentViewModel(
     }
 
     fun openReservationDialogForInquiry(inquiry: BackofficeInquiry) {
-        if (checkIsItemReserved(inquiry)) {
-            val displayRef = documentCoordinator.resolveInquiryDisplayRef(inquiry)
-            _uiState.update { it.copy(feedbackMessage = "Item $displayRef is already on hold.") }
-            return
-        }
         scope.launch {
+            if (checkIsItemReserved(inquiry)) {
+                val displayRef = documentCoordinator.resolveInquiryDisplayRef(inquiry)
+                _uiState.update { it.copy(feedbackMessage = "Item $displayRef is already on hold.") }
+                return@launch
+            }
             val itemId = inquiry.inventoryItemId
             val sku = inquiry.sku
             val itemSummary = if (!itemId.isNullOrBlank()) {
@@ -421,8 +424,9 @@ class FulfillmentViewModel(
     fun createReservation(request: CreateReservationRequest) =
         reservationCoordinator.createReservation(request)
 
-    private fun getRelatedOrderReservations(reservation: BackofficeReservation): List<BackofficeReservation> =
-        reservationCoordinator.getRelatedOrderReservations(reservation)
+    private suspend fun getRelatedOrderReservations(reservation: BackofficeReservation): List<BackofficeReservation> {
+        return reservationCoordinator.getRelatedOrderReservations(reservation)
+    }
 
     fun markReservationSold(reservation: BackofficeReservation) =
         reservationCoordinator.markReservationSold(reservation)
@@ -474,10 +478,12 @@ class FulfillmentViewModel(
         _uiState.update { it.copy(feedbackMessage = null) }
     }
 
-    fun buildEnquiryMailtoUrl(
+    suspend fun buildEnquiryMailtoUrl(
         recipientEmail: String,
         senderName: String,
         sku: String?,
         itemTitle: String?,
-    ): String = documentCoordinator.buildEnquiryMailtoUrl(recipientEmail, senderName, sku, itemTitle)
+    ): String {
+        return documentCoordinator.buildEnquiryMailtoUrl(recipientEmail, senderName, sku, itemTitle)
+    }
 }

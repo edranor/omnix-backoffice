@@ -125,7 +125,6 @@ class ListingsViewModel(
 
     fun toggleSoldTab() {
         val newShow = !_uiState.value.showSoldTab
-        engine.setSetting(BackofficeSettingKeys.LISTINGS_SHOW_SOLD_TAB, newShow.toString())
         _uiState.update { current ->
             current.copy(
                 showSoldTab = newShow,
@@ -133,11 +132,16 @@ class ListingsViewModel(
                 statusFilter = "ALL",
             )
         }
+        scope.launch {
+            engine.setSetting(BackofficeSettingKeys.LISTINGS_SHOW_SOLD_TAB, newShow.toString())
+        }
     }
 
     fun setArchiveWindow(window: String) {
-        engine.setSetting(BackofficeSettingKeys.LISTINGS_ARCHIVE_WINDOW, window)
-        loadData()
+        scope.launch {
+            engine.setSetting(BackofficeSettingKeys.LISTINGS_ARCHIVE_WINDOW, window)
+            loadData()
+        }
     }
 
     fun setSearchQuery(query: String) {
@@ -682,9 +686,10 @@ class ListingsViewModel(
 
     private suspend fun resolveListingDisplayRef(
         inventoryItemId: String,
-        listing: BackofficeListing? = engine.getListing(inventoryItemId),
+        listing: BackofficeListing? = null,
     ): String {
-        listing?.sku?.takeIf { it.isNotBlank() }?.let { return it }
+        val resolvedListing = listing ?: engine.getListing(inventoryItemId)
+        resolvedListing?.sku?.takeIf { it.isNotBlank() }?.let { return it }
         val whItem = if (engine.isWarehouseAvailable()) {
             org.edranor.omnix.backoffice.util.runCatchingNonFatal(
                 "ListingsViewModel",
@@ -698,7 +703,7 @@ class ListingsViewModel(
         }
         return whItem?.toDerivedDescription()?.takeIf { it.isNotBlank() }
             ?: whItem?.title?.takeIf { it.isNotBlank() }
-            ?: listing?.toDerivedDescription(json)
+            ?: resolvedListing?.toDerivedDescription(json)
             ?: "item"
     }
 }

@@ -253,20 +253,12 @@ internal class SettingsStorefrontVaultCoordinator(
                         isError = false,
                     )
                     if (wasDaemonRunning && !engine.isDaemonPaused()) {
-                        engine.startSyncLoop(
-                            baseUrlProvider = { engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
-                            tokenProvider = { engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
-                            intervalMs = (connectivityState.value.syncIntervalSeconds * 1000L),
-                        )
+                        engine.startSyncLoop(intervalMs = (connectivityState.value.syncIntervalSeconds * 1000L))
                     }
                     onRestored?.invoke()
                 } else {
                     if (wasDaemonRunning && !engine.isDaemonPaused()) {
-                        engine.startSyncLoop(
-                            baseUrlProvider = { engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
-                            tokenProvider = { engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
-                            intervalMs = (connectivityState.value.syncIntervalSeconds * 1000L),
-                        )
+                        engine.startSyncLoop(intervalMs = (connectivityState.value.syncIntervalSeconds * 1000L))
                     }
                     state.update { it.copy(isRestoringFromVault = false) }
                     feedbackState.value = SettingsFeedbackState(

@@ -286,6 +286,7 @@ enum class PaymentMethod {
     }
 }
 
+@Serializable
 data class SyncCycleResult(
     val drainedCount: Int = 0,
     val polledCount: Int = 0,

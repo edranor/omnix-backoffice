@@ -54,6 +54,7 @@ import org.edranor.omnix.backoffice.runtime.BackofficeRuntimeConfig
 import org.edranor.omnix.backoffice.runtime.BackofficeServiceHost
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
+import org.edranor.omnix.backoffice.storefront.domain.RemoteBackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontNotificationType
 import org.edranor.omnix.backoffice.theme.OmnixColors
 import org.edranor.omnix.backoffice.util.BackofficeLogger
@@ -81,6 +82,12 @@ fun main(args: Array<String>) {
             exitProcess(1)
         }
         host.awaitShutdown()
+        return
+    }
+
+    val remoteUrl = config.remoteUrl
+    if (!remoteUrl.isNullOrBlank()) {
+        launchRemoteDesktopClient(remoteUrl = remoteUrl, remoteToken = config.remoteToken.orEmpty())
         return
     }
 
@@ -208,6 +215,38 @@ private fun ApplicationScope.DesktopApplicationShell(
             ),
             isWindowVisible = isWindowVisible,
         )
+    }
+}
+
+private fun launchRemoteDesktopClient(remoteUrl: String, remoteToken: String) {
+    val remoteEngine = RemoteBackofficeEngine(baseUrl = remoteUrl, token = remoteToken)
+    val adapters = DesktopUiAdapters()
+    application {
+        val windowState = rememberWindowState(
+            placement = WindowPlacement.Floating,
+            position = WindowPosition.Aligned(Alignment.Center),
+            size = DpSize(1280.dp, 820.dp),
+        )
+        Window(
+            onCloseRequest = {
+                remoteEngine.close()
+                exitApplication()
+            },
+            state = windowState,
+            title = "Omnix BackOffice (Remote — $remoteUrl)",
+        ) {
+            LaunchedEffect(Unit) {
+                window.minimumSize = Dimension(1080, 700)
+            }
+            App(
+                dependencies = AppDependencies(
+                    engine = remoteEngine,
+                    documentPrinter = adapters.documentPrinter,
+                    filePicker = adapters.filePicker,
+                ),
+                isWindowVisible = true,
+            )
+        }
     }
 }
 

@@ -22,7 +22,7 @@ internal class FulfillmentDocumentCoordinator(
     private val json: Json,
     private val scope: CoroutineScope,
     private val uiState: MutableStateFlow<FulfillmentUiState>,
-    private val getRelatedOrderReservations: (BackofficeReservation) -> List<BackofficeReservation>,
+    private val getRelatedOrderReservations: suspend (BackofficeReservation) -> List<BackofficeReservation>,
     private val loadData: () -> Unit,
 ) {
     private suspend fun batchLoadWarehouseItems(
@@ -386,7 +386,7 @@ internal class FulfillmentDocumentCoordinator(
         }
     }
 
-    fun buildOrderSlipData(
+    suspend fun buildOrderSlipData(
         reservation: BackofficeReservation,
         relatedReservations: List<BackofficeReservation>,
         lineItems: List<OrderSlipLineItem>,
@@ -451,7 +451,7 @@ internal class FulfillmentDocumentCoordinator(
         )
     }
 
-    fun buildEnquiryMailtoUrl(
+    suspend fun buildEnquiryMailtoUrl(
         recipientEmail: String,
         senderName: String,
         sku: String?,
@@ -479,19 +479,21 @@ internal class FulfillmentDocumentCoordinator(
         val encSub = try {
             org.edranor.omnix.backoffice.platform.PlatformUrl.encodeQueryComponent(resolvedSubject).replace("+", "%20")
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             org.edranor.omnix.backoffice.util.BackofficeLogger.warn("FulfillmentDocuments", "Failed to URL-encode email subject: ${e.message ?: e::class.simpleName}", e)
             "Enquiry"
         }
         val encBody = try {
             org.edranor.omnix.backoffice.platform.PlatformUrl.encodeQueryComponent(resolvedBody).replace("+", "%20")
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             org.edranor.omnix.backoffice.util.BackofficeLogger.warn("FulfillmentDocuments", "Failed to URL-encode email body: ${e.message ?: e::class.simpleName}", e)
             ""
         }
         return "mailto:$recipientEmail?subject=$encSub&body=$encBody"
     }
 
-    fun resolveInquiryDisplayRef(inquiry: BackofficeInquiry): String {
+    suspend fun resolveInquiryDisplayRef(inquiry: BackofficeInquiry): String {
         inquiry.sku?.takeIf { it.isNotBlank() }?.let { return it }
         val itemId = inquiry.inventoryItemId?.takeIf { it.isNotBlank() } ?: return "item"
         val listing = engine.getListing(itemId)

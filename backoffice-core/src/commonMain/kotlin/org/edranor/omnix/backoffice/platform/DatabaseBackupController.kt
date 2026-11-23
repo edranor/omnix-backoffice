@@ -17,6 +17,9 @@
 
 package org.edranor.omnix.backoffice.platform
 
+import kotlinx.serialization.Serializable
+
+@Serializable
 data class BackupEncryptionConfig(
     val publicKeyBase64: String,
     val wrappedPrivateKeyBase64: String,
@@ -26,6 +29,7 @@ data class BackupEncryptionConfig(
     val encryptLocalSnapshots: Boolean = false,
 )
 
+@Serializable
 enum class BackupStorageTopology {
     DEFAULT_LOCAL_APPDATA,
     SAME_VOLUME_LOCAL,
@@ -34,6 +38,7 @@ enum class BackupStorageTopology {
     DISCONNECTED_TARGET,
 }
 
+@Serializable
 data class BackupHealthSummary(
     val localSnapshotStatus: String = "NONE",
     val localLastBackupAtEpochMs: Long? = null,

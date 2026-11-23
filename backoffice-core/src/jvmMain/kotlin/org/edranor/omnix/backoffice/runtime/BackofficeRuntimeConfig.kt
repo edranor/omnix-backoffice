@@ -27,8 +27,11 @@ data class BackofficeRuntimeConfig(
     val dbFile: File,
     val apiHost: String = DEFAULT_API_HOST,
     val apiPort: Int = DEFAULT_API_PORT,
+    val apiToken: String? = null,
     val headless: Boolean = false,
     val minimized: Boolean = false,
+    val remoteUrl: String? = null,
+    val remoteToken: String? = null,
     val bootstrapWarehouseDbPath: String? = null,
     val bootstrapStorefrontUrl: String? = null,
     val bootstrapStorefrontToken: String? = null,
@@ -76,12 +79,25 @@ data class BackofficeRuntimeConfig(
                 else -> DEFAULT_API_PORT
             }
 
+            val apiToken = (extractArgValue(args, "--api-token") ?: env["OMNIX_API_TOKEN"])
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+            val remoteUrl = (extractArgValue(args, "--remote-url") ?: env["OMNIX_REMOTE_URL"])
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+            val remoteToken = (extractArgValue(args, "--remote-token") ?: env["OMNIX_REMOTE_TOKEN"])
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+
             return BackofficeRuntimeConfig(
                 dbFile = resolvedDbFile,
                 apiHost = apiHost,
                 apiPort = apiPort,
+                apiToken = apiToken,
                 headless = argHeadless || envHeadless,
                 minimized = isMinimized,
+                remoteUrl = remoteUrl,
+                remoteToken = remoteToken,
                 bootstrapWarehouseDbPath = env["OMNIX_WAREHOUSE_DB_PATH"]?.trim()?.takeIf { it.isNotEmpty() },
                 bootstrapStorefrontUrl = env["OMNIX_STOREFRONT_URL"]?.trim()?.takeIf { it.isNotEmpty() },
                 bootstrapStorefrontToken = env["OMNIX_STOREFRONT_TOKEN"]?.trim()?.takeIf { it.isNotEmpty() },

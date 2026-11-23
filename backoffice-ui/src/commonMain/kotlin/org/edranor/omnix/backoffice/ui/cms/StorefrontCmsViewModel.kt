@@ -474,7 +474,7 @@ class StorefrontCmsViewModel(
         return DerivedShippingRates(uk = derivedUk, europe = derivedEurope, row = derivedRow)
     }
 
-    private fun buildStorefrontConfigPayload(
+    private suspend fun buildStorefrontConfigPayload(
         state: StorefrontCmsUiState,
         rates: DerivedShippingRates,
     ): StorefrontConfigPayload {
@@ -540,41 +540,42 @@ class StorefrontCmsViewModel(
         )
     }
 
-    private fun persistCmsSettingsLocally(
+    private suspend fun persistCmsSettingsLocally(
         state: StorefrontCmsUiState,
         rates: DerivedShippingRates,
         payload: StorefrontConfigPayload,
     ) {
-        engine.runSettingsTransaction {
-            engine.setSetting(BackofficeSettingKeys.STOREFRONT_NAME, state.storeName)
-            engine.setSetting(BackofficeSettingKeys.STOREFRONT_TAGLINE, state.tagline)
-            engine.setSetting(BackofficeSettingKeys.STOREFRONT_PUBLIC_URL, state.publicUrl)
-            engine.setSetting(BackofficeSettingKeys.STOREFRONT_THEME, state.themePreset)
-            engine.setSetting(BackofficeSettingKeys.STOREFRONT_ACCENT, state.accentColorHex)
-            engine.setSetting(BackofficeSettingKeys.STOREFRONT_LOGO_HASH, state.logoImageHash)
-            engine.setSetting(BackofficeSettingKeys.STOREFRONT_BANNER_HASH, state.heroBannerImageHash)
-            engine.setShippingRateOptions(state.shippingRateOptions)
-            engine.setSetting(BackofficeSettingKeys.SHIPPING_RATE_UK, org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(rates.uk))
-            engine.setSetting(BackofficeSettingKeys.SHIPPING_RATE_EUROPE, org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(rates.europe))
-            engine.setSetting(BackofficeSettingKeys.SHIPPING_RATE_ROW, org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(rates.row))
-            engine.setSetting(BackofficeSettingKeys.SHIPPING_RESTRICTED_NOTICE, state.restrictedDestinationNotice)
-            engine.setSetting(BackofficeSettingKeys.PAYMENT_ENABLE_STRIPE, state.enableStripe.toString())
-            engine.setSetting(BackofficeSettingKeys.PAYMENT_ENABLE_PAYPAL, state.enablePaypal.toString())
-            engine.setSetting(BackofficeSettingKeys.PAYMENT_ENABLE_INVOICE, state.enableInvoice.toString())
-            engine.setSetting(BackofficeSettingKeys.PAYMENT_PAYPAL_ENV, state.paypalEnvironment)
-            engine.setSetting(BackofficeSettingKeys.PAYMENT_PAYPAL_CLIENT_ID, state.paypalClientId)
-            engine.setSetting(BackofficeSettingKeys.PAYMENT_PAYPAL_SECRET, state.paypalClientSecret)
-            engine.setSetting(BackofficeSettingKeys.PAYMENT_STRIPE_PUB, state.stripePublishableKey)
-            engine.setSetting(BackofficeSettingKeys.PAYMENT_STRIPE_SEC, state.stripeSecretKey)
-
-            engine.setSetting(BackofficeSettingKeys.SMTP_HOST, state.smtpHost.trim())
-            engine.setSetting(BackofficeSettingKeys.SMTP_PORT, state.smtpPort.replace("'", "").replace("\"", "").trim())
-            engine.setSetting(BackofficeSettingKeys.SMTP_SECURE, state.smtpSecure.toString())
-            engine.setSetting(BackofficeSettingKeys.SMTP_USER, state.smtpUser.trim())
-            engine.setSetting(BackofficeSettingKeys.SMTP_PASS, state.smtpPass)
-            engine.setSetting(BackofficeSettingKeys.SMTP_FROM, state.smtpFrom.trim())
-            engine.saveStorefrontConfigSnapshot(payload)
-        }
+        engine.saveSettingsBatch(
+            mapOf(
+                BackofficeSettingKeys.STOREFRONT_NAME to state.storeName,
+                BackofficeSettingKeys.STOREFRONT_TAGLINE to state.tagline,
+                BackofficeSettingKeys.STOREFRONT_PUBLIC_URL to state.publicUrl,
+                BackofficeSettingKeys.STOREFRONT_THEME to state.themePreset,
+                BackofficeSettingKeys.STOREFRONT_ACCENT to state.accentColorHex,
+                BackofficeSettingKeys.STOREFRONT_LOGO_HASH to state.logoImageHash,
+                BackofficeSettingKeys.STOREFRONT_BANNER_HASH to state.heroBannerImageHash,
+                BackofficeSettingKeys.SHIPPING_RATE_UK to org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(rates.uk),
+                BackofficeSettingKeys.SHIPPING_RATE_EUROPE to org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(rates.europe),
+                BackofficeSettingKeys.SHIPPING_RATE_ROW to org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(rates.row),
+                BackofficeSettingKeys.SHIPPING_RESTRICTED_NOTICE to state.restrictedDestinationNotice,
+                BackofficeSettingKeys.PAYMENT_ENABLE_STRIPE to state.enableStripe.toString(),
+                BackofficeSettingKeys.PAYMENT_ENABLE_PAYPAL to state.enablePaypal.toString(),
+                BackofficeSettingKeys.PAYMENT_ENABLE_INVOICE to state.enableInvoice.toString(),
+                BackofficeSettingKeys.PAYMENT_PAYPAL_ENV to state.paypalEnvironment,
+                BackofficeSettingKeys.PAYMENT_PAYPAL_CLIENT_ID to state.paypalClientId,
+                BackofficeSettingKeys.PAYMENT_PAYPAL_SECRET to state.paypalClientSecret,
+                BackofficeSettingKeys.PAYMENT_STRIPE_PUB to state.stripePublishableKey,
+                BackofficeSettingKeys.PAYMENT_STRIPE_SEC to state.stripeSecretKey,
+                BackofficeSettingKeys.SMTP_HOST to state.smtpHost.trim(),
+                BackofficeSettingKeys.SMTP_PORT to state.smtpPort.replace("'", "").replace("\"", "").trim(),
+                BackofficeSettingKeys.SMTP_SECURE to state.smtpSecure.toString(),
+                BackofficeSettingKeys.SMTP_USER to state.smtpUser.trim(),
+                BackofficeSettingKeys.SMTP_PASS to state.smtpPass,
+                BackofficeSettingKeys.SMTP_FROM to state.smtpFrom.trim(),
+            ),
+        )
+        engine.setShippingRateOptions(state.shippingRateOptions)
+        engine.saveStorefrontConfigSnapshot(payload)
     }
 
     private suspend fun publishConfigToRemote(payload: StorefrontConfigPayload): Result<Unit> {

@@ -57,6 +57,7 @@ data class ReportsUiState(
     val categoryBreakdown: List<CategoryBreakdownRow> = emptyList(),
     val availableCurrencies: List<String> = listOf("GBP"),
     val selectedCurrency: String? = null,
+    val storeName: String = "Omnix BackOffice",
     val lastExportPath: String? = null,
     val feedbackMessage: String? = null,
     val isError: Boolean = false,
@@ -128,9 +129,18 @@ class ReportsViewModel(
 
                 val unifiedOrders = gatherCompletedOrders(remoteOrders, baseUrl)
                 val lineItems = buildEnrichedLineItems(unifiedOrders)
+                val resolvedStoreName = engine.getSetting(BackofficeSettingKeys.PACKING_SLIP_HEADER)?.takeIf { it.isNotBlank() }
+                    ?: engine.getSetting(BackofficeSettingKeys.STOREFRONT_NAME)?.takeIf { it.isNotBlank() }
+                    ?: "Omnix BackOffice"
 
                 _uiState.update { current ->
-                    recomputeDerivedState(current.copy(isLoading = false, allLineItems = lineItems))
+                    recomputeDerivedState(
+                        current.copy(
+                            isLoading = false,
+                            allLineItems = lineItems,
+                            storeName = resolvedStoreName,
+                        ),
+                    )
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -190,7 +200,7 @@ class ReportsViewModel(
         _uiState.update { it.copy(feedbackMessage = null, isError = false) }
     }
 
-    private fun gatherCompletedOrders(
+    private suspend fun gatherCompletedOrders(
         remoteOrders: List<StorefrontOrderDto>,
         baseUrl: String,
     ): List<StorefrontOrderDto> = engine.aggregateStorefrontOrders(
@@ -548,8 +558,7 @@ class ReportsViewModel(
         val sym = state.currencySymbol
         val cols = state.visibleColumns
         val sum = state.summary
-        val storeName = engine.getSetting(BackofficeSettingKeys.PACKING_SLIP_HEADER)?.takeIf { it.isNotBlank() }
-            ?: engine.getSetting(BackofficeSettingKeys.STOREFRONT_NAME) ?: "Omnix BackOffice"
+        val storeName = state.storeName
 
         val safeStoreName = escapeHtml(storeName)
         val safeTemplateTitle = state.selectedTemplate.title

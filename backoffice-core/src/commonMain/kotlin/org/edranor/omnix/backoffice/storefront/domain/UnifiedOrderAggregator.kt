@@ -538,6 +538,7 @@ class UnifiedOrderAggregator(
         return OrderReferenceLookup(byItemId = byItemId, bySku = bySku)
     }
 
+    @kotlinx.serialization.Serializable
     data class OrderReferenceLookup(
         val byItemId: Map<String, String>,
         val bySku: Map<String, String>,
