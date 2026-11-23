@@ -321,7 +321,9 @@ class SqliteWarehouseGateway(
         } ?: return
         val images = imageLoader.loadImagesForConn(conn, inventoryItemId)
         val derived = deriveValidationView(rawSummary, images, allowZeroPrice = false)
-        if (derived.status == "FOR_SALE" && dbStatus != "FOR_SALE") {
+        if (derived.status == org.edranor.omnix.backoffice.storefront.domain.WarehouseItemStatus.FOR_SALE.name &&
+            dbStatus != org.edranor.omnix.backoffice.storefront.domain.WarehouseItemStatus.FOR_SALE.name
+        ) {
             try {
                 conn.prepareStatement("UPDATE inventory_item SET status = 'FOR_SALE' WHERE id = ?").use { uStmt ->
                     uStmt.setString(1, inventoryItemId)

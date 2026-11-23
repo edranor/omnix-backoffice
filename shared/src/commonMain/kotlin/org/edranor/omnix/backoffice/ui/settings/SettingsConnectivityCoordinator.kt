@@ -1,5 +1,7 @@
 package org.edranor.omnix.backoffice.ui.settings
 
+import org.edranor.omnix.backoffice.util.getOrWarn
+
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,7 +45,8 @@ internal class SettingsConnectivityCoordinator(
 
     suspend fun fetchAndCacheApiKeys(url: String, token: String): ApiKeysStatusResponse? {
         if (url.isBlank() || token.isBlank()) return null
-        val keysStatus = apiClient.getApiKeysStatus(url.trim(), token.trim(), ensurePulseKey = true).getOrNull()
+        val keysStatus = apiClient.getApiKeysStatus(url.trim(), token.trim(), ensurePulseKey = true)
+            .getOrWarn("SettingsConnectivity", "Failed to fetch API keys status")
             ?: return null
         val fetchedPulse = keysStatus.pulseApiKey?.trim()?.takeIf { it.isNotBlank() }
         if (fetchedPulse != null) {
@@ -277,11 +280,11 @@ internal class SettingsConnectivityCoordinator(
                     purgeOrders = flushOrders,
                     purgeCustomers = flushCustomers,
                 )
-                if (purgeRes.isSuccess) {
-                    val resp = purgeRes.getOrNull()
-                    remoteCleared = resp?.clearedCount ?: 0
-                    ordersCleared = resp?.clearedOrdersCount ?: 0
-                    customersCleared = resp?.clearedCustomersCount ?: 0
+                val resp = purgeRes.getOrWarn("SettingsConnectivity", "Remote storefront purge failed")
+                if (resp != null) {
+                    remoteCleared = resp.clearedCount
+                    ordersCleared = resp.clearedOrdersCount
+                    customersCleared = resp.clearedCustomersCount
                 }
             }
             repository.clearAllStorefrontRecords()

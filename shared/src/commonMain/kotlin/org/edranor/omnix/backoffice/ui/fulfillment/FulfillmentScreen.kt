@@ -207,8 +207,8 @@ private fun FulfillmentHeaderBar(
                     isSelected = state.selectedTab == 1,
                     onClick = {
                         viewModel.selectTab(1)
-                        if (state.actionableOrdersCount == 0 && state.reservationFilter.equals("ACTIVE", ignoreCase = true)) {
-                            viewModel.setReservationFilter("ALL")
+                        if (state.actionableOrdersCount == 0 && state.reservationFilter.equals(ReservationFilterKey.ACTIVE.name, ignoreCase = true)) {
+                            viewModel.setReservationFilter(ReservationFilterKey.ALL.name)
                         }
                     },
                 )
@@ -256,10 +256,10 @@ private fun FulfillmentActionRequiredBanner(
                     val label = if (state.unreadInquiriesCount == 1) "1 Unread Enquiry" else "${state.unreadInquiriesCount} Unread Enquiries"
                     ActionAlertPill(
                         label = label,
-                        isActive = state.selectedTab == 0 && state.inquiryFilter.equals("UNREAD", ignoreCase = true),
+                        isActive = state.selectedTab == 0 && state.inquiryFilter.equals(InquiryFilterKey.UNREAD.name, ignoreCase = true),
                         onClick = {
                             viewModel.selectTab(0)
-                            viewModel.setInquiryFilter("UNREAD")
+                            viewModel.setInquiryFilter(InquiryFilterKey.UNREAD.name)
                         },
                     )
                 }

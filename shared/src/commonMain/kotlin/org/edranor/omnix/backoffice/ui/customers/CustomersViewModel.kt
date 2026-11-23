@@ -411,7 +411,11 @@ class CustomersViewModel(
             val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
             if (baseUrl.isNullOrBlank() || token.isNullOrBlank()) return@launch
 
-            val newStatus = if (blocked) "BLOCKED" else "ACTIVE"
+            val newStatus = if (blocked) {
+                org.edranor.omnix.backoffice.storefront.domain.CustomerStatus.BLOCKED.name
+            } else {
+                org.edranor.omnix.backoffice.storefront.domain.CustomerStatus.ACTIVE.name
+            }
             val res = apiClient.updateCustomer(
                 baseUrl = baseUrl,
                 token = token,

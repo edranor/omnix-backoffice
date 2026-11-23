@@ -23,6 +23,23 @@ import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 import org.edranor.omnix.backoffice.warehouse.validationIssues
 import kotlin.random.Random
 
+data class PublishWarehouseItemRequest(
+    val item: WarehouseItemSummary,
+    val askingPriceOverride: Double? = null,
+    val requireCatalogMetadata: Boolean = false,
+    val skipDuplicateInvalidMarking: Boolean = false,
+    val markInvalidOnConnectivityFailure: Boolean = false,
+    val validationNotePrefix: String = "Publishing validation failed",
+    val rejectionNotePrefix: String = "Storefront publishing rejected",
+    val baseUrlOverride: String? = null,
+    val tokenOverride: String? = null,
+    val timestamp: String = BackofficeRepository.currentIsoTimestamp(),
+    val eventId: String? = null,
+    val eventSummaryBuilder: (suspend (payload: ListingPayload, assignedSku: String, payloadJson: String) -> String)? = null,
+    val onBeforeUploadImages: ((assignedSku: String, missingCount: Int) -> Unit)? = null,
+    val onBeforePublish: ((assignedSku: String) -> Unit)? = null,
+)
+
 enum class ListingValidationFailureKind {
     ZERO_PRICE,
     MISSING_IMAGES,

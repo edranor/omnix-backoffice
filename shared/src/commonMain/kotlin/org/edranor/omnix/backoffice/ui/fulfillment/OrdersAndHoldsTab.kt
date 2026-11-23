@@ -144,28 +144,35 @@ internal fun ReservationsTab(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("ACTIVE", "NEEDS_DISPATCH", ReservationStatus.PENDING_PAYMENT.name, "DISPATCHED", "EXPIRED_RELEASED", "ALL").forEach { filter ->
+                listOf(
+                    ReservationFilterKey.ACTIVE.name,
+                    ReservationFilterKey.NEEDS_DISPATCH.name,
+                    ReservationStatus.PENDING_PAYMENT.name,
+                    ReservationFilterKey.DISPATCHED.name,
+                    ReservationStatus.EXPIRED_RELEASED.name,
+                    ReservationFilterKey.ALL.name,
+                ).forEach { filter ->
                     val count = when (filter) {
-                        "ALL" -> state.reservationGroups.size
-                        "ACTIVE" -> state.actionableOrdersCount
-                        "NEEDS_DISPATCH" -> state.needsDispatchCount
+                        ReservationFilterKey.ALL.name -> state.reservationGroups.size
+                        ReservationFilterKey.ACTIVE.name -> state.actionableOrdersCount
+                        ReservationFilterKey.NEEDS_DISPATCH.name -> state.needsDispatchCount
                         ReservationStatus.PENDING_PAYMENT.name -> state.pendingHoldsCount
-                        "DISPATCHED" -> state.reservationGroups.count { it.typedStatus == ReservationStatus.PAID_SOLD && it.isDispatched }
+                        ReservationFilterKey.DISPATCHED.name -> state.reservationGroups.count { it.typedStatus == ReservationStatus.PAID_SOLD && it.isDispatched }
                         else -> state.reservationGroups.count { it.status.equals(filter, ignoreCase = true) }
                     }
                     val chipLabel = when (filter) {
-                        "ACTIVE" -> "ACTIVE"
-                        "NEEDS_DISPATCH" -> "NEEDS DISPATCH"
+                        ReservationFilterKey.ACTIVE.name -> ReservationFilterKey.ACTIVE.name
+                        ReservationFilterKey.NEEDS_DISPATCH.name -> "NEEDS DISPATCH"
                         ReservationStatus.PENDING_PAYMENT.name -> "ON HOLD"
-                        "DISPATCHED" -> "DISPATCHED"
-                        "EXPIRED_RELEASED" -> "RELEASED"
-                        "ALL" -> "ALL"
+                        ReservationFilterKey.DISPATCHED.name -> ReservationFilterKey.DISPATCHED.name
+                        ReservationStatus.EXPIRED_RELEASED.name -> "RELEASED"
+                        ReservationFilterKey.ALL.name -> ReservationFilterKey.ALL.name
                         else -> filter
                     }
                     FilterChip(
                         label = "$chipLabel ($count)",
                         isSelected = state.reservationFilter.equals(filter, ignoreCase = true),
-                        hasAlert = filter in listOf("NEEDS_DISPATCH", ReservationStatus.PENDING_PAYMENT.name) && count > 0,
+                        hasAlert = filter in listOf(ReservationFilterKey.NEEDS_DISPATCH.name, ReservationStatus.PENDING_PAYMENT.name) && count > 0,
                         onClick = { viewModel.setReservationFilter(filter) },
                     )
                 }
@@ -184,7 +191,7 @@ internal fun ReservationsTab(
             if (state.filteredReservationGroups.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        text = if (state.reservationFilter.equals("ACTIVE", ignoreCase = true) || state.reservationFilter.equals(ReservationStatus.PENDING_PAYMENT.name, ignoreCase = true)) {
+                        text = if (state.reservationFilter.equals(ReservationFilterKey.ACTIVE.name, ignoreCase = true) || state.reservationFilter.equals(ReservationStatus.PENDING_PAYMENT.name, ignoreCase = true)) {
                             "No active orders or holds."
                         } else {
                             "No orders or holds match filter."

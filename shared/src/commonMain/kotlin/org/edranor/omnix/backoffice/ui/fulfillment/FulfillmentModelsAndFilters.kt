@@ -131,6 +131,21 @@ internal fun reservationItemSequenceIndex(reservationId: String): Int {
     return match?.groupValues?.get(1)?.toIntOrNull() ?: 1
 }
 
+enum class ReservationFilterKey {
+    ACTIVE,
+    NEEDS_DISPATCH,
+    DISPATCHED,
+    ALL,
+}
+
+enum class InquiryFilterKey {
+    ALL,
+    UNREAD,
+    REPLIED,
+    RESERVED,
+    CLOSED,
+}
+
 internal fun applyReservationGroupFilter(
     groups: List<ReservationOrderGroup>,
     filter: String,
@@ -138,10 +153,10 @@ internal fun applyReservationGroupFilter(
 ): List<ReservationOrderGroup> {
     return groups.filter { grp ->
         val matchesFilter = when (filter.uppercase()) {
-            "ALL" -> true
-            "ACTIVE" -> grp.isActionable
-            "NEEDS_DISPATCH" -> grp.typedStatus == ReservationStatus.PAID_SOLD && !grp.isDispatched
-            "DISPATCHED" -> grp.typedStatus == ReservationStatus.PAID_SOLD && grp.isDispatched
+            ReservationFilterKey.ALL.name -> true
+            ReservationFilterKey.ACTIVE.name -> grp.isActionable
+            ReservationFilterKey.NEEDS_DISPATCH.name -> grp.typedStatus == ReservationStatus.PAID_SOLD && !grp.isDispatched
+            ReservationFilterKey.DISPATCHED.name -> grp.typedStatus == ReservationStatus.PAID_SOLD && grp.isDispatched
             else -> grp.status.equals(filter, ignoreCase = true)
         }
         val matchesSearch = if (searchQuery.isBlank()) true else {
@@ -167,9 +182,9 @@ internal fun applyInquiryFilter(
 ): List<Storefront_inquiry> {
     return items.filter { inq ->
         val matchesFilter = when (filter.uppercase()) {
-            "ALL" -> true
-            "UNREAD" -> isInquiryActionableUnread(inq, reservations)
-            "RESERVED", "CONVERTED" -> isInquiryOnHoldOrReserved(inq, reservations)
+            InquiryFilterKey.ALL.name -> true
+            InquiryFilterKey.UNREAD.name -> isInquiryActionableUnread(inq, reservations)
+            InquiryFilterKey.RESERVED.name, InquiryStatus.CONVERTED.name -> isInquiryOnHoldOrReserved(inq, reservations)
             else -> inq.status.equals(filter, ignoreCase = true)
         }
         val matchesSearch = if (searchQuery.isBlank()) true else {
@@ -191,10 +206,10 @@ internal fun applyReservationFilter(
         val isDispatched = res.isReservationDispatched
         val typed = res.reservationStatus
         val matchesFilter = when (filter.uppercase()) {
-            "ALL" -> true
-            "ACTIVE" -> typed == ReservationStatus.PENDING_PAYMENT || (typed == ReservationStatus.PAID_SOLD && !isDispatched)
-            "NEEDS_DISPATCH" -> typed == ReservationStatus.PAID_SOLD && !isDispatched
-            "DISPATCHED" -> typed == ReservationStatus.PAID_SOLD && isDispatched
+            ReservationFilterKey.ALL.name -> true
+            ReservationFilterKey.ACTIVE.name -> typed == ReservationStatus.PENDING_PAYMENT || (typed == ReservationStatus.PAID_SOLD && !isDispatched)
+            ReservationFilterKey.NEEDS_DISPATCH.name -> typed == ReservationStatus.PAID_SOLD && !isDispatched
+            ReservationFilterKey.DISPATCHED.name -> typed == ReservationStatus.PAID_SOLD && isDispatched
             else -> res.status.equals(filter, ignoreCase = true)
         }
         val matchesSearch = if (searchQuery.isBlank()) true else {
@@ -215,12 +230,12 @@ data class FulfillmentUiState(
     val selectedInquiry: Storefront_inquiry? = null,
     val selectedInquiryItem: WarehouseItemSummary? = null,
     val isSelectedInquiryReserved: Boolean = false,
-    val inquiryFilter: String = "ALL",
+    val inquiryFilter: String = InquiryFilterKey.ALL.name,
     val reservations: List<Storefront_reservation> = emptyList(),
     val filteredReservations: List<Storefront_reservation> = emptyList(),
     val reservationGroups: List<ReservationOrderGroup> = emptyList(),
     val filteredReservationGroups: List<ReservationOrderGroup> = emptyList(),
-    val reservationFilter: String = "ACTIVE",
+    val reservationFilter: String = ReservationFilterKey.ACTIVE.name,
     val shippingRateOptions: List<ShippingRateOption> = ShippingRateConfig.defaultShippingRateOptions(),
     val searchQuery: String = "",
     val isLoading: Boolean = false,

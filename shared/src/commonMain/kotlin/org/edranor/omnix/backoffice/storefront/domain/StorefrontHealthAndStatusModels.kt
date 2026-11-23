@@ -261,6 +261,17 @@ enum class ReservationStatus {
     }
 }
 
+enum class CustomerStatus {
+    ACTIVE,
+    BLOCKED,
+    LEGACY_UNCLAIMED;
+
+    companion object {
+        fun fromRaw(raw: String?): CustomerStatus? =
+            raw?.trim()?.uppercase()?.let { norm -> entries.firstOrNull { it.name == norm } }
+    }
+}
+
 enum class PaymentMethod {
     CHEQUE, POSTAL_ORDER, PAYPAL_INVOICE, BACS, OTHER;
 

@@ -17,6 +17,8 @@
 
 package org.edranor.omnix.backoffice.ui.cms
 
+import org.edranor.omnix.backoffice.util.getOrWarn
+
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -67,7 +69,8 @@ internal class CmsAssetAndMediaCoordinator(
         }
         for (hash in hashes) {
             if (repository.getCmsAssetBytes(hash) == null) {
-                val bytes = apiClient.fetchImageBytes(baseUrl, hash).getOrNull()
+                val bytes = apiClient.fetchImageBytes(baseUrl, hash)
+                    .getOrWarn("CmsAssetCoordinator", "Failed to fetch CMS image $hash")
                 if (bytes != null && bytes.isNotEmpty()) {
                     repository.saveCmsAsset(hash = hash, data = bytes)
                 }
@@ -92,7 +95,8 @@ internal class CmsAssetAndMediaCoordinator(
         }
 
         val baseUrl = repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL)?.takeIf { it.isNotBlank() } ?: "http://localhost:5173"
-        val fetched = apiClient.fetchImageBytes(baseUrl, key).getOrNull()
+        val fetched = apiClient.fetchImageBytes(baseUrl, key)
+            .getOrWarn("CmsAssetCoordinator", "Failed to fetch preview image '$key'")
         if (fetched != null && fetched.isNotEmpty()) {
             imageCache[key] = fetched
             if (cleanHash.length >= 16 && !cleanHash.contains('/')) {

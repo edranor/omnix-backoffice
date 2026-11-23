@@ -149,7 +149,7 @@ internal class StorefrontEventProcessor(
                                     senderName = inquiry.senderName,
                                     senderEmail = inquiry.senderEmail,
                                     message = inquiry.message,
-                                    status = "UNREAD",
+                                    status = InquiryStatus.UNREAD.name,
                                     receivedAt = event.timestamp,
                                 ),
                             )
@@ -424,15 +424,17 @@ internal class StorefrontEventProcessor(
             )
         } else {
             lifecycleCoordinator.transitionToReserved(
-                inventoryItemId = resolvedItemId,
-                timestamp = ctx.event.timestamp,
-                fallbackSku = resolvedSku,
-                fallbackTitle = itemTitle,
-                agreedPrice = itemPrice,
-                currency = itemListing?.currency ?: "GBP",
-                syncRemote = !itemListing?.storefront_listing_id.isNullOrBlank(),
-                baseUrlOverride = ctx.baseUrl,
-                tokenOverride = ctx.token,
+                TransitionToReservedRequest(
+                    inventoryItemId = resolvedItemId,
+                    timestamp = ctx.event.timestamp,
+                    fallbackSku = resolvedSku,
+                    fallbackTitle = itemTitle,
+                    agreedPrice = itemPrice,
+                    currency = itemListing?.currency ?: "GBP",
+                    syncRemote = !itemListing?.storefront_listing_id.isNullOrBlank(),
+                    baseUrlOverride = ctx.baseUrl,
+                    tokenOverride = ctx.token,
+                ),
             )
         }
 

@@ -1,5 +1,7 @@
 package org.edranor.omnix.backoffice.ui.settings
 
+import org.edranor.omnix.backoffice.util.getOrWarn
+
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,7 +36,7 @@ internal class SettingsPoliciesCoordinator(
             if (url.isNotBlank() && token.isNotBlank()) {
                 state.update { it.copy(isLoadingPlugins = true) }
                 val pluginsRes = apiClient.getPlugins(url, token)
-                val remotePlugins = pluginsRes.getOrNull()
+                val remotePlugins = pluginsRes.getOrWarn("SettingsPolicies", "Failed to load plugins")
                 if (remotePlugins != null) {
                     repository.savePluginsSnapshot(remotePlugins)
                 }
@@ -66,7 +68,7 @@ internal class SettingsPoliciesCoordinator(
             )
             if (res.isSuccess) {
                 val pluginsRes = apiClient.getPlugins(url, token)
-                val updatedPlugins = pluginsRes.getOrNull()
+                val updatedPlugins = pluginsRes.getOrWarn("SettingsPolicies", "Failed to refresh plugins after activation")
                 if (updatedPlugins != null) {
                     repository.savePluginsSnapshot(updatedPlugins)
                 }
@@ -77,7 +79,7 @@ internal class SettingsPoliciesCoordinator(
                     )
                 }
                 feedbackState.value = SettingsFeedbackState(
-                    feedbackMessage = "Active plugin switched to ${res.getOrNull()?.name ?: pluginId}.",
+                    feedbackMessage = "Active plugin switched to ${res.getOrThrow().name}.",
                     isError = false,
                 )
             } else {
@@ -110,7 +112,7 @@ internal class SettingsPoliciesCoordinator(
             )
             if (res.isSuccess) {
                 val pluginsRes = apiClient.getPlugins(url, token)
-                val updatedPlugins = pluginsRes.getOrNull()
+                val updatedPlugins = pluginsRes.getOrWarn("SettingsPolicies", "Failed to refresh plugins after config save")
                 if (updatedPlugins != null) {
                     repository.savePluginsSnapshot(updatedPlugins)
                 }
@@ -121,7 +123,7 @@ internal class SettingsPoliciesCoordinator(
                     )
                 }
                 feedbackState.value = SettingsFeedbackState(
-                    feedbackMessage = "Saved configuration for ${res.getOrNull()?.name ?: pluginId}.",
+                    feedbackMessage = "Saved configuration for ${res.getOrThrow().name}.",
                     isError = false,
                 )
             } else {
@@ -198,7 +200,8 @@ internal class SettingsPoliciesCoordinator(
         val payloadToPush = if (repository.isStorefrontConfigDirty()) {
             localUpdated
         } else {
-            val remote = apiClient.getStorefrontConfig(url, token).getOrNull()
+            val remote = apiClient.getStorefrontConfig(url, token)
+                .getOrWarn("SettingsPolicies", "Failed to fetch remote storefront config before bundle sync")
             if (remote != null) {
                 val currentShipping = remote.shippingRates ?: ShippingRateConfig()
                 remote.copy(shippingRates = currentShipping.copy(minimumBundleValue = cleanBundle))
@@ -208,7 +211,7 @@ internal class SettingsPoliciesCoordinator(
         }
         val updRes = apiClient.updateStorefrontConfig(url, token, payloadToPush)
         if (updRes.isSuccess) {
-            repository.saveStorefrontConfigSnapshot(updRes.getOrNull() ?: payloadToPush)
+            repository.saveStorefrontConfigSnapshot(updRes.getOrThrow())
             repository.setStorefrontConfigDirty(false)
         } else {
             repository.setStorefrontConfigDirty(true)

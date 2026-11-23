@@ -134,7 +134,11 @@ internal fun InquiryDetailPanel(
                     inquiry.sku ?: itemSummary?.sku,
                     primaryTitle,
                 ) ?: "mailto:$senderEmail"
-                runCatching { uriHandler.openUri(mailto) }
+                org.edranor.omnix.backoffice.util.runCatchingNonFatal(
+                    "InquiryDetailPanel",
+                    "Failed to open mailto URI",
+                    Unit,
+                ) { uriHandler.openUri(mailto) }
             },
             modifier = Modifier
                 .weight(1f)
@@ -209,7 +213,7 @@ private fun InquiryItemHeaderCard(
                         )
                         if (isReserved) {
                             Spacer(modifier = Modifier.width(6.dp))
-                            StatusBadge("RESERVED")
+                            StatusBadge(org.edranor.omnix.backoffice.storefront.domain.BackofficeListingStatus.RESERVED.name)
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -415,7 +419,7 @@ private fun InquiryNotesAndActionsFooter(
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             OutlinedButton(
-                onClick = { onUpdateStatus("REPLIED") },
+                onClick = { onUpdateStatus(org.edranor.omnix.backoffice.storefront.domain.InquiryStatus.REPLIED.name) },
                 shape = RoundedCornerShape(6.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
             ) {

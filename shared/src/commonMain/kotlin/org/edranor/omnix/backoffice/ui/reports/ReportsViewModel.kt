@@ -17,6 +17,8 @@
 
 package org.edranor.omnix.backoffice.ui.reports
 
+import org.edranor.omnix.backoffice.util.getOrWarn
+
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -96,7 +98,8 @@ class ReportsViewModel(
                 val token = repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) ?: ""
 
                 val remoteOrders = if (baseUrl.isNotBlank() && token.isNotBlank()) {
-                    val fetched = apiClient.getOrders(baseUrl, token).getOrNull()
+                    val fetched = apiClient.getOrders(baseUrl, token)
+                        .getOrWarn("ReportsViewModel", "Failed to fetch remote storefront orders for reports")
                     if (!fetched.isNullOrEmpty()) {
                         repository.upsertStorefrontOrders(fetched)
                     }

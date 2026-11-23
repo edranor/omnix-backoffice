@@ -87,8 +87,8 @@ class UnifiedOrderAggregator(
 
             val isDispatched = ord.status.uppercase() in listOf("DISPATCHED", "COMPLETED")
             val mappedStatus = when {
-                isDispatched || ord.status.uppercase() in listOf("PAID", "PAID_SOLD") -> "PAID_SOLD"
-                ord.status.uppercase() in listOf("CANCELLED", "EXPIRED", "RELEASED") -> "EXPIRED_RELEASED"
+                isDispatched || ord.status.uppercase() in listOf("PAID", ReservationStatus.PAID_SOLD.name) -> ReservationStatus.PAID_SOLD.name
+                ord.status.uppercase() in listOf("CANCELLED", "EXPIRED", "RELEASED") -> ReservationStatus.EXPIRED_RELEASED.name
                 else -> ReservationStatus.PENDING_PAYMENT.name
             }
             val baseNotes = ord.customerNote?.takeIf { it.isNotBlank() } ?: "Order ${ord.orderNumber}"
@@ -161,7 +161,7 @@ class UnifiedOrderAggregator(
                             postage_amount = if (idx == 0) ord.shippingAmount else 0.0,
                             currency = item.currency.ifBlank { ord.currency },
                             payment_reference = orderRef,
-                            status = "PAID_SOLD",
+                            status = ReservationStatus.PAID_SOLD.name,
                             reserved_at = orderDate,
                             hold_expires_at = orderDate,
                             completed_at = archiveDispatchedAt,
@@ -238,9 +238,9 @@ class UnifiedOrderAggregator(
     ) {
         try {
             val eligibleStatuses = if (completedOnly) {
-                setOf("PAID_SOLD")
+                setOf(ReservationStatus.PAID_SOLD.name)
             } else {
-                setOf("PAID_SOLD", ReservationStatus.PENDING_PAYMENT.name)
+                setOf(ReservationStatus.PAID_SOLD.name, ReservationStatus.PENDING_PAYMENT.name)
             }
             val filteredReservations = localReservations.filter { res ->
                 res.status.uppercase() in eligibleStatuses &&
@@ -273,7 +273,8 @@ class UnifiedOrderAggregator(
                 val deliveryMethod = grp.firstNotNullOfOrNull { it.delivery_method?.takeIf(String::isNotBlank) }
                 val status = when {
                     isDispatched && !completedOnly -> "DISPATCHED"
-                    first.status.equals("PAID_SOLD", ignoreCase = true) -> if (isDispatched && !truncateDatesToIsoDay) "DISPATCHED" else "PAID"
+                    ReservationStatus.fromRaw(first.status) == ReservationStatus.PAID_SOLD ->
+                        if (isDispatched && !truncateDatesToIsoDay) "DISPATCHED" else "PAID"
                     else -> "AWAITING_INVOICE_PAYMENT"
                 }
                 val createdAtRaw = if (truncateDatesToIsoDay) {
@@ -414,7 +415,7 @@ class UnifiedOrderAggregator(
             val coveredSkus = byNormalizedRef.values
                 .flatMap { ord -> ord.items.mapNotNull { it.sku?.trim()?.uppercase()?.takeIf(String::isNotEmpty) } }
                 .toSet()
-            val soldListings: List<Storefront_listing> = repository.getListingsByStatus("SOLD")
+            val soldListings: List<Storefront_listing> = repository.getListingsByStatus(BackofficeListingStatus.SOLD.name)
             for (lst in soldListings) {
                 if (lst.inventory_item_id in coveredItemIds || lst.sku.trim().uppercase() in coveredSkus) continue
                 val ordNum = lst.external_listing_id?.takeIf { it.isNotBlank() } ?: "SALE-${lst.sku}"
@@ -486,9 +487,9 @@ class UnifiedOrderAggregator(
         val bySku = mutableMapOf<String, String>()
 
         val sortedReservations = reservations.sortedByDescending {
-            when (it.status.uppercase()) {
-                "PAID_SOLD" -> 2
-                ReservationStatus.PENDING_PAYMENT.name -> 1
+            when (ReservationStatus.fromRaw(it.status)) {
+                ReservationStatus.PAID_SOLD -> 2
+                ReservationStatus.PENDING_PAYMENT -> 1
                 else -> 0
             }
         }
@@ -599,9 +600,9 @@ class UnifiedOrderAggregator(
             if (skuKey.isNotEmpty()) coveredSkus.add(skuKey)
 
             val soldMeta = soldByItemId[itemId] ?: soldBySku[skuKey]
-            if (soldMeta != null && listing.listing_status !in listOf("SOLD", "ENDED")) {
+            if (soldMeta != null && listing.listing_status !in listOf(BackofficeListingStatus.SOLD.name, BackofficeListingStatus.ENDED.name)) {
                 listing.copy(
-                    listing_status = "SOLD",
+                    listing_status = BackofficeListingStatus.SOLD.name,
                     asking_price = listing.asking_price?.takeIf { it > 0.0 } ?: soldMeta.item.price,
                     last_synced_at = soldMeta.soldAt.ifBlank { listing.last_synced_at },
                 )
@@ -638,7 +639,7 @@ class UnifiedOrderAggregator(
                         external_listing_id = ord.orderNumber,
                         external_listing_url = null,
                         showcase_url = null,
-                        listing_status = "SOLD",
+                        listing_status = BackofficeListingStatus.SOLD.name,
                         asking_price = item.price,
                         currency = item.currency.ifBlank { ord.currency.ifBlank { "GBP" } },
                         allow_best_offer = 0L,
@@ -676,7 +677,7 @@ class UnifiedOrderAggregator(
             !url.isNullOrBlank() && (url.contains("127.0.0.1") || url.contains("localhost"))
 
         fun isCompletedOrderStatus(status: String): Boolean =
-            status.trim().uppercase() in listOf("PAID", "DISPATCHED", "COMPLETED", "PAID_SOLD")
+            status.trim().uppercase() in listOf("PAID", "DISPATCHED", "COMPLETED", ReservationStatus.PAID_SOLD.name)
 
         fun resolveOcfOrderReference(ord: OcfOrder): String? {
             val rawOrderId = ord.orderId?.contentOrNull?.takeIf { it.isNotBlank() }

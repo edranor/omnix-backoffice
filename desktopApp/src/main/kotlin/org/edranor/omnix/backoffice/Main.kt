@@ -125,7 +125,25 @@ fun main(args: Array<String>) {
                     maxRetained = autoBackupRetained,
                     includeWarehouseDatabases = includeWarehouse,
                 )
-                val info = res.getOrNull()
+                val info = res.let {
+                    org.edranor.omnix.backoffice.util.runCatchingNonFatal(
+                        "DesktopMain",
+                        "Startup auto-backup result check",
+                        null,
+                    ) {
+                        val err = it.exceptionOrNull()
+                        if (err != null) {
+                            org.edranor.omnix.backoffice.util.BackofficeLogger.warn(
+                                "DesktopMain",
+                                "Startup scheduled auto-backup failed: ${err.message ?: err::class.simpleName}",
+                                err,
+                            )
+                            null
+                        } else {
+                            it.getOrThrow()
+                        }
+                    }
+                }
                 if (info != null && info.isEncrypted) {
                     val topo = backupManager.classifyDirectoryTopology(autoBackupDir.ifBlank { null })
                     if (

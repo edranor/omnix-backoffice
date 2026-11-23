@@ -50,39 +50,30 @@ internal class SettingsTemplatesAndPrintCoordinator(
         }
     }
 
-    fun saveInvoiceSettings(
-        prefix: String,
-        dueDays: Int,
-        vatNumber: String,
-        bankName: String,
-        accountName: String,
-        sortCode: String,
-        accountNumber: String,
-        iban: String,
-        footerNote: String,
-    ) {
+    fun saveInvoiceSettings(params: SaveInvoiceSettingsParams) {
+        val dueDays = params.dueDaysText.toIntOrNull() ?: 7
         scope.launch {
-            repository.setSetting(BackofficeSettingKeys.INVOICE_PREFIX, prefix.trim())
+            repository.setSetting(BackofficeSettingKeys.INVOICE_PREFIX, params.prefix.trim())
             repository.setSetting(BackofficeSettingKeys.INVOICE_DUE_DAYS, dueDays.toString())
-            repository.setSetting(BackofficeSettingKeys.INVOICE_VAT_NUMBER, vatNumber.trim())
-            repository.setSetting(BackofficeSettingKeys.INVOICE_BANK_NAME, bankName.trim())
-            repository.setSetting(BackofficeSettingKeys.INVOICE_BANK_ACCOUNT_NAME, accountName.trim())
-            repository.setSetting(BackofficeSettingKeys.INVOICE_BANK_SORT_CODE, sortCode.trim())
-            repository.setSetting(BackofficeSettingKeys.INVOICE_BANK_ACCOUNT_NUMBER, accountNumber.trim())
-            repository.setSetting(BackofficeSettingKeys.INVOICE_BANK_IBAN, iban.trim())
-            repository.setSetting(BackofficeSettingKeys.INVOICE_FOOTER_NOTE, footerNote.trim())
+            repository.setSetting(BackofficeSettingKeys.INVOICE_VAT_NUMBER, params.vatNumber.trim())
+            repository.setSetting(BackofficeSettingKeys.INVOICE_BANK_NAME, params.bankName.trim())
+            repository.setSetting(BackofficeSettingKeys.INVOICE_BANK_ACCOUNT_NAME, params.accountName.trim())
+            repository.setSetting(BackofficeSettingKeys.INVOICE_BANK_SORT_CODE, params.sortCode.trim())
+            repository.setSetting(BackofficeSettingKeys.INVOICE_BANK_ACCOUNT_NUMBER, params.accountNumber.trim())
+            repository.setSetting(BackofficeSettingKeys.INVOICE_BANK_IBAN, params.iban.trim())
+            repository.setSetting(BackofficeSettingKeys.INVOICE_FOOTER_NOTE, params.footerNote.trim())
 
             state.update {
                 it.copy(
-                    invoicePrefix = prefix.trim(),
+                    invoicePrefix = params.prefix.trim(),
                     invoiceDueDays = dueDays,
-                    invoiceVatNumber = vatNumber.trim(),
-                    invoiceBankName = bankName.trim(),
-                    invoiceBankAccountName = accountName.trim(),
-                    invoiceBankSortCode = sortCode.trim(),
-                    invoiceBankAccountNumber = accountNumber.trim(),
-                    invoiceBankIban = iban.trim(),
-                    invoiceFooterNote = footerNote.trim(),
+                    invoiceVatNumber = params.vatNumber.trim(),
+                    invoiceBankName = params.bankName.trim(),
+                    invoiceBankAccountName = params.accountName.trim(),
+                    invoiceBankSortCode = params.sortCode.trim(),
+                    invoiceBankAccountNumber = params.accountNumber.trim(),
+                    invoiceBankIban = params.iban.trim(),
+                    invoiceFooterNote = params.footerNote.trim(),
                 )
             }
             feedbackState.value = SettingsFeedbackState(
@@ -224,7 +215,7 @@ internal class SettingsTemplatesAndPrintCoordinator(
                     if (payloadToPush != null) {
                         val updRes = apiClient.updateStorefrontConfig(sfUrl, sfToken, payloadToPush)
                         if (updRes.isSuccess) {
-                            repository.saveStorefrontConfigSnapshot(updRes.getOrNull() ?: payloadToPush)
+                            repository.saveStorefrontConfigSnapshot(updRes.getOrThrow())
                             repository.setStorefrontConfigDirty(false)
                         } else {
                             repository.setStorefrontConfigDirty(true)

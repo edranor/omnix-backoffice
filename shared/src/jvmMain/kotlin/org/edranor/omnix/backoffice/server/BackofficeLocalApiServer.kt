@@ -320,14 +320,19 @@ class BackofficeLocalApiServer(
 
             val remoteListingIdToEnd = effectiveStorefrontListingId ?: id.takeIf { it.startsWith("lst_") }
             lifecycleCoordinator.transitionToEnded(
-                inventoryItemId = resolvedInventoryItemId,
-                storefrontListingIdOverride = remoteListingIdToEnd,
-                purge = purge,
-                baseUrlOverride = storefrontBaseUrlProvider(),
-                tokenOverride = storefrontTokenProvider(),
+                org.edranor.omnix.backoffice.storefront.domain.TransitionToEndedRequest(
+                    inventoryItemId = resolvedInventoryItemId,
+                    storefrontListingIdOverride = remoteListingIdToEnd,
+                    purge = purge,
+                    baseUrlOverride = storefrontBaseUrlProvider(),
+                    tokenOverride = storefrontTokenProvider(),
+                ),
             )
 
-            call.respond(HttpStatusCode.OK, mapOf("status" to if (purge) "DELETED" else "ENDED"))
+            call.respond(
+                HttpStatusCode.OK,
+                mapOf("status" to if (purge) "DELETED" else org.edranor.omnix.backoffice.storefront.domain.BackofficeListingStatus.ENDED.name),
+            )
         }
 
         get("/api/v1/listings") {

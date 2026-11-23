@@ -109,13 +109,15 @@ internal class FulfillmentReservationCoordinator(
             // Synchronize RESERVED status across BackOffice DB, Omnix Warehouse DB, and remote Storefront
             var remoteWarning: String? = null
             lifecycleCoordinator.transitionToReserved(
-                inventoryItemId = inventoryItemId,
-                timestamp = nowStr,
-                fallbackSku = sku,
-                fallbackTitle = itemTitle,
-                agreedPrice = agreedPrice,
-                currency = listing?.currency ?: "GBP",
-                onRemoteWarning = { remoteWarning = it },
+                org.edranor.omnix.backoffice.storefront.domain.TransitionToReservedRequest(
+                    inventoryItemId = inventoryItemId,
+                    timestamp = nowStr,
+                    fallbackSku = sku,
+                    fallbackTitle = itemTitle,
+                    agreedPrice = agreedPrice,
+                    currency = listing?.currency ?: "GBP",
+                    onRemoteWarning = { remoteWarning = it },
+                ),
             )
 
             // If converted from inquiry, mark inquiry CONVERTED_TO_HOLD

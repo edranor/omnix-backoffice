@@ -1,5 +1,7 @@
 package org.edranor.omnix.backoffice.ui.settings
 
+import org.edranor.omnix.backoffice.util.getOrWarn
+
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -137,7 +139,8 @@ internal class SettingsStorefrontVaultCoordinator(
                     val nowMs = org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()
                     repository.recordVaultLastUploadedEpochMs(nowMs)
                     repository.recordExternalEncryptedBackupEpochMs(nowMs)
-                    val remoteStatus = apiClient.getVaultStatus(url, token).getOrNull()
+                    val remoteStatus = apiClient.getVaultStatus(url, token)
+                        .getOrWarn("SettingsStorefrontVault", "Failed to refresh vault status after upload")
                     val health = computeCurrentBackupHealth(repository, backupController)
                     state.update {
                         it.copy(

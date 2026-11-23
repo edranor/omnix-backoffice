@@ -15,6 +15,7 @@ import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails
 import org.edranor.omnix.backoffice.storefront.domain.ListingLifecycleCoordinator
 import org.edranor.omnix.backoffice.storefront.domain.ListingPayload
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeListingStatus
 import org.edranor.omnix.backoffice.storefront.domain.ListingPricing
 import org.edranor.omnix.backoffice.storefront.domain.OcfArchiveParser
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
@@ -128,7 +129,7 @@ internal class SettingsDriftAndArchiveCoordinator(
                 }
 
                 // Check Ghost Holds
-                if (remote.status.equals("RESERVED", ignoreCase = true)) {
+                if (BackofficeListingStatus.fromRaw(remote.status) == BackofficeListingStatus.RESERVED) {
                     val activeReservation = repository.getReservationForInventoryItem(itemId)
                     if (activeReservation == null || activeReservation.status != ReservationStatus.PENDING_PAYMENT.name) {
                         issues.add(
@@ -193,14 +194,16 @@ internal class SettingsDriftAndArchiveCoordinator(
                 "RE_SYNC_PRICE" -> {
                     if (issue.localPrice != null && issue.inventoryItemId != null) {
                         val res = lifecycleCoordinator.pushRemoteStatusUpdate(
-                            inventoryItemId = issue.inventoryItemId,
-                            targetStatus = issue.remoteStatus,
-                            fallbackStorefrontId = issue.storefrontListingId,
-                            fallbackSku = issue.sku ?: "SKU",
-                            fallbackTitle = issue.title,
-                            fallbackPrice = issue.localPrice,
-                            baseUrlOverride = url,
-                            tokenOverride = token,
+                            org.edranor.omnix.backoffice.storefront.domain.PushRemoteStatusUpdateRequest(
+                                inventoryItemId = issue.inventoryItemId,
+                                targetStatus = issue.remoteStatus,
+                                fallbackStorefrontId = issue.storefrontListingId,
+                                fallbackSku = issue.sku ?: "SKU",
+                                fallbackTitle = issue.title,
+                                fallbackPrice = issue.localPrice,
+                                baseUrlOverride = url,
+                                tokenOverride = token,
+                            ),
                         )
                         if (res?.isSuccess == true) {
                             repository.updateListingStatus(
@@ -231,21 +234,25 @@ internal class SettingsDriftAndArchiveCoordinator(
                 }
                 "FORCE_TAKEDOWN" -> {
                     val res = lifecycleCoordinator.pushRemoteStatusUpdate(
-                        inventoryItemId = issue.inventoryItemId ?: "ORPHAN",
-                        targetStatus = "INACTIVE",
-                        fallbackStorefrontId = issue.storefrontListingId,
-                        fallbackSku = issue.sku ?: "SKU",
-                        fallbackTitle = issue.title,
-                        fallbackPrice = issue.remotePrice ?: 0.0,
-                        baseUrlOverride = url,
-                        tokenOverride = token,
+                        org.edranor.omnix.backoffice.storefront.domain.PushRemoteStatusUpdateRequest(
+                            inventoryItemId = issue.inventoryItemId ?: "ORPHAN",
+                            targetStatus = "INACTIVE",
+                            fallbackStorefrontId = issue.storefrontListingId,
+                            fallbackSku = issue.sku ?: "SKU",
+                            fallbackTitle = issue.title,
+                            fallbackPrice = issue.remotePrice ?: 0.0,
+                            baseUrlOverride = url,
+                            tokenOverride = token,
+                        ),
                     )
                     if (res?.isSuccess == true) {
                         if (!issue.inventoryItemId.isNullOrBlank()) {
                             lifecycleCoordinator.transitionToEnded(
-                                inventoryItemId = issue.inventoryItemId,
-                                storefrontListingIdOverride = issue.storefrontListingId,
-                                syncRemote = false,
+                                org.edranor.omnix.backoffice.storefront.domain.TransitionToEndedRequest(
+                                    inventoryItemId = issue.inventoryItemId,
+                                    storefrontListingIdOverride = issue.storefrontListingId,
+                                    syncRemote = false,
+                                ),
                             )
                         }
                         state.update { current ->
@@ -262,14 +269,16 @@ internal class SettingsDriftAndArchiveCoordinator(
                 "RELEASE_GHOST_HOLD" -> {
                     val itemId = issue.inventoryItemId
                     val res = lifecycleCoordinator.pushRemoteStatusUpdate(
-                        inventoryItemId = itemId ?: "",
-                        targetStatus = "ACTIVE",
-                        fallbackStorefrontId = issue.storefrontListingId,
-                        fallbackSku = issue.sku ?: "SKU",
-                        fallbackTitle = issue.title,
-                        fallbackPrice = issue.localPrice ?: issue.remotePrice ?: 0.0,
-                        baseUrlOverride = url,
-                        tokenOverride = token,
+                        org.edranor.omnix.backoffice.storefront.domain.PushRemoteStatusUpdateRequest(
+                            inventoryItemId = itemId ?: "",
+                            targetStatus = BackofficeListingStatus.ACTIVE.name,
+                            fallbackStorefrontId = issue.storefrontListingId,
+                            fallbackSku = issue.sku ?: "SKU",
+                            fallbackTitle = issue.title,
+                            fallbackPrice = issue.localPrice ?: issue.remotePrice ?: 0.0,
+                            baseUrlOverride = url,
+                            tokenOverride = token,
+                        ),
                     )
                     if (res?.isSuccess == true) {
                         if (!itemId.isNullOrBlank()) {

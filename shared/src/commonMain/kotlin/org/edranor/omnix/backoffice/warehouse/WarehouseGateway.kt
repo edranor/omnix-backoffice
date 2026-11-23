@@ -116,6 +116,18 @@ interface WarehouseGateway {
         lastErrorMessage = lastErrorMessage,
     )
 
+    suspend fun updateStorefrontTracking(update: WarehouseTrackingUpdate): Boolean =
+        updateStorefrontTracking(
+            inventoryItemId = update.inventoryItemId,
+            storefrontListingId = update.storefrontListingId,
+            sku = update.sku,
+            status = update.status,
+            askingPrice = update.askingPrice,
+            showcaseUrl = update.showcaseUrl,
+            lastErrorMessage = update.lastErrorMessage,
+            targetChannel = update.targetChannel,
+        )
+
     suspend fun updateStorefrontTrackingBatch(items: List<WarehouseTrackingUpdate>): Int = 0
 
     suspend fun clearAllStorefrontTracking(): Int = 0
@@ -140,4 +152,6 @@ data class WarehouseTrackingUpdate(
     val status: String,
     val askingPrice: Double?,
     val showcaseUrl: String?,
+    val lastErrorMessage: String? = null,
+    val targetChannel: String? = null,
 )

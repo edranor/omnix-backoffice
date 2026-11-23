@@ -191,7 +191,7 @@ class SqliteDatabaseBackupManager(
                                 res.exceptionOrNull() ?: IllegalStateException("Encrypted auto-backup failed"),
                             )
                         }
-                        res.getOrNull()
+                        res.getOrThrow()
                     } else {
                         null
                     }
@@ -225,7 +225,7 @@ class SqliteDatabaseBackupManager(
                             res.exceptionOrNull() ?: IllegalStateException("Auto-backup failed"),
                         )
                     }
-                    res.getOrNull()
+                    res.getOrThrow()
                 } else {
                     null
                 }

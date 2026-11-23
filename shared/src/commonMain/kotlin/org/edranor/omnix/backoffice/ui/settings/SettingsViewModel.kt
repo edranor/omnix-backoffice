@@ -17,6 +17,8 @@
 
 package org.edranor.omnix.backoffice.ui.settings
 
+import org.edranor.omnix.backoffice.util.getOrWarn
+
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -456,15 +458,16 @@ class SettingsViewModel(
         if (context.url.isBlank() || context.token.isBlank()) return
         val pluginsRes = apiClient.getPlugins(context.url, context.token)
         val vaultStatusRes = apiClient.getVaultStatus(context.url, context.token)
-        val remotePlugins = pluginsRes.getOrNull()
+        val remotePlugins = pluginsRes.getOrWarn("SettingsViewModel", "Failed to refresh remote plugins")
         if (remotePlugins != null && (context.cachedPlugins.isEmpty() || remotePlugins.any { it.isEnabled || it.config != null })) {
             repository.savePluginsSnapshot(remotePlugins)
         }
         _policiesState.update { current ->
             current.copy(plugins = remotePlugins ?: current.plugins)
         }
+        val remoteVaultStatus = vaultStatusRes.getOrWarn("SettingsViewModel", "Failed to refresh remote vault status")
         _backupVaultState.update { current ->
-            current.copy(storefrontVaultRemoteStatus = vaultStatusRes.getOrNull() ?: current.storefrontVaultRemoteStatus)
+            current.copy(storefrontVaultRemoteStatus = remoteVaultStatus ?: current.storefrontVaultRemoteStatus)
         }
         connectivityCoordinator.fetchAndCacheApiKeys(context.url, context.token)
     }
@@ -476,19 +479,8 @@ class SettingsViewModel(
         outputMode: String,
     ) = templatesAndPrintCoordinator.savePrinterSettings(documentPrinter, labelPrinter, invoicePrinter, outputMode)
 
-    fun saveInvoiceSettings(
-        prefix: String,
-        dueDays: Int,
-        vatNumber: String,
-        bankName: String,
-        accountName: String,
-        sortCode: String,
-        accountNumber: String,
-        iban: String,
-        footerNote: String,
-    ) = templatesAndPrintCoordinator.saveInvoiceSettings(
-        prefix, dueDays, vatNumber, bankName, accountName, sortCode, accountNumber, iban, footerNote,
-    )
+    fun saveInvoiceSettings(params: SaveInvoiceSettingsParams) =
+        templatesAndPrintCoordinator.saveInvoiceSettings(params)
 
     fun testPrintInvoice() = templatesAndPrintCoordinator.testPrintInvoice()
 

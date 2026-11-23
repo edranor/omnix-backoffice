@@ -270,7 +270,7 @@ internal class StorefrontCatalogSyncService(
         remoteListings: List<StorefrontRemoteListing>,
     ) {
         val activeHashes = remoteListings
-            .filter { it.status.equals("ACTIVE", ignoreCase = true) }
+            .filter { BackofficeListingStatus.fromRaw(it.status) == BackofficeListingStatus.ACTIVE }
             .flatMap { it.item?.imageHashes ?: emptyList() }
             .map { it.hash }
         lifecycleCoordinator.syncMissingImages(
@@ -298,7 +298,7 @@ internal class StorefrontCatalogSyncService(
                     continue
                 }
                 val hasNoImages = wh.images.isEmpty()
-                val status = normalizeRemoteListingStatus(wh.storefrontStatus ?: "ACTIVE", hasNoImages)
+                val status = normalizeRemoteListingStatus(wh.storefrontStatus ?: BackofficeListingStatus.ACTIVE.name, hasNoImages)
                 val sellerNotes = if (hasNoImages && wh.sellerNotes.isNullOrBlank()) "Missing Image(s)" else wh.sellerNotes
                 repository.saveListing(
                     SaveListingParams(
@@ -327,7 +327,7 @@ internal class StorefrontCatalogSyncService(
         whAvailable: Boolean,
     ): LocalPushSummary {
         val localActiveOrReserved = repository.getAllListings().filter {
-            it.listing_status.uppercase() in listOf("ACTIVE", "RESERVED") &&
+            BackofficeListingStatus.fromRaw(it.listing_status)?.isLiveOnStorefront == true &&
                 !remoteItemIds.contains(it.inventory_item_id)
         }
         if (localActiveOrReserved.isEmpty()) {
@@ -636,13 +636,13 @@ internal class StorefrontCatalogSyncService(
         prep: PreparedLocalPush,
         remoteId: String,
     ) {
-        if (!prep.local.listing_status.equals("RESERVED", ignoreCase = true)) return
+        if (BackofficeListingStatus.fromRaw(prep.local.listing_status) != BackofficeListingStatus.RESERVED) return
         runCatchingNonFatal("StorefrontCatalogSync", "Failed to sync RESERVED status for listing $remoteId", Unit) {
             apiClient.updateListing(
                 baseUrl,
                 token,
                 remoteId,
-                prep.payload.copy(storefrontListingId = remoteId, status = "RESERVED"),
+                prep.payload.copy(storefrontListingId = remoteId, status = BackofficeListingStatus.RESERVED.name),
             )
         }
     }

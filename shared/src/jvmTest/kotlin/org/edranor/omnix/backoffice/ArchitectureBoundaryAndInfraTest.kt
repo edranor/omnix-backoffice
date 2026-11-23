@@ -27,6 +27,7 @@ import org.edranor.omnix.backoffice.util.BackofficeJson
 import org.edranor.omnix.backoffice.util.BackofficeLogEntry
 import org.edranor.omnix.backoffice.util.BackofficeLogLevel
 import org.edranor.omnix.backoffice.util.BackofficeLogger
+import org.edranor.omnix.backoffice.util.getOrWarn
 import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 import java.io.File
 import kotlin.test.Test
@@ -277,6 +278,186 @@ class ArchitectureBoundaryAndInfraTest {
         assertEquals(
             org.edranor.omnix.backoffice.storefront.domain.WarehouseItemStatus.FOR_SALE_INVALID,
             org.edranor.omnix.backoffice.storefront.domain.WarehouseItemStatus.FOR_SALE_VALIDATION.normalized(),
+        )
+        assertEquals(
+            org.edranor.omnix.backoffice.storefront.domain.CustomerStatus.BLOCKED,
+            org.edranor.omnix.backoffice.storefront.domain.CustomerStatus.fromRaw("blocked"),
+        )
+        assertEquals(
+            listOf("ACTIVE", "NEEDS_DISPATCH", "DISPATCHED", "ALL"),
+            org.edranor.omnix.backoffice.ui.fulfillment.ReservationFilterKey.entries.map { it.name },
+        )
+        assertEquals(
+            listOf("ALL", "UNREAD", "REPLIED", "RESERVED", "CLOSED"),
+            org.edranor.omnix.backoffice.ui.fulfillment.InquiryFilterKey.entries.map { it.name },
+        )
+    }
+
+    @Test
+    fun `production code uses typed status enums instead of raw status literals`() {
+        val sharedRoot = listOf(File("src"), File("shared/src"))
+            .firstOrNull { it.exists() && it.isDirectory }
+            ?: error("Could not locate shared/src directory from ${File("").absolutePath}")
+
+        val statusLiterals = listOf(
+            """"PAID_SOLD"""",
+            """"PENDING_PAYMENT"""",
+            """"FOR_SALE"""",
+            """"FOR_SALE_INVALID"""",
+            """"ACTIVE"""",
+            """"RESERVED"""",
+            """"SOLD"""",
+            """"ENDED"""",
+            """"UNREAD"""",
+            """"REPLIED"""",
+        )
+
+        val offending = mutableListOf<String>()
+        sharedRoot.walkTopDown()
+            .filter {
+                it.isFile &&
+                    it.extension == "kt" &&
+                    !it.path.contains("Test") &&
+                    !it.name.endsWith("Models.kt") &&
+                    !it.name.endsWith("StatusModels.kt")
+            }
+            .forEach { file ->
+                file.readLines().forEachIndexed { idx, line ->
+                    val trimmed = line.trim()
+                    if (!trimmed.startsWith("//") && !trimmed.startsWith("*")) {
+                        statusLiterals.firstOrNull { trimmed.contains(it) }?.let { hit ->
+                            offending += "${file.relativeTo(sharedRoot).path}:${idx + 1}: [$hit] $trimmed"
+                        }
+                    }
+                }
+            }
+
+        assertTrue(
+            offending.isEmpty(),
+            "Production code should reference typed status enums instead of raw string literals:\n${offending.joinToString("\n")}",
+        )
+    }
+
+    @Test
+    fun `commonMain avoids cancellation-swallowing raw runCatching blocks`() {
+        val sharedRoot = listOf(File("src/commonMain/kotlin"), File("shared/src/commonMain/kotlin"))
+            .firstOrNull { it.exists() && it.isDirectory }
+            ?: error("Could not locate commonMain/kotlin")
+
+        val rawRunCatchingRegex = Regex("""\brunCatching\s*\{""")
+        val offending = mutableListOf<String>()
+        sharedRoot.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .forEach { file ->
+                file.readLines().forEachIndexed { idx, line ->
+                    val trimmed = line.trim()
+                    if (!trimmed.startsWith("//") && !trimmed.startsWith("*") && rawRunCatchingRegex.containsMatchIn(trimmed)) {
+                        offending += "${file.relativeTo(sharedRoot).path}:${idx + 1}: $trimmed"
+                    }
+                }
+            }
+
+        assertTrue(
+            offending.isEmpty(),
+            "Use runCatchingNonFatal (which rethrows CancellationException) instead of raw runCatching in commonMain:\n${offending.joinToString("\n")}",
+        )
+    }
+
+    @Test
+    fun `loadInventoryImageBitmapNonFatal rethrows CancellationException and logs non-fatal errors`() =
+        kotlinx.coroutines.test.runTest {
+            assertFailsWith<CancellationException> {
+                org.edranor.omnix.backoffice.ui.listings.loadInventoryImageBitmapNonFatal(
+                    tag = "TestTag",
+                    hash = "hash_cancel",
+                ) {
+                    throw CancellationException("cancelled")
+                }
+            }
+
+            val originalListener = BackofficeLogger.listener
+            val logged = mutableListOf<BackofficeLogEntry>()
+            try {
+                BackofficeLogger.listener = { logged += it }
+                val res = org.edranor.omnix.backoffice.ui.listings.loadInventoryImageBitmapNonFatal(
+                    tag = "TestTag",
+                    hash = "hash_fail",
+                ) {
+                    throw IllegalStateException("disk read error")
+                }
+                assertEquals(null, res)
+                assertTrue(
+                    logged.any { it.level == BackofficeLogLevel.WARN && it.tag == "TestTag" && it.message.contains("hash_fail") },
+                    "Expected warning log entry for non-fatal image load failure, got: $logged",
+                )
+            } finally {
+                BackofficeLogger.listener = originalListener
+            }
+        }
+
+    @Test
+    fun `Result getOrWarn logs non-fatal failures and rethrows CancellationException`() {
+        val originalListener = BackofficeLogger.listener
+        val logged = mutableListOf<BackofficeLogEntry>()
+        try {
+            BackofficeLogger.listener = { logged += it }
+
+            val ok = Result.success("value").getOrWarn("TestTag", "Should not warn")
+            assertEquals("value", ok)
+            assertTrue(logged.isEmpty(), "Expected no logs on Result.success, got: $logged")
+
+            val failed = Result.failure<String>(IllegalStateException("network timeout"))
+                .getOrWarn("TestTag", "Fetch failed")
+            assertEquals(null, failed)
+            assertTrue(
+                logged.any {
+                    it.level == BackofficeLogLevel.WARN &&
+                        it.tag == "TestTag" &&
+                        it.message.contains("Fetch failed") &&
+                        it.message.contains("network timeout")
+                },
+                "Expected WARN log entry for Result.failure, got: $logged",
+            )
+
+            assertFailsWith<CancellationException> {
+                Result.failure<String>(CancellationException("job cancelled"))
+                    .getOrWarn("TestTag", "Should rethrow cancellation")
+            }
+        } finally {
+            BackofficeLogger.listener = originalListener
+        }
+    }
+
+    @Test
+    fun `production code avoids silent Result getOrNull calls outside BackofficeLogger`() {
+        val sharedRoot = listOf(File("src"), File("shared/src"))
+            .firstOrNull { it.exists() && it.isDirectory }
+            ?: error("Could not locate shared/src directory from ${File("").absolutePath}")
+        val repoRoot = sharedRoot.parentFile?.parentFile
+        val sourceDirs = listOfNotNull(
+            File(sharedRoot, "commonMain"),
+            File(sharedRoot, "jvmMain"),
+            repoRoot?.let { File(it, "desktopApp/src/main") }?.takeIf { it.exists() && it.isDirectory },
+        )
+
+        val offending = mutableListOf<String>()
+        val getOrNullRegex = Regex("""\.getOrNull\(\)""")
+        sourceDirs.forEach { dir ->
+            dir.walkTopDown()
+                .filter { it.isFile && it.extension == "kt" && it.name != "BackofficeLogger.kt" }
+                .forEach { file ->
+                    file.readLines().forEachIndexed { idx, line ->
+                        val trimmed = line.trim()
+                        if (!trimmed.startsWith("//") && !trimmed.startsWith("*") && getOrNullRegex.containsMatchIn(trimmed)) {
+                            offending += "${file.path}:${idx + 1}: $trimmed"
+                        }
+                    }
+                }
+        }
+
+        assertTrue(
+            offending.isEmpty(),
+            "Use Result.getOrWarn(...) or Result.getOrThrow() inside checked isSuccess branches instead of silent .getOrNull():\n${offending.joinToString("\n")}",
         )
     }
 }

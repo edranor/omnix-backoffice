@@ -119,36 +119,22 @@ class ListingLifecycleCoordinator(
      * Validates, assigns SKU, resolves channel policy, uploads missing images, publishes to Storefront,
      * and persists 3-way state + sync log for a [WarehouseItemSummary].
      */
-    suspend fun publishWarehouseItem(
-        item: WarehouseItemSummary,
-        askingPriceOverride: Double? = null,
-        requireCatalogMetadata: Boolean = false,
-        skipDuplicateInvalidMarking: Boolean = false,
-        markInvalidOnConnectivityFailure: Boolean = false,
-        validationNotePrefix: String = "Publishing validation failed",
-        rejectionNotePrefix: String = "Storefront publishing rejected",
-        baseUrlOverride: String? = null,
-        tokenOverride: String? = null,
-        timestamp: String = BackofficeRepository.currentIsoTimestamp(),
-        eventId: String? = null,
-        eventSummaryBuilder: (suspend (payload: ListingPayload, assignedSku: String, payloadJson: String) -> String)? = null,
-        onBeforeUploadImages: ((assignedSku: String, missingCount: Int) -> Unit)? = null,
-        onBeforePublish: ((assignedSku: String) -> Unit)? = null,
-    ): ListingPublishOutcome {
-        val effectiveAskingPrice = askingPriceOverride ?: item.askingPrice ?: item.purchasePrice
-        val validationFailure = validateListingInput(
+    suspend fun publishWarehouseItem(request: PublishWarehouseItemRequest): ListingPublishOutcome {
+        val item = request.item
+        val effectiveAskingPrice = request.askingPriceOverride ?: item.askingPrice ?: item.purchasePrice
+        val validationFailure = inputValidator.validateListingInput(
             inventoryItemId = item.inventoryItemId,
             askingPrice = effectiveAskingPrice,
             hasImages = item.images.isNotEmpty(),
             warehouseItemForMetadataCheck = item,
-            requireCatalogMetadata = requireCatalogMetadata,
+            requireCatalogMetadata = request.requireCatalogMetadata,
             currentItemStatus = item.status,
-            skipDuplicateInvalidMarking = skipDuplicateInvalidMarking,
-            validationNotePrefix = validationNotePrefix,
+            skipDuplicateInvalidMarking = request.skipDuplicateInvalidMarking,
+            validationNotePrefix = request.validationNotePrefix,
         )
         if (validationFailure != null) return validationFailure
 
-        if (skipDuplicateInvalidMarking && item.status == WarehouseItemStatus.FOR_SALE_INVALID.name) {
+        if (request.skipDuplicateInvalidMarking && item.status == WarehouseItemStatus.FOR_SALE_INVALID.name) {
             return ListingPublishOutcome.ValidationFailed(
                 kind = ListingValidationFailureKind.MISSING_CATALOG_METADATA,
                 message = "Item is currently marked FOR_SALE_INVALID.",
@@ -181,17 +167,17 @@ class ListingLifecycleCoordinator(
                     existingListing = existingListing,
                     listingTitleOverride = item.title,
                     sellerNotes = item.sellerNotes,
-                    baseUrlOverride = baseUrlOverride,
-                    tokenOverride = tokenOverride,
-                    timestamp = timestamp,
-                    rejectionNotePrefix = rejectionNotePrefix,
-                    markInvalidOnConnectivityFailure = markInvalidOnConnectivityFailure,
-                    eventId = eventId,
-                    eventSummaryBuilder = eventSummaryBuilder ?: { builtPayload, sku, _ ->
+                    baseUrlOverride = request.baseUrlOverride,
+                    tokenOverride = request.tokenOverride,
+                    timestamp = request.timestamp,
+                    rejectionNotePrefix = request.rejectionNotePrefix,
+                    markInvalidOnConnectivityFailure = request.markInvalidOnConnectivityFailure,
+                    eventId = request.eventId,
+                    eventSummaryBuilder = request.eventSummaryBuilder ?: { builtPayload, sku, _ ->
                         "Published item ${item.title} with SKU $sku on ${builtPayload.targetChannel}."
                     },
-                    onBeforeUploadImages = onBeforeUploadImages,
-                    onBeforePublish = onBeforePublish,
+                    onBeforeUploadImages = request.onBeforeUploadImages,
+                    onBeforePublish = request.onBeforePublish,
                 ),
             )
         }
@@ -213,7 +199,7 @@ class ListingLifecycleCoordinator(
         eventSummaryBuilder: (suspend (payload: ListingPayload, assignedSku: String, payloadJson: String) -> String)? = null,
     ): ListingPublishOutcome {
         val inventoryItemId = payload.inventoryItemId
-        val validationFailure = validateListingInput(
+        val validationFailure = inputValidator.validateListingInput(
             inventoryItemId = inventoryItemId,
             askingPrice = payload.pricing.askingPrice,
             hasImages = payload.item.imageHashes.isNotEmpty(),
@@ -280,7 +266,7 @@ class ListingLifecycleCoordinator(
         val eventId = request.eventId
         val eventSummaryBuilder = request.eventSummaryBuilder
         if (validateInput) {
-            val validationFailure = validateListingInput(
+            val validationFailure = inputValidator.validateListingInput(
                 inventoryItemId = payload.inventoryItemId,
                 askingPrice = payload.pricing.askingPrice,
                 hasImages = payload.item.imageHashes.isNotEmpty(),
@@ -307,7 +293,7 @@ class ListingLifecycleCoordinator(
 
             val targetStatus = payload.status?.takeIf { it.isNotBlank() }
                 ?: latestExisting?.listing_status?.takeIf { it.isNotBlank() }
-                ?: "ACTIVE"
+                ?: BackofficeListingStatus.ACTIVE.name
             val remoteId = latestExisting?.storefront_listing_id?.takeIf { it.isNotBlank() }
                 ?: payload.storefrontListingId?.takeIf { it.isNotBlank() }
                 ?: storefrontListingIdHint?.takeIf { it.startsWith("lst_") }
@@ -425,51 +411,11 @@ class ListingLifecycleCoordinator(
         }
     }
 
-    fun buildStatusPayload(
-        inventoryItemId: String,
-        targetStatus: String,
-        existingListing: Storefront_listing? = repository.getListing(inventoryItemId),
-        fallbackStorefrontId: String? = null,
-        fallbackSku: String? = null,
-        fallbackTitle: String? = null,
-        fallbackPrice: Double? = null,
-        fallbackCurrency: String? = null,
-        fallbackChannel: String? = null,
-    ): ListingPayload = statusTransitionService.buildStatusPayload(
-        inventoryItemId = inventoryItemId,
-        targetStatus = targetStatus,
-        existingListing = existingListing,
-        fallbackStorefrontId = fallbackStorefrontId,
-        fallbackSku = fallbackSku,
-        fallbackTitle = fallbackTitle,
-        fallbackPrice = fallbackPrice,
-        fallbackCurrency = fallbackCurrency,
-        fallbackChannel = fallbackChannel,
-    )
+    fun buildStatusPayload(request: BuildStatusPayloadRequest): ListingPayload =
+        statusTransitionService.buildStatusPayload(request)
 
-    suspend fun transitionToReserved(
-        inventoryItemId: String,
-        timestamp: String = BackofficeRepository.currentIsoTimestamp(),
-        fallbackSku: String? = null,
-        fallbackTitle: String? = null,
-        agreedPrice: Double? = null,
-        currency: String? = null,
-        syncRemote: Boolean = true,
-        baseUrlOverride: String? = null,
-        tokenOverride: String? = null,
-        onRemoteWarning: ((String) -> Unit)? = null,
-    ): Storefront_listing? = statusTransitionService.transitionToReserved(
-        inventoryItemId = inventoryItemId,
-        timestamp = timestamp,
-        fallbackSku = fallbackSku,
-        fallbackTitle = fallbackTitle,
-        agreedPrice = agreedPrice,
-        currency = currency,
-        syncRemote = syncRemote,
-        baseUrlOverride = baseUrlOverride,
-        tokenOverride = tokenOverride,
-        onRemoteWarning = onRemoteWarning,
-    )
+    suspend fun transitionToReserved(request: TransitionToReservedRequest): Storefront_listing? =
+        statusTransitionService.transitionToReserved(request)
 
     suspend fun transitionToSold(request: TransitionToSoldRequest): Storefront_listing? =
         statusTransitionService.transitionToSold(request)
@@ -477,73 +423,11 @@ class ListingLifecycleCoordinator(
     suspend fun transitionToActive(request: TransitionToActiveRequest): Storefront_listing? =
         statusTransitionService.transitionToActive(request)
 
-    suspend fun transitionToEnded(
-        inventoryItemId: String?,
-        storefrontListingIdOverride: String? = null,
-        purge: Boolean = false,
-        warehouseStatusOnEnd: String? = "OWNED",
-        askingPriceOverride: Double? = null,
-        timestamp: String = BackofficeRepository.currentIsoTimestamp(),
-        syncRemote: Boolean = true,
-        baseUrlOverride: String? = null,
-        tokenOverride: String? = null,
-        onRemoteWarning: ((String) -> Unit)? = null,
-    ): Storefront_listing? = statusTransitionService.transitionToEnded(
-        inventoryItemId = inventoryItemId,
-        storefrontListingIdOverride = storefrontListingIdOverride,
-        purge = purge,
-        warehouseStatusOnEnd = warehouseStatusOnEnd,
-        askingPriceOverride = askingPriceOverride,
-        timestamp = timestamp,
-        syncRemote = syncRemote,
-        baseUrlOverride = baseUrlOverride,
-        tokenOverride = tokenOverride,
-        onRemoteWarning = onRemoteWarning,
-    )
+    suspend fun transitionToEnded(request: TransitionToEndedRequest): Storefront_listing? =
+        statusTransitionService.transitionToEnded(request)
 
-    suspend fun pushRemoteStatusUpdate(
-        inventoryItemId: String,
-        targetStatus: String,
-        existingListing: Storefront_listing? = repository.getListing(inventoryItemId),
-        fallbackStorefrontId: String? = null,
-        fallbackSku: String? = null,
-        fallbackTitle: String? = null,
-        fallbackPrice: Double? = null,
-        fallbackCurrency: String? = null,
-        baseUrlOverride: String? = null,
-        tokenOverride: String? = null,
-    ): Result<ListingResponse>? = statusTransitionService.pushRemoteStatusUpdate(
-        inventoryItemId = inventoryItemId,
-        targetStatus = targetStatus,
-        existingListing = existingListing,
-        fallbackStorefrontId = fallbackStorefrontId,
-        fallbackSku = fallbackSku,
-        fallbackTitle = fallbackTitle,
-        fallbackPrice = fallbackPrice,
-        fallbackCurrency = fallbackCurrency,
-        baseUrlOverride = baseUrlOverride,
-        tokenOverride = tokenOverride,
-    )
-
-    private suspend fun validateListingInput(
-        inventoryItemId: String,
-        askingPrice: Double?,
-        hasImages: Boolean,
-        warehouseItemForMetadataCheck: WarehouseItemSummary? = null,
-        requireCatalogMetadata: Boolean = false,
-        currentItemStatus: String? = null,
-        skipDuplicateInvalidMarking: Boolean = false,
-        validationNotePrefix: String = "Publishing validation failed",
-    ): ListingPublishOutcome.ValidationFailed? = inputValidator.validateListingInput(
-        inventoryItemId = inventoryItemId,
-        askingPrice = askingPrice,
-        hasImages = hasImages,
-        warehouseItemForMetadataCheck = warehouseItemForMetadataCheck,
-        requireCatalogMetadata = requireCatalogMetadata,
-        currentItemStatus = currentItemStatus,
-        skipDuplicateInvalidMarking = skipDuplicateInvalidMarking,
-        validationNotePrefix = validationNotePrefix,
-    )
+    suspend fun pushRemoteStatusUpdate(request: PushRemoteStatusUpdateRequest): Result<ListingResponse>? =
+        statusTransitionService.pushRemoteStatusUpdate(request)
 
     private data class ExecutePublishParams(
         val inventoryItemId: String,
@@ -623,10 +507,11 @@ class ListingLifecycleCoordinator(
         }
 
         val resolvedRemoteId = remoteId?.takeIf { it.isNotBlank() } ?: "lst_${randomHexId(10)}"
+        val activeStatus = BackofficeListingStatus.ACTIVE.name
         val persistedPayload = payload.copy(
             storefrontListingId = resolvedRemoteId,
             sku = assignedSku,
-            status = "ACTIVE",
+            status = activeStatus,
         )
         val payloadJson = json.encodeToString(ListingPayload.serializer(), persistedPayload)
 
@@ -637,7 +522,7 @@ class ListingLifecycleCoordinator(
                 sku = assignedSku,
                 targetChannel = persistedPayload.targetChannel,
                 showcaseUrl = showcaseUrl,
-                listingStatus = "ACTIVE",
+                listingStatus = activeStatus,
                 askingPrice = persistedPayload.pricing.askingPrice,
                 currency = persistedPayload.pricing.currency,
                 allowBestOffer = persistedPayload.pricing.bestOffer?.enabled == true,
@@ -650,12 +535,12 @@ class ListingLifecycleCoordinator(
             ),
         )
 
-        warehouseGateway.markItemStatus(inventoryItemId, "FOR_SALE")
+        warehouseGateway.markItemStatus(inventoryItemId, WarehouseItemStatus.FOR_SALE.name)
         warehouseGateway.updateStorefrontTracking(
             inventoryItemId = inventoryItemId,
             storefrontListingId = resolvedRemoteId,
             sku = assignedSku,
-            status = "ACTIVE",
+            status = activeStatus,
             askingPrice = persistedPayload.pricing.askingPrice,
             showcaseUrl = showcaseUrl,
             targetChannel = persistedPayload.targetChannel,
@@ -677,7 +562,7 @@ class ListingLifecycleCoordinator(
                 storefrontListingId = resolvedRemoteId,
                 inventoryItemId = inventoryItemId,
                 sku = assignedSku,
-                status = "ACTIVE",
+                status = activeStatus,
                 showcaseUrl = showcaseUrl,
                 channelResult = channelResult,
             ),

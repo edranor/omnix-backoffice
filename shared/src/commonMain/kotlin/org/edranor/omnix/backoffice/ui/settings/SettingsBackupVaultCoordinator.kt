@@ -397,7 +397,7 @@ internal class SettingsBackupVaultCoordinator(
                 includeWarehouseDatabases = includeWarehouse,
             )
             if (res.isSuccess) {
-                createdBackup = res.getOrNull()
+                createdBackup = res.getOrThrow()
                 if (createdBackup != null && createdBackup.isEncrypted) {
                     val topo = backupController.classifyDirectoryTopology(cleanDir.ifBlank { null })
                     if (

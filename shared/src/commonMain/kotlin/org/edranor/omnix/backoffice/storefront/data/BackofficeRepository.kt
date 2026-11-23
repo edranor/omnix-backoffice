@@ -29,6 +29,7 @@ import org.edranor.omnix.backoffice.platform.BackupEncryptionConfig
 import org.edranor.omnix.backoffice.platform.PlatformLock
 import org.edranor.omnix.backoffice.platform.PlatformTime
 import org.edranor.omnix.backoffice.storefront.domain.EmailTemplatesConfig
+import org.edranor.omnix.backoffice.storefront.domain.InquiryStatus
 import org.edranor.omnix.backoffice.storefront.domain.PluginStateDto
 import org.edranor.omnix.backoffice.storefront.domain.ReservationStatus
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateOption
@@ -71,7 +72,7 @@ data class SaveInquiryParams(
     val senderName: String,
     val senderEmail: String?,
     val message: String,
-    val status: String = "UNREAD",
+    val status: String = InquiryStatus.UNREAD.name,
     val sellerReplyNotes: String? = null,
     val receivedAt: String,
 )
@@ -397,7 +398,9 @@ class BackofficeRepository(
         queries.getPendingReservations().executeAsList()
 
     fun getActiveReservations(): List<Storefront_reservation> =
-        queries.getAllReservations().executeAsList().filter { it.status in listOf(ReservationStatus.PENDING_PAYMENT.name, "PAID_SOLD") }
+        queries.getAllReservations().executeAsList().filter {
+            it.status in listOf(ReservationStatus.PENDING_PAYMENT.name, ReservationStatus.PAID_SOLD.name)
+        }
 
     fun saveReservation(params: SaveReservationParams) {
         val resolvedDispatchedAt = params.dispatchedAt

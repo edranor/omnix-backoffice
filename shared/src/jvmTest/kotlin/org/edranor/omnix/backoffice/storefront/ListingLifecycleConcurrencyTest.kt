@@ -152,9 +152,11 @@ class ListingLifecycleConcurrencyTest {
                     apiClient = apiClient,
                 )
                 coordinator.publishWarehouseItem(
-                    item = sampleCoinItem("inv_concurrent_$idx"),
-                    baseUrlOverride = baseUrl,
-                    tokenOverride = "tok_test",
+                    org.edranor.omnix.backoffice.storefront.domain.PublishWarehouseItemRequest(
+                        item = sampleCoinItem("inv_concurrent_$idx"),
+                        baseUrlOverride = baseUrl,
+                        tokenOverride = "tok_test",
+                    ),
                 )
             }
         }.awaitAll()
@@ -182,9 +184,11 @@ class ListingLifecycleConcurrencyTest {
                     apiClient = apiClient,
                 )
                 coordinator.publishWarehouseItem(
-                    item = sameItem,
-                    baseUrlOverride = baseUrl,
-                    tokenOverride = "tok_test",
+                    org.edranor.omnix.backoffice.storefront.domain.PublishWarehouseItemRequest(
+                        item = sameItem,
+                        baseUrlOverride = baseUrl,
+                        tokenOverride = "tok_test",
+                    ),
                 )
             }
         }.awaitAll()
@@ -201,9 +205,11 @@ class ListingLifecycleConcurrencyTest {
             apiClient = apiClient,
         )
         val nextOutcome = nextCoordinator.publishWarehouseItem(
-            item = sampleCoinItem("inv_after_same"),
-            baseUrlOverride = baseUrl,
-            tokenOverride = "tok_test",
+            org.edranor.omnix.backoffice.storefront.domain.PublishWarehouseItemRequest(
+                item = sampleCoinItem("inv_after_same"),
+                baseUrlOverride = baseUrl,
+                tokenOverride = "tok_test",
+            ),
         )
         assertTrue(nextOutcome is ListingPublishOutcome.Published)
         assertEquals("COIN-10002", nextOutcome.response.sku)

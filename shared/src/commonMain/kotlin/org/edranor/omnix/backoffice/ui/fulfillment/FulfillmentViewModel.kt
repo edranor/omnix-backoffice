@@ -17,7 +17,12 @@
 
 package org.edranor.omnix.backoffice.ui.fulfillment
 
+import org.edranor.omnix.backoffice.util.getOrWarn
+
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeListingStatus
+import org.edranor.omnix.backoffice.storefront.domain.InquiryStatus
 import org.edranor.omnix.backoffice.storefront.domain.ReservationStatus
+import org.edranor.omnix.backoffice.storefront.domain.WarehouseItemStatus
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -144,7 +149,8 @@ class FulfillmentViewModel(
             if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank()) {
                 if (repository.getSetting(BackofficeSettingKeys.STOREFRONT_NAME).isNullOrBlank()) {
                     org.edranor.omnix.backoffice.util.runCatchingNonFatal("FulfillmentViewModel", "Failed to preload storefront config during refresh", Unit) {
-                        val config = apiClient.getStorefrontConfig(sfUrl, sfToken).getOrNull()
+                        val config = apiClient.getStorefrontConfig(sfUrl, sfToken)
+                            .getOrWarn("FulfillmentViewModel", "Failed to preload storefront config")
                         if (config != null) {
                             repository.setSetting(BackofficeSettingKeys.STOREFRONT_NAME, config.branding.storeName)
                             repository.setSetting(BackofficeSettingKeys.STOREFRONT_TAGLINE, config.branding.tagline)
@@ -198,9 +204,9 @@ class FulfillmentViewModel(
                 val effectiveFilter = if (
                     !hasActionable &&
                     reservationGroups.any { it.isDispatched } &&
-                    current.reservationFilter.equals("ACTIVE", ignoreCase = true)
+                    current.reservationFilter.equals(ReservationFilterKey.ACTIVE.name, ignoreCase = true)
                 ) {
-                    "ALL"
+                    ReservationFilterKey.ALL.name
                 } else {
                     current.reservationFilter
                 }
@@ -249,7 +255,7 @@ class FulfillmentViewModel(
         reservations: List<Storefront_reservation>,
     ): Boolean {
         if (inquiry == null && itemSummary == null) return false
-        if (inquiry != null && inquiry.status.uppercase() in listOf("CONVERTED_TO_HOLD", "RESERVED", "CONVERTED")) {
+        if (inquiry != null && InquiryStatus.fromRaw(inquiry.status)?.isConvertedOrReserved == true) {
             return true
         }
         val itemId = inquiry?.inventory_item_id?.takeIf { it.isNotBlank() }
@@ -257,7 +263,7 @@ class FulfillmentViewModel(
         val sku = inquiry?.sku?.takeIf { it.isNotBlank() }
             ?: itemSummary?.sku?.takeIf { it.isNotBlank() }
         val hasActiveReservation = reservations.any { res ->
-            res.status.uppercase() in listOf(ReservationStatus.PENDING_PAYMENT.name, "PAID_SOLD") && (
+            ReservationStatus.fromRaw(res.status)?.isActiveOrPaid == true && (
                 (inquiry != null && res.source_inquiry_id == inquiry.inquiry_id) ||
                     (itemId != null && res.inventory_item_id == itemId) ||
                     (sku != null && res.sku.equals(sku, ignoreCase = true))
@@ -265,8 +271,12 @@ class FulfillmentViewModel(
         }
         if (hasActiveReservation) return true
         if (itemSummary != null) {
-            if (itemSummary.status.uppercase() in listOf("RESERVED", "SOLD") ||
-                itemSummary.storefrontStatus?.uppercase() in listOf("RESERVED", "SOLD")
+            val whStatus = WarehouseItemStatus.fromRaw(itemSummary.status)
+            val sfStatus = BackofficeListingStatus.fromRaw(itemSummary.storefrontStatus)
+            if (whStatus == WarehouseItemStatus.RESERVED ||
+                whStatus == WarehouseItemStatus.SOLD ||
+                sfStatus == BackofficeListingStatus.RESERVED ||
+                sfStatus == BackofficeListingStatus.SOLD
             ) {
                 return true
             }
@@ -303,7 +313,7 @@ class FulfillmentViewModel(
         if (inquiry == null && itemSummary == null) return false
 
         // 1. Inquiry status
-        if (inquiry != null && inquiry.status.uppercase() in listOf("CONVERTED_TO_HOLD", "RESERVED", "CONVERTED")) {
+        if (inquiry != null && InquiryStatus.fromRaw(inquiry.status)?.isConvertedOrReserved == true) {
             return true
         }
 
@@ -314,7 +324,7 @@ class FulfillmentViewModel(
 
         // 2. Active reservations in BackOffice
         val hasActiveReservation = reservations.any { res ->
-            res.status.uppercase() in listOf(ReservationStatus.PENDING_PAYMENT.name, "PAID_SOLD") && (
+            ReservationStatus.fromRaw(res.status)?.isActiveOrPaid == true && (
                 (inquiry != null && res.source_inquiry_id == inquiry.inquiry_id) ||
                     (itemId != null && res.inventory_item_id == itemId) ||
                     (sku != null && res.sku.equals(sku, ignoreCase = true))
@@ -324,8 +334,12 @@ class FulfillmentViewModel(
 
         // 3. Warehouse status
         if (itemSummary != null) {
-            if (itemSummary.status.uppercase() in listOf("RESERVED", "SOLD") ||
-                itemSummary.storefrontStatus?.uppercase() in listOf("RESERVED", "SOLD")
+            val whStatus = WarehouseItemStatus.fromRaw(itemSummary.status)
+            val sfStatus = BackofficeListingStatus.fromRaw(itemSummary.storefrontStatus)
+            if (whStatus == WarehouseItemStatus.RESERVED ||
+                whStatus == WarehouseItemStatus.SOLD ||
+                sfStatus == BackofficeListingStatus.RESERVED ||
+                sfStatus == BackofficeListingStatus.SOLD
             ) {
                 return true
             }
@@ -338,7 +352,8 @@ class FulfillmentViewModel(
             repository.getListingBySku(sku)
         } else null
 
-        if (listing != null && listing.listing_status.uppercase() in listOf("RESERVED", "SOLD")) {
+        val listingStatus = BackofficeListingStatus.fromRaw(listing?.listing_status)
+        if (listingStatus == BackofficeListingStatus.RESERVED || listingStatus == BackofficeListingStatus.SOLD) {
             return true
         }
 

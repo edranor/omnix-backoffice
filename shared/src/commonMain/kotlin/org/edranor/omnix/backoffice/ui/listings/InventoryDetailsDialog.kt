@@ -109,12 +109,14 @@ fun InventoryDetailsDialog(
 
     LaunchedEffect(primaryImage?.hash, onLoadImageBytes) {
         val hash = primaryImage?.hash
-        if (hash != null && onLoadImageBytes != null) {
-            primaryBitmap = runCatching {
-                onLoadImageBytes(hash)?.decodeToImageBitmap()
-            }.getOrNull()
+        primaryBitmap = if (hash != null && onLoadImageBytes != null) {
+            loadInventoryImageBitmapNonFatal(
+                tag = "InventoryDetailsDialog",
+                hash = hash,
+                onLoadImageBytes = onLoadImageBytes,
+            )
         } else {
-            primaryBitmap = null
+            null
         }
     }
 

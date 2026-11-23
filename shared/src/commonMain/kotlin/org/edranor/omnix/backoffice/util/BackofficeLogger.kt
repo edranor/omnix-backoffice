@@ -85,3 +85,17 @@ inline fun <T> runCatchingNonFatal(
         fallback
     }
 }
+
+/**
+ * Returns the encapsulated value if this [Result] is a success, or logs the failure via
+ * [BackofficeLogger.warn] (rethrowing [CancellationException] if present) and returns `null`.
+ */
+fun <T> Result<T>.getOrWarn(
+    tag: String,
+    context: String,
+): T? {
+    val err = exceptionOrNull() ?: return getOrNull()
+    if (err is CancellationException) throw err
+    BackofficeLogger.warn(tag, "$context: ${err.message ?: err::class.simpleName}", err)
+    return null
+}

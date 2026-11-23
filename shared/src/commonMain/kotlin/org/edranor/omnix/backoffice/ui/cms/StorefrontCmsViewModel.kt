@@ -645,7 +645,7 @@ class StorefrontCmsViewModel(
                 _uiState.update {
                     it.copy(
                         isSendingTestEmail = false,
-                        testEmailFeedback = result.getOrNull() ?: "Test email delivered successfully!",
+                        testEmailFeedback = result.getOrThrow(),
                         isTestEmailError = false,
                     )
                 }

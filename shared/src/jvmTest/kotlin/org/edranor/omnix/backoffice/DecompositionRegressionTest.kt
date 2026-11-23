@@ -228,15 +228,17 @@ class DecompositionRegressionTest {
         assertEquals(backupBeforePolicy, vm.backupVaultState.value)
 
         vm.saveInvoiceSettings(
-            prefix = "INV-2026-",
-            dueDays = 14,
-            vatNumber = "GB123456789",
-            bankName = "Barclays",
-            accountName = "Coins Ltd",
-            sortCode = "20-00-00",
-            accountNumber = "87654321",
-            iban = "GB29BARC",
-            footerNote = "Prompt payment appreciated",
+            org.edranor.omnix.backoffice.ui.settings.SaveInvoiceSettingsParams(
+                prefix = "INV-2026-",
+                dueDaysText = "14",
+                vatNumber = "GB123456789",
+                bankName = "Barclays",
+                accountName = "Coins Ltd",
+                sortCode = "20-00-00",
+                accountNumber = "87654321",
+                iban = "GB29BARC",
+                footerNote = "Prompt payment appreciated",
+            ),
         )
         assertEquals("INV-2026-", vm.printersAndTemplatesState.value.invoicePrefix)
         assertEquals(14, vm.printersAndTemplatesState.value.invoiceDueDays)
@@ -553,9 +555,11 @@ class DecompositionRegressionTest {
 
         // 1. Verify buildStatusPayload preserves full item metadata, images, and attributes on status/price change
         val rebuiltPayload = coordinator.buildStatusPayload(
-            inventoryItemId = "inv_sync_1",
-            targetStatus = "RESERVED",
-            fallbackPrice = 135.0,
+            org.edranor.omnix.backoffice.storefront.domain.BuildStatusPayloadRequest(
+                inventoryItemId = "inv_sync_1",
+                targetStatus = "RESERVED",
+                fallbackPrice = 135.0,
+            ),
         )
         assertEquals("RESERVED", rebuiltPayload.status)
         assertEquals(135.0, rebuiltPayload.pricing.askingPrice)
@@ -566,9 +570,11 @@ class DecompositionRegressionTest {
 
         // 2. Transition to RESERVED -> verifies both backoffice.db and omnix.db are synchronized
         coordinator.transitionToReserved(
-            inventoryItemId = "inv_sync_1",
-            timestamp = "2026-11-18T11:00:00Z",
-            syncRemote = false,
+            org.edranor.omnix.backoffice.storefront.domain.TransitionToReservedRequest(
+                inventoryItemId = "inv_sync_1",
+                timestamp = "2026-11-18T11:00:00Z",
+                syncRemote = false,
+            ),
         )
         assertEquals("RESERVED", repository.getListing("inv_sync_1")?.listing_status)
         DriverManager.getConnection("jdbc:sqlite:${tempWhDb.absolutePath}").use { conn ->
@@ -638,9 +644,11 @@ class DecompositionRegressionTest {
 
         // 5. Transition to ENDED
         coordinator.transitionToEnded(
-            inventoryItemId = "inv_sync_1",
-            timestamp = "2026-11-19T10:00:00Z",
-            syncRemote = false,
+            org.edranor.omnix.backoffice.storefront.domain.TransitionToEndedRequest(
+                inventoryItemId = "inv_sync_1",
+                timestamp = "2026-11-19T10:00:00Z",
+                syncRemote = false,
+            ),
         )
         assertEquals("ENDED", repository.getListing("inv_sync_1")?.listing_status)
         DriverManager.getConnection("jdbc:sqlite:${tempWhDb.absolutePath}").use { conn ->
@@ -1286,7 +1294,7 @@ class DecompositionRegressionTest {
             "commonMain/kotlin/org/edranor/omnix/backoffice/ui/fulfillment/FulfillmentViewModel.kt" to 560,
             "commonMain/kotlin/org/edranor/omnix/backoffice/ui/settings/ConnectivitySettingsTab.kt" to 680,
             "commonMain/kotlin/org/edranor/omnix/backoffice/ui/customers/CustomersScreen.kt" to 420,
-            "commonMain/kotlin/org/edranor/omnix/backoffice/storefront/domain/ListingLifecycleCoordinator.kt" to 730,
+            "commonMain/kotlin/org/edranor/omnix/backoffice/storefront/domain/ListingLifecycleCoordinator.kt" to 620,
             "commonMain/kotlin/org/edranor/omnix/backoffice/ui/fulfillment/OrdersAndHoldsTab.kt" to 450,
             "commonMain/kotlin/org/edranor/omnix/backoffice/storefront/domain/StorefrontCatalogSyncService.kt" to 720,
             "commonMain/kotlin/org/edranor/omnix/backoffice/ui/settings/BackupAndVaultSection.kt" to 680,

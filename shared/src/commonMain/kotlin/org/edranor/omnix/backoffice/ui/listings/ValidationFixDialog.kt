@@ -174,7 +174,11 @@ fun ValidationFixDialog(
     LaunchedEffect(primaryImage?.hash, onLoadImageBytes) {
         val hash = primaryImage?.hash
         primaryBitmap = if (hash != null && onLoadImageBytes != null) {
-            runCatching { onLoadImageBytes(hash)?.decodeToImageBitmap() }.getOrNull()
+            loadInventoryImageBitmapNonFatal(
+                tag = "ValidationFixDialog",
+                hash = hash,
+                onLoadImageBytes = onLoadImageBytes,
+            )
         } else {
             null
         }

@@ -98,6 +98,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.edranor.omnix.backoffice.database.Storefront_inquiry
 import org.edranor.omnix.backoffice.database.Storefront_reservation
+import org.edranor.omnix.backoffice.storefront.domain.BackofficeListingStatus
 import org.edranor.omnix.backoffice.storefront.domain.ReservationStatus
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateOption
 import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
@@ -114,9 +115,9 @@ internal fun isInquiryOnHold(
     inquiry: Storefront_inquiry,
     reservations: List<Storefront_reservation>,
 ): Boolean {
-    return inquiry.status.uppercase() in listOf("CONVERTED", "CONVERTED_TO_HOLD", "RESERVED") ||
+    return InquiryStatus.fromRaw(inquiry.status)?.isConvertedOrReserved == true ||
         reservations.any { res ->
-            res.status.uppercase() in listOf(ReservationStatus.PENDING_PAYMENT.name, "PAID_SOLD") && (
+            ReservationStatus.fromRaw(res.status)?.isActiveOrPaid == true && (
                 res.source_inquiry_id == inquiry.inquiry_id ||
                     (!inquiry.inventory_item_id.isNullOrBlank() && res.inventory_item_id == inquiry.inventory_item_id) ||
                     (!inquiry.sku.isNullOrBlank() && res.sku.equals(inquiry.sku, ignoreCase = true))
@@ -175,7 +176,7 @@ internal fun InquiriesInboxTab(
                     }
                 } else {
                     val activeHold = state.reservations.firstOrNull { res ->
-                        res.status.uppercase() in listOf(ReservationStatus.PENDING_PAYMENT.name, "PAID_SOLD") && (
+                        ReservationStatus.fromRaw(res.status)?.isActiveOrPaid == true && (
                             res.source_inquiry_id == selected.inquiry_id ||
                                 (!selected.inventory_item_id.isNullOrBlank() && res.inventory_item_id == selected.inventory_item_id) ||
                                 (!selected.sku.isNullOrBlank() && res.sku.equals(selected.sku, ignoreCase = true))
@@ -226,18 +227,19 @@ private fun InquiriesFilterBar(
             modifier = Modifier.width(320.dp),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("ALL", "UNREAD", "REPLIED", "RESERVED", "CLOSED").forEach { filter ->
-                val count = when (filter) {
-                    "ALL" -> state.inquiries.size
-                    "UNREAD" -> state.unreadInquiriesCount
-                    "RESERVED" -> state.inquiries.count { isInquiryOnHold(it, state.reservations) }
+            InquiryFilterKey.entries.forEach { filterKey ->
+                val filter = filterKey.name
+                val count = when (filterKey) {
+                    InquiryFilterKey.ALL -> state.inquiries.size
+                    InquiryFilterKey.UNREAD -> state.unreadInquiriesCount
+                    InquiryFilterKey.RESERVED -> state.inquiries.count { isInquiryOnHold(it, state.reservations) }
                     else -> state.inquiries.count { it.status.equals(filter, ignoreCase = true) }
                 }
-                val displayLabel = if (filter == "RESERVED") "ON HOLD" else filter
+                val displayLabel = if (filterKey == InquiryFilterKey.RESERVED) "ON HOLD" else filter
                 FilterChip(
                     label = "$displayLabel ($count)",
                     isSelected = state.inquiryFilter.equals(filter, ignoreCase = true),
-                    hasAlert = filter == "UNREAD" && count > 0,
+                    hasAlert = filterKey == InquiryFilterKey.UNREAD && count > 0,
                     onClick = { viewModel.setInquiryFilter(filter) },
                 )
             }
@@ -252,7 +254,8 @@ private fun InquiryInboxListRow(
     isReserved: Boolean,
     onClick: () -> Unit,
 ) {
-    val isUnread = inquiry.status.equals("UNREAD", ignoreCase = true) && !isReserved
+    val parsedStatus = InquiryStatus.fromRaw(inquiry.status)
+    val isUnread = parsedStatus == InquiryStatus.UNREAD && !isReserved
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -293,7 +296,12 @@ private fun InquiryInboxListRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                StatusBadge(if (isReserved && inquiry.status.uppercase() in listOf("UNREAD", "READ")) "RESERVED" else inquiry.status)
+                val badgeStatus = if (isReserved && InquiryStatus.fromRaw(inquiry.status) in listOf(InquiryStatus.UNREAD, InquiryStatus.READ)) {
+                    BackofficeListingStatus.RESERVED.name
+                } else {
+                    inquiry.status
+                }
+                StatusBadge(badgeStatus)
             }
             Spacer(modifier = Modifier.height(2.dp))
             Row(

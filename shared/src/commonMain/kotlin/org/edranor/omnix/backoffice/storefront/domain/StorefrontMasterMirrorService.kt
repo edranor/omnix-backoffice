@@ -1,5 +1,7 @@
 package org.edranor.omnix.backoffice.storefront.domain
 
+import org.edranor.omnix.backoffice.util.getOrWarn
+
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeListingStatus
 
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
@@ -155,7 +157,8 @@ internal class StorefrontMasterMirrorService(
                 }
                 for (hash in extractCmsImageHashes(activeCfg)) {
                     if (repository.getCmsAssetBytes(hash) == null) {
-                        val bytes = apiClient.fetchImageBytes(baseUrl, hash).getOrNull()
+                        val bytes = apiClient.fetchImageBytes(baseUrl, hash)
+                            .getOrWarn("StorefrontMasterMirror", "Failed to fetch CMS image $hash")
                         if (bytes != null && bytes.isNotEmpty()) {
                             repository.saveCmsAsset(hash = hash, data = bytes)
                         }
@@ -342,7 +345,7 @@ internal class StorefrontMasterMirrorService(
                     maxRetained = maxRetained,
                     includeWarehouseDatabases = includeWarehouse,
                 )
-                val info = res.getOrNull()
+                val info = res.getOrWarn("StorefrontMasterMirror", "Scheduled auto-backup failed")
                 if (info != null && info.isEncrypted) {
                     val topo = controller.classifyDirectoryTopology(customDir.ifBlank { null })
                     if (
@@ -489,7 +492,7 @@ internal class StorefrontMasterMirrorService(
         try {
             val healthRes = apiClient.getHealth(baseUrl, token)
             if (healthRes.isSuccess) {
-                val metrics = healthRes.getOrNull()?.metrics
+                val metrics = healthRes.getOrThrow().metrics
                 if (metrics != null) {
                     if (metrics.integrity.email.status == "error" && metrics.integrity.email.failedCount > lastEmailErrorAlertCount) {
                         lastEmailErrorAlertCount = metrics.integrity.email.failedCount

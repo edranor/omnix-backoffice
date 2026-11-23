@@ -66,8 +66,17 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import org.edranor.omnix.backoffice.theme.OmnixColors
 import org.edranor.omnix.backoffice.theme.OmnixNavy
+import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 import org.edranor.omnix.backoffice.warehouse.WarehouseImageInfo
 import org.jetbrains.compose.resources.decodeToImageBitmap
+
+internal suspend fun loadInventoryImageBitmapNonFatal(
+    tag: String,
+    hash: String,
+    onLoadImageBytes: suspend (String) -> ByteArray?,
+): ImageBitmap? = runCatchingNonFatal(tag, "Failed to load/decode image $hash", null) {
+    onLoadImageBytes(hash)?.decodeToImageBitmap()
+}
 
 @Composable
 internal fun InventoryImageLightboxDialog(
@@ -85,9 +94,11 @@ internal fun InventoryImageLightboxDialog(
 
     LaunchedEffect(currentImage.hash) {
         if (activeBitmap == null) {
-            activeBitmap = runCatching {
-                onLoadImageBytes(currentImage.hash)?.decodeToImageBitmap()
-            }.getOrNull()
+            activeBitmap = loadInventoryImageBitmapNonFatal(
+                tag = "InventoryImageLightboxDialog",
+                hash = currentImage.hash,
+                onLoadImageBytes = onLoadImageBytes,
+            )
         }
     }
 

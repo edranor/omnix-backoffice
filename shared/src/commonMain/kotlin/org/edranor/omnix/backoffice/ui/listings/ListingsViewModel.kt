@@ -505,9 +505,11 @@ class ListingsViewModel(
             val nowStr = BackofficeRepository.currentIsoTimestamp()
             var remoteWarning: String? = null
             val listing = lifecycleCoordinator.transitionToReserved(
-                inventoryItemId = inventoryItemId,
-                timestamp = nowStr,
-                onRemoteWarning = { remoteWarning = it },
+                org.edranor.omnix.backoffice.storefront.domain.TransitionToReservedRequest(
+                    inventoryItemId = inventoryItemId,
+                    timestamp = nowStr,
+                    onRemoteWarning = { remoteWarning = it },
+                ),
             )
 
             warehouseGateway.addProvenanceNote(
@@ -623,9 +625,11 @@ class ListingsViewModel(
             val nowStr = BackofficeRepository.currentIsoTimestamp()
             var remoteWarning: String? = null
             val listing = lifecycleCoordinator.transitionToEnded(
-                inventoryItemId = inventoryItemId,
-                timestamp = nowStr,
-                onRemoteWarning = { remoteWarning = it },
+                org.edranor.omnix.backoffice.storefront.domain.TransitionToEndedRequest(
+                    inventoryItemId = inventoryItemId,
+                    timestamp = nowStr,
+                    onRemoteWarning = { remoteWarning = it },
+                ),
             )
             val displayRef = resolveListingDisplayRef(inventoryItemId, listing)
             repository.logSyncEvent(

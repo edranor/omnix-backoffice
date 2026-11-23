@@ -458,7 +458,7 @@ object OcfArchiveParser {
         for (rawItem in items) {
             val inv = rawItem.inventory
             val status = (inv?.status ?: rawItem.status).trim().uppercase()
-            if (status != "SOLD") continue
+            if (WarehouseItemStatus.fromRaw(status) != WarehouseItemStatus.SOLD) continue
 
             val attrs = rawItem.custom_attributes + (inv?.custom_attributes ?: emptyMap())
             fun attr(vararg keys: String): String? {

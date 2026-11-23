@@ -17,6 +17,8 @@
 
 package org.edranor.omnix.backoffice.ui.dashboard
 
+import org.edranor.omnix.backoffice.util.getOrWarn
+
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeListingStatus
 import org.edranor.omnix.backoffice.storefront.domain.WarehouseItemStatus
 import org.edranor.omnix.backoffice.storefront.domain.ReservationStatus
@@ -152,13 +154,14 @@ class DashboardViewModel(
                 if (!sfUrl.isNullOrBlank() && nowMs - lastHealthCheckMs >= HEALTH_CHECK_TTL_MS) {
                     lastHealthCheckMs = nowMs
                     val healthRes = apiClient.getHealth(sfUrl, sfToken?.ifBlank { null })
+                    val sfHealth = healthRes.getOrWarn("DashboardViewModel", "Storefront health check failed")
                     _uiState.update { current ->
                         current.copy(
                             isDaemonRunning = !daemonPaused,
                             isWarehouseConnected = warehouseAvailable,
                             databaseName = effectiveDbName,
                             isStorefrontConnected = healthRes.isSuccess,
-                            storefrontHealth = healthRes.getOrNull() ?: current.storefrontHealth,
+                            storefrontHealth = sfHealth ?: current.storefrontHealth,
                             backupHealth = bHealth ?: current.backupHealth,
                         )
                     }
@@ -220,7 +223,7 @@ class DashboardViewModel(
                     apiClient.getHealth(sfUrl, sfToken?.ifBlank { null })
                 } else null
                 val sfOnline = healthResult?.isSuccess == true
-                val sfHealth = healthResult?.getOrNull()
+                val sfHealth = healthResult?.getOrWarn("DashboardViewModel", "Storefront health check failed during refresh")
 
                 // Query BackOffice listings
                 val allListings = repository.getAllListings()
@@ -264,12 +267,12 @@ class DashboardViewModel(
                 val allReservations = repository.getAllReservations()
                 val unreadInquiries = allInquiries.count { isInquiryActionableUnread(it, allReservations) }
                 val orderGroups = buildReservationGroups(allReservations)
-                val pendingHolds = orderGroups.count { it.status.equals(ReservationStatus.PENDING_PAYMENT.name, ignoreCase = true) }
-                val needsDispatch = orderGroups.count { it.status.equals("PAID_SOLD", ignoreCase = true) && !it.isDispatched }
+                val pendingHolds = orderGroups.count { it.typedStatus == ReservationStatus.PENDING_PAYMENT }
+                val needsDispatch = orderGroups.count { it.typedStatus == ReservationStatus.PAID_SOLD && !it.isDispatched }
                 val activeOrdersCount = pendingHolds + needsDispatch
 
                 // Events & Sales
-                val localSoldOrdersCount = orderGroups.count { it.status.equals("PAID_SOLD", ignoreCase = true) }
+                val localSoldOrdersCount = orderGroups.count { it.typedStatus == ReservationStatus.PAID_SOLD }
                 val soldOrdersCount = if (localSoldOrdersCount > 0) {
                     localSoldOrdersCount
                 } else {

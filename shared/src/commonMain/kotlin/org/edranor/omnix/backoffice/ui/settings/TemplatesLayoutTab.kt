@@ -66,17 +66,7 @@ internal fun TemplatesLayoutTab(
     var invoiceDraft by remember(state) { mutableStateOf(state.toInvoiceDraft()) }
 
     val saveInvoiceDraft = {
-        viewModel.saveInvoiceSettings(
-            prefix = invoiceDraft.prefix,
-            dueDays = invoiceDraft.dueDaysText.toIntOrNull() ?: 7,
-            vatNumber = invoiceDraft.vatNumber,
-            bankName = invoiceDraft.bankName,
-            accountName = invoiceDraft.accountName,
-            sortCode = invoiceDraft.sortCode,
-            accountNumber = invoiceDraft.accountNumber,
-            iban = invoiceDraft.iban,
-            footerNote = invoiceDraft.footerNote,
-        )
+        viewModel.saveInvoiceSettings(invoiceDraft)
     }
 
     Card(

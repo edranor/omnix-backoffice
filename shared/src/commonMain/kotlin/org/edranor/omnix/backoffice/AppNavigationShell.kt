@@ -140,9 +140,13 @@ internal fun AppNavigationRail(
                 } else {
                     viewModels.fulfillment?.selectTab(1)
                     if (actionableOrdersCount > 0) {
-                        viewModels.fulfillment?.setReservationFilter("ACTIVE")
+                        viewModels.fulfillment?.setReservationFilter(
+                            org.edranor.omnix.backoffice.ui.fulfillment.ReservationFilterKey.ACTIVE.name,
+                        )
                     } else {
-                        viewModels.fulfillment?.setReservationFilter("ALL")
+                        viewModels.fulfillment?.setReservationFilter(
+                            org.edranor.omnix.backoffice.ui.fulfillment.ReservationFilterKey.ALL.name,
+                        )
                     }
                 }
                 viewModels.fulfillment?.syncAndLoad()

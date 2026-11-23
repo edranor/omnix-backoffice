@@ -99,12 +99,14 @@ internal class WarehouseCatalogPushService(
             val displayStatus = if (whItem.status.equals(WarehouseItemStatus.RESERVED.name, ignoreCase = true)) "HELD" else whItem.status
             val nowStr = BackofficeRepository.currentIsoTimestamp()
             lifecycleCoordinator.transitionToEnded(
-                inventoryItemId = listing.inventory_item_id,
-                storefrontListingIdOverride = listing.storefront_listing_id,
-                warehouseStatusOnEnd = null,
-                timestamp = nowStr,
-                baseUrlOverride = baseUrl,
-                tokenOverride = token,
+                TransitionToEndedRequest(
+                    inventoryItemId = listing.inventory_item_id,
+                    storefrontListingIdOverride = listing.storefront_listing_id,
+                    warehouseStatusOnEnd = null,
+                    timestamp = nowStr,
+                    baseUrlOverride = baseUrl,
+                    tokenOverride = token,
+                ),
             )
             repository.logSyncEvent(
                 eventId = "evt_wh_delist_${listing.inventory_item_id}",
@@ -122,13 +124,15 @@ internal class WarehouseCatalogPushService(
         if (currentPrice <= 0.0 && !allowZeroPrice) {
             val nowStr = BackofficeRepository.currentIsoTimestamp()
             lifecycleCoordinator.transitionToEnded(
-                inventoryItemId = listing.inventory_item_id,
-                storefrontListingIdOverride = listing.storefront_listing_id,
-                warehouseStatusOnEnd = WarehouseItemStatus.FOR_SALE_INVALID.name,
-                askingPriceOverride = 0.0,
-                timestamp = nowStr,
-                baseUrlOverride = baseUrl,
-                tokenOverride = token,
+                TransitionToEndedRequest(
+                    inventoryItemId = listing.inventory_item_id,
+                    storefrontListingIdOverride = listing.storefront_listing_id,
+                    warehouseStatusOnEnd = WarehouseItemStatus.FOR_SALE_INVALID.name,
+                    askingPriceOverride = 0.0,
+                    timestamp = nowStr,
+                    baseUrlOverride = baseUrl,
+                    tokenOverride = token,
+                ),
             )
             warehouseGateway.addProvenanceNote(
                 inventoryItemId = listing.inventory_item_id,
@@ -150,12 +154,14 @@ internal class WarehouseCatalogPushService(
         if (whItem.images.isEmpty()) {
             val nowStr = BackofficeRepository.currentIsoTimestamp()
             lifecycleCoordinator.transitionToEnded(
-                inventoryItemId = listing.inventory_item_id,
-                storefrontListingIdOverride = listing.storefront_listing_id,
-                warehouseStatusOnEnd = WarehouseItemStatus.FOR_SALE_INVALID.name,
-                timestamp = nowStr,
-                baseUrlOverride = baseUrl,
-                tokenOverride = token,
+                TransitionToEndedRequest(
+                    inventoryItemId = listing.inventory_item_id,
+                    storefrontListingIdOverride = listing.storefront_listing_id,
+                    warehouseStatusOnEnd = WarehouseItemStatus.FOR_SALE_INVALID.name,
+                    timestamp = nowStr,
+                    baseUrlOverride = baseUrl,
+                    tokenOverride = token,
+                ),
             )
             warehouseGateway.addProvenanceNote(
                 inventoryItemId = listing.inventory_item_id,
@@ -289,39 +295,41 @@ internal class WarehouseCatalogPushService(
             }
             val itemNum = index + 1
             val outcome = lifecycleCoordinator.publishWarehouseItem(
-                item = item,
-                requireCatalogMetadata = true,
-                skipDuplicateInvalidMarking = true,
-                markInvalidOnConnectivityFailure = false,
-                validationNotePrefix = "Auto-publish validation failed",
-                rejectionNotePrefix = "Auto-publish rejected by storefront",
-                baseUrlOverride = baseUrl,
-                tokenOverride = token,
-                eventId = "evt_autopub_${item.inventoryItemId}",
-                eventSummaryBuilder = { _, assignedSku, payloadJson ->
-                    val itemLabel = resolveHumanItemLabel(
-                        item.inventoryItemId,
-                        payloadJson,
-                        assignedSku,
-                    )
-                    "Auto-published item $itemLabel with SKU $assignedSku."
-                },
-                onBeforeUploadImages = { assignedSku, missingCount ->
-                    updateProgress(
-                        "Uploading images to Storefront ($itemNum/$totalCandidates)",
-                        "$assignedSku — $missingCount image(s)",
-                        itemNum,
-                        totalCandidates,
-                    )
-                },
-                onBeforePublish = { assignedSku ->
-                    updateProgress(
-                        "Publishing items to Storefront ($itemNum/$totalCandidates)",
-                        "$assignedSku — ${item.title}",
-                        itemNum,
-                        totalCandidates,
-                    )
-                },
+                PublishWarehouseItemRequest(
+                    item = item,
+                    requireCatalogMetadata = true,
+                    skipDuplicateInvalidMarking = true,
+                    markInvalidOnConnectivityFailure = false,
+                    validationNotePrefix = "Auto-publish validation failed",
+                    rejectionNotePrefix = "Auto-publish rejected by storefront",
+                    baseUrlOverride = baseUrl,
+                    tokenOverride = token,
+                    eventId = "evt_autopub_${item.inventoryItemId}",
+                    eventSummaryBuilder = { _, assignedSku, payloadJson ->
+                        val itemLabel = resolveHumanItemLabel(
+                            item.inventoryItemId,
+                            payloadJson,
+                            assignedSku,
+                        )
+                        "Auto-published item $itemLabel with SKU $assignedSku."
+                    },
+                    onBeforeUploadImages = { assignedSku, missingCount ->
+                        updateProgress(
+                            "Uploading images to Storefront ($itemNum/$totalCandidates)",
+                            "$assignedSku — $missingCount image(s)",
+                            itemNum,
+                            totalCandidates,
+                        )
+                    },
+                    onBeforePublish = { assignedSku ->
+                        updateProgress(
+                            "Publishing items to Storefront ($itemNum/$totalCandidates)",
+                            "$assignedSku — ${item.title}",
+                            itemNum,
+                            totalCandidates,
+                        )
+                    },
+                ),
             )
             when (outcome) {
                 is ListingPublishOutcome.Published -> publishedCount++
