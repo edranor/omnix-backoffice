@@ -121,7 +121,7 @@ class UnifiedOrderAggregator(
                             completed_at = ord.dispatchedAt ?: ord.paidAt ?: ord.updatedAt,
                             notes = notes,
                             source_inquiry_id = null,
-                            dispatched_at = if (isDispatched) (ord.dispatchedAt ?: ord.updatedAt ?: ord.createdAt) else null,
+                            dispatched_at = if (isDispatched) (ord.dispatchedAt ?: ord.updatedAt) else null,
                             tracking_number = ord.trackingNumber,
                             tracking_carrier = null,
                             delivery_method = ord.shippingLabel.takeIf { it.isNotBlank() },

@@ -514,6 +514,8 @@ class ReportsViewModel(
                         isError = false,
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(

@@ -170,6 +170,8 @@ internal class SettingsConnectivityCoordinator(
                     intervalHours = cleanAutoHours,
                     maxRetained = cleanAutoRetained,
                 )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 e.message ?: "Invalid auto-backup folder."
             }

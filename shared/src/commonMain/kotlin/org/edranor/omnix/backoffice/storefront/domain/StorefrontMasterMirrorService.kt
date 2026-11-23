@@ -144,13 +144,13 @@ internal class StorefrontMasterMirrorService(
                 val isRemoteFactoryDefault = remoteCfg.branding.storeName == "Omnix Storefront" &&
                     remoteCfg.aboutPage.bodyMarkdown.isBlank() &&
                     remoteCfg.termsPage.termsMarkdown.isBlank()
-                val isLocalCustomized = existing != null && (
-                    existing.branding.storeName != "Omnix Storefront" ||
-                        existing.aboutPage.bodyMarkdown.isNotBlank() ||
-                        existing.termsPage.termsMarkdown.isNotBlank()
-                    )
-                val activeCfg = if (isRemoteFactoryDefault && isLocalCustomized && existing != null) {
-                    existing
+                val customizedExisting = existing?.takeIf {
+                    it.branding.storeName != "Omnix Storefront" ||
+                        it.aboutPage.bodyMarkdown.isNotBlank() ||
+                        it.termsPage.termsMarkdown.isNotBlank()
+                }
+                val activeCfg = if (isRemoteFactoryDefault && customizedExisting != null) {
+                    customizedExisting
                 } else {
                     repository.saveStorefrontConfigSnapshot(remoteCfg)
                     remoteCfg

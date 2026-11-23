@@ -301,10 +301,10 @@ class StorefrontAndOcfModelsDecompositionTest {
         assertEquals(2, savedCustomers)
         assertEquals(1, savedOrders)
         assertTrue(summary.updatedLocalPages)
-        assertNotNull(mergedConfig)
-        assertEquals("New About", mergedConfig!!.aboutPage.headline)
-        assertEquals("Updated bio", mergedConfig!!.aboutPage.bodyMarkdown)
-        assertEquals("New terms", mergedConfig!!.termsPage.termsMarkdown)
+        val nonNullConfig = assertNotNull(mergedConfig)
+        assertEquals("New About", nonNullConfig.aboutPage.headline)
+        assertEquals("Updated bio", nonNullConfig.aboutPage.bodyMarkdown)
+        assertEquals("New terms", nonNullConfig.termsPage.termsMarkdown)
     }
 
     @Test

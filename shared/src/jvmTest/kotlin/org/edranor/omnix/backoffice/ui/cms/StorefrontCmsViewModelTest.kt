@@ -213,7 +213,7 @@ class StorefrontCmsViewModelTest {
         val initialMeta = extractFirstMarkdownImageMeta(viewModel.uiState.value.aboutMarkdown)
         assertEquals("Initial Caption", initialMeta?.caption)
         assertTrue(initialMeta?.floatRight == true)
-        assertEquals("/api/v1/images/abc123", initialMeta?.url)
+        assertEquals("/api/v1/images/abc123", initialMeta.url)
 
         viewModel.updateAboutPageImageMeta(caption = "Updated Display", floatRight = false)
         assertEquals(
