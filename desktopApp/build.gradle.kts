@@ -7,7 +7,8 @@ plugins {
 }
 
 dependencies {
-    implementation(project(":shared"))
+    implementation(project(":backoffice-core"))
+    implementation(project(":backoffice-ui"))
 
     implementation(compose.desktop.currentOs)
     implementation(libs.kotlinx.coroutinesSwing)

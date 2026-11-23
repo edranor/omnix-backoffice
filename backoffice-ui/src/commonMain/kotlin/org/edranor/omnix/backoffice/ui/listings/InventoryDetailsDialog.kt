@@ -1,0 +1,553 @@
+/*
+ * Copyright (C) 2026 Robert Scott
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package org.edranor.omnix.backoffice.ui.listings
+
+import org.edranor.omnix.backoffice.theme.OmnixColors
+
+import org.edranor.omnix.backoffice.storefront.domain.WarehouseItemStatus
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.Publish
+import androidx.compose.material.icons.outlined.Warning
+import androidx.compose.material.icons.outlined.ZoomIn
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import org.edranor.omnix.backoffice.theme.Dimens
+import org.edranor.omnix.backoffice.theme.OmnixNavy
+import org.edranor.omnix.backoffice.warehouse.WarehouseImageInfo
+import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
+import org.edranor.omnix.backoffice.warehouse.hasFixableValidationIssues
+import org.edranor.omnix.backoffice.warehouse.validationIssues
+import org.jetbrains.compose.resources.decodeToImageBitmap
+
+@Composable
+fun InventoryDetailsDialog(
+    item: WarehouseItemSummary,
+    onClearSystemNotes: (() -> Unit)? = null,
+    onPublish: ((WarehouseItemSummary) -> Unit)? = null,
+    onLoadImageBytes: (suspend (String) -> ByteArray?)? = null,
+    onDismiss: () -> Unit,
+) {
+    val scrollState = rememberScrollState()
+    val orderedImages = remember(item.images) {
+        item.images.sortedByDescending { it.isPrimary }
+    }
+    val primaryImage = orderedImages.firstOrNull()
+    var primaryBitmap by remember(primaryImage?.hash) { mutableStateOf<ImageBitmap?>(null) }
+    var showLightbox by remember { mutableStateOf(false) }
+
+    LaunchedEffect(primaryImage?.hash, onLoadImageBytes) {
+        val hash = primaryImage?.hash
+        primaryBitmap = if (hash != null && onLoadImageBytes != null) {
+            loadInventoryImageBitmapNonFatal(
+                tag = "InventoryDetailsDialog",
+                hash = hash,
+                onLoadImageBytes = onLoadImageBytes,
+            )
+        } else {
+            null
+        }
+    }
+
+    if (showLightbox && orderedImages.isNotEmpty() && onLoadImageBytes != null) {
+        InventoryImageLightboxDialog(
+            itemTitle = item.title,
+            images = orderedImages,
+            initialBitmap = primaryBitmap,
+            onLoadImageBytes = onLoadImageBytes,
+            onDismiss = { showLightbox = false },
+        )
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 8.dp,
+            modifier = Modifier
+                .width(680.dp)
+                .heightIn(max = 680.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(Dimens.paddingLarge),
+            ) {
+                InventoryDetailsHeader(
+                    item = item,
+                    primaryBitmap = primaryBitmap,
+                    imageCount = orderedImages.size,
+                    onOpenLightbox = { showLightbox = true },
+                    onDismiss = onDismiss,
+                )
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = Dimens.paddingMedium))
+
+                InventoryDetailsBody(
+                    item = item,
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(scrollState),
+                )
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = Dimens.paddingMedium))
+
+                InventoryDetailsFooter(
+                    item = item,
+                    onClearSystemNotes = onClearSystemNotes,
+                    onPublish = onPublish,
+                    onDismiss = onDismiss,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InventoryDetailsHeader(
+    item: WarehouseItemSummary,
+    primaryBitmap: ImageBitmap?,
+    imageCount: Int,
+    onOpenLightbox: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(72.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                .border(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    RoundedCornerShape(8.dp),
+                )
+                .then(
+                    if (primaryBitmap != null) {
+                        Modifier.clickable(onClick = onOpenLightbox)
+                    } else {
+                        Modifier
+                    },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (primaryBitmap != null) {
+                Image(
+                    bitmap = primaryBitmap,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(4.dp),
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(3.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color.Black.copy(alpha = 0.55f))
+                        .padding(horizontal = 3.dp, vertical = 2.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ZoomIn,
+                            contentDescription = "Enlarge Image",
+                            tint = Color.White,
+                            modifier = Modifier.size(11.dp),
+                        )
+                        if (imageCount > 1) {
+                            Text(
+                                text = "$imageCount",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                            )
+                        }
+                    }
+                }
+            } else {
+                Icon(
+                    imageVector = Icons.Outlined.Image,
+                    contentDescription = "No Primary Image",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.size(28.dp),
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.width(Dimens.spacingMedium))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Outlined.Inventory2,
+                    contentDescription = null,
+                    tint = OmnixNavy,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(modifier = Modifier.width(Dimens.spacingSmall))
+                Text(
+                    text = "Omnix Inventory Record",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = OmnixNavy,
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = item.title,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(Dimens.spacingSmall))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(Dimens.spacingSmall),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                StatusBadge(label = item.status, containerColor = OmnixNavy.copy(alpha = 0.1f), contentColor = OmnixNavy)
+                item.categoryName?.let { categoryName ->
+                    StatusBadge(label = categoryName, containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                item.countryName?.let { countryName ->
+                    StatusBadge(label = countryName, containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                StatusBadge(
+                    label = "Channel: Direct",
+                    containerColor = OmnixColors.SuccessContainer,
+                    contentColor = OmnixColors.Success,
+                )
+            }
+        }
+
+        IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+            Icon(Icons.Outlined.Close, contentDescription = "Close", modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
+private fun InventoryDetailsBody(
+    item: WarehouseItemSummary,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(Dimens.spacingMedium),
+    ) {
+        val issues = item.validationIssues()
+        if (item.status == WarehouseItemStatus.FOR_SALE_INVALID.name || issues.isNotEmpty()) {
+            DetailSection(title = "Validation Issues") {
+                val displayIssues = if (issues.isNotEmpty()) {
+                    issues
+                } else {
+                    listOf(item.sellerNotes?.takeIf { it.isNotBlank() } ?: "Validation Failed")
+                }
+                displayIssues.forEach { issue ->
+                    Text(
+                        text = "• $issue",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = OmnixColors.Warning,
+                        modifier = Modifier.padding(vertical = 2.dp),
+                    )
+                }
+            }
+        }
+
+        val specTitle = if (!item.categoryName.isNullOrBlank()) "${item.categoryName} Specifications" else "Item Specifications"
+        DetailSection(title = specTitle) {
+            if (!item.countryName.isNullOrBlank() || !item.countryCode.isNullOrBlank()) {
+                DetailRow("Country / Origin", item.countryName ?: item.countryCode ?: "—")
+            }
+            if (!item.categoryName.isNullOrBlank() || !item.categoryCode.isNullOrBlank()) {
+                DetailRow("Category", item.categoryName ?: item.categoryCode ?: "—")
+            }
+            if (item.issueYear != null) {
+                DetailRow("Year / Period", item.issueYear.toString())
+            }
+            if (!item.faceValue.isNullOrBlank() || !item.faceValueInscription.isNullOrBlank()) {
+                DetailRow("Face Value / Denomination", item.faceValue ?: item.faceValueInscription ?: "—")
+            }
+            item.section?.takeIf { it.isNotBlank() }?.let { section ->
+                DetailRow("Section / Series", section)
+            }
+            item.set?.takeIf { it.isNotBlank() }?.let { set ->
+                DetailRow("Set", set)
+            }
+            item.theme?.takeIf { it.isNotBlank() }?.let { theme ->
+                DetailRow("Theme / Subject", theme)
+            }
+            item.additionalText?.takeIf { it.isNotBlank() }?.let { additionalText ->
+                DetailRow("Additional Description", additionalText)
+            }
+        }
+
+        DetailSection(title = "Condition & Grading") {
+            val gradeCode = item.conditionCode ?: item.details["Grade"] ?: "—"
+            DetailRow("Grade Code", gradeCode)
+            item.conditionName?.takeIf { it.isNotBlank() }?.let { conditionName ->
+                DetailRow("Grade Description", conditionName)
+            }
+            if (!item.certificationService.isNullOrBlank() || !item.certificationNumber.isNullOrBlank()) {
+                val cert = listOfNotNull(item.certificationService, item.certificationGrade, item.certificationNumber?.let { "#$it" }).joinToString(" ")
+                DetailRow("Third-Party Certification", cert)
+            }
+        }
+
+        DetailSection(title = "Valuation & Acquisition") {
+            DetailRow("Asking Price", item.askingPrice?.let { "£$it" } ?: "Not set")
+            if (item.purchasePrice != null) {
+                DetailRow("Purchase Cost", "£${item.purchasePrice}")
+            }
+            item.acquisitionDate?.takeIf { it.isNotBlank() }?.let { acquisitionDate ->
+                DetailRow("Acquisition Date", acquisitionDate.take(10))
+            }
+            item.acquiredFrom?.takeIf { it.isNotBlank() }?.let { acquiredFrom ->
+                DetailRow("Acquired From", acquiredFrom)
+            }
+            item.storageLocation?.takeIf { it.isNotBlank() }?.let { storageLocation ->
+                DetailRow("Storage Location", storageLocation)
+            }
+        }
+
+        val filteredDetails = item.details.filterKeys {
+            it !in setOf("sold_price", "buyer_email", "Grade", "Status", "Price", "Images")
+        }
+        if (filteredDetails.isNotEmpty()) {
+            val attrTitle = if (!item.categoryName.isNullOrBlank()) "${item.categoryName} Attributes" else "Catalog Attributes"
+            DetailSection(title = attrTitle) {
+                filteredDetails.forEach { (key, value) ->
+                    DetailRow(key, value)
+                }
+            }
+        }
+
+        val notes = item.sellerNotes ?: item.details["Notes"]
+        if (!notes.isNullOrBlank()) {
+            DetailSection(title = "Provenance & Notes") {
+                Text(
+                    text = notes,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                        .padding(Dimens.paddingSmall),
+                )
+            }
+        }
+
+        DetailSection(title = "Omnix Database Identifiers") {
+            DetailRow("Inventory Item ID", item.inventoryItemId)
+            item.referenceItemId?.takeIf { it.isNotBlank() }?.let { referenceItemId ->
+                DetailRow("Reference Item ID", referenceItemId)
+            }
+            item.sku?.takeIf { it.isNotBlank() }?.let { sku ->
+                DetailRow("Assigned SKU", sku)
+            }
+        }
+    }
+}
+
+@Composable
+private fun InventoryDetailsFooter(
+    item: WarehouseItemSummary,
+    onClearSystemNotes: (() -> Unit)?,
+    onPublish: ((WarehouseItemSummary) -> Unit)?,
+    onDismiss: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Dimens.spacingSmall)) {
+            OutlinedButton(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(8.dp),
+            ) {
+                Text("Close")
+            }
+            if (onClearSystemNotes != null) {
+                OutlinedButton(
+                    onClick = onClearSystemNotes,
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Text("Clear System Notes")
+                }
+            }
+        }
+
+        if (onPublish != null) {
+            Button(
+                onClick = {
+                    onDismiss()
+                    onPublish(item)
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                shape = RoundedCornerShape(8.dp),
+            ) {
+                Icon(Icons.Outlined.Publish, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(Dimens.spacingSmall))
+                val label = if (item.hasFixableValidationIssues()) {
+                    "Fix Validation Issues"
+                } else {
+                    "Publish to Storefront"
+                }
+                Text(label)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun StatusBadge(
+    label: String,
+    containerColor: Color,
+    contentColor: Color,
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(containerColor)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = contentColor,
+        )
+    }
+}
+
+@Composable
+private fun DetailSection(
+    title: String,
+    content: @Composable () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+            .padding(Dimens.paddingSmall),
+    ) {
+        Text(
+            text = title,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = OmnixNavy,
+            modifier = Modifier.padding(bottom = 6.dp),
+        )
+        content()
+    }
+}
+
+@Composable
+private fun DetailRow(
+    label: String,
+    value: String,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = value,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1.4f),
+        )
+    }
+}

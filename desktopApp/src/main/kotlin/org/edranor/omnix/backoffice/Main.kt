@@ -74,7 +74,12 @@ fun main(args: Array<String>) {
     val runHeadless = config.headless || GraphicsEnvironment.isHeadless()
 
     if (runHeadless) {
-        val host = BackofficeServiceHost.start(config.copy(headless = true))
+        val host = try {
+            BackofficeServiceHost.start(config.copy(headless = true, failOnApiPortConflict = true))
+        } catch (e: IllegalStateException) {
+            System.err.println(e.message)
+            exitProcess(1)
+        }
         host.awaitShutdown()
         return
     }
@@ -158,9 +163,7 @@ private fun ApplicationScope.DesktopApplicationShell(
             Separator()
             Item("Exit", onClick = {
                 val snapshot = captureWindowBoundsSnapshot(windowState)
-                host.backgroundScope.launch {
-                    persistWindowBoundsSnapshot(repository, snapshot)
-                }
+                persistWindowBoundsSnapshot(repository, snapshot)
                 host.close()
                 exitApplication()
             })
@@ -171,14 +174,15 @@ private fun ApplicationScope.DesktopApplicationShell(
         visible = isWindowVisible,
         onCloseRequest = {
             val snapshot = captureWindowBoundsSnapshot(windowState)
-            host.backgroundScope.launch {
-                persistWindowBoundsSnapshot(repository, snapshot)
-            }
             when (DaemonLifecyclePolicy.resolveWindowCloseAction(repository)) {
                 WindowCloseAction.MINIMIZE_TO_TRAY -> {
+                    host.backgroundScope.launch {
+                        persistWindowBoundsSnapshot(repository, snapshot)
+                    }
                     isWindowVisible = false
                 }
                 WindowCloseAction.EXIT_APPLICATION -> {
+                    persistWindowBoundsSnapshot(repository, snapshot)
                     host.close()
                     exitApplication()
                 }

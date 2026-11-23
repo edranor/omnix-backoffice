@@ -121,8 +121,10 @@ Built strictly on standard JVM `javax.crypto` / `java.security` APIs (zero nativ
 
 ## Project Structure
 
-- `/desktopApp` — Compose Desktop JVM entry point (`Main.kt`), System Tray integration, startup auto-backup scheduling, single-instance lock, and native packaging configuration (`mainClass = "org.edranor.omnix.backoffice.MainKt"`).
-- `/shared` — SQLDelight database (`BackofficeDatabase.sq`, `BackofficeDatabaseFactory.jvm.kt`), `BackofficeRepository`, `SqliteWarehouseGateway`, `SqliteDatabaseBackupManager`, `OmnixBackupCrypto`, `FilesystemPermissionHardener`, `StorefrontApiClient`, `StorefrontSyncOrchestrator`, `PdfOrderSlipPrinter`, `ShopDataExporter`, and all Compose Multiplatform UI screens/ViewModels.
+- `/backoffice-core` — Compose-free core engine: SQLDelight database (`BackofficeDatabase.sq`, `BackofficeDatabaseFactory.jvm.kt`), `BackofficeRepository`, `SqliteWarehouseGateway`, `SqliteDatabaseBackupManager`, `OmnixBackupCrypto`, `FilesystemPermissionHardener`, `StorefrontApiClient`, `StorefrontSyncOrchestrator`, `BackofficeServiceHost`, `BackofficeLocalApiServer`, `PdfOrderSlipPrinter`, and `ShopDataExporter`.
+- `/backoffice-ui` — Compose Multiplatform UI screens, ViewModels, `BackofficeAppSession`, design tokens, and Compose resources (`App.kt`, `AppNavigationShell.kt`).
+- `/backoffice-daemon` — Headless JVM daemon entrypoint (`HeadlessMain.kt`) depending solely on `:backoffice-core` (zero Compose dependencies) for NAS, Docker, and systemd deployments.
+- `/desktopApp` — Compose Desktop JVM entry point (`Main.kt`), System Tray integration, single-instance lock, and native packaging configuration (`mainClass = "org.edranor.omnix.backoffice.MainKt"`).
 
 ---
 
@@ -135,11 +137,14 @@ Built strictly on standard JVM `javax.crypto` / `java.security` APIs (zero nativ
 # Run minimized in background system tray (--daemon)
 ./gradlew :desktopApp:run --args="--daemon"
 
+# Run pure headless daemon (no Compose/UI)
+./gradlew :backoffice-daemon:run
+
 # Package native OS installer (.deb, .dmg, or .msi)
 ./gradlew :desktopApp:packageDistributionForCurrentOS
 
-# Run all shared JVM unit tests (backup crypto, topology, restore, warehouse gateway, sync, ViewModels, PDF)
-./gradlew :shared:jvmTest
+# Run all unit tests across core, UI, and daemon modules
+./gradlew check
 
 # Compile desktop JVM target
 ./gradlew :desktopApp:compileKotlin
