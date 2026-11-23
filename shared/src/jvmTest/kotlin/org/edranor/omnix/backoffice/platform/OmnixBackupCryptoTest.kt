@@ -85,14 +85,16 @@ class OmnixBackupCryptoTest {
 
         val singleOut = File(tempDir, "single.omnixbak")
         OmnixBackupCrypto.writeEncryptedArchive(
-            backofficeDbFile = boFile,
-            warehouseDbFiles = emptyList(),
-            outputFile = singleOut,
-            encryptionConfig = cfg,
-            listingCount = 42L,
-            customerCount = 9L,
-            orderCount = 15L,
-            assetCount = 3L,
+            OmnixBackupCrypto.EncryptedArchiveWriteRequest(
+                backofficeDbFile = boFile,
+                warehouseDbFiles = emptyList(),
+                outputFile = singleOut,
+                encryptionConfig = cfg,
+                listingCount = 42L,
+                customerCount = 9L,
+                orderCount = 15L,
+                assetCount = 3L,
+            ),
         )
         assertTrue(OmnixBackupCrypto.isOmnixBakFile(singleOut))
         val singleHdr = OmnixBackupCrypto.inspectEnvelopeHeader(singleOut)
@@ -105,14 +107,16 @@ class OmnixBackupCryptoTest {
 
         val suiteOut = File(tempDir, "suite.omnixbak")
         OmnixBackupCrypto.writeEncryptedArchive(
-            backofficeDbFile = boFile,
-            warehouseDbFiles = listOf(coinsFile, stampsFile),
-            outputFile = suiteOut,
-            encryptionConfig = cfg,
-            listingCount = 42L,
-            customerCount = 9L,
-            orderCount = 15L,
-            assetCount = 3L,
+            OmnixBackupCrypto.EncryptedArchiveWriteRequest(
+                backofficeDbFile = boFile,
+                warehouseDbFiles = listOf(coinsFile, stampsFile),
+                outputFile = suiteOut,
+                encryptionConfig = cfg,
+                listingCount = 42L,
+                customerCount = 9L,
+                orderCount = 15L,
+                assetCount = 3L,
+            ),
         )
         val suiteHdr = OmnixBackupCrypto.inspectEnvelopeHeader(suiteOut)
         assertEquals("FULL_SUITE", suiteHdr.bundleType)
@@ -141,14 +145,16 @@ class OmnixBackupCryptoTest {
         val boFile = File(tempDir, "backoffice.db").apply { writeBytes(ByteArray(8192) { it.toByte() }) }
         val archive = File(tempDir, "protected.omnixbak")
         OmnixBackupCrypto.writeEncryptedArchive(
-            backofficeDbFile = boFile,
-            warehouseDbFiles = emptyList(),
-            outputFile = archive,
-            encryptionConfig = cfg,
-            listingCount = 1L,
-            customerCount = 1L,
-            orderCount = 1L,
-            assetCount = 0L,
+            OmnixBackupCrypto.EncryptedArchiveWriteRequest(
+                backofficeDbFile = boFile,
+                warehouseDbFiles = emptyList(),
+                outputFile = archive,
+                encryptionConfig = cfg,
+                listingCount = 1L,
+                customerCount = 1L,
+                orderCount = 1L,
+                assetCount = 0L,
+            ),
         )
 
         assertFailsWith<IllegalArgumentException> {

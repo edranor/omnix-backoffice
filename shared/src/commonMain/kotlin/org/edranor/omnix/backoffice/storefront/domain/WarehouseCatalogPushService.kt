@@ -213,9 +213,11 @@ internal class WarehouseCatalogPushService(
             ?: whItem.purchasePrice
         val updatedPayload = StorefrontPayloadBuilder.buildListingPayload(
             item = whItem,
-            sku = listing.sku,
-            targetChannel = listing.target_channel,
-            askingPrice = effectiveAskingPrice,
+            options = StorefrontPayloadBuilder.ListingPayloadOptions(
+                sku = listing.sku,
+                targetChannel = listing.target_channel,
+                askingPrice = effectiveAskingPrice,
+            ),
         ).copy(
             storefrontListingId = listing.storefront_listing_id,
             status = listing.listing_status,

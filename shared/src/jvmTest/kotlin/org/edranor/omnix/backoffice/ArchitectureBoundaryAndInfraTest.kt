@@ -460,4 +460,45 @@ class ArchitectureBoundaryAndInfraTest {
             "Use Result.getOrWarn(...) or Result.getOrThrow() inside checked isSuccess branches instead of silent .getOrNull():\n${offending.joinToString("\n")}",
         )
     }
+
+    @Test
+    fun `production functions stay below 10 parameters using parameter objects`() {
+        val sharedRoot = listOf(File("src"), File("shared/src"))
+            .firstOrNull { it.exists() && it.isDirectory }
+            ?: error("Could not locate shared/src directory from ${File("").absolutePath}")
+
+        val funSigRegex = Regex("""(?:^|\n)\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:private|internal|public|override|suspend|actual|expect)\s+)*fun\s+([A-Za-z0-9_]+)\s*\(([^)]+)\)""")
+        val offending = mutableListOf<String>()
+
+        listOf("commonMain", "jvmMain").forEach { sourceSet ->
+            File(sharedRoot, sourceSet).walkTopDown()
+                .filter { it.isFile && it.extension == "kt" }
+                .forEach { file ->
+                    val text = file.readText()
+                    funSigRegex.findAll(text).forEach { match ->
+                        val name = match.groupValues[1]
+                        val params = match.groupValues[2]
+                        var depth = 0
+                        var commas = 0
+                        for (ch in params) {
+                            when (ch) {
+                                '(', '<', '[' -> depth++
+                                ')', '>', ']' -> depth--
+                                ',' -> if (depth == 0) commas++
+                            }
+                        }
+                        val paramCount = commas + 1
+                        if (paramCount >= 10) {
+                            val line = text.substring(0, match.range.first).count { it == '\n' } + 1
+                            offending += "${file.relativeTo(sharedRoot).path}:$line fun $name ($paramCount params)"
+                        }
+                    }
+                }
+        }
+
+        assertTrue(
+            offending.isEmpty(),
+            "Functions with >= 10 parameters should use a parameter object:\n${offending.joinToString("\n")}",
+        )
+    }
 }

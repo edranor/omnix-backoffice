@@ -257,17 +257,22 @@ object OmnixBackupCrypto {
         encryptLocalSnapshots = encryptLocalSnapshots,
     )
 
-    fun writeEncryptedArchive(
-        backofficeDbFile: File,
-        warehouseDbFiles: List<File>,
-        outputFile: File,
-        encryptionConfig: BackupEncryptionConfig,
-        listingCount: Long,
-        customerCount: Long,
-        orderCount: Long,
-        assetCount: Long,
-        appVersion: String = "1.0.0",
-    ) {
+    data class EncryptedArchiveWriteRequest(
+        val backofficeDbFile: File,
+        val warehouseDbFiles: List<File>,
+        val outputFile: File,
+        val encryptionConfig: BackupEncryptionConfig,
+        val listingCount: Long,
+        val customerCount: Long,
+        val orderCount: Long,
+        val assetCount: Long,
+        val appVersion: String = "1.0.0",
+    )
+
+    fun writeEncryptedArchive(request: EncryptedArchiveWriteRequest) {
+        val outputFile = request.outputFile
+        val warehouseDbFiles = request.warehouseDbFiles
+        val encryptionConfig = request.encryptionConfig
         val parent = outputFile.parentFile ?: File(".")
         parent.mkdirs()
         val tempZip = File(parent, ".${outputFile.name}.zip-${System.currentTimeMillis()}")
@@ -279,7 +284,7 @@ object OmnixBackupCrypto {
         try {
             val bundleType = if (warehouseDbFiles.isNotEmpty()) "FULL_SUITE" else "BACKOFFICE_ONLY"
             OmnixBackupZipPackager.writeSuiteZip(
-                backofficeDbFile = backofficeDbFile,
+                backofficeDbFile = request.backofficeDbFile,
                 warehouseDbFiles = warehouseDbFiles,
                 outputZipFile = tempZip,
                 bundleType = bundleType,
@@ -295,12 +300,12 @@ object OmnixBackupCrypto {
             val header = OmnixBakHeader(
                 version = 1,
                 createdAt = Instant.now().toString(),
-                appVersion = appVersion,
+                appVersion = request.appVersion,
                 bundleType = bundleType,
-                listingCount = listingCount,
-                customerCount = customerCount,
-                orderCount = orderCount,
-                assetCount = assetCount,
+                listingCount = request.listingCount,
+                customerCount = request.customerCount,
+                orderCount = request.orderCount,
+                assetCount = request.assetCount,
                 warehouseDbNames = warehouseDbFiles.map { it.name },
                 keyFingerprint = encryptionConfig.keyFingerprint,
                 kdfSalt = encryptionConfig.kdfSaltBase64,

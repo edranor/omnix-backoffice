@@ -1835,17 +1835,19 @@ class DecompositionRegressionTest {
         assertEquals(listOf("france", "United Kingdom", "Various"), countries)
 
         val evalFixed = org.edranor.omnix.backoffice.ui.listings.evaluateValidationFixInputs(
-            isTitleError = true,
-            titleInput = "1902 Florin",
-            isCountryError = true,
-            countryInput = "United Kingdom",
-            isYearError = true,
-            yearInput = "1902",
-            isDenomError = false,
-            faceValueInput = "2 Shillings",
-            isPriceError = true,
-            priceInput = "",
-            allowZeroPrice = true,
+            org.edranor.omnix.backoffice.ui.listings.ValidationFixInputs(
+                isTitleError = true,
+                titleInput = "1902 Florin",
+                isCountryError = true,
+                countryInput = "United Kingdom",
+                isYearError = true,
+                yearInput = "1902",
+                isDenomError = false,
+                faceValueInput = "2 Shillings",
+                isPriceError = true,
+                priceInput = "",
+                allowZeroPrice = true,
+            ),
         )
         assertTrue(evalFixed.hasAnyEdit)
         assertTrue(evalFixed.allErrorsResolved)

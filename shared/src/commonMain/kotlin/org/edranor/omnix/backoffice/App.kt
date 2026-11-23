@@ -112,6 +112,17 @@ enum class AppNavigationDestination {
     SETTINGS,
 }
 
+data class AppDependencies(
+    val repository: BackofficeRepository? = null,
+    val warehouseGateway: WarehouseGateway? = null,
+    val apiClient: StorefrontApiClient? = null,
+    val orchestrator: StorefrontSyncOrchestrator? = null,
+    val documentPrinter: DocumentPrinter? = null,
+    val autostartController: BackgroundServiceController? = null,
+    val filePicker: PlatformFilePicker? = null,
+    val backupController: DatabaseBackupController? = null,
+)
+
 internal data class AppViewModels(
     val dashboard: DashboardViewModel?,
     val listings: ListingsViewModel?,
@@ -124,14 +135,15 @@ internal data class AppViewModels(
 
 @Composable
 private fun rememberAppViewModels(
-    repository: BackofficeRepository?,
-    warehouseGateway: WarehouseGateway?,
-    apiClient: StorefrontApiClient?,
-    orchestrator: StorefrontSyncOrchestrator?,
-    documentPrinter: DocumentPrinter?,
-    autostartController: BackgroundServiceController?,
-    backupController: DatabaseBackupController?,
+    dependencies: AppDependencies,
 ): AppViewModels {
+    val repository = dependencies.repository
+    val warehouseGateway = dependencies.warehouseGateway
+    val apiClient = dependencies.apiClient
+    val orchestrator = dependencies.orchestrator
+    val documentPrinter = dependencies.documentPrinter
+    val autostartController = dependencies.autostartController
+    val backupController = dependencies.backupController
     val dashboardViewModel = remember(repository, warehouseGateway, apiClient, orchestrator, backupController) {
         if (repository != null && warehouseGateway != null && apiClient != null && orchestrator != null) {
             DashboardViewModel(repository, warehouseGateway, apiClient, orchestrator, backupController)
@@ -197,27 +209,13 @@ private fun rememberAppViewModels(
 
 @Composable
 fun App(
-    repository: BackofficeRepository? = null,
-    warehouseGateway: WarehouseGateway? = null,
-    apiClient: StorefrontApiClient? = null,
-    orchestrator: StorefrontSyncOrchestrator? = null,
-    documentPrinter: DocumentPrinter? = null,
-    autostartController: BackgroundServiceController? = null,
-    filePicker: PlatformFilePicker? = null,
-    backupController: DatabaseBackupController? = null,
+    dependencies: AppDependencies = AppDependencies(),
     isWindowVisible: Boolean = true,
 ) {
     OmnixBackofficeTheme {
         var currentDestination by remember { mutableStateOf(AppNavigationDestination.DASHBOARD) }
-        val viewModels = rememberAppViewModels(
-            repository = repository,
-            warehouseGateway = warehouseGateway,
-            apiClient = apiClient,
-            orchestrator = orchestrator,
-            documentPrinter = documentPrinter,
-            autostartController = autostartController,
-            backupController = backupController,
-        )
+        val viewModels = rememberAppViewModels(dependencies)
+        val orchestrator = dependencies.orchestrator
 
         androidx.compose.runtime.LaunchedEffect(orchestrator, viewModels.dashboard, viewModels.fulfillment, viewModels.listings, viewModels.customers) {
             orchestrator?.syncGeneration?.collect { gen ->
@@ -260,7 +258,7 @@ fun App(
                     AppWorkspaceContent(
                         currentDestination = currentDestination,
                         viewModels = viewModels,
-                        filePicker = filePicker,
+                        filePicker = dependencies.filePicker,
                         onSelectDestination = { currentDestination = it },
                     )
                 }

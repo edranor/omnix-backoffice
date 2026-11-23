@@ -50,19 +50,26 @@ object StorefrontPayloadBuilder {
         "raw_condition_grade",
     )
 
+    data class ListingPayloadOptions(
+        val sku: String? = null,
+        val targetChannel: String = ChannelPolicy.DIRECT_CHANNEL,
+        val askingPrice: Double? = null,
+        val currency: String = "GBP",
+        val allowBestOffer: Boolean = false,
+        val autoAcceptPrice: Double? = null,
+        val minimumOfferPrice: Double? = null,
+        val titleOverride: String? = null,
+        val sellerNotes: String? = null,
+    )
+
     fun buildListingPayload(
         item: WarehouseItemSummary,
-        sku: String? = item.sku,
-        targetChannel: String = ChannelPolicy.DIRECT_CHANNEL,
-        askingPrice: Double? = item.askingPrice ?: item.purchasePrice,
-        currency: String = "GBP",
-        allowBestOffer: Boolean = false,
-        autoAcceptPrice: Double? = null,
-        minimumOfferPrice: Double? = null,
-        titleOverride: String? = null,
-        sellerNotes: String? = item.sellerNotes,
+        options: ListingPayloadOptions = ListingPayloadOptions(),
     ): ListingPayload {
-        val effectiveChannel = ChannelPolicy.normalizeChannel(targetChannel).lowercase()
+        val effectiveSku = options.sku ?: item.sku
+        val effectiveAskingPrice = options.askingPrice ?: item.askingPrice ?: item.purchasePrice
+        val effectiveSellerNotes = options.sellerNotes ?: item.sellerNotes
+        val effectiveChannel = ChannelPolicy.normalizeChannel(options.targetChannel).lowercase()
 
         val imageHashes = item.images.mapIndexed { index, img ->
             val role = when {
@@ -78,14 +85,14 @@ object StorefrontPayloadBuilder {
         }
 
         val pricing = ListingPricing(
-            askingPrice = askingPrice,
-            currency = currency,
-            listingFormat = if (allowBestOffer) ListingFormat.BEST_OFFER else ListingFormat.FIXED_PRICE,
-            bestOffer = if (allowBestOffer) {
+            askingPrice = effectiveAskingPrice,
+            currency = options.currency,
+            listingFormat = if (options.allowBestOffer) ListingFormat.BEST_OFFER else ListingFormat.FIXED_PRICE,
+            bestOffer = if (options.allowBestOffer) {
                 BestOfferConfig(
                     enabled = true,
-                    autoAcceptPrice = autoAcceptPrice,
-                    minimumOfferPrice = minimumOfferPrice,
+                    autoAcceptPrice = options.autoAcceptPrice,
+                    minimumOfferPrice = options.minimumOfferPrice,
                 )
             } else null,
         )
@@ -105,7 +112,7 @@ object StorefrontPayloadBuilder {
             }
 
         val itemDetails = ListingItemDetails(
-            title = titleOverride?.takeIf { it.isNotBlank() } ?: item.title,
+            title = options.titleOverride?.takeIf { it.isNotBlank() } ?: item.title,
             categoryCode = item.categoryCode?.uppercase(),
             countryCode = item.countryCode,
             countryName = item.countryName,
@@ -116,12 +123,12 @@ object StorefrontPayloadBuilder {
             faceValue = item.faceValue,
             faceValueInscription = item.faceValueInscription,
             additionalText = item.additionalText,
-            sku = sku,
+            sku = effectiveSku,
             conditionCode = item.conditionCode,
             conditionName = item.conditionName,
             certification = certification,
             attributes = filteredAttributes,
-            sellerNotes = sellerNotes,
+            sellerNotes = effectiveSellerNotes,
             imageHashes = imageHashes,
         )
 
@@ -130,7 +137,7 @@ object StorefrontPayloadBuilder {
             targetChannel = effectiveChannel,
             pricing = pricing,
             item = itemDetails,
-            sku = sku,
+            sku = effectiveSku,
             storefrontListingId = item.storefrontListingId,
         )
     }

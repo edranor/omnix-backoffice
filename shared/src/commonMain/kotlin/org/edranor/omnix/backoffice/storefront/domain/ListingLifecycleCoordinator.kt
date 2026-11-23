@@ -154,9 +154,11 @@ class ListingLifecycleCoordinator(
             val resolvedChannel = ChannelPolicy.resolveForItem(item).effectiveChannel
             val payload = StorefrontPayloadBuilder.buildListingPayload(
                 item = item,
-                sku = assignedSku,
-                targetChannel = resolvedChannel,
-                askingPrice = effectiveAskingPrice,
+                options = StorefrontPayloadBuilder.ListingPayloadOptions(
+                    sku = assignedSku,
+                    targetChannel = resolvedChannel,
+                    askingPrice = effectiveAskingPrice,
+                ),
             )
 
             executePublishAndPersist(

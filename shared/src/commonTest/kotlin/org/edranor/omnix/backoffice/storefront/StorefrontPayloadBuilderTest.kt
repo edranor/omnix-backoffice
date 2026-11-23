@@ -66,9 +66,11 @@ class StorefrontPayloadBuilderTest {
 
         val payload = StorefrontPayloadBuilder.buildListingPayload(
             item = item,
-            sku = "COIN-10001",
-            targetChannel = "DIRECT",
-            askingPrice = 495.0,
+            options = StorefrontPayloadBuilder.ListingPayloadOptions(
+                sku = "COIN-10001",
+                targetChannel = "DIRECT",
+                askingPrice = 495.0,
+            ),
         )
 
         assertEquals("item_1902_sov", payload.inventoryItemId)
@@ -116,9 +118,11 @@ class StorefrontPayloadBuilderTest {
 
         val payload = StorefrontPayloadBuilder.buildListingPayload(
             item = item,
-            allowBestOffer = true,
-            autoAcceptPrice = 90.0,
-            minimumOfferPrice = 75.0,
+            options = StorefrontPayloadBuilder.ListingPayloadOptions(
+                allowBestOffer = true,
+                autoAcceptPrice = 90.0,
+                minimumOfferPrice = 75.0,
+            ),
         )
 
         assertEquals(ListingFormat.BEST_OFFER, payload.pricing.listingFormat)
@@ -141,7 +145,7 @@ class StorefrontPayloadBuilderTest {
 
         val payload = StorefrontPayloadBuilder.buildListingPayload(
             item = cubanItem,
-            targetChannel = "EBAY",
+            options = StorefrontPayloadBuilder.ListingPayloadOptions(targetChannel = "EBAY"),
         )
 
         assertEquals("direct", payload.targetChannel)
@@ -160,13 +164,13 @@ class StorefrontPayloadBuilderTest {
 
         val ebayPayload = StorefrontPayloadBuilder.buildListingPayload(
             item = britishItem,
-            targetChannel = "EBAY",
+            options = StorefrontPayloadBuilder.ListingPayloadOptions(targetChannel = "EBAY"),
         )
         assertEquals("direct", ebayPayload.targetChannel)
 
         val colnectPayload = StorefrontPayloadBuilder.buildListingPayload(
             item = britishItem,
-            targetChannel = "COLNECT",
+            options = StorefrontPayloadBuilder.ListingPayloadOptions(targetChannel = "COLNECT"),
         )
         assertEquals("direct", colnectPayload.targetChannel)
     }

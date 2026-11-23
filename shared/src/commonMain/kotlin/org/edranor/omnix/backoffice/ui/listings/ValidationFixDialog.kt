@@ -108,36 +108,42 @@ internal data class ValidationFixEvaluation(
     val allErrorsResolved: Boolean,
 )
 
+internal data class ValidationFixInputs(
+    val isTitleError: Boolean,
+    val titleInput: String,
+    val isCountryError: Boolean,
+    val countryInput: String,
+    val isYearError: Boolean,
+    val yearInput: String,
+    val isDenomError: Boolean,
+    val faceValueInput: String,
+    val isPriceError: Boolean,
+    val priceInput: String,
+    val allowZeroPrice: Boolean,
+)
+
 internal fun evaluateValidationFixInputs(
-    isTitleError: Boolean,
-    titleInput: String,
-    isCountryError: Boolean,
-    countryInput: String,
-    isYearError: Boolean,
-    yearInput: String,
-    isDenomError: Boolean,
-    faceValueInput: String,
-    isPriceError: Boolean,
-    priceInput: String,
-    allowZeroPrice: Boolean,
+    inputs: ValidationFixInputs,
 ): ValidationFixEvaluation {
-    val validTitleFixed = isTitleError && titleInput.trim().isNotBlank() && !titleInput.trim().equals("Untitled Item", ignoreCase = true)
-    val validCountryFixed = isCountryError &&
-        countryInput.trim().isNotBlank() &&
-        !countryInput.trim().equals("Unknown Country", ignoreCase = true) &&
-        !countryInput.trim().equals("Unknown", ignoreCase = true)
-    val parsedYear = yearInput.trim().toLongOrNull()
-    val validYearFixed = isYearError && parsedYear != null && parsedYear in 1000L..9999L
-    val validDenomFixed = isDenomError && faceValueInput.trim().isNotBlank()
-    val parsedPrice = priceInput.trim().toDoubleOrNull()
-    val validPriceFixed = isPriceError && parsedPrice != null && parsedPrice > 0.0
+    val validTitleFixed = inputs.isTitleError &&
+        inputs.titleInput.trim().isNotBlank() &&
+        !inputs.titleInput.trim().equals("Untitled Item", ignoreCase = true)
+    val validCountryFixed = inputs.isCountryError &&
+        inputs.countryInput.trim().isNotBlank() &&
+        !inputs.countryInput.trim().equals("Unknown Country", ignoreCase = true) &&
+        !inputs.countryInput.trim().equals("Unknown", ignoreCase = true)
+    val parsedYear = inputs.yearInput.trim().toLongOrNull()
+    val validYearFixed = inputs.isYearError && parsedYear != null && parsedYear in 1000L..9999L
+    val validDenomFixed = inputs.isDenomError && inputs.faceValueInput.trim().isNotBlank()
+    val parsedPrice = inputs.priceInput.trim().toDoubleOrNull()
+    val validPriceFixed = inputs.isPriceError && parsedPrice != null && parsedPrice > 0.0
     val hasAnyEdit = validTitleFixed || validCountryFixed || validYearFixed || validDenomFixed || validPriceFixed
     val allErrorsResolved =
-        (!isTitleError || validTitleFixed) &&
-            (!isCountryError || validCountryFixed) &&
-            (!isYearError || validYearFixed) &&
-            (!isDenomError || validDenomFixed) &&
-            (!isPriceError || validPriceFixed || allowZeroPrice)
+        (!inputs.isTitleError || validTitleFixed) &&
+            (!inputs.isCountryError || validCountryFixed) &&
+            (!inputs.isYearError || validYearFixed) &&
+            (!inputs.isDenomError || validDenomFixed) &&
+            (!inputs.isPriceError || validPriceFixed || inputs.allowZeroPrice)
     return ValidationFixEvaluation(
         validTitleFixed = validTitleFixed,
         validCountryFixed = validCountryFixed,
@@ -223,17 +229,19 @@ fun ValidationFixDialog(
     }
 
     val eval = evaluateValidationFixInputs(
-        isTitleError = isTitleError,
-        titleInput = titleInput,
-        isCountryError = isCountryError,
-        countryInput = countryInput,
-        isYearError = isYearError,
-        yearInput = yearInput,
-        isDenomError = isDenomError,
-        faceValueInput = faceValueInput,
-        isPriceError = isPriceError,
-        priceInput = priceInput,
-        allowZeroPrice = allowZeroPrice,
+        ValidationFixInputs(
+            isTitleError = isTitleError,
+            titleInput = titleInput,
+            isCountryError = isCountryError,
+            countryInput = countryInput,
+            isYearError = isYearError,
+            yearInput = yearInput,
+            isDenomError = isDenomError,
+            faceValueInput = faceValueInput,
+            isPriceError = isPriceError,
+            priceInput = priceInput,
+            allowZeroPrice = allowZeroPrice,
+        ),
     )
 
     fun buildFixPayload(): WarehouseValidationFix =

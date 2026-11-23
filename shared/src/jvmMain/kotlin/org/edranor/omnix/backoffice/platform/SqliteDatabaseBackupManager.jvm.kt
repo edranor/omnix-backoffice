@@ -483,14 +483,16 @@ class SqliteDatabaseBackupManager(
                 val activeEncCfg = encCfg
                     ?: return Result.failure(IllegalStateException("Backup encryption is not configured."))
                 OmnixBackupCrypto.writeEncryptedArchive(
-                    backofficeDbFile = boSnapshot,
-                    warehouseDbFiles = warehouseSnapshots,
-                    outputFile = destFile,
-                    encryptionConfig = activeEncCfg,
-                    listingCount = boValidation.listingCount,
-                    customerCount = boValidation.customerCount,
-                    orderCount = boValidation.orderCount,
-                    assetCount = boValidation.assetCount,
+                    OmnixBackupCrypto.EncryptedArchiveWriteRequest(
+                        backofficeDbFile = boSnapshot,
+                        warehouseDbFiles = warehouseSnapshots,
+                        outputFile = destFile,
+                        encryptionConfig = activeEncCfg,
+                        listingCount = boValidation.listingCount,
+                        customerCount = boValidation.customerCount,
+                        orderCount = boValidation.orderCount,
+                        assetCount = boValidation.assetCount,
+                    ),
                 )
             } else {
                 OmnixBackupCrypto.writePlainSuiteZip(

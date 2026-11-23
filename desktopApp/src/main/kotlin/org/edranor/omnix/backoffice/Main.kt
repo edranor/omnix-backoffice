@@ -311,14 +311,16 @@ fun main(args: Array<String>) {
                 window.minimumSize = Dimension(1080, 700)
             }
             App(
-                repository = repository,
-                warehouseGateway = warehouseGateway,
-                apiClient = apiClient,
-                orchestrator = orchestrator,
-                documentPrinter = documentPrinter,
-                autostartController = autostartManager,
-                filePicker = filePicker,
-                backupController = backupManager,
+                dependencies = AppDependencies(
+                    repository = repository,
+                    warehouseGateway = warehouseGateway,
+                    apiClient = apiClient,
+                    orchestrator = orchestrator,
+                    documentPrinter = documentPrinter,
+                    autostartController = autostartManager,
+                    filePicker = filePicker,
+                    backupController = backupManager,
+                ),
                 isWindowVisible = isWindowVisible,
             )
         }

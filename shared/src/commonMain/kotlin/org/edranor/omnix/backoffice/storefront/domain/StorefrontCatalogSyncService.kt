@@ -138,16 +138,18 @@ internal class StorefrontCatalogSyncService(
                 }
 
                 val normalizedPayload = buildNormalizedRemotePayload(
-                    itemId = itemId,
-                    remote = remote,
-                    existing = existing,
-                    whItem = whItem,
-                    sku = sku,
-                    channel = channel,
-                    status = status,
-                    price = price,
-                    title = title,
-                    sellerNotes = sellerNotes,
+                    RemoteListingNormalizationRequest(
+                        itemId = itemId,
+                        remote = remote,
+                        existing = existing,
+                        whItem = whItem,
+                        sku = sku,
+                        channel = channel,
+                        status = status,
+                        price = price,
+                        title = title,
+                        sellerNotes = sellerNotes,
+                    ),
                 )
                 val normalizedPayloadJson = json.encodeToString(ListingPayload.serializer(), normalizedPayload)
 
@@ -203,64 +205,70 @@ internal class StorefrontCatalogSyncService(
     private fun normalizeRemoteListingStatus(rawStatusInput: String, hasNoImages: Boolean): String =
         BackofficeListingStatus.normalizeRemote(rawStatusInput, hasNoImages).name
 
+    private data class RemoteListingNormalizationRequest(
+        val itemId: String,
+        val remote: StorefrontRemoteListing,
+        val existing: Storefront_listing?,
+        val whItem: WarehouseItemSummary?,
+        val sku: String,
+        val channel: String,
+        val status: String,
+        val price: Double?,
+        val title: String?,
+        val sellerNotes: String?,
+    )
+
     private fun buildNormalizedRemotePayload(
-        itemId: String,
-        remote: StorefrontRemoteListing,
-        existing: Storefront_listing?,
-        whItem: WarehouseItemSummary?,
-        sku: String,
-        channel: String,
-        status: String,
-        price: Double?,
-        title: String?,
-        sellerNotes: String?,
+        request: RemoteListingNormalizationRequest,
     ): ListingPayload {
-        if (whItem != null) {
+        if (request.whItem != null) {
             return StorefrontPayloadBuilder.buildListingPayload(
-                item = whItem,
-                sku = sku,
-                targetChannel = channel,
-                askingPrice = price ?: 0.0,
+                item = request.whItem,
+                options = StorefrontPayloadBuilder.ListingPayloadOptions(
+                    sku = request.sku,
+                    targetChannel = request.channel,
+                    askingPrice = request.price ?: 0.0,
+                ),
             ).copy(
-                storefrontListingId = remote.storefrontListingId,
-                status = status,
+                storefrontListingId = request.remote.storefrontListingId,
+                status = request.status,
             )
         }
-        val existingPayload = existing?.payload_json
+        val existingPayload = request.existing?.payload_json
             ?.takeIf { it.isNotBlank() && it != "{}" }
             ?.let { raw ->
-                runCatchingNonFatal("StorefrontCatalogSync", "Failed to decode cached listing payload for $itemId", null) {
+                runCatchingNonFatal("StorefrontCatalogSync", "Failed to decode cached listing payload for ${request.itemId}", null) {
                     json.decodeFromString(ListingPayload.serializer(), raw)
                 }
             }
         if (existingPayload != null) {
             return existingPayload.copy(
-                inventoryItemId = itemId,
-                targetChannel = channel.lowercase(),
-                pricing = remote.pricing ?: existingPayload.pricing.copy(
-                    askingPrice = price ?: existingPayload.pricing.askingPrice,
+                inventoryItemId = request.itemId,
+                targetChannel = request.channel.lowercase(),
+                pricing = request.remote.pricing ?: existingPayload.pricing.copy(
+                    askingPrice = request.price ?: existingPayload.pricing.askingPrice,
                 ),
-                item = remote.item ?: existingPayload.item,
-                sku = sku,
-                storefrontListingId = remote.storefrontListingId,
-                status = status,
+                item = request.remote.item ?: existingPayload.item,
+                sku = request.sku,
+                storefrontListingId = request.remote.storefrontListingId,
+                status = request.status,
             )
         }
         return ListingPayload(
-            inventoryItemId = itemId,
-            targetChannel = channel.lowercase(),
-            pricing = remote.pricing ?: ListingPricing(
-                askingPrice = price ?: 0.0,
-                currency = remote.pricing?.currency ?: "GBP",
+            inventoryItemId = request.itemId,
+            targetChannel = request.channel.lowercase(),
+            pricing = request.remote.pricing ?: ListingPricing(
+                askingPrice = request.price ?: 0.0,
+                currency = request.remote.pricing?.currency ?: "GBP",
             ),
-            item = remote.item ?: ListingItemDetails(
-                title = title ?: sku,
-                sku = sku,
-                sellerNotes = sellerNotes,
+            item = request.remote.item ?: ListingItemDetails(
+                title = request.title ?: request.sku,
+                sku = request.sku,
+                sellerNotes = request.sellerNotes,
             ),
-            sku = sku,
-            storefrontListingId = remote.storefrontListingId,
-            status = status,
+            sku = request.sku,
+            storefrontListingId = request.remote.storefrontListingId,
+            status = request.status,
         )
     }
 
@@ -421,9 +429,11 @@ internal class StorefrontCatalogSyncService(
             val payload = if (whItem != null) {
                 StorefrontPayloadBuilder.buildListingPayload(
                     item = whItem,
-                    sku = local.sku,
-                    targetChannel = local.target_channel,
-                    askingPrice = effectivePrice,
+                    options = StorefrontPayloadBuilder.ListingPayloadOptions(
+                        sku = local.sku,
+                        targetChannel = local.target_channel,
+                        askingPrice = effectivePrice,
+                    ),
                 ).copy(
                     storefrontListingId = local.storefront_listing_id,
                     status = local.listing_status.uppercase(),

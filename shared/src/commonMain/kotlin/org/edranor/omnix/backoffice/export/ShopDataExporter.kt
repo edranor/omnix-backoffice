@@ -395,12 +395,14 @@ class ShopDataExporter(
         if (whItem != null) {
             val built = StorefrontPayloadBuilder.buildListingPayload(
                 item = whItem,
-                sku = listing.sku,
-                targetChannel = listing.target_channel,
-                askingPrice = listing.asking_price ?: whItem.askingPrice,
-                currency = listing.currency,
-                titleOverride = listing.listing_title_override,
-                sellerNotes = listing.seller_notes ?: whItem.sellerNotes,
+                options = StorefrontPayloadBuilder.ListingPayloadOptions(
+                    sku = listing.sku,
+                    targetChannel = listing.target_channel,
+                    askingPrice = listing.asking_price ?: whItem.askingPrice,
+                    currency = listing.currency,
+                    titleOverride = listing.listing_title_override,
+                    sellerNotes = listing.seller_notes ?: whItem.sellerNotes,
+                ),
             )
             return built.item to (listing.asking_price ?: built.pricing.askingPrice)
         }
