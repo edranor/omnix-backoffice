@@ -17,6 +17,8 @@
 
 package org.edranor.omnix.backoffice.storefront.data
 
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.edranor.omnix.backoffice.database.BackofficeDatabase
 import org.edranor.omnix.backoffice.database.Storefront_cms_asset
 import org.edranor.omnix.backoffice.database.Storefront_inquiry
@@ -29,6 +31,7 @@ import org.edranor.omnix.backoffice.storefront.domain.EmailTemplatesConfig
 import org.edranor.omnix.backoffice.storefront.domain.PluginStateDto
 import org.edranor.omnix.backoffice.storefront.domain.ReservationStatus
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateOption
+import org.edranor.omnix.backoffice.storefront.domain.SkuGenerator
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontConfigPayload
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontCustomerDto
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto
@@ -108,6 +111,7 @@ class BackofficeRepository(
     private val queries = db.backofficeDatabaseQueries
     private val json = BackofficeJson.Default
     private val writeLock = PlatformLock()
+    private val itemLifecycleMutexStripes = Array(64) { Mutex() }
 
     private val settingsStore = BackofficeSettingsStore(
         db = db,
@@ -171,6 +175,69 @@ class BackofficeRepository(
 
     fun getMaxSkuNumber(prefix: String): Long? =
         queries.getMaxSkuNumber(prefix).executeAsOneOrNull()?.MAX
+
+    /**
+     * Serializes async lifecycle operations (publish, update) for a given [inventoryItemId]
+     * across all [org.edranor.omnix.backoffice.storefront.domain.ListingLifecycleCoordinator]
+     * instances sharing this repository.
+     */
+    suspend fun <T> withItemLifecycleLock(inventoryItemId: String, block: suspend () -> T): T {
+        val idx = (inventoryItemId.hashCode() and 0x7fffffff) % itemLifecycleMutexStripes.size
+        return itemLifecycleMutexStripes[idx].withLock { block() }
+    }
+
+    /**
+     * Atomically resolves an existing SKU for [inventoryItemId] or reserves the next unique
+     * sequential SKU for [categoryPrefix] inside a write-locked SQLite transaction, preventing
+     * check-then-act SKU collisions across concurrent publishers.
+     */
+    fun reserveOrResolveSku(
+        inventoryItemId: String,
+        categoryPrefix: String,
+        existingSkuForThisItem: String? = null,
+    ): String {
+        var resolved = ""
+        transaction {
+            val persistedSku = queries.getListingByInventoryItemId(inventoryItemId)
+                .executeAsOneOrNull()
+                ?.sku
+                ?.takeIf { it.isNotBlank() }
+            if (persistedSku != null) {
+                resolved = persistedSku
+                return@transaction
+            }
+
+            val seqKey = "sku_seq_$categoryPrefix"
+            val maxReserved = queries.getSetting(seqKey).executeAsOneOrNull()?.toLongOrNull()
+
+            if (!existingSkuForThisItem.isNullOrBlank()) {
+                val candidate = existingSkuForThisItem.trim()
+                val owner = queries.getListingBySku(candidate).executeAsOneOrNull()
+                if (owner == null || owner.inventory_item_id == inventoryItemId) {
+                    val candidateSeq = if (candidate.startsWith("$categoryPrefix-")) {
+                        SkuGenerator.extractSequenceNumber(candidate)
+                    } else {
+                        null
+                    }
+                    if (candidateSeq != null && (maxReserved == null || candidateSeq > maxReserved)) {
+                        queries.setSetting(seqKey, candidateSeq.toString())
+                    }
+                    resolved = candidate
+                    return@transaction
+                }
+            }
+
+            val maxInListings = queries.getMaxSkuNumber(categoryPrefix).executeAsOneOrNull()?.MAX
+            val highestKnown = listOfNotNull(maxInListings, maxReserved).maxOrNull()
+            val nextSku = SkuGenerator.computeNextSku(categoryPrefix, highestKnown)
+            val nextSeq = SkuGenerator.extractSequenceNumber(nextSku)
+            if (nextSeq != null) {
+                queries.setSetting(seqKey, nextSeq.toString())
+            }
+            resolved = nextSku
+        }
+        return resolved
+    }
 
     private fun normalizeChannel(@Suppress("UNUSED_PARAMETER") channel: String?): String = "DIRECT"
 

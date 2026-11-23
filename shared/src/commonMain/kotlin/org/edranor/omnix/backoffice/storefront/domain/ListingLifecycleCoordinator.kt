@@ -128,12 +128,10 @@ class ListingLifecycleCoordinator(
             categoryCode = categoryCode,
             categoryName = categoryName,
         )
-        val highestSeq = repository.getMaxSkuNumber(prefix)
-        return SkuGenerator.resolveOrGenerateSku(
+        return repository.reserveOrResolveSku(
             inventoryItemId = inventoryItemId,
             categoryPrefix = prefix,
             existingSkuForThisItem = existingListing?.sku ?: candidateSku,
-            highestSequenceNumberForPrefix = highestSeq,
         )
     }
 
@@ -214,44 +212,46 @@ class ListingLifecycleCoordinator(
             )
         }
 
-        val existingListing = repository.getListing(item.inventoryItemId)
-        val assignedSku = resolveOrAssignSku(
-            inventoryItemId = item.inventoryItemId,
-            categoryCode = item.categoryCode,
-            categoryName = item.categoryName,
-            existingListing = existingListing,
-            candidateSku = item.sku,
-        )
-
-        val resolvedChannel = ChannelPolicy.resolveForItem(item).effectiveChannel
-        val payload = StorefrontPayloadBuilder.buildListingPayload(
-            item = item,
-            sku = assignedSku,
-            targetChannel = resolvedChannel,
-            askingPrice = effectiveAskingPrice,
-        )
-
-        return executePublishAndPersist(
-            ExecutePublishParams(
+        return repository.withItemLifecycleLock(item.inventoryItemId) {
+            val existingListing = repository.getListing(item.inventoryItemId)
+            val assignedSku = resolveOrAssignSku(
                 inventoryItemId = item.inventoryItemId,
-                assignedSku = assignedSku,
-                payload = payload,
+                categoryCode = item.categoryCode,
+                categoryName = item.categoryName,
                 existingListing = existingListing,
-                listingTitleOverride = item.title,
-                sellerNotes = item.sellerNotes,
-                baseUrlOverride = baseUrlOverride,
-                tokenOverride = tokenOverride,
-                timestamp = timestamp,
-                rejectionNotePrefix = rejectionNotePrefix,
-                markInvalidOnConnectivityFailure = markInvalidOnConnectivityFailure,
-                eventId = eventId,
-                eventSummaryBuilder = eventSummaryBuilder ?: { builtPayload, sku, _ ->
-                    "Published item ${item.title} with SKU $sku on ${builtPayload.targetChannel}."
-                },
-                onBeforeUploadImages = onBeforeUploadImages,
-                onBeforePublish = onBeforePublish,
-            ),
-        )
+                candidateSku = item.sku,
+            )
+
+            val resolvedChannel = ChannelPolicy.resolveForItem(item).effectiveChannel
+            val payload = StorefrontPayloadBuilder.buildListingPayload(
+                item = item,
+                sku = assignedSku,
+                targetChannel = resolvedChannel,
+                askingPrice = effectiveAskingPrice,
+            )
+
+            executePublishAndPersist(
+                ExecutePublishParams(
+                    inventoryItemId = item.inventoryItemId,
+                    assignedSku = assignedSku,
+                    payload = payload,
+                    existingListing = existingListing,
+                    listingTitleOverride = item.title,
+                    sellerNotes = item.sellerNotes,
+                    baseUrlOverride = baseUrlOverride,
+                    tokenOverride = tokenOverride,
+                    timestamp = timestamp,
+                    rejectionNotePrefix = rejectionNotePrefix,
+                    markInvalidOnConnectivityFailure = markInvalidOnConnectivityFailure,
+                    eventId = eventId,
+                    eventSummaryBuilder = eventSummaryBuilder ?: { builtPayload, sku, _ ->
+                        "Published item ${item.title} with SKU $sku on ${builtPayload.targetChannel}."
+                    },
+                    onBeforeUploadImages = onBeforeUploadImages,
+                    onBeforePublish = onBeforePublish,
+                ),
+            )
+        }
     }
 
     /**
@@ -278,41 +278,43 @@ class ListingLifecycleCoordinator(
         )
         if (validationFailure != null) return validationFailure
 
-        val existingListing = repository.getListing(inventoryItemId)
-        val whItem = loadWarehouseItemOrNull(inventoryItemId)
-        val assignedSku = resolveOrAssignSku(
-            inventoryItemId = inventoryItemId,
-            categoryCode = payload.item.categoryCode ?: whItem?.categoryCode,
-            categoryName = whItem?.categoryName,
-            existingListing = existingListing,
-            candidateSku = payload.sku ?: whItem?.sku,
-        )
-
-        val effectivePayload = payload.copy(
-            sku = assignedSku,
-            targetChannel = ChannelPolicy.DIRECT_CHANNEL,
-            item = payload.item.copy(sku = assignedSku),
-        )
-
-        return executePublishAndPersist(
-            ExecutePublishParams(
+        return repository.withItemLifecycleLock(inventoryItemId) {
+            val existingListing = repository.getListing(inventoryItemId)
+            val whItem = loadWarehouseItemOrNull(inventoryItemId)
+            val assignedSku = resolveOrAssignSku(
                 inventoryItemId = inventoryItemId,
-                assignedSku = assignedSku,
-                payload = effectivePayload,
+                categoryCode = payload.item.categoryCode ?: whItem?.categoryCode,
+                categoryName = whItem?.categoryName,
                 existingListing = existingListing,
-                listingTitleOverride = effectivePayload.item.title,
-                sellerNotes = effectivePayload.item.sellerNotes,
-                baseUrlOverride = baseUrlOverride,
-                tokenOverride = tokenOverride,
-                timestamp = timestamp,
-                rejectionNotePrefix = rejectionNotePrefix,
-                markInvalidOnConnectivityFailure = markInvalidOnConnectivityFailure,
-                eventId = eventId,
-                eventSummaryBuilder = eventSummaryBuilder ?: { builtPayload, sku, _ ->
-                    "Published item ${builtPayload.item.title} with SKU $sku on ${builtPayload.targetChannel}."
-                },
-            ),
-        )
+                candidateSku = payload.sku ?: whItem?.sku,
+            )
+
+            val effectivePayload = payload.copy(
+                sku = assignedSku,
+                targetChannel = ChannelPolicy.DIRECT_CHANNEL,
+                item = payload.item.copy(sku = assignedSku),
+            )
+
+            executePublishAndPersist(
+                ExecutePublishParams(
+                    inventoryItemId = inventoryItemId,
+                    assignedSku = assignedSku,
+                    payload = effectivePayload,
+                    existingListing = existingListing,
+                    listingTitleOverride = effectivePayload.item.title,
+                    sellerNotes = effectivePayload.item.sellerNotes,
+                    baseUrlOverride = baseUrlOverride,
+                    tokenOverride = tokenOverride,
+                    timestamp = timestamp,
+                    rejectionNotePrefix = rejectionNotePrefix,
+                    markInvalidOnConnectivityFailure = markInvalidOnConnectivityFailure,
+                    eventId = eventId,
+                    eventSummaryBuilder = eventSummaryBuilder ?: { builtPayload, sku, _ ->
+                        "Published item ${builtPayload.item.title} with SKU $sku on ${builtPayload.targetChannel}."
+                    },
+                ),
+            )
+        }
     }
 
     /**
@@ -352,128 +354,132 @@ class ListingLifecycleCoordinator(
         val existing = repository.getListing(payload.inventoryItemId)
             ?: storefrontListingIdHint?.takeIf { it.isNotBlank() }?.let { repository.getListingByStorefrontId(it) }
 
-        val immutableSku = existing?.sku?.takeIf { it.isNotBlank() }
-            ?: payload.sku?.takeIf { it.isNotBlank() }
-            ?: ""
-        val routedChannel = ChannelPolicy.DIRECT_CHANNEL
+        val lockItemId = existing?.inventory_item_id ?: payload.inventoryItemId
+        return repository.withItemLifecycleLock(lockItemId) {
+            val latestExisting = repository.getListing(lockItemId) ?: existing
+            val immutableSku = latestExisting?.sku?.takeIf { it.isNotBlank() }
+                ?: payload.sku?.takeIf { it.isNotBlank() }
+                ?: ""
+            val routedChannel = ChannelPolicy.DIRECT_CHANNEL
 
-        val targetStatus = payload.status?.takeIf { it.isNotBlank() }
-            ?: existing?.listing_status?.takeIf { it.isNotBlank() }
-            ?: "ACTIVE"
-        val remoteId = existing?.storefront_listing_id?.takeIf { it.isNotBlank() }
-            ?: payload.storefrontListingId?.takeIf { it.isNotBlank() }
-            ?: storefrontListingIdHint?.takeIf { it.startsWith("lst_") }
+            val targetStatus = payload.status?.takeIf { it.isNotBlank() }
+                ?: latestExisting?.listing_status?.takeIf { it.isNotBlank() }
+                ?: "ACTIVE"
+            val remoteId = latestExisting?.storefront_listing_id?.takeIf { it.isNotBlank() }
+                ?: payload.storefrontListingId?.takeIf { it.isNotBlank() }
+                ?: storefrontListingIdHint?.takeIf { it.startsWith("lst_") }
 
-        val effectivePayload = payload.copy(
-            sku = immutableSku.ifBlank { payload.sku },
-            targetChannel = routedChannel,
-            storefrontListingId = remoteId ?: payload.storefrontListingId,
-            status = targetStatus,
-            item = payload.item.copy(sku = immutableSku.ifBlank { payload.item.sku }),
-        )
+            val effectivePayload = payload.copy(
+                sku = immutableSku.ifBlank { payload.sku },
+                targetChannel = routedChannel,
+                storefrontListingId = remoteId ?: payload.storefrontListingId,
+                status = targetStatus,
+                item = payload.item.copy(sku = immutableSku.ifBlank { payload.item.sku }),
+            )
 
-        val (sfUrl, sfToken) = resolveCredentials(baseUrlOverride, tokenOverride)
-        var showcaseUrl = existing?.showcase_url ?: fallbackShowcaseUrl
-        var channelResult = ChannelListingResult(channel = effectivePayload.targetChannel)
-        var remoteWarning: String? = null
+            val (sfUrl, sfToken) = resolveCredentials(baseUrlOverride, tokenOverride)
+            var showcaseUrl = latestExisting?.showcase_url ?: fallbackShowcaseUrl
+            var channelResult = ChannelListingResult(channel = effectivePayload.targetChannel)
+            var remoteWarning: String? = null
 
-        if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank()) {
-            if (syncImages) {
-                syncMissingImages(
-                    baseUrl = sfUrl,
-                    token = sfToken,
-                    imageHashes = effectivePayload.item.imageHashes.map { it.hash },
-                )
-            }
-
-            val remoteIdForUpdate = remoteId
-                ?: effectivePayload.inventoryItemId.takeIf { !failOnRemoteError && it.isNotBlank() }
-            if (!remoteIdForUpdate.isNullOrBlank()) {
-                val updRes = try {
-                    apiClient.updateListing(sfUrl, sfToken, remoteIdForUpdate, effectivePayload)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Result.failure(e)
+            if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank()) {
+                if (syncImages) {
+                    syncMissingImages(
+                        baseUrl = sfUrl,
+                        token = sfToken,
+                        imageHashes = effectivePayload.item.imageHashes.map { it.hash },
+                    )
                 }
-                updRes.exceptionOrNull()?.let { if (it is CancellationException) throw it }
 
-                if (updRes.isSuccess) {
-                    val r = updRes.getOrThrow()
-                    showcaseUrl = r.showcaseUrl ?: showcaseUrl
-                    channelResult = r.channelResult ?: channelResult
-                } else {
-                    val err = updRes.exceptionOrNull()?.message ?: "Storefront listing update failed"
-                    if (failOnRemoteError) {
-                        return ListingUpdateOutcome.RemoteRejected(
-                            errorDetail = err,
-                            isConnectivityFailure = isConnectivityFailure(err),
-                        )
+                val remoteIdForUpdate = remoteId
+                    ?: effectivePayload.inventoryItemId.takeIf { !failOnRemoteError && it.isNotBlank() }
+                if (!remoteIdForUpdate.isNullOrBlank()) {
+                    val updRes = try {
+                        apiClient.updateListing(sfUrl, sfToken, remoteIdForUpdate, effectivePayload)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Result.failure(e)
+                    }
+                    updRes.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+
+                    if (updRes.isSuccess) {
+                        val r = updRes.getOrThrow()
+                        showcaseUrl = r.showcaseUrl ?: showcaseUrl
+                        channelResult = r.channelResult ?: channelResult
                     } else {
-                        remoteWarning = err
+                        val err = updRes.exceptionOrNull()?.message ?: "Storefront listing update failed"
+                        if (failOnRemoteError) {
+                            return@withItemLifecycleLock ListingUpdateOutcome.RemoteRejected(
+                                errorDetail = err,
+                                isConnectivityFailure = isConnectivityFailure(err),
+                            )
+                        } else {
+                            remoteWarning = err
+                        }
                     }
                 }
             }
-        }
 
-        val payloadJson = json.encodeToString(ListingPayload.serializer(), effectivePayload)
-        repository.saveListing(
-            SaveListingParams(
+            val payloadJson = json.encodeToString(ListingPayload.serializer(), effectivePayload)
+            repository.saveListing(
+                SaveListingParams(
+                    inventoryItemId = effectivePayload.inventoryItemId,
+                    storefrontListingId = remoteId,
+                    sku = immutableSku,
+                    targetChannel = effectivePayload.targetChannel,
+                    showcaseUrl = showcaseUrl,
+                    listingStatus = targetStatus,
+                    askingPrice = effectivePayload.pricing.askingPrice,
+                    currency = effectivePayload.pricing.currency,
+                    allowBestOffer = effectivePayload.pricing.bestOffer?.enabled == true,
+                    autoAcceptPrice = effectivePayload.pricing.bestOffer?.autoAcceptPrice,
+                    minimumOfferPrice = effectivePayload.pricing.bestOffer?.minimumOfferPrice,
+                    listingTitleOverride = listingTitleOverride,
+                    sellerNotes = effectivePayload.item.sellerNotes,
+                    payloadJson = payloadJson,
+                    lastSyncedAt = timestamp,
+                ),
+            )
+
+            warehouseGateway.updateStorefrontTracking(
                 inventoryItemId = effectivePayload.inventoryItemId,
                 storefrontListingId = remoteId,
                 sku = immutableSku,
-                targetChannel = effectivePayload.targetChannel,
-                showcaseUrl = showcaseUrl,
-                listingStatus = targetStatus,
+                status = targetStatus,
                 askingPrice = effectivePayload.pricing.askingPrice,
-                currency = effectivePayload.pricing.currency,
-                allowBestOffer = effectivePayload.pricing.bestOffer?.enabled == true,
-                autoAcceptPrice = effectivePayload.pricing.bestOffer?.autoAcceptPrice,
-                minimumOfferPrice = effectivePayload.pricing.bestOffer?.minimumOfferPrice,
-                listingTitleOverride = listingTitleOverride,
-                sellerNotes = effectivePayload.item.sellerNotes,
+                showcaseUrl = showcaseUrl,
+                targetChannel = effectivePayload.targetChannel,
+            )
+
+            if (eventType != null) {
+                val summary = eventSummaryBuilder?.invoke(effectivePayload, immutableSku, payloadJson)
+                    ?: "Revised listing ${immutableSku.ifBlank { effectivePayload.inventoryItemId }} on ${effectivePayload.targetChannel}."
+                repository.logSyncEvent(
+                    eventId = eventId ?: "evt_upd_${effectivePayload.inventoryItemId}_${randomHexId(8)}",
+                    timestamp = timestamp,
+                    eventType = eventType,
+                    inventoryItemId = effectivePayload.inventoryItemId,
+                    channel = effectivePayload.targetChannel,
+                    summary = summary,
+                    rawPayloadJson = payloadJson,
+                )
+            }
+
+            ListingUpdateOutcome.Updated(
+                response = ListingResponse(
+                    storefrontListingId = remoteId ?: storefrontListingIdHint?.takeIf { it.isNotBlank() } ?: effectivePayload.inventoryItemId,
+                    inventoryItemId = effectivePayload.inventoryItemId,
+                    sku = immutableSku,
+                    status = targetStatus,
+                    showcaseUrl = showcaseUrl,
+                    channelResult = channelResult,
+                ),
+                payload = effectivePayload,
                 payloadJson = payloadJson,
-                lastSyncedAt = timestamp,
-            ),
-        )
-
-        warehouseGateway.updateStorefrontTracking(
-            inventoryItemId = effectivePayload.inventoryItemId,
-            storefrontListingId = remoteId,
-            sku = immutableSku,
-            status = targetStatus,
-            askingPrice = effectivePayload.pricing.askingPrice,
-            showcaseUrl = showcaseUrl,
-            targetChannel = effectivePayload.targetChannel,
-        )
-
-        if (eventType != null) {
-            val summary = eventSummaryBuilder?.invoke(effectivePayload, immutableSku, payloadJson)
-                ?: "Revised listing ${immutableSku.ifBlank { effectivePayload.inventoryItemId }} on ${effectivePayload.targetChannel}."
-            repository.logSyncEvent(
-                eventId = eventId ?: "evt_upd_${effectivePayload.inventoryItemId}_${randomHexId(8)}",
-                timestamp = timestamp,
-                eventType = eventType,
-                inventoryItemId = effectivePayload.inventoryItemId,
-                channel = effectivePayload.targetChannel,
-                summary = summary,
-                rawPayloadJson = payloadJson,
+                remoteWarning = remoteWarning,
             )
         }
-
-        return ListingUpdateOutcome.Updated(
-            response = ListingResponse(
-                storefrontListingId = remoteId ?: storefrontListingIdHint?.takeIf { it.isNotBlank() } ?: effectivePayload.inventoryItemId,
-                inventoryItemId = effectivePayload.inventoryItemId,
-                sku = immutableSku,
-                status = targetStatus,
-                showcaseUrl = showcaseUrl,
-                channelResult = channelResult,
-            ),
-            payload = effectivePayload,
-            payloadJson = payloadJson,
-            remoteWarning = remoteWarning,
-        )
     }
 
     fun buildStatusPayload(
