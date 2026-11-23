@@ -563,11 +563,11 @@ class ArchitectureBoundaryAndInfraTest {
         if (desktopMain != null && desktopMain.exists()) {
             val mainLines = desktopMain.readLines()
             val mainStart = mainLines.indexOfFirst { it.startsWith("fun main(") }
-            val initStart = mainLines.indexOfFirst { it.startsWith("private fun initializeDesktopRuntime(") }
-            assertTrue(mainStart >= 0 && initStart > mainStart)
+            val mainEnd = (mainStart + 1 until mainLines.size).firstOrNull { mainLines[it] == "}" } ?: -1
+            assertTrue(mainStart >= 0 && mainEnd > mainStart)
             assertTrue(
-                initStart - mainStart < 40,
-                "Desktop main() entry point should remain concise (<40 lines), was ${initStart - mainStart}",
+                mainEnd - mainStart + 1 < 40,
+                "Desktop main() entry point should remain concise (<40 lines), was ${mainEnd - mainStart + 1}",
             )
         }
     }
