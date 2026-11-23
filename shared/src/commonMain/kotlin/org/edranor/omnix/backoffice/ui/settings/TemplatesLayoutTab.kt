@@ -65,6 +65,20 @@ internal fun TemplatesLayoutTab(
     var templateDraft by remember(state) { mutableStateOf(state.toTemplateDraft()) }
     var invoiceDraft by remember(state) { mutableStateOf(state.toInvoiceDraft()) }
 
+    val saveInvoiceDraft = {
+        viewModel.saveInvoiceSettings(
+            prefix = invoiceDraft.prefix,
+            dueDays = invoiceDraft.dueDaysText.toIntOrNull() ?: 7,
+            vatNumber = invoiceDraft.vatNumber,
+            bankName = invoiceDraft.bankName,
+            accountName = invoiceDraft.accountName,
+            sortCode = invoiceDraft.sortCode,
+            accountNumber = invoiceDraft.accountNumber,
+            iban = invoiceDraft.iban,
+            footerNote = invoiceDraft.footerNote,
+        )
+    }
+
     Card(
         modifier = Modifier.fillMaxSize(),
         shape = RoundedCornerShape(12.dp),
@@ -77,129 +91,25 @@ internal fun TemplatesLayoutTab(
                 .padding(24.dp)
                 .verticalScroll(rememberScrollState()),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Document, Label, Invoice & Email Templates",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = OmnixNavy,
-                    )
-                    Text(
-                        text = "Customise your 4\"×6\" thermal shipping labels, A4 order packing slips, commercial invoices, and buyer transactional email notifications.",
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(
-                        onClick = {
-                            viewModel.resetTemplatesToDefaults {
-                                val defaultEmails = MerchantDefaults.EMAIL_TEMPLATES
-                                templateDraft = SaveTemplateSettingsParams(
-                                    shippingLabelReturnEnabled = true,
-                                    shippingLabelReturnName = MerchantDefaults.STORE_NAME,
-                                    shippingLabelReturnAddress = MerchantDefaults.RETURN_ADDRESS,
-                                    shippingLabelFooterNote = MerchantDefaults.SHIPPING_LABEL_FOOTER_NOTE,
-                                    shippingLabelPrintOrderRef = true,
-                                    packingSlipHeader = MerchantDefaults.STORE_NAME,
-                                    packingSlipTagline = MerchantDefaults.STORE_TAGLINE,
-                                    packingSlipInstructions = MerchantDefaults.PACKING_SLIP_INSTRUCTIONS,
-                                    packingSlipFooterNote = MerchantDefaults.PACKING_SLIP_FOOTER_NOTE,
-                                    packingSlipRemittanceForHoldsOnly = true,
-                                    packingSlipShowTax = false,
-                                    emailDispatchedSubject = defaultEmails.dispatchedSubject,
-                                    emailDispatchedBody = defaultEmails.dispatchedBody,
-                                    emailInvoiceSubject = defaultEmails.invoiceSubject,
-                                    emailInvoiceBody = defaultEmails.invoiceBody,
-                                    emailPaymentSubject = defaultEmails.paymentSubject,
-                                    emailPaymentBody = defaultEmails.paymentBody,
-                                    emailEnquirySubject = defaultEmails.enquiryReplySubject,
-                                    emailEnquiryBody = defaultEmails.enquiryReplyBody,
-                                )
-                                invoiceDraft = SaveInvoiceSettingsParams(
-                                    footerNote = MerchantDefaults.INVOICE_FOOTER_NOTE,
-                                )
-                            }
-                        },
-                    ) {
-                        Icon(Icons.Outlined.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Reset to Defaults", fontSize = 12.sp)
+            TemplatesHeaderBar(
+                onResetDefaults = {
+                    viewModel.resetTemplatesToDefaults {
+                        templateDraft = defaultTemplateDraft()
+                        invoiceDraft = SaveInvoiceSettingsParams(footerNote = MerchantDefaults.INVOICE_FOOTER_NOTE)
                     }
-
-                    Button(
-                        onClick = {
-                            viewModel.saveTemplateSettings(templateDraft)
-                            viewModel.saveInvoiceSettings(
-                                prefix = invoiceDraft.prefix,
-                                dueDays = invoiceDraft.dueDaysText.toIntOrNull() ?: 7,
-                                vatNumber = invoiceDraft.vatNumber,
-                                bankName = invoiceDraft.bankName,
-                                accountName = invoiceDraft.accountName,
-                                sortCode = invoiceDraft.sortCode,
-                                accountNumber = invoiceDraft.accountNumber,
-                                iban = invoiceDraft.iban,
-                                footerNote = invoiceDraft.footerNote,
-                            )
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
-                    ) {
-                        Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Save All Templates", fontSize = 12.sp)
-                    }
-                }
-            }
+                },
+                onSaveAll = {
+                    viewModel.saveTemplateSettings(templateDraft)
+                    saveInvoiceDraft()
+                },
+            )
 
             Spacer(modifier = Modifier.height(18.dp))
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                    .padding(4.dp),
-            ) {
-                listOf(
-                    Pair("4\" × 6\" Shipping Label", Icons.Outlined.LocalShipping),
-                    Pair("A4 Packing Slip & Receipt", Icons.Outlined.Description),
-                    Pair("Commercial Invoices", Icons.AutoMirrored.Outlined.ReceiptLong),
-                    Pair("Transactional & Reply Emails", Icons.Outlined.Email),
-                ).forEachIndexed { idx, pair ->
-                    val isSel = templateSubTab == idx
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (isSel) MaterialTheme.colorScheme.surface else Color.Transparent)
-                            .clickable { templateSubTab = idx }
-                            .padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                pair.second,
-                                contentDescription = null,
-                                tint = if (isSel) OmnixNavy else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = pair.first,
-                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
-                                fontSize = 13.sp,
-                                color = if (isSel) OmnixNavy else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
+            TemplatesSubTabSelector(
+                selectedSubTab = templateSubTab,
+                onSelectSubTab = { templateSubTab = it },
+            )
 
             Spacer(modifier = Modifier.height(20.dp))
 
@@ -239,19 +149,7 @@ internal fun TemplatesLayoutTab(
                     onDraftChange = { invoiceDraft = it },
                     isTestingPrinter = state.isTestingPrinter,
                     onPreviewInvoice = { viewModel.testPrintInvoice() },
-                    onSaveInvoiceSettings = {
-                        viewModel.saveInvoiceSettings(
-                            prefix = invoiceDraft.prefix,
-                            dueDays = invoiceDraft.dueDaysText.toIntOrNull() ?: 7,
-                            vatNumber = invoiceDraft.vatNumber,
-                            bankName = invoiceDraft.bankName,
-                            accountName = invoiceDraft.accountName,
-                            sortCode = invoiceDraft.sortCode,
-                            accountNumber = invoiceDraft.accountNumber,
-                            iban = invoiceDraft.iban,
-                            footerNote = invoiceDraft.footerNote,
-                        )
-                    },
+                    onSaveInvoiceSettings = saveInvoiceDraft,
                 )
                 else -> EmailTemplatesPanel(
                     emailTypeIndex = emailTypeIndex,
@@ -259,6 +157,113 @@ internal fun TemplatesLayoutTab(
                     draft = templateDraft,
                     onDraftChange = { templateDraft = it },
                 )
+            }
+        }
+    }
+}
+
+private fun defaultTemplateDraft(): SaveTemplateSettingsParams {
+    val defaultEmails = MerchantDefaults.EMAIL_TEMPLATES
+    return SaveTemplateSettingsParams(
+        shippingLabelReturnEnabled = true,
+        shippingLabelReturnName = MerchantDefaults.STORE_NAME,
+        shippingLabelReturnAddress = MerchantDefaults.RETURN_ADDRESS,
+        shippingLabelFooterNote = MerchantDefaults.SHIPPING_LABEL_FOOTER_NOTE,
+        shippingLabelPrintOrderRef = true,
+        packingSlipHeader = MerchantDefaults.STORE_NAME,
+        packingSlipTagline = MerchantDefaults.STORE_TAGLINE,
+        packingSlipInstructions = MerchantDefaults.PACKING_SLIP_INSTRUCTIONS,
+        packingSlipFooterNote = MerchantDefaults.PACKING_SLIP_FOOTER_NOTE,
+        packingSlipRemittanceForHoldsOnly = true,
+        packingSlipShowTax = false,
+        emailDispatchedSubject = defaultEmails.dispatchedSubject,
+        emailDispatchedBody = defaultEmails.dispatchedBody,
+        emailInvoiceSubject = defaultEmails.invoiceSubject,
+        emailInvoiceBody = defaultEmails.invoiceBody,
+        emailPaymentSubject = defaultEmails.paymentSubject,
+        emailPaymentBody = defaultEmails.paymentBody,
+        emailEnquirySubject = defaultEmails.enquiryReplySubject,
+        emailEnquiryBody = defaultEmails.enquiryReplyBody,
+    )
+}
+
+@Composable
+private fun TemplatesHeaderBar(
+    onResetDefaults: () -> Unit,
+    onSaveAll: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = "Document, Label, Invoice & Email Templates", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
+            Text(
+                text = "Customise your 4\"×6\" thermal shipping labels, A4 order packing slips, commercial invoices, and buyer transactional email notifications.",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(onClick = onResetDefaults) {
+                Icon(Icons.Outlined.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Reset to Defaults", fontSize = 12.sp)
+            }
+            Button(onClick = onSaveAll, colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy)) {
+                Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Save All Templates", fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TemplatesSubTabSelector(
+    selectedSubTab: Int,
+    onSelectSubTab: (Int) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+            .padding(4.dp),
+    ) {
+        listOf(
+            Pair("4\" × 6\" Shipping Label", Icons.Outlined.LocalShipping),
+            Pair("A4 Packing Slip & Receipt", Icons.Outlined.Description),
+            Pair("Commercial Invoices", Icons.AutoMirrored.Outlined.ReceiptLong),
+            Pair("Transactional & Reply Emails", Icons.Outlined.Email),
+        ).forEachIndexed { idx, pair ->
+            val isSel = selectedSubTab == idx
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (isSel) MaterialTheme.colorScheme.surface else Color.Transparent)
+                    .clickable { onSelectSubTab(idx) }
+                    .padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        pair.second,
+                        contentDescription = null,
+                        tint = if (isSel) OmnixNavy else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = pair.first,
+                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                        fontSize = 13.sp,
+                        color = if (isSel) OmnixNavy else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }

@@ -282,12 +282,7 @@ private fun StorefrontPulseDrawer(
                         metrics.backofficeSync?.status == "sync_error",
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Storefront Live Pulse",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = OmnixNavy,
-                )
+                Text(text = "Storefront Live Pulse", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
             }
             Text(
                 text = "Close ✕",
@@ -303,203 +298,182 @@ private fun StorefrontPulseDrawer(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            // Card 1: Action Queue
-            PulseSectionCard(
-                title = "1. ACTION QUEUE",
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            PulseActionQueueCard(
+                metrics = metrics,
+                onNavigateToFulfillment = onNavigateToFulfillment,
+                onNavigateToInquiries = onNavigateToInquiries,
+                onNavigateToCustomers = onNavigateToCustomers,
                 modifier = Modifier.weight(1f),
-            ) {
-                PulseMetricRow(
-                    label = "📦 Ready to Dispatch",
-                    value = "${metrics.actionQueue.ordersReadyToDispatch}",
-                    highlight = metrics.actionQueue.ordersReadyToDispatch > 0,
-                    onClick = onNavigateToFulfillment,
-                )
-                PulseMetricRow(
-                    label = "⏳ Awaiting Payment",
-                    value = "${metrics.actionQueue.ordersAwaitingPayment}",
-                    highlight = metrics.actionQueue.ordersAwaitingPayment > 0,
-                    onClick = onNavigateToFulfillment,
-                )
-                PulseMetricRow(
-                    label = "✉️ Unread Enquiries",
-                    value = "${metrics.actionQueue.unreadInquiries}",
-                    highlight = metrics.actionQueue.unreadInquiries > 0,
-                    onClick = onNavigateToInquiries,
-                )
-                PulseMetricRow(
-                    label = "🧾 Invoice Requests",
-                    value = "${metrics.actionQueue.pendingInvoiceRequests}",
-                    highlight = metrics.actionQueue.pendingInvoiceRequests > 0,
-                    onClick = onNavigateToCustomers,
-                )
-            }
-
-            // Card 2: Catalog & Shop Floor
-            PulseSectionCard(
-                title = "2. CATALOG & SHOP FLOOR",
-                modifier = Modifier.weight(1f),
-            ) {
-                PulseMetricRow(
-                    label = "🏷️ Active Listings",
-                    value = "${metrics.catalog.activeCount} (£${metrics.catalog.activeCatalogValue.toInt()})",
-                )
-                PulseMetricRow(
-                    label = "🔒 In Buyer Checkout",
-                    value = "${metrics.shopFloor.activeCheckoutLocks}",
-                    highlight = metrics.shopFloor.activeCheckoutLocks > 0,
-                )
-                PulseMetricRow(
-                    label = "🤝 Sold (Last 30 Days)",
-                    value = "${metrics.shopFloor.soldLast30Days}",
-                )
-                PulseMetricRow(
-                    label = "👥 Verified Users",
-                    value = "${metrics.shopFloor.verifiedCollectors} (${metrics.shopFloor.activeCollectorSessions} active)",
-                )
-            }
-
-            // Card 3: System Integrity
-            PulseSectionCard(
-                title = "3. SYSTEM INTEGRITY",
-                modifier = Modifier.weight(1f),
-            ) {
-                val paymentStatus = if (metrics.integrity.payments.anyMethodEnabled) "✅ Ready" else "⚠️ None Enabled"
-                val emailStatus = when (metrics.integrity.email.status) {
-                    "error" -> "🔴 Error (${metrics.integrity.email.failedCount})"
-                    "ok" -> "✅ OK"
-                    else -> "⚪ Unconfigured"
-                }
-                PulseMetricRow(
-                    label = "💳 Payment Gateways",
-                    value = paymentStatus,
-                    isWarning = !metrics.integrity.payments.anyMethodEnabled,
-                )
-                PulseMetricRow(
-                    label = "📧 Email Delivery",
-                    value = emailStatus,
-                    isWarning = metrics.integrity.email.status == "error",
-                )
-                PulseMetricRow(
-                    label = "🖼️ Listings Missing Image",
-                    value = "${metrics.integrity.listingsMissingImages}",
-                    isWarning = metrics.integrity.listingsMissingImages > 0,
-                )
-                PulseMetricRow(
-                    label = "💾 Storefront Storage",
-                    value = "${metrics.integrity.storage.totalStorageMb} MB (${metrics.integrity.storage.imageCount} imgs)",
-                )
-            }
-
+            )
+            PulseCatalogAndFloorCard(metrics = metrics, modifier = Modifier.weight(1f))
+            PulseSystemIntegrityCard(metrics = metrics, modifier = Modifier.weight(1f))
             metrics.backofficeSync?.let { sync ->
-                PulseSectionCard(
-                    title = "4. MASTER PARITY",
+                PulseMasterParityCard(
+                    sync = sync,
+                    onNavigateToSettings = onNavigateToSettings,
+                    onNavigateToCustomers = onNavigateToCustomers,
                     modifier = Modifier.weight(1f),
-                ) {
-                    val syncStatusLabel = when (sync.status) {
-                        "in_sync" -> "✅ In Sync"
-                        "pending_sync" -> "⏳ Pending Sync"
-                        "drift_detected" -> "🔴 Parity Drift"
-                        "sync_error" -> "🔴 Sync Error"
-                        "offline" -> "⚪ Offline"
-                        else -> "⚪ Unsynced"
-                    }
-                    val sf = sync.storefrontCounts
-                    val bo = sync.backofficeCounts
-                    PulseMetricRow(
-                        label = "🔄 Sync Status",
-                        value = syncStatusLabel,
-                        highlight = sync.status == "pending_sync",
-                        isWarning = sync.status == "drift_detected" || sync.status == "sync_error",
-                        onClick = onNavigateToSettings,
-                    )
-                    PulseMetricRow(
-                        label = "🏷️ Active Listings",
-                        value = "SF ${sf.activeListings} / BO ${bo?.activeListings ?: "—"}",
-                        isWarning = bo != null && sf.activeListings != bo.activeListings,
-                    )
-                    PulseMetricRow(
-                        label = "🤝 Reserved / Sold",
-                        value = "SF ${sf.reservedListings}/${sf.soldListings} · BO ${bo?.reservedListings ?: "—"}/${bo?.soldListings ?: "—"}",
-                        isWarning = bo != null && (sf.reservedListings != bo.reservedListings || sf.soldListings != bo.soldListings),
-                    )
-                    PulseMetricRow(
-                        label = "🧾 Orders / Collectors",
-                        value = "SF ${sf.ordersCount}/${sf.customersCount} · BO ${bo?.ordersCount ?: "—"}/${bo?.customersCount ?: "—"}",
-                        isWarning = bo != null && (sf.ordersCount != bo.ordersCount || sf.customersCount != bo.customersCount),
-                        onClick = onNavigateToCustomers,
-                    )
-                    if (sync.offPcBackupStatus != null || sync.localBackupStatus != null) {
-                        val offPcLabel = when (sync.offPcBackupStatus) {
-                            "GREEN" -> "✅ Encrypted"
-                            "DISCONNECTED" -> "⚠️ Drive Unplugged"
-                            else -> "⚠️ Local Only"
-                        }
-                        PulseMetricRow(
-                            label = "🛡️ Off-PC Backup",
-                            value = offPcLabel,
-                            highlight = sync.offPcBackupStatus != "GREEN",
-                            onClick = onNavigateToSettings,
-                        )
-                    }
-                }
-            }
-        }
-
-        val syncMetrics = metrics.backofficeSync
-        if (syncMetrics != null && (!syncMetrics.driftSummary.isNullOrBlank() || !syncMetrics.lastError.isNullOrBlank())) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(OmnixColors.ErrorContainer)
-                    .border(1.dp, OmnixColors.ErrorBorder, RoundedCornerShape(6.dp))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = if (!syncMetrics.driftSummary.isNullOrBlank()) "⚠️ Parity Drift Detected: " else "🔴 Sync Error: ",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = OmnixColors.Error,
-                )
-                Text(
-                    text = syncMetrics.driftSummary?.takeIf { it.isNotBlank() } ?: syncMetrics.lastError.orEmpty(),
-                    fontSize = 11.sp,
-                    color = OmnixColors.ErrorDark,
                 )
             }
         }
 
-        if (metrics.topZeroSearches.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color.White)
-                    .border(1.dp, OmnixColors.SurfaceBorderSubtle, RoundedCornerShape(6.dp))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "🔍 User Searches with 0 Results: ",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = OmnixNavy,
-                )
-                Text(
-                    text = metrics.topZeroSearches.joinToString("  •  ") { "\"${it.query}\" (${it.count}x)" },
-                    fontSize = 11.sp,
-                    color = OmnixColors.SlateMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+        PulseDrawerAlertBanners(metrics = metrics)
+    }
+}
+
+@Composable
+private fun PulseActionQueueCard(
+    metrics: StorefrontHealthMetricsDto,
+    onNavigateToFulfillment: (() -> Unit)?,
+    onNavigateToInquiries: (() -> Unit)?,
+    onNavigateToCustomers: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    PulseSectionCard(title = "1. ACTION QUEUE", modifier = modifier) {
+        PulseMetricRow("📦 Ready to Dispatch", "${metrics.actionQueue.ordersReadyToDispatch}", highlight = metrics.actionQueue.ordersReadyToDispatch > 0, onClick = onNavigateToFulfillment)
+        PulseMetricRow("⏳ Awaiting Payment", "${metrics.actionQueue.ordersAwaitingPayment}", highlight = metrics.actionQueue.ordersAwaitingPayment > 0, onClick = onNavigateToFulfillment)
+        PulseMetricRow("✉️ Unread Enquiries", "${metrics.actionQueue.unreadInquiries}", highlight = metrics.actionQueue.unreadInquiries > 0, onClick = onNavigateToInquiries)
+        PulseMetricRow("🧾 Invoice Requests", "${metrics.actionQueue.pendingInvoiceRequests}", highlight = metrics.actionQueue.pendingInvoiceRequests > 0, onClick = onNavigateToCustomers)
+    }
+}
+
+@Composable
+private fun PulseCatalogAndFloorCard(
+    metrics: StorefrontHealthMetricsDto,
+    modifier: Modifier = Modifier,
+) {
+    PulseSectionCard(title = "2. CATALOG & SHOP FLOOR", modifier = modifier) {
+        PulseMetricRow("🏷️ Active Listings", "${metrics.catalog.activeCount} (£${metrics.catalog.activeCatalogValue.toInt()})")
+        PulseMetricRow("🔒 In Buyer Checkout", "${metrics.shopFloor.activeCheckoutLocks}", highlight = metrics.shopFloor.activeCheckoutLocks > 0)
+        PulseMetricRow("🤝 Sold (Last 30 Days)", "${metrics.shopFloor.soldLast30Days}")
+        PulseMetricRow("👥 Verified Users", "${metrics.shopFloor.verifiedCollectors} (${metrics.shopFloor.activeCollectorSessions} active)")
+    }
+}
+
+@Composable
+private fun PulseSystemIntegrityCard(
+    metrics: StorefrontHealthMetricsDto,
+    modifier: Modifier = Modifier,
+) {
+    PulseSectionCard(title = "3. SYSTEM INTEGRITY", modifier = modifier) {
+        val paymentStatus = if (metrics.integrity.payments.anyMethodEnabled) "✅ Ready" else "⚠️ None Enabled"
+        val emailStatus = when (metrics.integrity.email.status) {
+            "error" -> "🔴 Error (${metrics.integrity.email.failedCount})"
+            "ok" -> "✅ OK"
+            else -> "⚪ Unconfigured"
+        }
+        PulseMetricRow("💳 Payment Gateways", paymentStatus, isWarning = !metrics.integrity.payments.anyMethodEnabled)
+        PulseMetricRow("📧 Email Delivery", emailStatus, isWarning = metrics.integrity.email.status == "error")
+        PulseMetricRow("🖼️ Listings Missing Image", "${metrics.integrity.listingsMissingImages}", isWarning = metrics.integrity.listingsMissingImages > 0)
+        PulseMetricRow("💾 Storefront Storage", "${metrics.integrity.storage.totalStorageMb} MB (${metrics.integrity.storage.imageCount} imgs)")
+    }
+}
+
+@Composable
+private fun PulseMasterParityCard(
+    sync: org.edranor.omnix.backoffice.storefront.domain.BackofficeSyncMetricsDto,
+    onNavigateToSettings: (() -> Unit)?,
+    onNavigateToCustomers: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    PulseSectionCard(title = "4. MASTER PARITY", modifier = modifier) {
+        val syncStatusLabel = when (sync.status) {
+            "in_sync" -> "✅ In Sync"
+            "pending_sync" -> "⏳ Pending Sync"
+            "drift_detected" -> "🔴 Parity Drift"
+            "sync_error" -> "🔴 Sync Error"
+            "offline" -> "⚪ Offline"
+            else -> "⚪ Unsynced"
+        }
+        val sf = sync.storefrontCounts
+        val bo = sync.backofficeCounts
+        PulseMetricRow(
+            label = "🔄 Sync Status",
+            value = syncStatusLabel,
+            highlight = sync.status == "pending_sync",
+            isWarning = sync.status == "drift_detected" || sync.status == "sync_error",
+            onClick = onNavigateToSettings,
+        )
+        PulseMetricRow(
+            label = "🏷️ Active Listings",
+            value = "SF ${sf.activeListings} / BO ${bo?.activeListings ?: "—"}",
+            isWarning = bo != null && sf.activeListings != bo.activeListings,
+        )
+        PulseMetricRow(
+            label = "🤝 Reserved / Sold",
+            value = "SF ${sf.reservedListings}/${sf.soldListings} · BO ${bo?.reservedListings ?: "—"}/${bo?.soldListings ?: "—"}",
+            isWarning = bo != null && (sf.reservedListings != bo.reservedListings || sf.soldListings != bo.soldListings),
+        )
+        PulseMetricRow(
+            label = "🧾 Orders / Collectors",
+            value = "SF ${sf.ordersCount}/${sf.customersCount} · BO ${bo?.ordersCount ?: "—"}/${bo?.customersCount ?: "—"}",
+            isWarning = bo != null && (sf.ordersCount != bo.ordersCount || sf.customersCount != bo.customersCount),
+            onClick = onNavigateToCustomers,
+        )
+        if (sync.offPcBackupStatus != null || sync.localBackupStatus != null) {
+            val offPcLabel = when (sync.offPcBackupStatus) {
+                "GREEN" -> "✅ Encrypted"
+                "DISCONNECTED" -> "⚠️ Drive Unplugged"
+                else -> "⚠️ Local Only"
             }
+            PulseMetricRow(
+                label = "🛡️ Off-PC Backup",
+                value = offPcLabel,
+                highlight = sync.offPcBackupStatus != "GREEN",
+                onClick = onNavigateToSettings,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PulseDrawerAlertBanners(metrics: StorefrontHealthMetricsDto) {
+    val syncMetrics = metrics.backofficeSync
+    if (syncMetrics != null && (!syncMetrics.driftSummary.isNullOrBlank() || !syncMetrics.lastError.isNullOrBlank())) {
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(6.dp))
+                .background(OmnixColors.ErrorContainer)
+                .border(1.dp, OmnixColors.ErrorBorder, RoundedCornerShape(6.dp))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (!syncMetrics.driftSummary.isNullOrBlank()) "⚠️ Parity Drift Detected: " else "🔴 Sync Error: ",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = OmnixColors.Error,
+            )
+            Text(
+                text = syncMetrics.driftSummary?.takeIf { it.isNotBlank() } ?: syncMetrics.lastError.orEmpty(),
+                fontSize = 11.sp,
+                color = OmnixColors.ErrorDark,
+            )
+        }
+    }
+
+    if (metrics.topZeroSearches.isNotEmpty()) {
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(6.dp))
+                .background(Color.White)
+                .border(1.dp, OmnixColors.SurfaceBorderSubtle, RoundedCornerShape(6.dp))
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(text = "🔍 User Searches with 0 Results: ", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
+            Text(
+                text = metrics.topZeroSearches.joinToString("  •  ") { "\"${it.query}\" (${it.count}x)" },
+                fontSize = 11.sp,
+                color = OmnixColors.SlateMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

@@ -131,43 +131,10 @@ internal fun InquiriesInboxTab(
     onInspectItem: (WarehouseItemSummary) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        // Filters & Search Row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            CompactSearchField(
-                value = state.searchQuery,
-                onValueChange = { viewModel.setSearchQuery(it) },
-                placeholder = "Search buyer, item, or message...",
-                modifier = Modifier.width(320.dp),
-            )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("ALL", "UNREAD", "REPLIED", "RESERVED", "CLOSED").forEach { filter ->
-                    val count = when (filter) {
-                        "ALL" -> state.inquiries.size
-                        "UNREAD" -> state.unreadInquiriesCount
-                        "RESERVED" -> state.inquiries.count { isInquiryOnHold(it, state.reservations) }
-                        else -> state.inquiries.count { it.status.equals(filter, ignoreCase = true) }
-                    }
-                    val displayLabel = if (filter == "RESERVED") "ON HOLD" else filter
-                    FilterChip(
-                        label = "$displayLabel ($count)",
-                        isSelected = state.inquiryFilter.equals(filter, ignoreCase = true),
-                        hasAlert = filter == "UNREAD" && count > 0,
-                        onClick = { viewModel.setInquiryFilter(filter) },
-                    )
-                }
-            }
-        }
-
+        InquiriesFilterBar(state = state, viewModel = viewModel)
         Spacer(modifier = Modifier.height(Dimens.spacingMedium))
 
-        // Split Master-Detail Layout
         Row(modifier = Modifier.fillMaxSize()) {
-            // Left Master List (High Density)
             Card(
                 modifier = Modifier.width(340.dp).fillMaxHeight(),
                 shape = RoundedCornerShape(12.dp),
@@ -176,104 +143,17 @@ internal fun InquiriesInboxTab(
             ) {
                 if (state.filteredInquiries.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "No enquiries match filter.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 13.sp,
-                        )
+                        Text("No enquiries match filter.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                     }
                 } else {
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
                         items(state.filteredInquiries) { inquiry ->
-                            val isSelected = state.selectedInquiry?.inquiry_id == inquiry.inquiry_id
-                            val isThisInqReserved = isInquiryOnHold(inquiry, state.reservations)
-                            val isUnread = inquiry.status.equals("UNREAD", ignoreCase = true) && !isThisInqReserved
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(IntrinsicSize.Min)
-                                    .clickable { viewModel.selectInquiry(inquiry) }
-                                    .background(
-                                        when {
-                                            isSelected -> OmnixNavy.copy(alpha = 0.08f)
-                                            isUnread -> OmnixBlue.copy(alpha = 0.04f)
-                                            else -> Color.Transparent
-                                        },
-                                    ),
-                            ) {
-                                // Unread / Selected Left Accent Bar
-                                Box(
-                                    modifier = Modifier
-                                        .width(3.dp)
-                                        .fillMaxHeight()
-                                        .background(
-                                            when {
-                                                isSelected -> OmnixNavy
-                                                isUnread -> OmnixBlue
-                                                else -> Color.Transparent
-                                            },
-                                        ),
-                                )
-
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            text = inquiry.sender_name,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 13.sp,
-                                            color = OmnixNavy,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false),
-                                        )
-                                        StatusBadge(
-                                            if (isThisInqReserved && inquiry.status.uppercase() in listOf("UNREAD", "READ")) {
-                                                "RESERVED"
-                                            } else {
-                                                inquiry.status
-                                            },
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            text = inquiry.item_title ?: inquiry.sku ?: "General Enquiry",
-                                            fontSize = 12.sp,
-                                            fontWeight = if (isUnread) FontWeight.Bold else FontWeight.Medium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false),
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = inquiry.received_at.take(10),
-                                            fontSize = 10.sp,
-                                            color = MaterialTheme.colorScheme.outline,
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = inquiry.message,
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
+                            InquiryInboxListRow(
+                                inquiry = inquiry,
+                                isSelected = state.selectedInquiry?.inquiry_id == inquiry.inquiry_id,
+                                isReserved = isInquiryOnHold(inquiry, state.reservations),
+                                onClick = { viewModel.selectInquiry(inquiry) },
+                            )
                             HorizontalDivider()
                         }
                     }
@@ -282,7 +162,6 @@ internal fun InquiriesInboxTab(
 
             Spacer(modifier = Modifier.width(Dimens.spacingMedium))
 
-            // Right Detail Panel
             Card(
                 modifier = Modifier.weight(1f).fillMaxHeight(),
                 shape = RoundedCornerShape(12.dp),
@@ -292,11 +171,7 @@ internal fun InquiriesInboxTab(
                 val selected = state.selectedInquiry
                 if (selected == null) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "Select an enquiry from the list to review details.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 13.sp,
-                        )
+                        Text("Select an enquiry from the list to review details.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                     }
                 } else {
                     val activeHold = state.reservations.firstOrNull { res ->
@@ -306,7 +181,6 @@ internal fun InquiriesInboxTab(
                                 (!selected.sku.isNullOrBlank() && res.sku.equals(selected.sku, ignoreCase = true))
                             )
                     }
-
                     InquiryDetailPanel(
                         inquiry = selected,
                         itemSummary = state.selectedInquiryItem,
@@ -331,6 +205,121 @@ internal fun InquiriesInboxTab(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun InquiriesFilterBar(
+    state: FulfillmentUiState,
+    viewModel: FulfillmentViewModel,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CompactSearchField(
+            value = state.searchQuery,
+            onValueChange = { viewModel.setSearchQuery(it) },
+            placeholder = "Search buyer, item, or message...",
+            modifier = Modifier.width(320.dp),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("ALL", "UNREAD", "REPLIED", "RESERVED", "CLOSED").forEach { filter ->
+                val count = when (filter) {
+                    "ALL" -> state.inquiries.size
+                    "UNREAD" -> state.unreadInquiriesCount
+                    "RESERVED" -> state.inquiries.count { isInquiryOnHold(it, state.reservations) }
+                    else -> state.inquiries.count { it.status.equals(filter, ignoreCase = true) }
+                }
+                val displayLabel = if (filter == "RESERVED") "ON HOLD" else filter
+                FilterChip(
+                    label = "$displayLabel ($count)",
+                    isSelected = state.inquiryFilter.equals(filter, ignoreCase = true),
+                    hasAlert = filter == "UNREAD" && count > 0,
+                    onClick = { viewModel.setInquiryFilter(filter) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InquiryInboxListRow(
+    inquiry: Storefront_inquiry,
+    isSelected: Boolean,
+    isReserved: Boolean,
+    onClick: () -> Unit,
+) {
+    val isUnread = inquiry.status.equals("UNREAD", ignoreCase = true) && !isReserved
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .clickable(onClick = onClick)
+            .background(
+                when {
+                    isSelected -> OmnixNavy.copy(alpha = 0.08f)
+                    isUnread -> OmnixBlue.copy(alpha = 0.04f)
+                    else -> Color.Transparent
+                },
+            ),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .fillMaxHeight()
+                .background(
+                    when {
+                        isSelected -> OmnixNavy
+                        isUnread -> OmnixBlue
+                        else -> Color.Transparent
+                    },
+                ),
+        )
+        Column(modifier = Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = inquiry.sender_name,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    color = OmnixNavy,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                StatusBadge(if (isReserved && inquiry.status.uppercase() in listOf("UNREAD", "READ")) "RESERVED" else inquiry.status)
+            }
+            Spacer(modifier = Modifier.height(2.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = inquiry.item_title ?: inquiry.sku ?: "General Enquiry",
+                    fontSize = 12.sp,
+                    fontWeight = if (isUnread) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(text = inquiry.received_at.take(10), fontSize = 10.sp, color = MaterialTheme.colorScheme.outline)
+            }
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = inquiry.message,
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

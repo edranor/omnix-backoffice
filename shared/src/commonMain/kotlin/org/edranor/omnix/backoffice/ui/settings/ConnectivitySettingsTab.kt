@@ -456,153 +456,34 @@ private fun StorefrontCloudSyncSection(
 
     Spacer(modifier = Modifier.height(Dimens.spacingMedium))
 
-    ApiKeyRow(
-        value = tokenText,
-        onValueChange = onTokenChange,
-        readOnly = false,
-        label = "Storefront API Key",
-        placeholder = null,
-        isRevealed = showStorefrontToken,
-        onToggleReveal = onToggleStorefrontToken,
-        showDescription = "Show Storefront API Key",
-        hideDescription = "Hide Storefront API Key",
-        copyDescription = "Copy Storefront API Key",
-        onCopy = { copyTextToClipboard(tokenText.trim()) },
-        rotateButtonLabel = "Regenerate Key...",
-        isRotating = state.isRotatingStorefrontKey,
-        rotateEnabled = urlText.isNotBlank() && tokenText.isNotBlank() && !state.isRotatingStorefrontKey,
-        onRotateClick = { showRegenerateStorefrontDialog = true },
+    StorefrontApiKeysSection(
+        state = state,
+        urlText = urlText,
+        tokenText = tokenText,
+        onTokenChange = onTokenChange,
+        showStorefrontToken = showStorefrontToken,
+        onToggleStorefrontToken = onToggleStorefrontToken,
+        showPulseApiKey = showPulseApiKey,
+        onTogglePulseApiKey = onTogglePulseApiKey,
+        onRequestRotateStorefront = { showRegenerateStorefrontDialog = true },
+        onRequestRotatePulse = { showRegeneratePulseDialog = true },
+        onOpenPulsePairing = onOpenPulsePairing,
+        onDismissKeyFeedback = { viewModel.dismissKeyManagementFeedback() },
     )
-
-    if (urlText.isNotBlank() && tokenText.isNotBlank()) {
-        Spacer(modifier = Modifier.height(4.dp))
-        val storefrontFingerprint = formatKeyFingerprint(tokenText)
-        val storefrontPrefix = if (storefrontFingerprint != null) "Key ID: $storefrontFingerprint — " else ""
-        val storefrontSourceCaption = when (state.storefrontKeySource) {
-            "database" -> "Active key stored encrypted in Storefront database (AES-256-GCM)"
-            "default_dev" -> "Using Storefront default development fallback — regenerate for production"
-            else -> "Using Storefront .env fallback"
-        }
-        Text(
-            text = "$storefrontPrefix$storefrontSourceCaption",
-            fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
 
     Spacer(modifier = Modifier.height(Dimens.spacingMedium))
 
-    ApiKeyRow(
-        value = state.pulseApiKey,
-        onValueChange = {},
-        readOnly = true,
-        label = "Omnix Pulse App API Key (Read-Only)",
-        placeholder = "Connect to Storefront to load or generate Pulse API key",
-        isRevealed = showPulseApiKey,
-        onToggleReveal = onTogglePulseApiKey,
-        showDescription = "Show Pulse API Key",
-        hideDescription = "Hide Pulse API Key",
-        copyDescription = "Copy Pulse API Key",
-        onCopy = { copyTextToClipboard(state.pulseApiKey.trim()) },
-        rotateButtonLabel = "Regenerate Pulse Key...",
-        isRotating = state.isRotatingPulseKey,
-        rotateEnabled = urlText.isNotBlank() && tokenText.isNotBlank() && !state.isRotatingPulseKey,
-        onRotateClick = { showRegeneratePulseDialog = true },
-    )
-
-    Spacer(modifier = Modifier.height(4.dp))
-    val pulseFingerprint = formatKeyFingerprint(state.pulseApiKey)
-    val pulsePrefix = if (pulseFingerprint != null) "Key ID: $pulseFingerprint — " else ""
-    val pulseSourceCaption = when (state.pulseKeySource) {
-        "database" -> "Active key stored encrypted in Storefront database (AES-256-GCM)"
-        "env" -> "Using Storefront .env fallback (PULSE_API_KEY)"
-        else -> "Not yet provisioned — connect to Storefront or click Pair / Regenerate"
-    }
-    Text(
-        text = "${pulsePrefix}Scoped read-only key granting access only to live health telemetry (GET /api/v1/pulse/health). $pulseSourceCaption.",
-        fontSize = 11.sp,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-
-    val keyMsg = state.keyManagementMessage
-    if (keyMsg != null) {
-        KeyManagementFeedbackBanner(
-            message = keyMsg,
-            isError = state.isKeyManagementError,
-            hasPulseKey = state.pulseApiKey.isNotBlank(),
-            onShowPairingQr = onOpenPulsePairing,
-            onDismiss = { viewModel.dismissKeyManagementFeedback() },
-        )
-    }
+    StorefrontPollingFrequencyRow(intervalSec = intervalSec, onIntervalChange = onIntervalChange)
 
     Spacer(modifier = Modifier.height(Dimens.spacingMedium))
 
-    Text(text = "Background Polling Frequency", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-    Spacer(modifier = Modifier.height(6.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(15 to "15s (Real-Time)", 30 to "30s (Default)", 60 to "1 Minute", 300 to "5 Minutes").forEach { (sec, label) ->
-            val isSelected = intervalSec == sec
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (isSelected) OmnixNavy else MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable { onIntervalChange(sec) }
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-            ) {
-                Text(
-                    text = label,
-                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
-                    fontSize = 12.sp,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                )
-            }
-        }
-    }
-
-    Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        OutlinedButton(
-            onClick = { viewModel.testStorefrontConnection(urlText, tokenText) },
-            enabled = state.connectionStatus != "TESTING",
-        ) {
-            if (state.connectionStatus == "TESTING") {
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                Spacer(modifier = Modifier.width(8.dp))
-            } else {
-                Icon(Icons.Outlined.CloudSync, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-            }
-            Text("Test Storefront Connection")
-        }
-
-        Spacer(modifier = Modifier.width(Dimens.spacingMedium))
-
-        OutlinedButton(
-            onClick = onOpenPulsePairing,
-            enabled = urlText.isNotBlank() && (tokenText.isNotBlank() || state.pulseApiKey.isNotBlank()),
-        ) {
-            Icon(Icons.Outlined.QrCode, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Pair Omnix Pulse App")
-        }
-
-        Spacer(modifier = Modifier.width(Dimens.spacingMedium))
-
-        if (state.connectionStatus == "ONLINE") {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = OmnixColors.Success, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Online & Authenticated", color = OmnixColors.Success, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-            }
-        } else if (state.connectionStatus == "ERROR") {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Error, contentDescription = null, tint = OmnixColors.Error, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(state.connectionError ?: "Connection Failed", color = OmnixColors.Error, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-            }
-        }
-    }
+    StorefrontConnectionActionsRow(
+        state = state,
+        urlText = urlText,
+        tokenText = tokenText,
+        onTestConnection = { viewModel.testStorefrontConnection(urlText, tokenText) },
+        onOpenPulsePairing = onOpenPulsePairing,
+    )
 
     if (showRegenerateStorefrontDialog) {
         ConfirmKeyRotationDialog(
@@ -630,5 +511,166 @@ private fun StorefrontCloudSyncSection(
                 viewModel.regeneratePulseApiKey(urlText, tokenText)
             },
         )
+    }
+}
+
+@Composable
+private fun StorefrontApiKeysSection(
+    state: ConnectivitySettingsState,
+    urlText: String,
+    tokenText: String,
+    onTokenChange: (String) -> Unit,
+    showStorefrontToken: Boolean,
+    onToggleStorefrontToken: () -> Unit,
+    showPulseApiKey: Boolean,
+    onTogglePulseApiKey: () -> Unit,
+    onRequestRotateStorefront: () -> Unit,
+    onRequestRotatePulse: () -> Unit,
+    onOpenPulsePairing: () -> Unit,
+    onDismissKeyFeedback: () -> Unit,
+) {
+    ApiKeyRow(
+        value = tokenText,
+        onValueChange = onTokenChange,
+        readOnly = false,
+        label = "Storefront API Key",
+        placeholder = null,
+        isRevealed = showStorefrontToken,
+        onToggleReveal = onToggleStorefrontToken,
+        showDescription = "Show Storefront API Key",
+        hideDescription = "Hide Storefront API Key",
+        copyDescription = "Copy Storefront API Key",
+        onCopy = { copyTextToClipboard(tokenText.trim()) },
+        rotateButtonLabel = "Regenerate Key...",
+        isRotating = state.isRotatingStorefrontKey,
+        rotateEnabled = urlText.isNotBlank() && tokenText.isNotBlank() && !state.isRotatingStorefrontKey,
+        onRotateClick = onRequestRotateStorefront,
+    )
+
+    if (urlText.isNotBlank() && tokenText.isNotBlank()) {
+        Spacer(modifier = Modifier.height(4.dp))
+        val storefrontFingerprint = formatKeyFingerprint(tokenText)
+        val storefrontPrefix = if (storefrontFingerprint != null) "Key ID: $storefrontFingerprint — " else ""
+        val storefrontSourceCaption = when (state.storefrontKeySource) {
+            "database" -> "Active key stored encrypted in Storefront database (AES-256-GCM)"
+            "default_dev" -> "Using Storefront default development fallback — regenerate for production"
+            else -> "Using Storefront .env fallback"
+        }
+        Text(text = "$storefrontPrefix$storefrontSourceCaption", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+
+    Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+    ApiKeyRow(
+        value = state.pulseApiKey,
+        onValueChange = {},
+        readOnly = true,
+        label = "Omnix Pulse App API Key (Read-Only)",
+        placeholder = "Connect to Storefront to load or generate Pulse API key",
+        isRevealed = showPulseApiKey,
+        onToggleReveal = onTogglePulseApiKey,
+        showDescription = "Show Pulse API Key",
+        hideDescription = "Hide Pulse API Key",
+        copyDescription = "Copy Pulse API Key",
+        onCopy = { copyTextToClipboard(state.pulseApiKey.trim()) },
+        rotateButtonLabel = "Regenerate Pulse Key...",
+        isRotating = state.isRotatingPulseKey,
+        rotateEnabled = urlText.isNotBlank() && tokenText.isNotBlank() && !state.isRotatingPulseKey,
+        onRotateClick = onRequestRotatePulse,
+    )
+
+    Spacer(modifier = Modifier.height(4.dp))
+    val pulseFingerprint = formatKeyFingerprint(state.pulseApiKey)
+    val pulsePrefix = if (pulseFingerprint != null) "Key ID: $pulseFingerprint — " else ""
+    val pulseSourceCaption = when (state.pulseKeySource) {
+        "database" -> "Active key stored encrypted in Storefront database (AES-256-GCM)"
+        "env" -> "Using Storefront .env fallback (PULSE_API_KEY)"
+        else -> "Not yet provisioned — connect to Storefront or click Pair / Regenerate"
+    }
+    Text(
+        text = "${pulsePrefix}Scoped read-only key granting access only to live health telemetry (GET /api/v1/pulse/health). $pulseSourceCaption.",
+        fontSize = 11.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+
+    val keyMsg = state.keyManagementMessage
+    if (keyMsg != null) {
+        KeyManagementFeedbackBanner(
+            message = keyMsg,
+            isError = state.isKeyManagementError,
+            hasPulseKey = state.pulseApiKey.isNotBlank(),
+            onShowPairingQr = onOpenPulsePairing,
+            onDismiss = onDismissKeyFeedback,
+        )
+    }
+}
+
+@Composable
+private fun StorefrontPollingFrequencyRow(
+    intervalSec: Int,
+    onIntervalChange: (Int) -> Unit,
+) {
+    Text(text = "Background Polling Frequency", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+    Spacer(modifier = Modifier.height(6.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(15 to "15s (Real-Time)", 30 to "30s (Default)", 60 to "1 Minute", 300 to "5 Minutes").forEach { (sec, label) ->
+            val isSelected = intervalSec == sec
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (isSelected) OmnixNavy else MaterialTheme.colorScheme.surfaceVariant)
+                    .clickable { onIntervalChange(sec) }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text = label,
+                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                    fontSize = 12.sp,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StorefrontConnectionActionsRow(
+    state: ConnectivitySettingsState,
+    urlText: String,
+    tokenText: String,
+    onTestConnection: () -> Unit,
+    onOpenPulsePairing: () -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Dimens.spacingMedium)) {
+        OutlinedButton(onClick = onTestConnection, enabled = state.connectionStatus != "TESTING") {
+            if (state.connectionStatus == "TESTING") {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            } else {
+                Icon(Icons.Outlined.CloudSync, contentDescription = null, modifier = Modifier.size(16.dp))
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Test Storefront Connection")
+        }
+        OutlinedButton(
+            onClick = onOpenPulsePairing,
+            enabled = urlText.isNotBlank() && (tokenText.isNotBlank() || state.pulseApiKey.isNotBlank()),
+        ) {
+            Icon(Icons.Outlined.QrCode, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Pair Omnix Pulse App")
+        }
+        if (state.connectionStatus == "ONLINE") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = OmnixColors.Success, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Online & Authenticated", color = OmnixColors.Success, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            }
+        } else if (state.connectionStatus == "ERROR") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Error, contentDescription = null, tint = OmnixColors.Error, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(state.connectionError ?: "Connection Failed", color = OmnixColors.Error, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            }
+        }
     }
 }

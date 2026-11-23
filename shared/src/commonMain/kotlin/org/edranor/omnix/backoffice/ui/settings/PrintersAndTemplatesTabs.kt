@@ -65,6 +65,12 @@ internal fun PrintersHardwareTab(
     var invPrinter by remember(state.printerInvoice) { mutableStateOf(state.printerInvoice) }
     var outputMode by remember(state.printOutputMode) { mutableStateOf(state.printOutputMode) }
 
+    val printerOptions = remember(state.availablePrinters) {
+        val detected = state.availablePrinters.filter { it.isNotBlank() }
+        val defaults = listOf("SYSTEM_DEFAULT", "PDF_VIEWER")
+        defaults + detected.filterNot { it in defaults }
+    }
+
     Card(
         modifier = Modifier.fillMaxSize(),
         shape = RoundedCornerShape(12.dp),
@@ -77,12 +83,7 @@ internal fun PrintersHardwareTab(
                 .padding(24.dp)
                 .verticalScroll(rememberScrollState()),
         ) {
-            Text(
-                text = "Printer Routing & Hardware Configuration",
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = OmnixNavy,
-            )
+            Text(text = "Printer Routing & Hardware Configuration", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
             Text(
                 text = "Configure dedicated printers for delivery notes, customer invoices, remittance order slips, and thermal parcel/cabinet labels.",
                 fontSize = 13.sp,
@@ -91,181 +92,52 @@ internal fun PrintersHardwareTab(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Printer Options list: detected system printers + standard fallbacks
-            val printerOptions = remember(state.availablePrinters) {
-                val detected = state.availablePrinters.filter { it.isNotBlank() }
-                val defaults = listOf("SYSTEM_DEFAULT", "PDF_VIEWER")
-                defaults + detected.filterNot { it in defaults }
-            }
-
-            // 1. Output Mode Selection
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
-                shape = RoundedCornerShape(8.dp),
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text("Print Output Destination", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        "Choose whether slips and delivery notes open directly in an external viewer or spool automatically to the physical printer.",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.clickable { outputMode = "VIEWER" },
-                        ) {
-                            RadioButton(
-                                selected = outputMode == "VIEWER",
-                                onClick = { outputMode = "VIEWER" },
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Preview in Default PDF App (e.g. Evince / Acrobat)", fontSize = 13.sp)
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.clickable { outputMode = "DIRECT" },
-                        ) {
-                            RadioButton(
-                                selected = outputMode == "DIRECT",
-                                onClick = { outputMode = "DIRECT" },
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Direct to Physical Printer (CUPS / Spooler)", fontSize = 13.sp)
-                        }
-                    }
-                }
-            }
+            PrintOutputDestinationCard(outputMode = outputMode, onSelectOutputMode = { outputMode = it })
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // 2. Document & Delivery Note Printer
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
-                shape = RoundedCornerShape(8.dp),
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Document & Delivery Note Printer (A4)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
-                            Text(
-                                "Used for Order Packing Slips, Remittance Advice, Dispatch Notes, and Stock Audit Reports.",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = { viewModel.testPrint(docPrinter, isLabel = false) },
-                            shape = RoundedCornerShape(6.dp),
-                            enabled = !state.isTestingPrinter,
-                        ) {
-                            Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Test Document Print", fontSize = 12.sp)
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    PrinterDropdownSelector(
-                        selected = docPrinter,
-                        options = printerOptions,
-                        onSelected = { docPrinter = it },
-                    )
-                }
-            }
+            PrinterAssignmentCard(
+                title = "Document & Delivery Note Printer (A4)",
+                description = "Used for Order Packing Slips, Remittance Advice, Dispatch Notes, and Stock Audit Reports.",
+                testButtonLabel = "Test Document Print",
+                testButtonIcon = Icons.Outlined.Print,
+                isTestingPrinter = state.isTestingPrinter,
+                selectedPrinter = docPrinter,
+                printerOptions = printerOptions,
+                onTestPrint = { viewModel.testPrint(docPrinter, isLabel = false) },
+                onSelectedPrinter = { docPrinter = it },
+            )
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // 3. Customer Commercial Invoice Printer
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
-                shape = RoundedCornerShape(8.dp),
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Customer Invoice Printer (A4)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
-                            Text(
-                                "Dedicated A4 printer for formal Commercial Invoices with payment remittance details.",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = { viewModel.testPrintInvoice() },
-                            shape = RoundedCornerShape(6.dp),
-                            enabled = !state.isTestingPrinter,
-                        ) {
-                            Icon(Icons.AutoMirrored.Outlined.ReceiptLong, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Test Invoice Print", fontSize = 12.sp)
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    PrinterDropdownSelector(
-                        selected = invPrinter,
-                        options = printerOptions,
-                        onSelected = { invPrinter = it },
-                    )
-                }
-            }
+            PrinterAssignmentCard(
+                title = "Customer Invoice Printer (A4)",
+                description = "Dedicated A4 printer for formal Commercial Invoices with payment remittance details.",
+                testButtonLabel = "Test Invoice Print",
+                testButtonIcon = Icons.AutoMirrored.Outlined.ReceiptLong,
+                isTestingPrinter = state.isTestingPrinter,
+                selectedPrinter = invPrinter,
+                printerOptions = printerOptions,
+                onTestPrint = { viewModel.testPrintInvoice() },
+                onSelectedPrinter = { invPrinter = it },
+            )
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // 4. Label Printer
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
-                shape = RoundedCornerShape(8.dp),
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Thermal Label Printer (Shipping & Item Labels)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
-                            Text(
-                                "Used for 4x6\" Postal Mailing Labels, 2x2 Coin / Item Flip Tags, and Storage Bin Barcodes.",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = { viewModel.testPrint(lblPrinter, isLabel = true) },
-                            shape = RoundedCornerShape(6.dp),
-                            enabled = !state.isTestingPrinter,
-                        ) {
-                            Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Test Label Print", fontSize = 12.sp)
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    PrinterDropdownSelector(
-                        selected = lblPrinter,
-                        options = printerOptions,
-                        onSelected = { lblPrinter = it },
-                    )
-                }
-            }
+            PrinterAssignmentCard(
+                title = "Thermal Label Printer (Shipping & Item Labels)",
+                description = "Used for 4x6\" Postal Mailing Labels, 2x2 Coin / Item Flip Tags, and Storage Bin Barcodes.",
+                testButtonLabel = "Test Label Print",
+                testButtonIcon = Icons.Outlined.Print,
+                isTestingPrinter = state.isTestingPrinter,
+                selectedPrinter = lblPrinter,
+                printerOptions = printerOptions,
+                onTestPrint = { viewModel.testPrint(lblPrinter, isLabel = true) },
+                onSelectedPrinter = { lblPrinter = it },
+            )
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // Save Button
             Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
                 Button(
                     onClick = {
@@ -284,6 +156,80 @@ internal fun PrintersHardwareTab(
                     Text("Save Printer Settings")
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PrintOutputDestinationCard(
+    outputMode: String,
+    onSelectOutputMode: (String) -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+        shape = RoundedCornerShape(8.dp),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text("Print Output Destination", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                "Choose whether slips and delivery notes open directly in an external viewer or spool automatically to the physical printer.",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { onSelectOutputMode("VIEWER") }) {
+                    RadioButton(selected = outputMode == "VIEWER", onClick = { onSelectOutputMode("VIEWER") })
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Preview in Default PDF App (e.g. Evince / Acrobat)", fontSize = 13.sp)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { onSelectOutputMode("DIRECT") }) {
+                    RadioButton(selected = outputMode == "DIRECT", onClick = { onSelectOutputMode("DIRECT") })
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Direct to Physical Printer (CUPS / Spooler)", fontSize = 13.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PrinterAssignmentCard(
+    title: String,
+    description: String,
+    testButtonLabel: String,
+    testButtonIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    isTestingPrinter: Boolean,
+    selectedPrinter: String,
+    printerOptions: List<String>,
+    onTestPrint: () -> Unit,
+    onSelectedPrinter: (String) -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+        shape = RoundedCornerShape(8.dp),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(title, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
+                    Text(description, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                OutlinedButton(onClick = onTestPrint, shape = RoundedCornerShape(6.dp), enabled = !isTestingPrinter) {
+                    Icon(testButtonIcon, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(testButtonLabel, fontSize = 12.sp)
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            PrinterDropdownSelector(selected = selectedPrinter, options = printerOptions, onSelected = onSelectedPrinter)
         }
     }
 }

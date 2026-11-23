@@ -311,238 +311,276 @@ internal fun HistoricalTable(
     var visibleLimit by remember(listings) {
         mutableStateOf(minOf(ListingsViewModel.HISTORICAL_PAGE_SIZE, listings.size))
     }
-    val visibleListings = remember(listings, visibleLimit) {
-        listings.take(visibleLimit)
-    }
+    val visibleListings = remember(listings, visibleLimit) { listings.take(visibleLimit) }
 
     LaunchedEffect(visibleListings) {
         onVisibleListingsChanged(visibleListings)
     }
-
     LaunchedEffect(listState, listings.size, visibleLimit) {
         if (visibleLimit >= listings.size) return@LaunchedEffect
-        snapshotFlow {
-            listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-        }.collect { lastVisibleIndex ->
-            if (lastVisibleIndex >= visibleLimit - 10 && visibleLimit < listings.size) {
-                visibleLimit = minOf(listings.size, visibleLimit + ListingsViewModel.HISTORICAL_PAGE_SIZE)
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }
+            .collect { lastVisibleIndex ->
+                if (lastVisibleIndex >= visibleLimit - 10 && visibleLimit < listings.size) {
+                    visibleLimit = minOf(listings.size, visibleLimit + ListingsViewModel.HISTORICAL_PAGE_SIZE)
+                }
             }
-        }
     }
 
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-    ) {
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
         item(key = "header") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                    .padding(horizontal = Dimens.paddingMedium, vertical = Dimens.paddingSmall),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("SKU", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                Text(
-                    "Title",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp,
-                    modifier = Modifier.weight(3.4f).padding(end = 20.dp),
-                )
-                Text("Price", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.0f))
-                Text("Status", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.9f))
-                Text("Actions", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(2.0f))
-            }
+            HistoricalTableHeaderRow()
             HorizontalDivider()
         }
 
-        items(
-            items = visibleListings,
-            key = { "${it.inventory_item_id}_${it.storefront_listing_id}" },
-        ) { listing ->
-            val orderRef = orderRefByItemId[listing.inventory_item_id]
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = Dimens.paddingMedium, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = listing.sku,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = OmnixNavy,
-                    modifier = Modifier.weight(1f),
-                )
-
-                Column(
-                    modifier = Modifier
-                        .weight(3.4f)
-                        .padding(end = 20.dp),
-                ) {
-                    val derivedDesc = itemDescriptions[listing.inventory_item_id]
-                    val overrideTitle = remember(listing.listing_title_override) {
-                        listing.listing_title_override?.takeIf { it.isNotBlank() }?.let {
-                            org.edranor.omnix.backoffice.storefront.domain.formatNumismaticTitle(it)
-                        }
-                    }
-                    val title = derivedDesc ?: overrideTitle ?: "Item Listing"
-                    Text(
-                        text = title,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    if (overrideTitle == null && derivedDesc == null && !listing.sku.isNullOrBlank()) {
-                        Text(
-                            text = "SKU: ${listing.sku}",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-
-                val p = listing.asking_price?.takeIf { it > 0.0 } ?: itemPrices[listing.inventory_item_id] ?: 0.0
-                Text(
-                    text = org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoneyCompact(p, listing.currency),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1.0f),
-                )
-
-                Box(modifier = Modifier.weight(0.9f)) {
-                    StatusBadge(status = listing.listing_status)
-                }
-
-                Row(
-                    modifier = Modifier.weight(2.1f),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (listing.listing_status == BackofficeListingStatus.ACTIVE.name) {
-                        OutlinedButton(
-                            onClick = { onMarkReserved(listing.inventory_item_id) },
-                            shape = RoundedCornerShape(6.dp),
-                        ) {
-                            Icon(Icons.Outlined.HourglassBottom, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(2.dp))
-                            Text("Hold", fontSize = 11.sp)
-                        }
-
-                        Button(
-                            onClick = { onMarkSold(listing) },
-                            colors = ButtonDefaults.buttonColors(containerColor = OmnixColors.Success),
-                            shape = RoundedCornerShape(6.dp),
-                        ) {
-                            Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(2.dp))
-                            Text("Sell", fontSize = 11.sp)
-                        }
-
-                        OutlinedButton(
-                            onClick = { onEndListing(listing) },
-                            shape = RoundedCornerShape(6.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
-                            Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(13.dp), tint = OmnixColors.Error)
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text("Delist", fontSize = 11.sp, color = OmnixColors.Error)
-                        }
-                    } else if (listing.listing_status == BackofficeListingStatus.RESERVED.name) {
-                        if (orderRef != null) {
-                            OutlinedButton(
-                                onClick = { onNavigateToOrder(orderRef) },
-                                shape = RoundedCornerShape(6.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                            ) {
-                                Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(13.dp), tint = OmnixNavy)
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text(orderRef, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = OmnixNavy)
-                            }
-                        }
-                        Button(
-                            onClick = { onMarkSold(listing) },
-                            colors = ButtonDefaults.buttonColors(containerColor = OmnixColors.Success),
-                            shape = RoundedCornerShape(6.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
-                            Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(13.dp))
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text("Paid -> SOLD", fontSize = 11.sp)
-                        }
-
-                        OutlinedButton(
-                            onClick = { onRelease(listing.inventory_item_id) },
-                            shape = RoundedCornerShape(6.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
-                            Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(13.dp))
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text("Release", fontSize = 11.sp)
-                        }
-                    } else if (listing.listing_status == BackofficeListingStatus.SOLD.name) {
-                        val targetOrderRef = orderRef ?: listing.sku
-                        OutlinedButton(
-                            onClick = { onNavigateToOrder(targetOrderRef) },
-                            shape = RoundedCornerShape(6.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
-                            Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(13.dp), tint = OmnixNavy)
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text(
-                                text = if (orderRef != null) "Order: $orderRef" else "View Order",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = OmnixNavy,
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = { onRelist(listing) },
-                            shape = RoundedCornerShape(6.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        ) {
-                            Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(13.dp))
-                            Spacer(modifier = Modifier.width(3.dp))
-                            Text("Relist", fontSize = 11.sp)
-                        }
-                    }
-                }
-            }
+        items(items = visibleListings, key = { "${it.inventory_item_id}_${it.storefront_listing_id}" }) { listing ->
+            HistoricalListingRow(
+                listing = listing,
+                derivedDesc = itemDescriptions[listing.inventory_item_id],
+                fallbackPrice = itemPrices[listing.inventory_item_id],
+                orderRef = orderRefByItemId[listing.inventory_item_id],
+                onMarkSold = onMarkSold,
+                onMarkReserved = onMarkReserved,
+                onRelease = onRelease,
+                onRelist = onRelist,
+                onEndListing = onEndListing,
+                onNavigateToOrder = onNavigateToOrder,
+            )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
         }
 
         if (visibleLimit < listings.size) {
             item(key = "pagination_footer") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = Dimens.paddingMedium, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                HistoricalTablePaginationFooter(
+                    visibleCount = visibleListings.size,
+                    totalCount = listings.size,
+                    onLoadMore = { visibleLimit = minOf(listings.size, visibleLimit + ListingsViewModel.HISTORICAL_PAGE_SIZE) },
+                    onShowAll = { visibleLimit = listings.size },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoricalTableHeaderRow() {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+            .padding(horizontal = Dimens.paddingMedium, vertical = Dimens.paddingSmall),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("SKU", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1f))
+        Text("Title", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(3.4f).padding(end = 20.dp))
+        Text("Price", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.0f))
+        Text("Status", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(0.9f))
+        Text("Actions", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(2.0f))
+    }
+}
+
+@Composable
+private fun HistoricalListingRow(
+    listing: org.edranor.omnix.backoffice.database.Storefront_listing,
+    derivedDesc: String?,
+    fallbackPrice: Double?,
+    orderRef: String?,
+    onMarkSold: (org.edranor.omnix.backoffice.database.Storefront_listing) -> Unit,
+    onMarkReserved: (String) -> Unit,
+    onRelease: (String) -> Unit,
+    onRelist: (org.edranor.omnix.backoffice.database.Storefront_listing) -> Unit,
+    onEndListing: (org.edranor.omnix.backoffice.database.Storefront_listing) -> Unit,
+    onNavigateToOrder: (String) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Dimens.paddingMedium, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = listing.sku,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = OmnixNavy,
+            modifier = Modifier.weight(1f),
+        )
+
+        Column(modifier = Modifier.weight(3.4f).padding(end = 20.dp)) {
+            val overrideTitle = remember(listing.listing_title_override) {
+                listing.listing_title_override?.takeIf { it.isNotBlank() }?.let {
+                    org.edranor.omnix.backoffice.storefront.domain.formatNumismaticTitle(it)
+                }
+            }
+            Text(text = derivedDesc ?: overrideTitle ?: "Item Listing", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            if (overrideTitle == null && derivedDesc == null && !listing.sku.isNullOrBlank()) {
+                Text(text = "SKU: ${listing.sku}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+
+        val p = listing.asking_price?.takeIf { it > 0.0 } ?: fallbackPrice ?: 0.0
+        Text(
+            text = org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoneyCompact(p, listing.currency),
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1.0f),
+        )
+
+        Box(modifier = Modifier.weight(0.9f)) {
+            StatusBadge(status = listing.listing_status)
+        }
+
+        HistoricalListingRowActions(
+            listing = listing,
+            orderRef = orderRef,
+            onMarkSold = onMarkSold,
+            onMarkReserved = onMarkReserved,
+            onRelease = onRelease,
+            onRelist = onRelist,
+            onEndListing = onEndListing,
+            onNavigateToOrder = onNavigateToOrder,
+            modifier = Modifier.weight(2.1f),
+        )
+    }
+}
+
+@Composable
+private fun HistoricalListingRowActions(
+    listing: org.edranor.omnix.backoffice.database.Storefront_listing,
+    orderRef: String?,
+    onMarkSold: (org.edranor.omnix.backoffice.database.Storefront_listing) -> Unit,
+    onMarkReserved: (String) -> Unit,
+    onRelease: (String) -> Unit,
+    onRelist: (org.edranor.omnix.backoffice.database.Storefront_listing) -> Unit,
+    onEndListing: (org.edranor.omnix.backoffice.database.Storefront_listing) -> Unit,
+    onNavigateToOrder: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        when (listing.listing_status) {
+            BackofficeListingStatus.ACTIVE.name -> {
+                OutlinedButton(onClick = { onMarkReserved(listing.inventory_item_id) }, shape = RoundedCornerShape(6.dp)) {
+                    Icon(Icons.Outlined.HourglassBottom, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Text("Hold", fontSize = 11.sp)
+                }
+                Button(
+                    onClick = { onMarkSold(listing) },
+                    colors = ButtonDefaults.buttonColors(containerColor = OmnixColors.Success),
+                    shape = RoundedCornerShape(6.dp),
                 ) {
-                    Text(
-                        text = "Showing ${visibleListings.size} of ${listings.size} items (scroll to load more)",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                visibleLimit = minOf(listings.size, visibleLimit + ListingsViewModel.HISTORICAL_PAGE_SIZE)
-                            },
-                            shape = RoundedCornerShape(6.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        ) {
-                            Text("Load ${ListingsViewModel.HISTORICAL_PAGE_SIZE} More", fontSize = 11.sp)
-                        }
-                        OutlinedButton(
-                            onClick = { visibleLimit = listings.size },
-                            shape = RoundedCornerShape(6.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        ) {
-                            Text("Show All (${listings.size})", fontSize = 11.sp)
-                        }
+                    Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Text("Sell", fontSize = 11.sp)
+                }
+                OutlinedButton(
+                    onClick = { onEndListing(listing) },
+                    shape = RoundedCornerShape(6.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(13.dp), tint = OmnixColors.Error)
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text("Delist", fontSize = 11.sp, color = OmnixColors.Error)
+                }
+            }
+            BackofficeListingStatus.RESERVED.name -> {
+                if (orderRef != null) {
+                    OutlinedButton(
+                        onClick = { onNavigateToOrder(orderRef) },
+                        shape = RoundedCornerShape(6.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(13.dp), tint = OmnixNavy)
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(orderRef, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = OmnixNavy)
                     }
                 }
+                Button(
+                    onClick = { onMarkSold(listing) },
+                    colors = ButtonDefaults.buttonColors(containerColor = OmnixColors.Success),
+                    shape = RoundedCornerShape(6.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(13.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text("Paid -> SOLD", fontSize = 11.sp)
+                }
+                OutlinedButton(
+                    onClick = { onRelease(listing.inventory_item_id) },
+                    shape = RoundedCornerShape(6.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(13.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text("Release", fontSize = 11.sp)
+                }
+            }
+            BackofficeListingStatus.SOLD.name -> {
+                val targetOrderRef = orderRef ?: listing.sku
+                OutlinedButton(
+                    onClick = { onNavigateToOrder(targetOrderRef) },
+                    shape = RoundedCornerShape(6.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(13.dp), tint = OmnixNavy)
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = if (orderRef != null) "Order: $orderRef" else "View Order",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = OmnixNavy,
+                    )
+                }
+                OutlinedButton(
+                    onClick = { onRelist(listing) },
+                    shape = RoundedCornerShape(6.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(13.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text("Relist", fontSize = 11.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoricalTablePaginationFooter(
+    visibleCount: Int,
+    totalCount: Int,
+    onLoadMore: () -> Unit,
+    onShowAll: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Dimens.paddingMedium, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "Showing $visibleCount of $totalCount items (scroll to load more)",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = onLoadMore,
+                shape = RoundedCornerShape(6.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                Text("Load ${ListingsViewModel.HISTORICAL_PAGE_SIZE} More", fontSize = 11.sp)
+            }
+            OutlinedButton(
+                onClick = onShowAll,
+                shape = RoundedCornerShape(6.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                Text("Show All ($totalCount)", fontSize = 11.sp)
             }
         }
     }

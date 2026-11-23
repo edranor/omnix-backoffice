@@ -122,198 +122,22 @@ fun FulfillmentScreen(
             .background(MaterialTheme.colorScheme.background)
             .padding(Dimens.paddingLarge),
     ) {
-        // Header with Tab Switcher
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column {
-                Text(
-                    text = "Enquiries & Orders",
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = OmnixNavy,
-                )
-                Text(
-                    text = "Buyer enquiries, customer holds, and dispatch slips.",
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                // Compact Header Tabs
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .padding(4.dp),
-                ) {
-                    TabButton(
-                        title = "Buyer Enquiries",
-                        count = state.inquiries.size,
-                        alertCount = state.unreadInquiriesCount,
-                        isSelected = state.selectedTab == 0,
-                        onClick = { viewModel.selectTab(0) },
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    TabButton(
-                        title = "Orders & Holds",
-                        count = state.reservationGroups.size,
-                        alertCount = state.actionableOrdersCount,
-                        isSelected = state.selectedTab == 1,
-                        onClick = {
-                            viewModel.selectTab(1)
-                            if (state.actionableOrdersCount == 0 && state.reservationFilter.equals("ACTIVE", ignoreCase = true)) {
-                                viewModel.setReservationFilter("ALL")
-                            }
-                        },
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(Dimens.spacingSmall))
-
-                IconButton(
-                    onClick = { viewModel.syncAndLoad() },
-                    modifier = Modifier.size(36.dp),
-                ) {
-                    Icon(
-                        Icons.Outlined.Refresh,
-                        contentDescription = "Refresh",
-                        tint = OmnixNavy,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-        }
-
+        FulfillmentHeaderBar(state = state, viewModel = viewModel)
         Spacer(modifier = Modifier.height(Dimens.spacingMedium))
 
-        // Action Required Alert Banner (explains the Orders nav badge count clearly)
         if (state.totalActionableCount > 0) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(OmnixColors.Warning.copy(alpha = 0.08f))
-                    .border(1.dp, OmnixColors.Warning.copy(alpha = 0.28f), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            Icons.Outlined.Warning,
-                            contentDescription = "Action Required",
-                            tint = OmnixColors.Warning,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = "Action Required (${state.totalActionableCount}):",
-                            color = OmnixColors.Warning,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                        )
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (state.unreadInquiriesCount > 0) {
-                            val label = if (state.unreadInquiriesCount == 1) {
-                                "1 Unread Enquiry"
-                            } else {
-                                "${state.unreadInquiriesCount} Unread Enquiries"
-                            }
-                            ActionAlertPill(
-                                label = label,
-                                isActive = state.selectedTab == 0 && state.inquiryFilter.equals("UNREAD", ignoreCase = true),
-                                onClick = {
-                                    viewModel.selectTab(0)
-                                    viewModel.setInquiryFilter("UNREAD")
-                                },
-                            )
-                        }
-                        if (state.needsDispatchCount > 0) {
-                            val label = if (state.needsDispatchCount == 1) {
-                                "1 Order Needs Dispatch"
-                            } else {
-                                "${state.needsDispatchCount} Orders Need Dispatch"
-                            }
-                            ActionAlertPill(
-                                label = label,
-                                isActive = state.selectedTab == 1 && state.reservationFilter.equals("NEEDS_DISPATCH", ignoreCase = true),
-                                onClick = {
-                                    viewModel.selectTab(1)
-                                    viewModel.setReservationFilter("NEEDS_DISPATCH")
-                                },
-                            )
-                        }
-                        if (state.pendingHoldsCount > 0) {
-                            val label = if (state.pendingHoldsCount == 1) {
-                                "1 Customer Hold Awaiting Payment"
-                            } else {
-                                "${state.pendingHoldsCount} Customer Holds Awaiting Payment"
-                            }
-                            ActionAlertPill(
-                                label = label,
-                                isActive = state.selectedTab == 1 && state.reservationFilter.equals(ReservationStatus.PENDING_PAYMENT.name, ignoreCase = true),
-                                onClick = {
-                                    viewModel.selectTab(1)
-                                    viewModel.setReservationFilter(ReservationStatus.PENDING_PAYMENT.name)
-                                },
-                            )
-                        }
-                    }
-                }
-            }
+            FulfillmentActionRequiredBanner(state = state, viewModel = viewModel)
             Spacer(modifier = Modifier.height(Dimens.spacingMedium))
         }
 
-        // Feedback Banner
         if (state.feedbackMessage != null) {
-            androidx.compose.runtime.LaunchedEffect(state.feedbackMessage) {
-                kotlinx.coroutines.delay(4500L)
-                viewModel.dismissFeedback()
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(OmnixNavy.copy(alpha = 0.1f))
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = state.feedbackMessage ?: "",
-                        color = OmnixNavy,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp,
-                    )
-                    IconButton(
-                        onClick = { viewModel.dismissFeedback() },
-                        modifier = Modifier.size(24.dp),
-                    ) {
-                        Icon(Icons.Outlined.Close, contentDescription = "Dismiss", tint = OmnixNavy, modifier = Modifier.size(16.dp))
-                    }
-                }
-            }
+            FulfillmentFeedbackBanner(
+                message = state.feedbackMessage ?: "",
+                onDismiss = { viewModel.dismissFeedback() },
+            )
             Spacer(modifier = Modifier.height(Dimens.spacingMedium))
         }
 
-        // Tab Content
         if (state.isLoading) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = OmnixNavy)
@@ -325,14 +149,10 @@ fun FulfillmentScreen(
                 onInspectItem = { inspectingItem = it },
             )
         } else {
-            ReservationsTab(
-                state = state,
-                viewModel = viewModel,
-            )
+            ReservationsTab(state = state, viewModel = viewModel)
         }
     }
 
-    // Item Inspection Modal
     inspectingItem?.let { item ->
         InventoryDetailsDialog(
             item = item,
@@ -341,45 +161,205 @@ fun FulfillmentScreen(
         )
     }
 
-    // Place Item on Hold Modal
     if (state.showHoldDialog) {
-        val inquiry = state.holdDialogInquiry
-        val item = state.holdDialogItemSummary
-        val itemId = inquiry?.inventory_item_id ?: item?.inventoryItemId ?: "UNKNOWN"
-        val itemTitle = inquiry?.item_title ?: item?.title ?: "Item Hold"
-        val sku = inquiry?.sku ?: item?.sku ?: ""
-        val price = item?.askingPrice ?: 0.0
-        val derivedDesc = item?.toDerivedDescription()
-
-        ReservationHoldDialog(
-            inventoryItemId = itemId,
-            itemTitle = itemTitle,
-            sku = sku,
-            initialPrice = price,
-            itemDescription = derivedDesc,
-            sourceInquiry = inquiry,
-            shippingRateOptions = state.shippingRateOptions,
-            onConfirmReservation = { days, agreedPrice, postage, method, name, email, addr, notes ->
-                viewModel.createReservation(
-                    CreateReservationRequest(
-                        inventoryItemId = itemId,
-                        itemTitle = itemTitle,
-                        sku = sku,
-                        agreedPrice = agreedPrice,
-                        postageAmount = postage,
-                        paymentMethod = method,
-                        holdDurationDays = days,
-                        buyerName = name,
-                        buyerEmail = email,
-                        buyerPostalAddress = addr,
-                        notes = notes,
-                        sourceInquiryId = inquiry?.inquiry_id,
-                    ),
-                )
-            },
-            onDismiss = { viewModel.closeReservationDialog() },
-        )
+        FulfillmentHoldDialogHost(state = state, viewModel = viewModel)
     }
+}
+
+@Composable
+private fun FulfillmentHeaderBar(
+    state: FulfillmentUiState,
+    viewModel: FulfillmentViewModel,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column {
+            Text(text = "Enquiries & Orders", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
+            Text(
+                text = "Buyer enquiries, customer holds, and dispatch slips.",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .padding(4.dp),
+            ) {
+                TabButton(
+                    title = "Buyer Enquiries",
+                    count = state.inquiries.size,
+                    alertCount = state.unreadInquiriesCount,
+                    isSelected = state.selectedTab == 0,
+                    onClick = { viewModel.selectTab(0) },
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                TabButton(
+                    title = "Orders & Holds",
+                    count = state.reservationGroups.size,
+                    alertCount = state.actionableOrdersCount,
+                    isSelected = state.selectedTab == 1,
+                    onClick = {
+                        viewModel.selectTab(1)
+                        if (state.actionableOrdersCount == 0 && state.reservationFilter.equals("ACTIVE", ignoreCase = true)) {
+                            viewModel.setReservationFilter("ALL")
+                        }
+                    },
+                )
+            }
+
+            Spacer(modifier = Modifier.width(Dimens.spacingSmall))
+
+            IconButton(onClick = { viewModel.syncAndLoad() }, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Outlined.Refresh, contentDescription = "Refresh", tint = OmnixNavy, modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun FulfillmentActionRequiredBanner(
+    state: FulfillmentUiState,
+    viewModel: FulfillmentViewModel,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(OmnixColors.Warning.copy(alpha = 0.08f))
+            .border(1.dp, OmnixColors.Warning.copy(alpha = 0.28f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Outlined.Warning, contentDescription = "Action Required", tint = OmnixColors.Warning, modifier = Modifier.size(16.dp))
+                Text(
+                    text = "Action Required (${state.totalActionableCount}):",
+                    color = OmnixColors.Warning,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                )
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (state.unreadInquiriesCount > 0) {
+                    val label = if (state.unreadInquiriesCount == 1) "1 Unread Enquiry" else "${state.unreadInquiriesCount} Unread Enquiries"
+                    ActionAlertPill(
+                        label = label,
+                        isActive = state.selectedTab == 0 && state.inquiryFilter.equals("UNREAD", ignoreCase = true),
+                        onClick = {
+                            viewModel.selectTab(0)
+                            viewModel.setInquiryFilter("UNREAD")
+                        },
+                    )
+                }
+                if (state.needsDispatchCount > 0) {
+                    val label = if (state.needsDispatchCount == 1) "1 Order Needs Dispatch" else "${state.needsDispatchCount} Orders Need Dispatch"
+                    ActionAlertPill(
+                        label = label,
+                        isActive = state.selectedTab == 1 && state.reservationFilter.equals("NEEDS_DISPATCH", ignoreCase = true),
+                        onClick = {
+                            viewModel.selectTab(1)
+                            viewModel.setReservationFilter("NEEDS_DISPATCH")
+                        },
+                    )
+                }
+                if (state.pendingHoldsCount > 0) {
+                    val label = if (state.pendingHoldsCount == 1) "1 Customer Hold Awaiting Payment" else "${state.pendingHoldsCount} Customer Holds Awaiting Payment"
+                    ActionAlertPill(
+                        label = label,
+                        isActive = state.selectedTab == 1 && state.reservationFilter.equals(ReservationStatus.PENDING_PAYMENT.name, ignoreCase = true),
+                        onClick = {
+                            viewModel.selectTab(1)
+                            viewModel.setReservationFilter(ReservationStatus.PENDING_PAYMENT.name)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FulfillmentFeedbackBanner(
+    message: String,
+    onDismiss: () -> Unit,
+) {
+    androidx.compose.runtime.LaunchedEffect(message) {
+        kotlinx.coroutines.delay(4500L)
+        onDismiss()
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(OmnixNavy.copy(alpha = 0.1f))
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(text = message, color = OmnixNavy, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            IconButton(onClick = onDismiss, modifier = Modifier.size(24.dp)) {
+                Icon(Icons.Outlined.Close, contentDescription = "Dismiss", tint = OmnixNavy, modifier = Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun FulfillmentHoldDialogHost(
+    state: FulfillmentUiState,
+    viewModel: FulfillmentViewModel,
+) {
+    val inquiry = state.holdDialogInquiry
+    val item = state.holdDialogItemSummary
+    val itemId = inquiry?.inventory_item_id ?: item?.inventoryItemId ?: "UNKNOWN"
+    val itemTitle = inquiry?.item_title ?: item?.title ?: "Item Hold"
+    val sku = inquiry?.sku ?: item?.sku ?: ""
+    val price = item?.askingPrice ?: 0.0
+    val derivedDesc = item?.toDerivedDescription()
+
+    ReservationHoldDialog(
+        inventoryItemId = itemId,
+        itemTitle = itemTitle,
+        sku = sku,
+        initialPrice = price,
+        itemDescription = derivedDesc,
+        sourceInquiry = inquiry,
+        shippingRateOptions = state.shippingRateOptions,
+        onConfirmReservation = { days, agreedPrice, postage, method, name, email, addr, notes ->
+            viewModel.createReservation(
+                CreateReservationRequest(
+                    inventoryItemId = itemId,
+                    itemTitle = itemTitle,
+                    sku = sku,
+                    agreedPrice = agreedPrice,
+                    postageAmount = postage,
+                    paymentMethod = method,
+                    holdDurationDays = days,
+                    buyerName = name,
+                    buyerEmail = email,
+                    buyerPostalAddress = addr,
+                    notes = notes,
+                    sourceInquiryId = inquiry?.inquiry_id,
+                ),
+            )
+        },
+        onDismiss = { viewModel.closeReservationDialog() },
+    )
 }
 
 

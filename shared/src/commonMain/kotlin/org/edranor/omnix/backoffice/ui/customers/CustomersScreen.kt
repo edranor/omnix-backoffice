@@ -104,209 +104,225 @@ fun CustomersScreen(
             .background(MaterialTheme.colorScheme.background)
             .padding(Dimens.paddingLarge),
     ) {
-        // Header
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column {
-                Text(
-                    text = "Storefront Customers",
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = OmnixNavy,
-                )
-                Text(
-                    text = "Manage verified customer accounts, saved delivery addresses, Pay by Invoice approvals, and account access.",
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (state.pendingInvoiceApprovalCount > 0) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(OmnixColors.WarningContainerSoft)
-                            .border(1.dp, OmnixColors.WarningBorder, RoundedCornerShape(8.dp))
-                            .clickable { viewModel.setFilter("INVOICE_REQUESTED") }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                    ) {
-                        Text(
-                            text = "${state.pendingInvoiceApprovalCount} Invoice Approval Request(s)",
-                            color = OmnixColors.Warning,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                        )
-                    }
-                }
-
-                OutlinedButton(
-                    onClick = { viewModel.loadCustomers() },
-                    enabled = !state.isLoading,
-                ) {
-                    if (state.isLoading) {
-                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Outlined.Refresh, contentDescription = "Refresh", modifier = Modifier.size(16.dp))
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Refresh", fontSize = 12.sp)
-                }
-            }
-        }
-
+        CustomersHeaderBar(state = state, viewModel = viewModel)
         Spacer(modifier = Modifier.height(Dimens.spacingMedium))
 
-        // Feedback Banner
         if (state.feedbackMessage != null) {
-            if (!state.isError) {
-                androidx.compose.runtime.LaunchedEffect(state.feedbackMessage) {
-                    kotlinx.coroutines.delay(4500L)
-                    viewModel.dismissFeedback()
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (state.isError) OmnixColors.ErrorContainer else OmnixNavy.copy(alpha = 0.1f))
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = state.feedbackMessage ?: "",
-                        color = if (state.isError) OmnixColors.Error else OmnixNavy,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp,
-                    )
-                    IconButton(
-                        onClick = { viewModel.dismissFeedback() },
-                        modifier = Modifier.size(24.dp),
-                    ) {
-                        Icon(Icons.Outlined.Close, contentDescription = "Dismiss", tint = OmnixNavy, modifier = Modifier.size(16.dp))
-                    }
-                }
-            }
+            CustomersFeedbackBanner(
+                message = state.feedbackMessage ?: "",
+                isError = state.isError,
+                onDismiss = { viewModel.dismissFeedback() },
+            )
             Spacer(modifier = Modifier.height(Dimens.spacingMedium))
         }
 
-        // Filter Bar & Search
+        CustomersFilterBar(state = state, viewModel = viewModel)
+        Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+        CustomersMasterDetailPane(state = state, viewModel = viewModel)
+    }
+}
+
+@Composable
+private fun CustomersHeaderBar(
+    state: CustomersUiState,
+    viewModel: CustomersViewModel,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column {
+            Text(text = "Storefront Customers", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
+            Text(
+                text = "Manage verified customer accounts, saved delivery addresses, Pay by Invoice approvals, and account access.",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (state.pendingInvoiceApprovalCount > 0) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(OmnixColors.WarningContainerSoft)
+                        .border(1.dp, OmnixColors.WarningBorder, RoundedCornerShape(8.dp))
+                        .clickable { viewModel.setFilter("INVOICE_REQUESTED") }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = "${state.pendingInvoiceApprovalCount} Invoice Approval Request(s)",
+                        color = OmnixColors.Warning,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                    )
+                }
+            }
+
+            OutlinedButton(onClick = { viewModel.loadCustomers() }, enabled = !state.isLoading) {
+                if (state.isLoading) {
+                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Outlined.Refresh, contentDescription = "Refresh", modifier = Modifier.size(16.dp))
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Refresh", fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomersFeedbackBanner(
+    message: String,
+    isError: Boolean,
+    onDismiss: () -> Unit,
+) {
+    if (!isError) {
+        androidx.compose.runtime.LaunchedEffect(message) {
+            kotlinx.coroutines.delay(4500L)
+            onDismiss()
+        }
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (isError) OmnixColors.ErrorContainer else OmnixNavy.copy(alpha = 0.1f))
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CompactSearchField(
-                value = state.searchQuery,
-                onValueChange = { viewModel.setSearchQuery(it) },
-                placeholder = "Search name, email, postcode...",
-                modifier = Modifier.width(340.dp),
+            Text(
+                text = message,
+                color = if (isError) OmnixColors.Error else OmnixNavy,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp,
             )
+            IconButton(onClick = onDismiss, modifier = Modifier.size(24.dp)) {
+                Icon(Icons.Outlined.Close, contentDescription = "Dismiss", tint = OmnixNavy, modifier = Modifier.size(16.dp))
+            }
+        }
+    }
+}
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val allCount = state.customers.size
-                val reqCount = state.customers.count { it.invoiceRequested && !it.invoiceApproved && it.status != "BLOCKED" }
-                val appCount = state.customers.count { it.invoiceApproved }
-                val blkCount = state.customers.count { it.status.equals("BLOCKED", ignoreCase = true) }
+@Composable
+private fun CustomersFilterBar(
+    state: CustomersUiState,
+    viewModel: CustomersViewModel,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CompactSearchField(
+            value = state.searchQuery,
+            onValueChange = { viewModel.setSearchQuery(it) },
+            placeholder = "Search name, email, postcode...",
+            modifier = Modifier.width(340.dp),
+        )
 
-                listOf(
-                    "ALL" to "ALL ($allCount)",
-                    "INVOICE_REQUESTED" to "INVOICE REQUESTED ($reqCount)",
-                    "INVOICE_APPROVED" to "INVOICE APPROVED ($appCount)",
-                    "BLOCKED" to "BLOCKED ($blkCount)",
-                ).forEach { (key, label) ->
-                    val isSelected = state.selectedFilter.equals(key, ignoreCase = true)
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(if (isSelected) OmnixNavy else MaterialTheme.colorScheme.surfaceVariant)
-                            .clickable { viewModel.setFilter(key) }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                    ) {
-                        Text(
-                            text = label,
-                            fontSize = 11.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val allCount = state.customers.size
+            val reqCount = state.customers.count { it.invoiceRequested && !it.invoiceApproved && it.status != "BLOCKED" }
+            val appCount = state.customers.count { it.invoiceApproved }
+            val blkCount = state.customers.count { it.status.equals("BLOCKED", ignoreCase = true) }
+
+            listOf(
+                "ALL" to "ALL ($allCount)",
+                "INVOICE_REQUESTED" to "INVOICE REQUESTED ($reqCount)",
+                "INVOICE_APPROVED" to "INVOICE APPROVED ($appCount)",
+                "BLOCKED" to "BLOCKED ($blkCount)",
+            ).forEach { (key, label) ->
+                val isSelected = state.selectedFilter.equals(key, ignoreCase = true)
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(if (isSelected) OmnixNavy else MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable { viewModel.setFilter(key) }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 11.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomersMasterDetailPane(
+    state: CustomersUiState,
+    viewModel: CustomersViewModel,
+) {
+    Row(modifier = Modifier.fillMaxSize()) {
+        Card(
+            modifier = Modifier.weight(0.42f).fillMaxHeight(),
+            shape = RoundedCornerShape(12.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        ) {
+            if (state.filteredCustomers.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = if (state.customers.isEmpty()) {
+                            "No registered customers found on Storefront yet."
+                        } else {
+                            "No customers match the current filter."
+                        },
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 13.sp,
+                    )
+                }
+            } else {
+                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    items(state.filteredCustomers, key = { it.id }) { customer ->
+                        CustomerListRow(
+                            customer = customer,
+                            isSelected = state.selectedCustomer?.id == customer.id,
+                            onClick = { viewModel.selectCustomer(customer) },
                         )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+        Spacer(modifier = Modifier.width(Dimens.spacingMedium))
 
-        // Master-Detail Content
-        Row(modifier = Modifier.fillMaxSize()) {
-            // Left Pane: Customer List (weight 0.42f)
-            Card(
-                modifier = Modifier.weight(0.42f).fillMaxHeight(),
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-            ) {
-                if (state.filteredCustomers.isEmpty()) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = if (state.customers.isEmpty()) {
-                                "No registered customers found on Storefront yet."
-                            } else {
-                                "No customers match the current filter."
-                            },
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 13.sp,
-                        )
-                    }
-                } else {
-                    LazyColumn(modifier = Modifier.fillMaxSize()) {
-                        items(state.filteredCustomers, key = { it.id }) { customer ->
-                            val isSelected = state.selectedCustomer?.id == customer.id
-                            CustomerListRow(
-                                customer = customer,
-                                isSelected = isSelected,
-                                onClick = { viewModel.selectCustomer(customer) },
-                            )
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.width(Dimens.spacingMedium))
-
-            // Right Pane: Selected Customer Detail (weight 0.58f)
-            Card(
-                modifier = Modifier.weight(0.58f).fillMaxHeight(),
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-            ) {
-                val selected = state.selectedCustomer
-                if (selected == null) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = "Select a customer to view account details and manage permissions.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 13.sp,
-                        )
-                    }
-                } else {
-                    CustomerDetailPane(
-                        customer = selected,
-                        customerOrders = state.selectedCustomerOrders,
-                        onSetInvoiceApproval = { approved -> viewModel.setInvoiceApproval(selected, approved) },
-                        onSetBlocked = { blocked -> viewModel.setCustomerBlocked(selected, blocked) },
-                        onSaveNotes = { notes -> viewModel.saveCustomerNotes(selected, notes) },
-                        onResetPassword = { newPassword -> viewModel.resetCustomerPassword(selected, newPassword) },
+        Card(
+            modifier = Modifier.weight(0.58f).fillMaxHeight(),
+            shape = RoundedCornerShape(12.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        ) {
+            val selected = state.selectedCustomer
+            if (selected == null) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "Select a customer to view account details and manage permissions.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 13.sp,
                     )
                 }
+            } else {
+                CustomerDetailPane(
+                    customer = selected,
+                    customerOrders = state.selectedCustomerOrders,
+                    onSetInvoiceApproval = { approved -> viewModel.setInvoiceApproval(selected, approved) },
+                    onSetBlocked = { blocked -> viewModel.setCustomerBlocked(selected, blocked) },
+                    onSaveNotes = { notes -> viewModel.saveCustomerNotes(selected, notes) },
+                    onResetPassword = { newPassword -> viewModel.resetCustomerPassword(selected, newPassword) },
+                )
             }
         }
     }

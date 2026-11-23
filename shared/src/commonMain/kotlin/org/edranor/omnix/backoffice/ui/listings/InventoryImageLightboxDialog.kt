@@ -109,7 +109,6 @@ internal fun InventoryImageLightboxDialog(
             val maxDialogWidth = (maxWidth - 48.dp).coerceIn(360.dp, 850.dp)
             val maxAvailableImageWidth = maxDialogWidth - 32.dp
             val maxAvailableImageHeight = (maxHeight - 180.dp).coerceIn(220.dp, 540.dp)
-
             val bmp = activeBitmap
             val (fittedW, fittedH) = if (bmp != null && bmp.width > 0 && bmp.height > 0) {
                 val aspect = bmp.width.toFloat() / bmp.height.toFloat()
@@ -117,15 +116,10 @@ internal fun InventoryImageLightboxDialog(
                 val intrinsicH = with(density) { bmp.height.toDp() }
                 val maxW = minOf(maxAvailableImageWidth, intrinsicW * 1.5f)
                 val maxH = minOf(maxAvailableImageHeight, intrinsicH * 1.5f)
-                if (maxW.value / maxH.value > aspect) {
-                    (maxH * aspect) to maxH
-                } else {
-                    maxW to (maxW / aspect)
-                }
+                if (maxW.value / maxH.value > aspect) (maxH * aspect) to maxH else maxW to (maxW / aspect)
             } else {
                 360.dp to 280.dp
             }
-
             val cardWidth = (fittedW + 32.dp).coerceIn(380.dp, maxDialogWidth)
 
             Surface(
@@ -137,149 +131,140 @@ internal fun InventoryImageLightboxDialog(
                     .padding(24.dp)
                     .width(cardWidth)
                     .wrapContentHeight()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                    ) { },
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { },
             ) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .wrapContentHeight(),
+                    modifier = Modifier.fillMaxWidth().wrapContentHeight(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    // Top bar with badge, title, and close button
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            StatusBadge(
-                                label = if (currentImage.isPrimary) "Primary" else "Additional",
-                                containerColor = if (currentImage.isPrimary) OmnixNavy.copy(alpha = 0.12f) else OmnixColors.NeutralPillBg,
-                                contentColor = if (currentImage.isPrimary) OmnixNavy else OmnixColors.NeutralText,
-                            )
-                            Text(
-                                text = itemTitle,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.Black,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-
-                        IconButton(
-                            onClick = onDismiss,
-                            modifier = Modifier.size(32.dp),
-                        ) {
-                            Icon(
-                                Icons.Outlined.Close,
-                                contentDescription = "Close Lightbox",
-                                tint = Color.Black,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
-
-                    // Image display area
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (bmp != null) {
-                            Image(
-                                bitmap = bmp,
-                                contentDescription = itemTitle,
-                                modifier = Modifier.size(width = fittedW, height = fittedH),
-                                contentScale = ContentScale.Fit,
-                                filterQuality = FilterQuality.High,
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier.size(width = 240.dp, height = 200.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = "Loading image...",
-                                    fontSize = 12.sp,
-                                    color = Color.Gray,
-                                )
-                            }
-                        }
-                    }
-
-                    // Caption if available
-                    if (!currentImage.caption.isNullOrBlank()) {
-                        Text(
-                            text = currentImage.caption,
-                            fontSize = 12.sp,
-                            color = OmnixColors.NeutralText,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 4.dp),
-                        )
-                    }
-
-                    // Pager controls when item has multiple images
+                    LightboxHeaderBar(
+                        isPrimary = currentImage.isPrimary,
+                        itemTitle = itemTitle,
+                        onDismiss = onDismiss,
+                    )
+                    LightboxImageStage(
+                        bitmap = bmp,
+                        itemTitle = itemTitle,
+                        fittedWidth = fittedW,
+                        fittedHeight = fittedH,
+                        caption = currentImage.caption,
+                    )
                     if (images.size > 1) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                        ) {
-                            IconButton(
-                                onClick = { if (currentIndex > 0) currentIndex -= 1 },
-                                enabled = currentIndex > 0,
-                                modifier = Modifier.size(32.dp),
-                            ) {
-                                if (currentIndex > 0) {
-                                    Icon(
-                                        Icons.Outlined.ChevronLeft,
-                                        contentDescription = "Previous Image",
-                                        tint = Color.Black,
-                                    )
-                                }
-                            }
-
-                            Text(
-                                text = "Image ${currentIndex + 1} of ${images.size}",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = Color.Black,
-                                modifier = Modifier.padding(horizontal = 12.dp),
-                            )
-
-                            IconButton(
-                                onClick = { if (currentIndex < images.lastIndex) currentIndex += 1 },
-                                enabled = currentIndex < images.lastIndex,
-                                modifier = Modifier.size(32.dp),
-                            ) {
-                                if (currentIndex < images.lastIndex) {
-                                    Icon(
-                                        Icons.Outlined.ChevronRight,
-                                        contentDescription = "Next Image",
-                                        tint = Color.Black,
-                                    )
-                                }
-                            }
-                        }
+                        LightboxPagerBar(
+                            currentIndex = currentIndex,
+                            totalImages = images.size,
+                            onPrevious = { if (currentIndex > 0) currentIndex -= 1 },
+                            onNext = { if (currentIndex < images.lastIndex) currentIndex += 1 },
+                        )
                     } else {
                         Spacer(modifier = Modifier.height(8.dp))
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LightboxHeaderBar(
+    isPrimary: Boolean,
+    itemTitle: String,
+    onDismiss: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            StatusBadge(
+                label = if (isPrimary) "Primary" else "Additional",
+                containerColor = if (isPrimary) OmnixNavy.copy(alpha = 0.12f) else OmnixColors.NeutralPillBg,
+                contentColor = if (isPrimary) OmnixNavy else OmnixColors.NeutralText,
+            )
+            Text(
+                text = itemTitle,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.Black,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+            Icon(Icons.Outlined.Close, contentDescription = "Close Lightbox", tint = Color.Black, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
+private fun LightboxImageStage(
+    bitmap: ImageBitmap?,
+    itemTitle: String,
+    fittedWidth: androidx.compose.ui.unit.Dp,
+    fittedHeight: androidx.compose.ui.unit.Dp,
+    caption: String?,
+) {
+    Box(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (bitmap != null) {
+            Image(
+                bitmap = bitmap,
+                contentDescription = itemTitle,
+                modifier = Modifier.size(width = fittedWidth, height = fittedHeight),
+                contentScale = ContentScale.Fit,
+                filterQuality = FilterQuality.High,
+            )
+        } else {
+            Box(modifier = Modifier.size(width = 240.dp, height = 200.dp), contentAlignment = Alignment.Center) {
+                Text(text = "Loading image...", fontSize = 12.sp, color = Color.Gray)
+            }
+        }
+    }
+    if (!caption.isNullOrBlank()) {
+        Text(
+            text = caption,
+            fontSize = 12.sp,
+            color = OmnixColors.NeutralText,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun LightboxPagerBar(
+    currentIndex: Int,
+    totalImages: Int,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        IconButton(onClick = onPrevious, enabled = currentIndex > 0, modifier = Modifier.size(32.dp)) {
+            if (currentIndex > 0) {
+                Icon(Icons.Outlined.ChevronLeft, contentDescription = "Previous Image", tint = Color.Black)
+            }
+        }
+        Text(
+            text = "Image ${currentIndex + 1} of $totalImages",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = Color.Black,
+            modifier = Modifier.padding(horizontal = 12.dp),
+        )
+        IconButton(onClick = onNext, enabled = currentIndex < totalImages - 1, modifier = Modifier.size(32.dp)) {
+            if (currentIndex < totalImages - 1) {
+                Icon(Icons.Outlined.ChevronRight, contentDescription = "Next Image", tint = Color.Black)
             }
         }
     }

@@ -105,36 +105,14 @@ internal fun ContentPagesTab(
     filePicker: PlatformFilePicker? = null,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        // Page sub-selector
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(
-                0 to "About Us (/about)",
-                1 to "Terms & Guarantee (/terms)",
-                2 to "Contact & Remittance (/contact)",
-            ).forEach { (idx, title) ->
-                val isSelected = state.selectedPageTab == idx
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (isSelected) OmnixNavy else MaterialTheme.colorScheme.surfaceVariant)
-                        .clickable { viewModel.selectPageTab(idx) }
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                ) {
-                    Text(
-                        text = title,
-                        fontSize = 12.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                        color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
-        }
+        ContentPageSelectorRow(
+            selectedPageTab = state.selectedPageTab,
+            onSelectTab = { viewModel.selectPageTab(it) },
+        )
 
         Spacer(modifier = Modifier.height(Dimens.spacingMedium))
 
-        // Split Editor & Live Preview
         Row(modifier = Modifier.fillMaxSize()) {
-            // Editor Left (weight 1f)
             Card(
                 modifier = Modifier.weight(1f).fillMaxHeight(),
                 shape = RoundedCornerShape(12.dp),
@@ -148,258 +126,260 @@ internal fun ContentPagesTab(
                         .verticalScroll(rememberScrollState()),
                 ) {
                     when (state.selectedPageTab) {
-                        0 -> {
-                            Text("Edit About Page", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = OmnixNavy)
-                            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-                            OutlinedTextField(
-                                value = state.aboutHeadline,
-                                onValueChange = { viewModel.updateAboutPage(headline = it) },
-                                label = { Text("Page Headline") },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                            )
-                            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-                            MarkdownImageInsertBar(
-                                isUploading = state.isUploadingImage,
-                                filePicker = filePicker,
-                                existingMarkdown = state.aboutMarkdown,
-                                onUploadImage = { path, caption, floatRight ->
-                                    viewModel.uploadAndInsertMarkdownImage(path, caption, floatRight)
-                                },
-                                onUpdateCaption = { caption, floatRight ->
-                                    viewModel.updateAboutPageImageMeta(caption, floatRight)
-                                },
-                            )
-                            Spacer(modifier = Modifier.height(Dimens.spacingSmall))
-                            OutlinedTextField(
-                                value = state.aboutMarkdown,
-                                onValueChange = { viewModel.updateAboutPage(markdown = it) },
-                                label = { Text("About Page Markdown Body") },
-                                modifier = Modifier.fillMaxWidth().height(360.dp),
-                                maxLines = 50,
-                            )
-                        }
-                        1 -> {
-                            Text("Edit Terms & Authenticity Guarantee", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = OmnixNavy)
-                            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-                            OutlinedTextField(
-                                value = state.termsHeadline,
-                                onValueChange = { viewModel.updateTermsPage(headline = it) },
-                                label = { Text("Terms Headline") },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                            )
-                            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-                            Text("Flat-Rate Shipping Options", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = OmnixNavy)
-                            Text(
-                                text = "Define flat-rate postage options shown on the Storefront order screen and in BackOffice Fulfillment.",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            state.shippingRateOptions.forEachIndexed { idx, option ->
-                                var labelText by remember(option.id, option.label) { mutableStateOf(option.label) }
-                                var amountText by remember(option.id, option.amount) { mutableStateOf(org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(option.amount)) }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    OutlinedTextField(
-                                        value = amountText,
-                                        onValueChange = {
-                                            amountText = it
-                                            it.toDoubleOrNull()?.let { rate ->
-                                                viewModel.updateShippingRateOption(idx, labelText, rate)
-                                            }
-                                        },
-                                        label = { Text("Rate (£)") },
-                                        modifier = Modifier.width(105.dp),
-                                        singleLine = true,
-                                    )
-                                    OutlinedTextField(
-                                        value = labelText,
-                                        onValueChange = {
-                                            labelText = it
-                                            viewModel.updateShippingRateOption(idx, it, amountText.toDoubleOrNull() ?: option.amount)
-                                        },
-                                        label = { Text("Shipping Service / Zone Description") },
-                                        modifier = Modifier.weight(1f),
-                                        singleLine = true,
-                                    )
-                                    IconButton(
-                                        onClick = { viewModel.removeShippingRateOption(idx) },
-                                        enabled = state.shippingRateOptions.size > 1,
-                                    ) {
-                                        Icon(
-                                            Icons.Outlined.Delete,
-                                            contentDescription = "Remove Shipping Option",
-                                            tint = if (state.shippingRateOptions.size > 1) OmnixColors.Error else MaterialTheme.colorScheme.outline,
-                                        )
-                                    }
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
-                            var newOptionLabel by remember { mutableStateOf("") }
-                            var newOptionRate by remember { mutableStateOf("") }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                OutlinedTextField(
-                                    value = newOptionRate,
-                                    onValueChange = { newOptionRate = it },
-                                    label = { Text("New Rate (£)") },
-                                    placeholder = { Text("2.95") },
-                                    modifier = Modifier.width(105.dp),
-                                    singleLine = true,
-                                )
-                                OutlinedTextField(
-                                    value = newOptionLabel,
-                                    onValueChange = { newOptionLabel = it },
-                                    label = { Text("Add Shipping Option Description") },
-                                    placeholder = { Text("e.g. Royal Mail Signed For (UK only)") },
-                                    modifier = Modifier.weight(1f),
-                                    singleLine = true,
-                                )
-                                OutlinedButton(
-                                    onClick = {
-                                        val rate = newOptionRate.toDoubleOrNull()
-                                        if (newOptionLabel.isNotBlank() && rate != null) {
-                                            viewModel.addShippingRateOption(newOptionLabel.trim(), rate)
-                                            newOptionLabel = ""
-                                            newOptionRate = ""
-                                        }
-                                    },
-                                    enabled = newOptionLabel.isNotBlank() && newOptionRate.toDoubleOrNull() != null,
-                                ) {
-                                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Add")
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            OutlinedTextField(
-                                value = state.restrictedDestinationNotice,
-                                onValueChange = { viewModel.updateTermsPage(restrictedNotice = it) },
-                                label = { Text("Postal Risk / Restricted Destination Notice (e.g. Russia)") },
-                                modifier = Modifier.fillMaxWidth(),
-                                maxLines = 3,
-                            )
-                            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-                            OutlinedTextField(
-                                value = state.termsMarkdown,
-                                onValueChange = { viewModel.updateTermsPage(termsMarkdown = it) },
-                                label = { Text("Guarantee & Terms Markdown Body") },
-                                modifier = Modifier.fillMaxWidth().height(180.dp),
-                                maxLines = 40,
-                            )
-                            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-                            OutlinedTextField(
-                                value = state.shippingAndReturnsMarkdown,
-                                onValueChange = { viewModel.updateTermsPage(shippingMarkdown = it) },
-                                label = { Text("Shipping & Postal Returns Markdown") },
-                                modifier = Modifier.fillMaxWidth().height(150.dp),
-                                maxLines = 30,
-                            )
-                        }
-                        2 -> {
-                            Text("Edit Contact & Remittance Directives", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = OmnixNavy)
-                            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-                            OutlinedTextField(
-                                value = state.contactHeadline,
-                                onValueChange = { viewModel.updateContactPage(headline = it) },
-                                label = { Text("Contact Headline") },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true,
-                            )
-                            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(
-                                    value = state.publicEmail,
-                                    onValueChange = { viewModel.updateContactPage(email = it) },
-                                    label = { Text("Public Contact Email") },
-                                    modifier = Modifier.weight(1f),
-                                    singleLine = true,
-                                )
-                                OutlinedTextField(
-                                    value = state.locationSummary,
-                                    onValueChange = { viewModel.updateContactPage(location = it) },
-                                    label = { Text("Location City / Region") },
-                                    modifier = Modifier.weight(1f),
-                                    singleLine = true,
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-                            OutlinedTextField(
-                                value = state.contactMarkdown,
-                                onValueChange = { viewModel.updateContactPage(contactMarkdown = it) },
-                                label = { Text("Remittance Instructions & Address (Markdown)") },
-                                modifier = Modifier.fillMaxWidth().height(300.dp),
-                                maxLines = 40,
-                            )
-                        }
+                        0 -> AboutPageEditorSection(state = state, viewModel = viewModel, filePicker = filePicker)
+                        1 -> TermsPageEditorSection(state = state, viewModel = viewModel)
+                        2 -> ContactPageEditorSection(state = state, viewModel = viewModel)
                     }
                 }
             }
 
             Spacer(modifier = Modifier.width(Dimens.spacingMedium))
 
-            // Live Preview Right (weight 1f)
-            Card(
+            ContentPageLivePreviewCard(
+                state = state,
+                viewModel = viewModel,
                 modifier = Modifier.weight(1f).fillMaxHeight(),
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ContentPageSelectorRow(
+    selectedPageTab: Int,
+    onSelectTab: (Int) -> Unit,
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(
+            0 to "About Us (/about)",
+            1 to "Terms & Guarantee (/terms)",
+            2 to "Contact & Remittance (/contact)",
+        ).forEach { (idx, title) ->
+            val isSelected = selectedPageTab == idx
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (isSelected) OmnixNavy else MaterialTheme.colorScheme.surfaceVariant)
+                    .clickable { onSelectTab(idx) }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(Dimens.paddingLarge)
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "LIVE STOREFRONT PREVIEW",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = OmnixNavy,
-                            letterSpacing = 1.sp,
-                        )
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(OmnixColors.Success.copy(alpha = 0.15f))
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                        ) {
-                            Text("HTML5 Render", color = OmnixColors.Success, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-                    HorizontalDivider()
-                    Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-
-                    val rawContent = when (state.selectedPageTab) {
-                        0 -> "# ${state.aboutHeadline}\n\n${state.aboutMarkdown}"
-                        1 -> "# ${state.termsHeadline}\n\n${state.termsMarkdown}\n\n${state.shippingAndReturnsMarkdown}"
-                        2 -> "# ${state.contactHeadline}\n\n**Email:** ${state.publicEmail}\n**Location:** ${state.locationSummary}\n\n${state.contactMarkdown}"
-                        else -> ""
-                    }
-
-                    SimpleMarkdownPreview(
-                        markdown = rawContent,
-                        onLoadImageBytes = { viewModel.loadPreviewImageBytes(it) },
-                    )
-                }
+                Text(
+                    text = title,
+                    fontSize = 12.sp,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                )
             }
         }
     }
+}
+
+@Composable
+private fun AboutPageEditorSection(
+    state: StorefrontCmsUiState,
+    viewModel: StorefrontCmsViewModel,
+    filePicker: PlatformFilePicker?,
+) {
+    Text("Edit About Page", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = OmnixNavy)
+    Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+    OutlinedTextField(
+        value = state.aboutHeadline,
+        onValueChange = { viewModel.updateAboutPage(headline = it) },
+        label = { Text("Page Headline") },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+    )
+    Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+    MarkdownImageInsertBar(
+        isUploading = state.isUploadingImage,
+        filePicker = filePicker,
+        existingMarkdown = state.aboutMarkdown,
+        onUploadImage = { path, caption, floatRight ->
+            viewModel.uploadAndInsertMarkdownImage(path, caption, floatRight)
+        },
+        onUpdateCaption = { caption, floatRight ->
+            viewModel.updateAboutPageImageMeta(caption, floatRight)
+        },
+    )
+    Spacer(modifier = Modifier.height(Dimens.spacingSmall))
+    OutlinedTextField(
+        value = state.aboutMarkdown,
+        onValueChange = { viewModel.updateAboutPage(markdown = it) },
+        label = { Text("About Page Markdown Body") },
+        modifier = Modifier.fillMaxWidth().height(360.dp),
+        maxLines = 50,
+    )
+}
+
+@Composable
+private fun TermsPageEditorSection(
+    state: StorefrontCmsUiState,
+    viewModel: StorefrontCmsViewModel,
+) {
+    Text("Edit Terms & Authenticity Guarantee", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = OmnixNavy)
+    Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+    OutlinedTextField(
+        value = state.termsHeadline,
+        onValueChange = { viewModel.updateTermsPage(headline = it) },
+        label = { Text("Terms Headline") },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+    )
+    Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+    Text("Flat-Rate Shipping Options", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = OmnixNavy)
+    Text(
+        text = "Define flat-rate postage options shown on the Storefront order screen and in BackOffice Fulfillment.",
+        fontSize = 11.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(modifier = Modifier.height(6.dp))
+    state.shippingRateOptions.forEachIndexed { idx, option ->
+        var labelText by remember(option.id, option.label) { mutableStateOf(option.label) }
+        var amountText by remember(option.id, option.amount) { mutableStateOf(org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(option.amount)) }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                value = amountText,
+                onValueChange = {
+                    amountText = it
+                    it.toDoubleOrNull()?.let { rate ->
+                        viewModel.updateShippingRateOption(idx, labelText, rate)
+                    }
+                },
+                label = { Text("Rate (£)") },
+                modifier = Modifier.width(105.dp),
+                singleLine = true,
+            )
+            OutlinedTextField(
+                value = labelText,
+                onValueChange = {
+                    labelText = it
+                    viewModel.updateShippingRateOption(idx, it, amountText.toDoubleOrNull() ?: option.amount)
+                },
+                label = { Text("Shipping Service / Zone Description") },
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+            )
+            IconButton(
+                onClick = { viewModel.removeShippingRateOption(idx) },
+                enabled = state.shippingRateOptions.size > 1,
+            ) {
+                Icon(
+                    Icons.Outlined.Delete,
+                    contentDescription = "Remove Shipping Option",
+                    tint = if (state.shippingRateOptions.size > 1) OmnixColors.Error else MaterialTheme.colorScheme.outline,
+                )
+            }
+        }
+    }
+    Spacer(modifier = Modifier.height(4.dp))
+    var newOptionLabel by remember { mutableStateOf("") }
+    var newOptionRate by remember { mutableStateOf("") }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OutlinedTextField(
+            value = newOptionRate,
+            onValueChange = { newOptionRate = it },
+            label = { Text("New Rate (£)") },
+            placeholder = { Text("2.95") },
+            modifier = Modifier.width(105.dp),
+            singleLine = true,
+        )
+        OutlinedTextField(
+            value = newOptionLabel,
+            onValueChange = { newOptionLabel = it },
+            label = { Text("Add Shipping Option Description") },
+            placeholder = { Text("e.g. Royal Mail Signed For (UK only)") },
+            modifier = Modifier.weight(1f),
+            singleLine = true,
+        )
+        OutlinedButton(
+            onClick = {
+                val rate = newOptionRate.toDoubleOrNull()
+                if (newOptionLabel.isNotBlank() && rate != null) {
+                    viewModel.addShippingRateOption(newOptionLabel.trim(), rate)
+                    newOptionLabel = ""
+                    newOptionRate = ""
+                }
+            },
+            enabled = newOptionLabel.isNotBlank() && newOptionRate.toDoubleOrNull() != null,
+        ) {
+            Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(4.dp))
+            Text("Add")
+        }
+    }
+    Spacer(modifier = Modifier.height(8.dp))
+    OutlinedTextField(
+        value = state.restrictedDestinationNotice,
+        onValueChange = { viewModel.updateTermsPage(restrictedNotice = it) },
+        label = { Text("Postal Risk / Restricted Destination Notice (e.g. Russia)") },
+        modifier = Modifier.fillMaxWidth(),
+        maxLines = 3,
+    )
+    Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+    OutlinedTextField(
+        value = state.termsMarkdown,
+        onValueChange = { viewModel.updateTermsPage(termsMarkdown = it) },
+        label = { Text("Guarantee & Terms Markdown Body") },
+        modifier = Modifier.fillMaxWidth().height(180.dp),
+        maxLines = 40,
+    )
+    Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+    OutlinedTextField(
+        value = state.shippingAndReturnsMarkdown,
+        onValueChange = { viewModel.updateTermsPage(shippingMarkdown = it) },
+        label = { Text("Shipping & Postal Returns Markdown") },
+        modifier = Modifier.fillMaxWidth().height(150.dp),
+        maxLines = 30,
+    )
+}
+
+@Composable
+private fun ContactPageEditorSection(
+    state: StorefrontCmsUiState,
+    viewModel: StorefrontCmsViewModel,
+) {
+    Text("Edit Contact & Remittance Directives", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = OmnixNavy)
+    Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+    OutlinedTextField(
+        value = state.contactHeadline,
+        onValueChange = { viewModel.updateContactPage(headline = it) },
+        label = { Text("Contact Headline") },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+    )
+    Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = state.publicEmail,
+            onValueChange = { viewModel.updateContactPage(email = it) },
+            label = { Text("Public Contact Email") },
+            modifier = Modifier.weight(1f),
+            singleLine = true,
+        )
+        OutlinedTextField(
+            value = state.locationSummary,
+            onValueChange = { viewModel.updateContactPage(location = it) },
+            label = { Text("Location City / Region") },
+            modifier = Modifier.weight(1f),
+            singleLine = true,
+        )
+    }
+    Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+    OutlinedTextField(
+        value = state.contactMarkdown,
+        onValueChange = { viewModel.updateContactPage(contactMarkdown = it) },
+        label = { Text("Remittance Instructions & Address (Markdown)") },
+        modifier = Modifier.fillMaxWidth().height(300.dp),
+        maxLines = 40,
+    )
 }
 
 
