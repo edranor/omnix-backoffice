@@ -170,7 +170,7 @@ class LocalBackofficeEngine(
             existingListings = repository.getAllListings(),
         ).map { it.toDomain() }
 
-    override suspend fun buildOrderReferenceLookup(): UnifiedOrderAggregator.OrderReferenceLookup =
+    override suspend fun buildOrderReferenceLookup(): OrderReferenceLookup =
         orderAggregator.buildOrderReferenceLookup()
 
     override suspend fun updateListingStatus(

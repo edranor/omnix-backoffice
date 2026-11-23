@@ -137,6 +137,7 @@ class LogicGodFunctionsDecompositionTest {
             if (File(cwd, "backoffice-core").exists()) cwd else cwd.parentFile
         }
         val moduleSrcRoots = listOf(
+            File(repoRoot, "backoffice-contract/src"),
             File(repoRoot, "backoffice-core/src"),
             File(repoRoot, "backoffice-ui/src"),
         )

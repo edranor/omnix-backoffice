@@ -8,6 +8,7 @@ kotlin {
     jvm()
     sourceSets {
         commonMain.dependencies {
+            api(project(":backoffice-contract"))
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.ktor.client.core)
             implementation(libs.ktor.client.content.negotiation)

@@ -9,7 +9,7 @@ kotlin {
     jvm()
     sourceSets {
         commonMain.dependencies {
-            api(project(":backoffice-core"))
+            api(project(":backoffice-contract"))
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)
             implementation(libs.compose.material3)
@@ -26,6 +26,7 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
         }
         jvmTest.dependencies {
+            implementation(project(":backoffice-core"))
             implementation(libs.ktor.server.cio)
             implementation(libs.ktor.server.test.host)
             implementation(libs.sqldelight.jvm)

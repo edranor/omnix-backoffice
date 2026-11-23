@@ -125,7 +125,7 @@ data class WirePublishWarehouseItemRequest(
     val eventId: String? = null,
 )
 
-internal fun TransitionToSoldRequest.toWire() = WireTransitionToSoldRequest(
+fun TransitionToSoldRequest.toWire() = WireTransitionToSoldRequest(
     inventoryItemId = inventoryItemId,
     soldPrice = soldPrice,
     soldDate = soldDate,
@@ -139,7 +139,7 @@ internal fun TransitionToSoldRequest.toWire() = WireTransitionToSoldRequest(
     tokenOverride = tokenOverride,
 )
 
-internal fun WireTransitionToSoldRequest.toDomain() = TransitionToSoldRequest(
+fun WireTransitionToSoldRequest.toDomain() = TransitionToSoldRequest(
     inventoryItemId = inventoryItemId,
     soldPrice = soldPrice,
     soldDate = soldDate,
@@ -153,7 +153,7 @@ internal fun WireTransitionToSoldRequest.toDomain() = TransitionToSoldRequest(
     tokenOverride = tokenOverride,
 )
 
-internal fun TransitionToReservedRequest.toWire() = WireTransitionToReservedRequest(
+fun TransitionToReservedRequest.toWire() = WireTransitionToReservedRequest(
     inventoryItemId = inventoryItemId,
     timestamp = timestamp,
     fallbackSku = fallbackSku,
@@ -165,7 +165,7 @@ internal fun TransitionToReservedRequest.toWire() = WireTransitionToReservedRequ
     tokenOverride = tokenOverride,
 )
 
-internal fun WireTransitionToReservedRequest.toDomain() = TransitionToReservedRequest(
+fun WireTransitionToReservedRequest.toDomain() = TransitionToReservedRequest(
     inventoryItemId = inventoryItemId,
     timestamp = timestamp,
     fallbackSku = fallbackSku,
@@ -177,7 +177,7 @@ internal fun WireTransitionToReservedRequest.toDomain() = TransitionToReservedRe
     tokenOverride = tokenOverride,
 )
 
-internal fun TransitionToActiveRequest.toWire() = WireTransitionToActiveRequest(
+fun TransitionToActiveRequest.toWire() = WireTransitionToActiveRequest(
     inventoryItemId = inventoryItemId,
     timestamp = timestamp,
     fallbackStorefrontId = fallbackStorefrontId,
@@ -191,7 +191,7 @@ internal fun TransitionToActiveRequest.toWire() = WireTransitionToActiveRequest(
     tokenOverride = tokenOverride,
 )
 
-internal fun WireTransitionToActiveRequest.toDomain() = TransitionToActiveRequest(
+fun WireTransitionToActiveRequest.toDomain() = TransitionToActiveRequest(
     inventoryItemId = inventoryItemId,
     timestamp = timestamp,
     fallbackStorefrontId = fallbackStorefrontId,
@@ -205,7 +205,7 @@ internal fun WireTransitionToActiveRequest.toDomain() = TransitionToActiveReques
     tokenOverride = tokenOverride,
 )
 
-internal fun TransitionToEndedRequest.toWire() = WireTransitionToEndedRequest(
+fun TransitionToEndedRequest.toWire() = WireTransitionToEndedRequest(
     inventoryItemId = inventoryItemId,
     storefrontListingIdOverride = storefrontListingIdOverride,
     purge = purge,
@@ -217,7 +217,7 @@ internal fun TransitionToEndedRequest.toWire() = WireTransitionToEndedRequest(
     tokenOverride = tokenOverride,
 )
 
-internal fun WireTransitionToEndedRequest.toDomain() = TransitionToEndedRequest(
+fun WireTransitionToEndedRequest.toDomain() = TransitionToEndedRequest(
     inventoryItemId = inventoryItemId,
     storefrontListingIdOverride = storefrontListingIdOverride,
     purge = purge,
@@ -229,7 +229,7 @@ internal fun WireTransitionToEndedRequest.toDomain() = TransitionToEndedRequest(
     tokenOverride = tokenOverride,
 )
 
-internal fun PushRemoteStatusUpdateRequest.toWire() = WirePushRemoteStatusUpdateRequest(
+fun PushRemoteStatusUpdateRequest.toWire() = WirePushRemoteStatusUpdateRequest(
     inventoryItemId = inventoryItemId,
     targetStatus = targetStatus,
     fallbackStorefrontId = fallbackStorefrontId,
@@ -241,7 +241,7 @@ internal fun PushRemoteStatusUpdateRequest.toWire() = WirePushRemoteStatusUpdate
     tokenOverride = tokenOverride,
 )
 
-internal fun WirePushRemoteStatusUpdateRequest.toDomain() = PushRemoteStatusUpdateRequest(
+fun WirePushRemoteStatusUpdateRequest.toDomain() = PushRemoteStatusUpdateRequest(
     inventoryItemId = inventoryItemId,
     targetStatus = targetStatus,
     fallbackStorefrontId = fallbackStorefrontId,
@@ -253,7 +253,7 @@ internal fun WirePushRemoteStatusUpdateRequest.toDomain() = PushRemoteStatusUpda
     tokenOverride = tokenOverride,
 )
 
-internal fun PublishWarehouseItemRequest.toWire() = WirePublishWarehouseItemRequest(
+fun PublishWarehouseItemRequest.toWire() = WirePublishWarehouseItemRequest(
     item = item,
     askingPriceOverride = askingPriceOverride,
     requireCatalogMetadata = requireCatalogMetadata,
@@ -267,7 +267,7 @@ internal fun PublishWarehouseItemRequest.toWire() = WirePublishWarehouseItemRequ
     eventId = eventId,
 )
 
-internal fun WirePublishWarehouseItemRequest.toDomain() = PublishWarehouseItemRequest(
+fun WirePublishWarehouseItemRequest.toDomain() = PublishWarehouseItemRequest(
     item = item,
     askingPriceOverride = askingPriceOverride,
     requireCatalogMetadata = requireCatalogMetadata,

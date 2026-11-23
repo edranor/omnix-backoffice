@@ -18,7 +18,6 @@
 package org.edranor.omnix.backoffice.storefront.domain
 
 import kotlinx.serialization.json.Json
-import org.edranor.omnix.backoffice.database.Storefront_listing
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 
 fun formatItemDescription(
@@ -94,9 +93,6 @@ fun WarehouseItemSummary.toDerivedDescription(): String {
         faceValue = faceValue,
     )
 }
-
-fun Storefront_listing.toDerivedDescription(json: Json = org.edranor.omnix.backoffice.util.BackofficeJson.Default): String? =
-    deriveListingDescription(payload_json, listing_title_override, json)
 
 fun BackofficeListing.toDerivedDescription(json: Json = org.edranor.omnix.backoffice.util.BackofficeJson.Default): String? =
     deriveListingDescription(payloadJson, listingTitleOverride, json)

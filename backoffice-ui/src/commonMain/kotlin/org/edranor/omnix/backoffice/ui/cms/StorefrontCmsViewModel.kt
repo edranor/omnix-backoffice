@@ -29,11 +29,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
-import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
-import org.edranor.omnix.backoffice.storefront.domain.LocalBackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.PaymentMethodConfig
 import org.edranor.omnix.backoffice.storefront.domain.PriceBandConfig
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateConfig
@@ -46,29 +43,15 @@ import org.edranor.omnix.backoffice.storefront.domain.StorefrontContactPage
 import org.edranor.omnix.backoffice.platform.BackofficeCloseable
 import org.edranor.omnix.backoffice.platform.PlatformCollections
 import org.edranor.omnix.backoffice.platform.PlatformCrypto
+import org.edranor.omnix.backoffice.platform.PlatformDispatchers
 import org.edranor.omnix.backoffice.platform.PlatformFiles
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontTermsPage
 
 class StorefrontCmsViewModel(
     private val engine: BackofficeEngine,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val ioDispatcher: CoroutineDispatcher = PlatformDispatchers.io,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
 ) : BackofficeCloseable {
-
-    constructor(
-        repository: BackofficeRepository,
-        apiClient: StorefrontApiClient,
-        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-        scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
-    ) : this(
-        engine = LocalBackofficeEngine(
-            repository = repository,
-            warehouseGateway = null,
-            apiClient = apiClient,
-        ),
-        ioDispatcher = ioDispatcher,
-        scope = scope,
-    )
 
     override fun close() {
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()

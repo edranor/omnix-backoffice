@@ -37,47 +37,23 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
-import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
-import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeInquiry
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeReservation
-import org.edranor.omnix.backoffice.storefront.domain.LocalBackofficeEngine
-import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
 import org.edranor.omnix.backoffice.platform.BackofficeCloseable
+import org.edranor.omnix.backoffice.platform.PlatformDispatchers
 import org.edranor.omnix.backoffice.platform.PlatformTime
 import org.edranor.omnix.backoffice.util.BackofficeJson
-import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 import kotlin.random.Random
 
 class FulfillmentViewModel(
     private val engine: BackofficeEngine,
     private val documentPrinter: DocumentPrinter? = null,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val ioDispatcher: CoroutineDispatcher = PlatformDispatchers.io,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
 ) : BackofficeCloseable {
-
-    constructor(
-        repository: BackofficeRepository,
-        warehouseGateway: WarehouseGateway,
-        apiClient: StorefrontApiClient,
-        documentPrinter: DocumentPrinter? = null,
-        orchestrator: StorefrontSyncOrchestrator? = null,
-        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-        scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
-    ) : this(
-        engine = LocalBackofficeEngine(
-            repository = repository,
-            warehouseGateway = warehouseGateway,
-            apiClient = apiClient,
-            orchestrator = orchestrator,
-        ),
-        documentPrinter = documentPrinter,
-        ioDispatcher = ioDispatcher,
-        scope = scope,
-    )
 
     override fun close() {
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()

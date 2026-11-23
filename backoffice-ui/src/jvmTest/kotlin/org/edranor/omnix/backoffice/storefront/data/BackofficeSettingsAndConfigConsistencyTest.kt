@@ -241,6 +241,8 @@ class BackofficeSettingsAndConfigConsistencyTest {
             if (File(cwd, "backoffice-core").exists()) cwd else cwd.parentFile
         }
         val srcRoots = listOf(
+            File(repoRoot, "backoffice-contract/src/commonMain/kotlin"),
+            File(repoRoot, "backoffice-contract/src/jvmMain/kotlin"),
             File(repoRoot, "backoffice-core/src/commonMain/kotlin"),
             File(repoRoot, "backoffice-core/src/jvmMain/kotlin"),
             File(repoRoot, "backoffice-ui/src/commonMain/kotlin"),
@@ -279,6 +281,8 @@ class BackofficeSettingsAndConfigConsistencyTest {
             if (File(it, "backoffice-core").exists()) it else it.parentFile
         }
         val srcRoots = listOf(
+            File(repoRoot, "backoffice-contract/src/commonMain/kotlin"),
+            File(repoRoot, "backoffice-contract/src/jvmMain/kotlin"),
             File(repoRoot, "backoffice-core/src/commonMain/kotlin"),
             File(repoRoot, "backoffice-core/src/jvmMain/kotlin"),
             File(repoRoot, "backoffice-ui/src/commonMain/kotlin"),

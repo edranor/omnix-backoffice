@@ -36,14 +36,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.edranor.omnix.backoffice.platform.BackofficeCloseable
 import org.edranor.omnix.backoffice.platform.BackupHealthSummary
-import org.edranor.omnix.backoffice.platform.DatabaseBackupController
-import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
-import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.platform.PlatformDispatchers
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeSyncEvent
 import org.edranor.omnix.backoffice.storefront.domain.HealthResponse
-import org.edranor.omnix.backoffice.storefront.domain.LocalBackofficeEngine
-import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.storefront.domain.SyncProgressState
 import org.edranor.omnix.backoffice.storefront.domain.extractPayloadDescription
 import org.edranor.omnix.backoffice.storefront.domain.extractPayloadSku
@@ -53,7 +49,6 @@ import org.edranor.omnix.backoffice.ui.fulfillment.buildReservationGroups
 import org.edranor.omnix.backoffice.ui.fulfillment.isInquiryActionableUnread
 import org.edranor.omnix.backoffice.util.BackofficeLogger
 import org.edranor.omnix.backoffice.util.runCatchingNonFatal
-import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 
 data class DashboardUiState(
     val isLoading: Boolean = false,
@@ -83,29 +78,9 @@ data class DashboardUiState(
 
 class DashboardViewModel(
     private val engine: BackofficeEngine,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val ioDispatcher: CoroutineDispatcher = PlatformDispatchers.io,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
 ) : BackofficeCloseable {
-
-    constructor(
-        repository: BackofficeRepository,
-        warehouseGateway: WarehouseGateway,
-        apiClient: StorefrontApiClient,
-        orchestrator: StorefrontSyncOrchestrator,
-        backupController: DatabaseBackupController? = null,
-        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-        scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
-    ) : this(
-        engine = LocalBackofficeEngine(
-            repository = repository,
-            warehouseGateway = warehouseGateway,
-            apiClient = apiClient,
-            orchestrator = orchestrator,
-            backupController = backupController,
-        ),
-        ioDispatcher = ioDispatcher,
-        scope = scope,
-    )
 
     private val json = org.edranor.omnix.backoffice.util.BackofficeJson.Default
     private val _uiState = MutableStateFlow(DashboardUiState())

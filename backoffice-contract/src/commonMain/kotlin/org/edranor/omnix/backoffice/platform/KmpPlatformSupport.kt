@@ -17,7 +17,12 @@
 
 package org.edranor.omnix.backoffice.platform
 
+import kotlinx.coroutines.CoroutineDispatcher
 import org.edranor.omnix.backoffice.util.BackofficeLogEntry
+
+expect object PlatformDispatchers {
+    val io: CoroutineDispatcher
+}
 
 /**
  * Multiplatform closeable contract for ViewModels and coordinators managed by Compose [DisposableEffect].

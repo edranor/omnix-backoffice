@@ -160,7 +160,9 @@ class BackofficeServiceHost private constructor(
                 storefrontBaseUrlProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_URL) },
                 storefrontTokenProvider = { repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) },
                 engine = engine,
-            )
+            ).apply {
+                allowSameOriginBrowserRequests = config.allowSameOriginBrowserRequests
+            }
             val localServerStartResult = localServer.startIfAvailable(wait = false)
             if (localServerStartResult.isFailure) {
                 val bindFailure = localServerStartResult.exceptionOrNull()

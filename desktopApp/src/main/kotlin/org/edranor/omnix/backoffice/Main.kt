@@ -203,10 +203,6 @@ private fun ApplicationScope.DesktopApplicationShell(
         }
         App(
             dependencies = AppDependencies(
-                repository = repository,
-                warehouseGateway = host.warehouseGateway,
-                apiClient = host.apiClient,
-                orchestrator = orchestrator,
                 engine = host.engine,
                 documentPrinter = adapters.documentPrinter,
                 autostartController = adapters.autostartManager,
@@ -232,7 +228,8 @@ private fun launchRemoteDesktopClient(remoteUrl: String, remoteToken: String) {
         } else {
             remoteUrl
         }
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        BackofficeLogger.debug("Main", "Could not parse remoteUrl URI: ${e.message ?: e::class.simpleName}")
         remoteUrl
     }
     val remoteEngine = RemoteBackofficeEngine(baseUrl = remoteUrl, token = remoteToken)

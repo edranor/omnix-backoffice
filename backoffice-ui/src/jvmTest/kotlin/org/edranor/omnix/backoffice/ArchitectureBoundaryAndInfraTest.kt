@@ -45,6 +45,7 @@ class ArchitectureBoundaryAndInfraTest {
     }
 
     private fun kmpModuleSrcRoots(): List<File> = listOf(
+        File(repoRoot(), "backoffice-contract/src"),
         File(repoRoot(), "backoffice-core/src"),
         File(repoRoot(), "backoffice-ui/src"),
     ).filter { it.exists() && it.isDirectory }
@@ -63,6 +64,7 @@ class ArchitectureBoundaryAndInfraTest {
     @Test
     fun `commonMain has no direct java or javax imports`() {
         val commonMainRoots = listOf(
+            File(repoRoot(), "backoffice-contract/src/commonMain/kotlin"),
             File(repoRoot(), "backoffice-core/src/commonMain/kotlin"),
             File(repoRoot(), "backoffice-ui/src/commonMain/kotlin"),
         ).filter { it.exists() && it.isDirectory }
@@ -346,6 +348,7 @@ class ArchitectureBoundaryAndInfraTest {
     @Test
     fun `commonMain avoids cancellation-swallowing raw runCatching blocks`() {
         val commonMainRoots = listOf(
+            File(repoRoot(), "backoffice-contract/src/commonMain/kotlin"),
             File(repoRoot(), "backoffice-core/src/commonMain/kotlin"),
             File(repoRoot(), "backoffice-ui/src/commonMain/kotlin"),
         ).filter { it.exists() && it.isDirectory }
@@ -441,6 +444,8 @@ class ArchitectureBoundaryAndInfraTest {
     fun `production code avoids silent Result getOrNull calls outside BackofficeLogger`() {
         val root = repoRoot()
         val sourceDirs = listOf(
+            File(root, "backoffice-contract/src/commonMain"),
+            File(root, "backoffice-contract/src/jvmMain"),
             File(root, "backoffice-core/src/commonMain"),
             File(root, "backoffice-core/src/jvmMain"),
             File(root, "backoffice-ui/src/commonMain"),
@@ -601,6 +606,8 @@ class ArchitectureBoundaryAndInfraTest {
     fun `runtime storefront and BackofficeAppSession have zero Compose imports`() {
         val root = repoRoot()
         val targets = listOf(
+            File(root, "backoffice-contract/src/commonMain"),
+            File(root, "backoffice-contract/src/jvmMain"),
             File(root, "backoffice-core/src/commonMain"),
             File(root, "backoffice-core/src/jvmMain"),
             File(root, "backoffice-daemon/src/main"),
@@ -687,6 +694,53 @@ class ArchitectureBoundaryAndInfraTest {
         assertTrue(
             offending.isEmpty(),
             "All UI ViewModels and coordinators must depend on BackofficeEngine rather than concrete backend fields:\n${offending.joinToString("\n")}",
+        )
+    }
+
+    @Test
+    fun `commonMain is free of Dispatchers IO and backoffice-contract plus backoffice-ui commonMain are free of SQLDelight`() {
+        val root = repoRoot()
+        val commonMainRoots = listOf(
+            File(root, "backoffice-contract/src/commonMain/kotlin"),
+            File(root, "backoffice-core/src/commonMain/kotlin"),
+            File(root, "backoffice-ui/src/commonMain/kotlin"),
+        )
+        val dispatchersIoOffenders = mutableListOf<String>()
+        commonMainRoots.filter { it.exists() }.forEach { dir ->
+            dir.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { file ->
+                file.readLines().forEachIndexed { idx, line ->
+                    if (!line.trim().startsWith("//") && line.contains("Dispatchers.IO")) {
+                        dispatchersIoOffenders += "${file.relativeTo(root).path}:${idx + 1}: ${line.trim()}"
+                    }
+                }
+            }
+        }
+        assertTrue(
+            dispatchersIoOffenders.isEmpty(),
+            "commonMain must use PlatformDispatchers.io instead of Dispatchers.IO:\n${dispatchersIoOffenders.joinToString("\n")}",
+        )
+
+        val contractBuild = File(root, "backoffice-contract/build.gradle.kts").readText()
+        assertTrue(!contractBuild.contains("sqldelight"), "backoffice-contract must not apply or depend on SQLDelight")
+        assertTrue(!contractBuild.contains("ktor.server"), "backoffice-contract must not depend on Ktor server")
+
+        val contractAndUiCommonRoots = listOf(
+            File(root, "backoffice-contract/src/commonMain/kotlin"),
+            File(root, "backoffice-ui/src/commonMain/kotlin"),
+        )
+        val dbImportOffenders = mutableListOf<String>()
+        contractAndUiCommonRoots.filter { it.exists() }.forEach { dir ->
+            dir.walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { file ->
+                file.readLines().forEachIndexed { idx, line ->
+                    if (line.trim().startsWith("import ") && line.contains("org.edranor.omnix.backoffice.database")) {
+                        dbImportOffenders += "${file.relativeTo(root).path}:${idx + 1}: ${line.trim()}"
+                    }
+                }
+            }
+        }
+        assertTrue(
+            dbImportOffenders.isEmpty(),
+            "backoffice-contract and backoffice-ui commonMain must not import SQLDelight database classes:\n${dbImportOffenders.joinToString("\n")}",
         )
     }
 }

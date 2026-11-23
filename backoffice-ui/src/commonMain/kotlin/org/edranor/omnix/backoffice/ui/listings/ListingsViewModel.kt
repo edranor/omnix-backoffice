@@ -36,15 +36,12 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.platform.BackofficeCloseable
-import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
-import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.platform.PlatformDispatchers
 import kotlinx.serialization.json.contentOrNull
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeListing
-import org.edranor.omnix.backoffice.storefront.domain.LocalBackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.LogSyncEventRequest
 import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
-import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 import org.edranor.omnix.backoffice.warehouse.WarehouseValidationFix
 
@@ -81,25 +78,9 @@ data class ListingsUiState(
 
 class ListingsViewModel(
     private val engine: BackofficeEngine,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val ioDispatcher: CoroutineDispatcher = PlatformDispatchers.io,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
 ) : BackofficeCloseable {
-
-    constructor(
-        repository: BackofficeRepository,
-        warehouseGateway: WarehouseGateway,
-        apiClient: StorefrontApiClient,
-        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-        scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
-    ) : this(
-        engine = LocalBackofficeEngine(
-            repository = repository,
-            warehouseGateway = warehouseGateway,
-            apiClient = apiClient,
-        ),
-        ioDispatcher = ioDispatcher,
-        scope = scope,
-    )
 
     private val json = org.edranor.omnix.backoffice.util.BackofficeJson.Default
     private val _uiState = MutableStateFlow(ListingsUiState())

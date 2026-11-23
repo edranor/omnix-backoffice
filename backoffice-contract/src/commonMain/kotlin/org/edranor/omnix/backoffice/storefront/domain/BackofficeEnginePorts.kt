@@ -85,7 +85,7 @@ interface ListingCatalogPort {
 
     suspend fun getMergedListingsWithCompletedOrderItems(): List<BackofficeListing>
 
-    suspend fun buildOrderReferenceLookup(): UnifiedOrderAggregator.OrderReferenceLookup
+    suspend fun buildOrderReferenceLookup(): OrderReferenceLookup
 
     suspend fun updateListingStatus(
         inventoryItemId: String,

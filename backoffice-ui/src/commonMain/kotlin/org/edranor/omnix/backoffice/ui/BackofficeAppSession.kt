@@ -34,7 +34,7 @@ import org.edranor.omnix.backoffice.AppDependencies
 import org.edranor.omnix.backoffice.AppNavigationDestination
 import org.edranor.omnix.backoffice.AppViewModels
 import org.edranor.omnix.backoffice.platform.BackofficeCloseable
-import org.edranor.omnix.backoffice.storefront.domain.LocalBackofficeEngine
+import org.edranor.omnix.backoffice.platform.PlatformDispatchers
 import org.edranor.omnix.backoffice.storefront.domain.SyncStatusPort
 import org.edranor.omnix.backoffice.ui.cms.StorefrontCmsViewModel
 import org.edranor.omnix.backoffice.ui.customers.CustomersViewModel
@@ -61,7 +61,7 @@ class BackofficeAppSession(
     initialDestination: AppNavigationDestination = AppNavigationDestination.DASHBOARD,
     initialWindowVisible: Boolean = true,
     private val pollingIntervalMs: Long = DEFAULT_POLLING_INTERVAL_MS,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val ioDispatcher: CoroutineDispatcher = PlatformDispatchers.io,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
 ) : BackofficeCloseable {
 
@@ -144,28 +144,12 @@ class BackofficeAppSession(
             dependencies: AppDependencies,
             initialWindowVisible: Boolean = true,
             pollingIntervalMs: Long = DEFAULT_POLLING_INTERVAL_MS,
-            ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+            ioDispatcher: CoroutineDispatcher = PlatformDispatchers.io,
         ): BackofficeAppSession {
-            val repository = dependencies.repository
-            val warehouseGateway = dependencies.warehouseGateway
-            val apiClient = dependencies.apiClient
-            val orchestrator = dependencies.orchestrator
             val documentPrinter = dependencies.documentPrinter
             val autostartController = dependencies.autostartController
             val backupController = dependencies.backupController
-
             val engine = dependencies.engine
-                ?: if (repository != null && apiClient != null) {
-                    LocalBackofficeEngine(
-                        repository = repository,
-                        warehouseGateway = warehouseGateway,
-                        apiClient = apiClient,
-                        orchestrator = orchestrator,
-                        backupController = backupController,
-                    )
-                } else {
-                    null
-                }
 
             val dashboardViewModel = if (engine != null) {
                 DashboardViewModel(engine = engine, ioDispatcher = ioDispatcher)

@@ -189,9 +189,10 @@ internal class WarehouseCatalogPushService(
         baseUrl: String,
         token: String,
     ): Boolean {
-        val priceDiffers = whItem.askingPrice != null &&
-            whItem.askingPrice > 0.0 &&
-            (listing.asking_price == null || kotlin.math.abs(whItem.askingPrice - listing.asking_price) >= 0.01)
+        val whAskingPrice = whItem.askingPrice
+        val priceDiffers = whAskingPrice != null &&
+            whAskingPrice > 0.0 &&
+            (listing.asking_price == null || kotlin.math.abs(whAskingPrice - listing.asking_price) >= 0.01)
 
         val existingPayload = if (listing.payload_json.isNotBlank() && listing.payload_json != "{}") {
             runCatchingNonFatal("StorefrontCatalogSync", "Failed to decode listing payload for revision check (${listing.inventory_item_id})", null) {

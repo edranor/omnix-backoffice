@@ -39,6 +39,7 @@ data class BackofficeRuntimeConfig(
     val enableSyncLoop: Boolean = true,
     val registerShutdownHook: Boolean = true,
     val failOnApiPortConflict: Boolean = false,
+    val allowSameOriginBrowserRequests: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_API_HOST: String = "127.0.0.1"
@@ -88,6 +89,8 @@ data class BackofficeRuntimeConfig(
             val remoteToken = (extractArgValue(args, "--remote-token") ?: env["OMNIX_REMOTE_TOKEN"])
                 ?.trim()
                 ?.takeIf { it.isNotEmpty() }
+            val allowBrowserSameOrigin = args.any { it == "--allow-browser-same-origin" } ||
+                env["OMNIX_ALLOW_BROWSER_SAME_ORIGIN"]?.trim()?.lowercase() in setOf("1", "true", "yes")
 
             return BackofficeRuntimeConfig(
                 dbFile = resolvedDbFile,
@@ -101,6 +104,7 @@ data class BackofficeRuntimeConfig(
                 bootstrapWarehouseDbPath = env["OMNIX_WAREHOUSE_DB_PATH"]?.trim()?.takeIf { it.isNotEmpty() },
                 bootstrapStorefrontUrl = env["OMNIX_STOREFRONT_URL"]?.trim()?.takeIf { it.isNotEmpty() },
                 bootstrapStorefrontToken = env["OMNIX_STOREFRONT_TOKEN"]?.trim()?.takeIf { it.isNotEmpty() },
+                allowSameOriginBrowserRequests = allowBrowserSameOrigin,
             )
         }
 

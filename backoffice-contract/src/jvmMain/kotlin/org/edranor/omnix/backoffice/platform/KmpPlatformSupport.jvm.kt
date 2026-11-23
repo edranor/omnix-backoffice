@@ -17,6 +17,8 @@
 
 package org.edranor.omnix.backoffice.platform
 
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import org.edranor.omnix.backoffice.util.BackofficeLogEntry
 import org.edranor.omnix.backoffice.util.BackofficeLogger
 import java.io.BufferedOutputStream
@@ -36,6 +38,10 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.ReentrantLock
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+
+actual object PlatformDispatchers {
+    actual val io: CoroutineDispatcher = Dispatchers.IO
+}
 
 actual class PlatformLock actual constructor() {
     private val lock = ReentrantLock()

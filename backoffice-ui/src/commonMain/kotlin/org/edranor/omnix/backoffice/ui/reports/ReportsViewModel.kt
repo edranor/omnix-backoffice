@@ -32,15 +32,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.edranor.omnix.backoffice.platform.BackofficeCloseable
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
+import org.edranor.omnix.backoffice.platform.PlatformDispatchers
 import org.edranor.omnix.backoffice.platform.PlatformFiles
 import org.edranor.omnix.backoffice.platform.PlatformTime
-import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
-import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
-import org.edranor.omnix.backoffice.storefront.domain.LocalBackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto
 import org.edranor.omnix.backoffice.util.BackofficeJson
-import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import kotlin.math.abs
 
 data class ReportsUiState(
@@ -75,30 +72,10 @@ data class ReportsUiState(
 class ReportsViewModel(
     private val engine: BackofficeEngine,
     private val documentPrinter: DocumentPrinter? = null,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val ioDispatcher: CoroutineDispatcher = PlatformDispatchers.io,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
     private val referenceDateProvider: () -> String = { PlatformTime.currentLocalDateIso() },
 ) : BackofficeCloseable {
-
-    constructor(
-        repository: BackofficeRepository,
-        warehouseGateway: WarehouseGateway,
-        apiClient: StorefrontApiClient,
-        documentPrinter: DocumentPrinter? = null,
-        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-        scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
-        referenceDateProvider: () -> String = { PlatformTime.currentLocalDateIso() },
-    ) : this(
-        engine = LocalBackofficeEngine(
-            repository = repository,
-            warehouseGateway = warehouseGateway,
-            apiClient = apiClient,
-        ),
-        documentPrinter = documentPrinter,
-        ioDispatcher = ioDispatcher,
-        scope = scope,
-        referenceDateProvider = referenceDateProvider,
-    )
 
     override fun close() {
         scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()

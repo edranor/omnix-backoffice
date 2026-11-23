@@ -102,6 +102,8 @@ class BackofficeLocalApiServer(
 
     private var server: EmbeddedServer<*, *>? = null
 
+    var allowSameOriginBrowserRequests: Boolean = false
+
     val isRunning: Boolean
         get() = server != null
 
@@ -171,9 +173,17 @@ class BackofficeLocalApiServer(
                 !call.request.headers[headerName].isNullOrBlank()
             }
             if (hasBrowserHeader) {
-                call.respond(HttpStatusCode.Forbidden, mapOf("error" to "Browser cross-origin requests are not allowed"))
-                finish()
-                return@intercept
+                val allowedSameOrigin = allowSameOriginBrowserRequests && isSameOriginBrowserRequest(
+                    hostHeader = call.request.headers[HttpHeaders.Host],
+                    originHeader = call.request.headers[HttpHeaders.Origin],
+                    refererHeader = call.request.headers[HttpHeaders.Referrer],
+                    secFetchSiteHeader = call.request.headers["Sec-Fetch-Site"],
+                )
+                if (!allowedSameOrigin) {
+                    call.respond(HttpStatusCode.Forbidden, mapOf("error" to "Browser cross-origin requests are not allowed"))
+                    finish()
+                    return@intercept
+                }
             }
 
             val requestPath = call.request.path()
@@ -435,6 +445,66 @@ class BackofficeLocalApiServer(
             val lastColon = trimmed.lastIndexOf(':')
             if (firstColon != lastColon) return ""
             return (if (firstColon >= 0) trimmed.substring(0, firstColon) else trimmed).lowercase()
+        }
+
+        internal fun isSameOriginBrowserRequest(
+            hostHeader: String?,
+            originHeader: String?,
+            refererHeader: String?,
+            secFetchSiteHeader: String?,
+        ): Boolean {
+            val normalizedRequestAuthority = normalizeHostAuthority(hostHeader) ?: return false
+            var hasVerifiedSignal = false
+            val secFetch = secFetchSiteHeader?.trim()?.lowercase()
+            if (!secFetch.isNullOrEmpty()) {
+                if (secFetch != "same-origin" && secFetch != "none") {
+                    return false
+                }
+                hasVerifiedSignal = true
+            }
+            if (!originHeader.isNullOrBlank()) {
+                val originAuthority = extractUriAuthority(originHeader) ?: return false
+                if (originAuthority != normalizedRequestAuthority) return false
+                hasVerifiedSignal = true
+            }
+            if (!refererHeader.isNullOrBlank()) {
+                val refererAuthority = extractUriAuthority(refererHeader) ?: return false
+                if (refererAuthority != normalizedRequestAuthority) return false
+                hasVerifiedSignal = true
+            }
+            return hasVerifiedSignal
+        }
+
+        private fun normalizeHostAuthority(rawHost: String?): String? {
+            val trimmed = rawHost?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
+            return if (trimmed.endsWith(":80")) {
+                trimmed.removeSuffix(":80")
+            } else if (trimmed.endsWith(":443")) {
+                trimmed.removeSuffix(":443")
+            } else {
+                trimmed
+            }
+        }
+
+        private fun extractUriAuthority(rawUri: String): String? {
+            return try {
+                val uri = java.net.URI(rawUri.trim())
+                val scheme = uri.scheme?.lowercase()
+                if (scheme != "http" && scheme != "https") return null
+                val host = uri.host?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
+                val formattedHost = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
+                val port = uri.port
+                val isDefaultPort = (scheme == "http" && port == 80) ||
+                    (scheme == "https" && port == 443) ||
+                    port <= 0
+                if (isDefaultPort) formattedHost else "$formattedHost:$port"
+            } catch (e: Exception) {
+                org.edranor.omnix.backoffice.util.BackofficeLogger.debug(
+                    "BackofficeLocalApiServer",
+                    "Ignoring malformed Origin/Referer URI: ${e.message ?: e::class.simpleName}",
+                )
+                null
+            }
         }
     }
 }

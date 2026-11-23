@@ -538,18 +538,6 @@ class UnifiedOrderAggregator(
         return OrderReferenceLookup(byItemId = byItemId, bySku = bySku)
     }
 
-    @kotlinx.serialization.Serializable
-    data class OrderReferenceLookup(
-        val byItemId: Map<String, String>,
-        val bySku: Map<String, String>,
-    ) {
-        fun resolveForListing(listing: Storefront_listing): String? =
-            byItemId[listing.inventory_item_id] ?: bySku[listing.sku.uppercase()]
-
-        fun resolveForListing(listing: BackofficeListing): String? =
-            byItemId[listing.inventoryItemId] ?: bySku[listing.sku.uppercase()]
-    }
-
     /**
      * Reconciles [existingListings] with all completed/paid orders from the Storefront mirror,
      * local reservations, and any configured OCF archive:

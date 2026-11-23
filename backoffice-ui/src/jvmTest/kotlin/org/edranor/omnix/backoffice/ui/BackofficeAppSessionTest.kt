@@ -110,8 +110,8 @@ class BackofficeAppSessionTest {
             return emptyList()
         }
 
-        override suspend fun buildOrderReferenceLookup(): UnifiedOrderAggregator.OrderReferenceLookup =
-            UnifiedOrderAggregator.OrderReferenceLookup(emptyMap(), emptyMap())
+        override suspend fun buildOrderReferenceLookup(): org.edranor.omnix.backoffice.storefront.domain.OrderReferenceLookup =
+            org.edranor.omnix.backoffice.storefront.domain.OrderReferenceLookup(emptyMap(), emptyMap())
 
         override suspend fun updateListingStatus(inventoryItemId: String, listingStatus: String, askingPrice: Double, lastSyncedAt: String) {}
         override suspend fun getRemoteListings(

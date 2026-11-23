@@ -56,8 +56,8 @@ internal object PdfInvoiceAndSlipRenderer {
         w.drawText(docTitle, rightHeaderX, w.y, fonts.bold, 13f, PdfColors.NAVY)
 
         w.y -= 15f
-        if (!orderData.storeTagline.isNullOrBlank()) {
-            w.drawText(orderData.storeTagline, w.margin, w.y, fonts.regular, 10f, Color.GRAY)
+        orderData.storeTagline?.takeIf { it.isNotBlank() }?.let { tagline ->
+            w.drawText(tagline, w.margin, w.y, fonts.regular, 10f, Color.GRAY)
         }
         val refLabel = if (orderData.isInvoice) {
             "Invoice No: ${orderData.invoiceNumber ?: "INV-${orderData.orderRef}"}"
@@ -246,8 +246,8 @@ internal object PdfInvoiceAndSlipRenderer {
         }
         w.drawText(secondLine, w.margin + 12f, w.y - 30f, fonts.regular, 9f, Color.DARK_GRAY)
 
-        if (!orderData.invoiceFooterNote.isNullOrBlank()) {
-            w.drawText(orderData.invoiceFooterNote, w.margin + 12f, w.y - 42f, fonts.oblique, 8.5f, Color.DARK_GRAY)
+        orderData.invoiceFooterNote?.takeIf { it.isNotBlank() }?.let { footerNote ->
+            w.drawText(footerNote, w.margin + 12f, w.y - 42f, fonts.oblique, 8.5f, Color.DARK_GRAY)
         }
         w.y -= boxHeight
     }

@@ -32,7 +32,6 @@ import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -54,6 +53,7 @@ import org.edranor.omnix.backoffice.export.ShopExportResult
 import org.edranor.omnix.backoffice.platform.BackofficeCloseable
 import org.edranor.omnix.backoffice.platform.BackupEncryptionConfig
 import org.edranor.omnix.backoffice.platform.BackupHealthSummary
+import org.edranor.omnix.backoffice.platform.PlatformDispatchers
 import org.edranor.omnix.backoffice.platform.PlatformTime
 import org.edranor.omnix.backoffice.storefront.data.SaveReservationParams
 import org.edranor.omnix.backoffice.util.BackofficeJson
@@ -76,7 +76,7 @@ class RemoteBackofficeEngine(
     private val ownsHttpClient: Boolean = true,
     private val json: Json = BackofficeJson.Default,
     private val statePollIntervalMs: Long = 2_000L,
-    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ioDispatcher: CoroutineDispatcher = PlatformDispatchers.io,
     startStatePolling: Boolean = true,
 ) : BackofficeEngine, BackofficeCloseable {
 
@@ -278,7 +278,7 @@ class RemoteBackofficeEngine(
     override suspend fun getMergedListingsWithCompletedOrderItems(): List<BackofficeListing> =
         rpc("getMergedListingsWithCompletedOrderItems")
 
-    override suspend fun buildOrderReferenceLookup(): UnifiedOrderAggregator.OrderReferenceLookup =
+    override suspend fun buildOrderReferenceLookup(): OrderReferenceLookup =
         rpc("buildOrderReferenceLookup")
 
     override suspend fun updateListingStatus(

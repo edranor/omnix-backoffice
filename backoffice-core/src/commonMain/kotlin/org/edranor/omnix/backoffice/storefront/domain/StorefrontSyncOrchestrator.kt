@@ -34,29 +34,15 @@ import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.util.BackofficeLogger
 import org.edranor.omnix.backoffice.util.runCatchingNonFatal
+import org.edranor.omnix.backoffice.platform.PlatformDispatchers
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
-
-@kotlinx.serialization.Serializable
-data class SyncProgressState(
-    val isSyncing: Boolean = false,
-    val phase: String = "",
-    val detail: String = "",
-    val currentItem: Int = 0,
-    val totalItems: Int = 0,
-    val lastSyncedAt: String? = null,
-    val lastSummary: String? = null,
-    val isError: Boolean = false,
-) {
-    val fraction: Float?
-        get() = if (totalItems > 0) (currentItem.toFloat() / totalItems.toFloat()).coerceIn(0f, 1f) else null
-}
 
 class StorefrontSyncOrchestrator(
     private val apiClient: StorefrontApiClient,
     private val repository: BackofficeRepository,
     private val warehouseGateway: WarehouseGateway,
-    private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob()),
+    private val scope: CoroutineScope = CoroutineScope(PlatformDispatchers.io + kotlinx.coroutines.SupervisorJob()),
     private val backupController: DatabaseBackupController? = null,
 ) : org.edranor.omnix.backoffice.platform.BackofficeCloseable {
     override fun close() {

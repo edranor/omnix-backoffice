@@ -31,16 +31,6 @@ import org.edranor.omnix.backoffice.util.BackofficeJson
 import org.edranor.omnix.backoffice.util.BackofficeLogger
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 
-fun expandUserHomePath(raw: String): String {
-    val trimmed = raw.trim()
-    val userHome = PlatformFiles.userHomePath()
-    return when {
-        trimmed == "~" -> userHome
-        trimmed.startsWith("~/") || trimmed.startsWith("~\\") -> userHome + trimmed.substring(1)
-        else -> trimmed
-    }
-}
-
 object OcfArchiveParser {
     private val supportedFormats = setOf("omnix_common_v1", "omnix_catalog_v1")
 
@@ -210,8 +200,9 @@ object OcfArchiveParser {
         } else {
             computedSubtotal + ord.shippingAmount + ord.taxAmount
         }
+        val rawShippingJson = ord.shippingAddressJson
         val resolvedShippingJson = when {
-            !ord.shippingAddressJson.isNullOrBlank() && ord.shippingAddressJson != "{}" -> ord.shippingAddressJson
+            !rawShippingJson.isNullOrBlank() && rawShippingJson != "{}" -> rawShippingJson
             ord.shippingAddress != null -> ord.shippingAddress.toString()
             else -> "{}"
         }
@@ -360,7 +351,7 @@ object OcfArchiveParser {
                 customerId = cid,
                 label = "Primary",
                 recipientName = c.resolvedName(),
-                line1 = c.addressLine1,
+                line1 = c.addressLine1.orEmpty(),
                 city = c.city.orEmpty(),
                 postcode = c.postalCode.orEmpty(),
                 countryCode = c.countryCode?.ifBlank { null } ?: "GB",

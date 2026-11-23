@@ -233,9 +233,10 @@ internal class StorefrontEventProcessor(
             processedCount++
         }
 
-        if (!updateData.cursor.isNullOrBlank()) {
-            apiClient.ackUpdates(baseUrl, token, updateData.cursor)
-            repository.setSetting(BackofficeSettingKeys.STOREFRONT_SYNC_CURSOR, updateData.cursor)
+        val nextCursor = updateData.cursor
+        if (!nextCursor.isNullOrBlank()) {
+            apiClient.ackUpdates(baseUrl, token, nextCursor)
+            repository.setSetting(BackofficeSettingKeys.STOREFRONT_SYNC_CURSOR, nextCursor)
         }
 
         if (processedCount > 0) {

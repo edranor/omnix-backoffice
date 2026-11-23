@@ -31,7 +31,7 @@ import org.edranor.omnix.backoffice.util.CurrencyFormatter
  * Formats CSV spreadsheets, Markdown CMS pages, sanitized attribute maps, and exported image
  * files for [ShopDataExporter].
  */
-internal object ShopDataExportFormatters {
+object ShopDataExportFormatters {
 
     fun writeMarkdownPages(
         bundleDir: String,

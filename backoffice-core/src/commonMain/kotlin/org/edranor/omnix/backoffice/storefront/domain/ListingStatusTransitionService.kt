@@ -22,6 +22,8 @@ import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.database.Storefront_listing
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.storefront.data.toDomain
+import org.edranor.omnix.backoffice.storefront.data.toSqlDelightRow
 import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseTrackingUpdate
@@ -36,75 +38,6 @@ data class BuildStatusPayloadRequest(
     val fallbackPrice: Double? = null,
     val fallbackCurrency: String? = null,
     val fallbackChannel: String? = null,
-)
-
-data class TransitionToReservedRequest(
-    val inventoryItemId: String,
-    val timestamp: String = BackofficeRepository.currentIsoTimestamp(),
-    val fallbackSku: String? = null,
-    val fallbackTitle: String? = null,
-    val agreedPrice: Double? = null,
-    val currency: String? = null,
-    val syncRemote: Boolean = true,
-    val baseUrlOverride: String? = null,
-    val tokenOverride: String? = null,
-    val onRemoteWarning: ((String) -> Unit)? = null,
-)
-
-data class TransitionToEndedRequest(
-    val inventoryItemId: String?,
-    val storefrontListingIdOverride: String? = null,
-    val purge: Boolean = false,
-    val warehouseStatusOnEnd: String? = WarehouseItemStatus.OWNED.name,
-    val askingPriceOverride: Double? = null,
-    val timestamp: String = BackofficeRepository.currentIsoTimestamp(),
-    val syncRemote: Boolean = true,
-    val baseUrlOverride: String? = null,
-    val tokenOverride: String? = null,
-    val onRemoteWarning: ((String) -> Unit)? = null,
-)
-
-data class PushRemoteStatusUpdateRequest(
-    val inventoryItemId: String,
-    val targetStatus: String,
-    val existingListing: Storefront_listing? = null,
-    val fallbackStorefrontId: String? = null,
-    val fallbackSku: String? = null,
-    val fallbackTitle: String? = null,
-    val fallbackPrice: Double? = null,
-    val fallbackCurrency: String? = null,
-    val baseUrlOverride: String? = null,
-    val tokenOverride: String? = null,
-)
-
-data class TransitionToSoldRequest(
-    val inventoryItemId: String,
-    val soldPrice: Double?,
-    val soldDate: String = BackofficeRepository.currentIsoTimestamp(),
-    val soldTo: String?,
-    val fallbackSku: String? = null,
-    val fallbackTitle: String? = null,
-    val currency: String? = null,
-    val updateListingAskingPrice: Boolean = false,
-    val syncRemote: Boolean = true,
-    val baseUrlOverride: String? = null,
-    val tokenOverride: String? = null,
-    val onRemoteWarning: ((String) -> Unit)? = null,
-)
-
-data class TransitionToActiveRequest(
-    val inventoryItemId: String,
-    val timestamp: String = BackofficeRepository.currentIsoTimestamp(),
-    val fallbackStorefrontId: String? = null,
-    val fallbackSku: String? = null,
-    val fallbackTitle: String? = null,
-    val fallbackPrice: Double? = null,
-    val currency: String? = null,
-    val expirePendingReservationNotesSuffix: String? = null,
-    val syncRemote: Boolean = true,
-    val baseUrlOverride: String? = null,
-    val tokenOverride: String? = null,
-    val onRemoteWarning: ((String) -> Unit)? = null,
 )
 
 internal class ListingStatusTransitionService(
@@ -205,7 +138,7 @@ internal class ListingStatusTransitionService(
                 PushRemoteStatusUpdateRequest(
                     inventoryItemId = inventoryItemId,
                     targetStatus = BackofficeListingStatus.RESERVED.name,
-                    existingListing = listing,
+                    existingListing = listing?.toDomain(),
                     fallbackSku = request.fallbackSku,
                     fallbackTitle = request.fallbackTitle,
                     fallbackPrice = request.agreedPrice,
@@ -269,7 +202,7 @@ internal class ListingStatusTransitionService(
                 PushRemoteStatusUpdateRequest(
                     inventoryItemId = inventoryItemId,
                     targetStatus = BackofficeListingStatus.SOLD.name,
-                    existingListing = listing,
+                    existingListing = listing?.toDomain(),
                     fallbackSku = fallbackSku,
                     fallbackTitle = fallbackTitle,
                     fallbackPrice = soldPrice ?: listing?.asking_price,
@@ -339,7 +272,7 @@ internal class ListingStatusTransitionService(
                 PushRemoteStatusUpdateRequest(
                     inventoryItemId = inventoryItemId,
                     targetStatus = BackofficeListingStatus.ACTIVE.name,
-                    existingListing = listing,
+                    existingListing = listing?.toDomain(),
                     fallbackStorefrontId = fallbackStorefrontId,
                     fallbackSku = fallbackSku,
                     fallbackTitle = fallbackTitle,
@@ -432,7 +365,7 @@ internal class ListingStatusTransitionService(
         val (sfUrl, sfToken) = resolveCredentials(request.baseUrlOverride, request.tokenOverride)
         if (sfUrl.isNullOrBlank() || sfToken.isNullOrBlank()) return null
 
-        val existingListing = request.existingListing ?: repository.getListing(request.inventoryItemId)
+        val existingListing = request.existingListing?.toSqlDelightRow() ?: repository.getListing(request.inventoryItemId)
         val remoteId = existingListing?.storefront_listing_id?.takeIf { it.isNotBlank() }
             ?: request.fallbackStorefrontId?.takeIf { it.isNotBlank() }
             ?: request.inventoryItemId.takeIf { it.isNotBlank() }

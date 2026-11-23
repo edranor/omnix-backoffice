@@ -312,7 +312,7 @@ class StorefrontCatalogSyncService(
                     SaveListingParams(
                         inventoryItemId = itemId,
                         storefrontListingId = wh.storefrontListingId,
-                        sku = wh.sku,
+                        sku = wh.sku.orEmpty(),
                         targetChannel = ChannelPolicy.DIRECT_CHANNEL,
                         listingStatus = status,
                         askingPrice = wh.askingPrice,

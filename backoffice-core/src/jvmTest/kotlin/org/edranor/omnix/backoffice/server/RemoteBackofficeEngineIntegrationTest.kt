@@ -17,6 +17,8 @@
 
 package org.edranor.omnix.backoffice.server
 
+import io.ktor.client.request.get
+import io.ktor.client.request.header
 import kotlinx.coroutines.test.runTest
 import org.edranor.omnix.backoffice.platform.BackupEncryptionConfig
 import org.edranor.omnix.backoffice.runtime.BackofficeRuntimeConfig
@@ -230,14 +232,14 @@ class RemoteBackofficeEngineIntegrationTest {
 
     @Test
     fun `RemoteBackofficeEngine and BackofficeEngineRpcRoutes maintain 1-to-1 RPC method parity`() {
-        val coreRoot = if (File("src/commonMain").isDirectory) File(".") else File("backoffice-core")
+        val repoRoot = if (File("backoffice-core").isDirectory) File(".") else File("..").canonicalFile
         val clientFile = File(
-            coreRoot,
-            "src/commonMain/kotlin/org/edranor/omnix/backoffice/storefront/domain/RemoteBackofficeEngine.kt",
+            repoRoot,
+            "backoffice-contract/src/commonMain/kotlin/org/edranor/omnix/backoffice/storefront/domain/RemoteBackofficeEngine.kt",
         )
         val serverFile = File(
-            coreRoot,
-            "src/jvmMain/kotlin/org/edranor/omnix/backoffice/server/BackofficeEngineRpcRoutes.kt",
+            repoRoot,
+            "backoffice-core/src/jvmMain/kotlin/org/edranor/omnix/backoffice/server/BackofficeEngineRpcRoutes.kt",
         )
         assertTrue(clientFile.isFile, "Missing RemoteBackofficeEngine.kt at ${clientFile.absolutePath}")
         assertTrue(serverFile.isFile, "Missing BackofficeEngineRpcRoutes.kt at ${serverFile.absolutePath}")
@@ -342,6 +344,93 @@ class RemoteBackofficeEngineIntegrationTest {
             assertEquals(200, authed.responseCode)
             authed.disconnect()
         } finally {
+            host.close()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `same-origin browser policy allows matching same-origin requests when enabled and blocks cross-origin`() = runTest {
+        val tempDir = Files.createTempDirectory("omnix-same-origin-test-").toFile()
+        val port = ServerSocket(0).use { it.localPort }
+        val apiToken = "browser_same_origin_tok"
+        val host = BackofficeServiceHost.start(
+            BackofficeRuntimeConfig(
+                dbFile = File(tempDir, "backoffice.db"),
+                apiHost = "127.0.0.1",
+                apiPort = port,
+                apiToken = apiToken,
+                headless = true,
+                enableStartupAutoBackup = false,
+                enableSyncLoop = false,
+                registerShutdownHook = false,
+                failOnApiPortConflict = true,
+                allowSameOriginBrowserRequests = true,
+            ),
+        )
+        val client = io.ktor.client.HttpClient()
+        try {
+            val stateUrl = "http://127.0.0.1:$port/api/v1/engine/state"
+
+            // 1. Same-origin + valid Bearer token -> 200 OK
+            val sameOriginAuthed = client.get(stateUrl) {
+                header(io.ktor.http.HttpHeaders.Authorization, "Bearer $apiToken")
+                header(io.ktor.http.HttpHeaders.Origin, "http://127.0.0.1:$port")
+                header("Sec-Fetch-Site", "same-origin")
+            }
+            assertEquals(200, sameOriginAuthed.status.value)
+
+            // 2. Same-origin WITHOUT Bearer token -> 401 Unauthorized
+            val sameOriginUnauthed = client.get(stateUrl) {
+                header(io.ktor.http.HttpHeaders.Origin, "http://127.0.0.1:$port")
+                header("Sec-Fetch-Site", "same-origin")
+            }
+            assertEquals(401, sameOriginUnauthed.status.value)
+
+            // 3. Cross-origin Origin header -> 403 Forbidden (even with valid Bearer token)
+            val crossOrigin = client.get(stateUrl) {
+                header(io.ktor.http.HttpHeaders.Authorization, "Bearer $apiToken")
+                header(io.ktor.http.HttpHeaders.Origin, "https://evil.example.com")
+                header("Sec-Fetch-Site", "cross-site")
+            }
+            assertEquals(403, crossOrigin.status.value)
+
+            // 4. Mismatched port Origin -> 403 Forbidden
+            val wrongPort = client.get(stateUrl) {
+                header(io.ktor.http.HttpHeaders.Authorization, "Bearer $apiToken")
+                header(io.ktor.http.HttpHeaders.Origin, "http://127.0.0.1:${port + 1}")
+                header("Sec-Fetch-Site", "same-origin")
+            }
+            assertEquals(403, wrongPort.status.value)
+
+            // 5. Bare Sec-Fetch-Mode without affirmative same-origin signal -> 403 Forbidden
+            val bareSecFetchMode = client.get(stateUrl) {
+                header(io.ktor.http.HttpHeaders.Authorization, "Bearer $apiToken")
+                header("Sec-Fetch-Mode", "cors")
+            }
+            assertEquals(403, bareSecFetchMode.status.value)
+
+            // 6. Runtime config CLI/env parsing for --allow-browser-same-origin
+            val cliCfg = BackofficeRuntimeConfig.fromArgsAndEnv(
+                args = arrayOf("--allow-browser-same-origin"),
+                env = emptyMap(),
+                dbPathProperty = null,
+            )
+            assertTrue(cliCfg.allowSameOriginBrowserRequests)
+            val envCfg = BackofficeRuntimeConfig.fromArgsAndEnv(
+                args = emptyArray(),
+                env = mapOf("OMNIX_ALLOW_BROWSER_SAME_ORIGIN" to "true"),
+                dbPathProperty = null,
+            )
+            assertTrue(envCfg.allowSameOriginBrowserRequests)
+            val defaultCfg = BackofficeRuntimeConfig.fromArgsAndEnv(
+                args = emptyArray(),
+                env = emptyMap(),
+                dbPathProperty = null,
+            )
+            assertFalse(defaultCfg.allowSameOriginBrowserRequests)
+        } finally {
+            client.close()
             host.close()
             tempDir.deleteRecursively()
         }

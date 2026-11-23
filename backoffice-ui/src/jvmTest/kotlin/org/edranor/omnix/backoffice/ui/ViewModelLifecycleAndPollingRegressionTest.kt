@@ -304,8 +304,8 @@ class ViewModelLifecycleAndPollingRegressionTest {
         val offending = mutableListOf<String>()
         vmFiles.forEach { file ->
             val text = file.readText()
-            if (!text.contains("ioDispatcher: CoroutineDispatcher = Dispatchers.IO")) {
-                offending += "${file.name}: missing ioDispatcher: CoroutineDispatcher = Dispatchers.IO"
+            if (!text.contains("ioDispatcher: CoroutineDispatcher = PlatformDispatchers.io")) {
+                offending += "${file.name}: missing ioDispatcher: CoroutineDispatcher = PlatformDispatchers.io"
             }
             if (text.contains("SupervisorJob() + Dispatchers.IO")) {
                 offending += "${file.name}: hardcodes Dispatchers.IO in SupervisorJob() + Dispatchers.IO"

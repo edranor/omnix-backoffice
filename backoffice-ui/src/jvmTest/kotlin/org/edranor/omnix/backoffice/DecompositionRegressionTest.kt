@@ -367,6 +367,7 @@ class DecompositionRegressionTest : DecompositionRegressionTestBase() {
             if (File(cwd, "backoffice-core").exists()) cwd else cwd.parentFile
         }
         val moduleSrcRoots = listOf(
+            File(repoRoot, "backoffice-contract/src"),
             File(repoRoot, "backoffice-core/src"),
             File(repoRoot, "backoffice-ui/src"),
         )
@@ -459,6 +460,8 @@ class DecompositionRegressionTest : DecompositionRegressionTestBase() {
         )
 
         val prodRoots = listOf(
+            File(repoRoot, "backoffice-contract/src/commonMain/kotlin"),
+            File(repoRoot, "backoffice-contract/src/jvmMain/kotlin"),
             File(repoRoot, "backoffice-core/src/commonMain/kotlin"),
             File(repoRoot, "backoffice-core/src/jvmMain/kotlin"),
             File(repoRoot, "backoffice-ui/src/commonMain/kotlin"),
@@ -628,6 +631,7 @@ class DecompositionRegressionTest : DecompositionRegressionTestBase() {
             if (File(cwd, "backoffice-core").exists()) cwd else cwd.parentFile
         }
         val moduleSrcRoots = listOf(
+            File(repoRoot, "backoffice-contract/src"),
             File(repoRoot, "backoffice-core/src"),
             File(repoRoot, "backoffice-ui/src"),
         ).filter { it.exists() && it.isDirectory }
@@ -635,6 +639,8 @@ class DecompositionRegressionTest : DecompositionRegressionTestBase() {
             moduleSrcRoots.map { File(it, relPath) }.firstOrNull { it.exists() }
                 ?: error("Could not locate $relPath under $moduleSrcRoots")
         val allProdKotlinRoots = listOf(
+            File(repoRoot, "backoffice-contract/src/commonMain/kotlin"),
+            File(repoRoot, "backoffice-contract/src/jvmMain/kotlin"),
             File(repoRoot, "backoffice-core/src/commonMain/kotlin"),
             File(repoRoot, "backoffice-core/src/jvmMain/kotlin"),
             File(repoRoot, "backoffice-ui/src/commonMain/kotlin"),
@@ -642,6 +648,7 @@ class DecompositionRegressionTest : DecompositionRegressionTestBase() {
             File(repoRoot, "backoffice-daemon/src/main/kotlin"),
         ).filter { it.exists() && it.isDirectory }
         val allCommonMainRoots = listOf(
+            File(repoRoot, "backoffice-contract/src/commonMain/kotlin"),
             File(repoRoot, "backoffice-core/src/commonMain/kotlin"),
             File(repoRoot, "backoffice-ui/src/commonMain/kotlin"),
         ).filter { it.exists() && it.isDirectory }

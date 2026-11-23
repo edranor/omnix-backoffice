@@ -309,7 +309,14 @@ class StorefrontAndOcfModelsDecompositionTest {
 
     @Test
     fun `Decomposed Storefront and OCF model files stay within line budgets`() {
-        val coreSrcRoot = File("src").takeIf { it.exists() } ?: File("backoffice-core/src")
+        val repoRoot = File(".").canonicalFile.let { cwd ->
+            if (File(cwd, "backoffice-core").exists()) cwd else cwd.parentFile
+        }
+        val searchRoots = listOf(
+            File(repoRoot, "backoffice-contract/src"),
+            File(repoRoot, "backoffice-core/src"),
+        )
+        val coreSrcRoot = File(repoRoot, "backoffice-core/src")
         val fileBudgets = mapOf(
             "commonMain/kotlin/org/edranor/omnix/backoffice/storefront/domain/StorefrontModels.kt" to 420,
             "commonMain/kotlin/org/edranor/omnix/backoffice/storefront/domain/StorefrontConfigModels.kt" to 260,
@@ -318,8 +325,8 @@ class StorefrontAndOcfModelsDecompositionTest {
             "commonMain/kotlin/org/edranor/omnix/backoffice/storefront/domain/OcfArchiveParser.kt" to 600,
         )
         for ((relPath, maxLines) in fileBudgets) {
-            val file = File(coreSrcRoot, relPath)
-            assertTrue(file.exists(), "Missing expected file $relPath")
+            val file = searchRoots.map { File(it, relPath) }.firstOrNull { it.exists() }
+            assertNotNull(file, "Missing expected file $relPath")
             val lineCount = file.readLines().size
             assertTrue(lineCount <= maxLines, "Expected $relPath <= $maxLines lines, but was $lineCount")
         }

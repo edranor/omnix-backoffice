@@ -17,95 +17,10 @@
 
 package org.edranor.omnix.backoffice.storefront.domain
 
-import kotlinx.serialization.Serializable
-import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 import org.edranor.omnix.backoffice.warehouse.validationIssues
 import kotlin.random.Random
-
-data class PublishWarehouseItemRequest(
-    val item: WarehouseItemSummary,
-    val askingPriceOverride: Double? = null,
-    val requireCatalogMetadata: Boolean = false,
-    val skipDuplicateInvalidMarking: Boolean = false,
-    val markInvalidOnConnectivityFailure: Boolean = false,
-    val validationNotePrefix: String = "Publishing validation failed",
-    val rejectionNotePrefix: String = "Storefront publishing rejected",
-    val baseUrlOverride: String? = null,
-    val tokenOverride: String? = null,
-    val timestamp: String = BackofficeRepository.currentIsoTimestamp(),
-    val eventId: String? = null,
-    val eventSummaryBuilder: (suspend (payload: ListingPayload, assignedSku: String, payloadJson: String) -> String)? = null,
-    val onBeforeUploadImages: ((assignedSku: String, missingCount: Int) -> Unit)? = null,
-    val onBeforePublish: ((assignedSku: String) -> Unit)? = null,
-)
-
-@Serializable
-enum class ListingValidationFailureKind {
-    ZERO_PRICE,
-    MISSING_IMAGES,
-    MISSING_CATALOG_METADATA,
-}
-
-@Serializable
-sealed class ListingPublishOutcome {
-    @Serializable
-    data class Published(
-        val response: ListingResponse,
-        val payload: ListingPayload,
-        val payloadJson: String,
-    ) : ListingPublishOutcome()
-
-    @Serializable
-    data class ValidationFailed(
-        val kind: ListingValidationFailureKind,
-        val message: String,
-        val details: List<String> = emptyList(),
-    ) : ListingPublishOutcome()
-
-    @Serializable
-    data class RemoteRejected(
-        val errorDetail: String,
-        val isConnectivityFailure: Boolean,
-    ) : ListingPublishOutcome()
-}
-
-sealed class ListingUpdateOutcome {
-    data class Updated(
-        val response: ListingResponse,
-        val payload: ListingPayload,
-        val payloadJson: String,
-        val remoteWarning: String? = null,
-    ) : ListingUpdateOutcome()
-
-    data class ValidationFailed(
-        val kind: ListingValidationFailureKind,
-        val message: String,
-    ) : ListingUpdateOutcome()
-
-    data class RemoteRejected(
-        val errorDetail: String,
-        val isConnectivityFailure: Boolean,
-    ) : ListingUpdateOutcome()
-}
-
-data class UpdateListingPayloadRequest(
-    val payload: ListingPayload,
-    val storefrontListingIdHint: String? = null,
-    val validateInput: Boolean = true,
-    val syncImages: Boolean = true,
-    val failOnRemoteError: Boolean = true,
-    val listingTitleOverride: String? = payload.item.title,
-    val fallbackShowcaseUrl: String? = null,
-    val baseUrlOverride: String? = null,
-    val tokenOverride: String? = null,
-    val timestamp: String = BackofficeRepository.currentIsoTimestamp(),
-    val validationNotePrefix: String = "Listing update validation failed",
-    val eventType: String? = "LISTING_REVISED",
-    val eventId: String? = null,
-    val eventSummaryBuilder: (suspend (effectivePayload: ListingPayload, immutableSku: String, payloadJson: String) -> String)? = null,
-)
 
 /**
  * Validates listing inputs against BackOffice publishing policies and records warehouse

@@ -49,24 +49,6 @@ import kotlinx.serialization.Serializable
 import org.edranor.omnix.backoffice.util.BackofficeJson
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 
-@Serializable
-data class ShopExportOptions(
-    val outputDirectory: String,
-    val includeImages: Boolean = false,
-    val createZipArchive: Boolean = false,
-)
-
-@Serializable
-data class ShopExportResult(
-    val outputPath: String,
-    val productCount: Int,
-    val customerCount: Int,
-    val orderCount: Int,
-    val pageCount: Int,
-    val imageCount: Int,
-    val filesWritten: List<String>,
-)
-
 /**
  * Exports merchant shop data (catalog listings, customers, orders, public CMS pages,
  * and optional media) into vendor-neutral Open Formats:

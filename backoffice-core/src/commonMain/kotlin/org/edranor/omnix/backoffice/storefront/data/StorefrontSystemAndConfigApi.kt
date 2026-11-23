@@ -122,8 +122,9 @@ internal suspend fun StorefrontApiClient.updatePluginImpl(
         responseDeserializer = UpdatePluginResponse.serializer(),
         operation = "PUT /api/v1/plugins",
     ).mapCatching { parsed ->
-        if (parsed.success && parsed.plugin != null) {
-            parsed.plugin
+        val plugin = parsed.plugin
+        if (parsed.success && plugin != null) {
+            plugin
         } else {
             throw IllegalStateException(parsed.message ?: "Failed to update plugin.")
         }

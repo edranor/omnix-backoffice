@@ -53,8 +53,9 @@ internal class WarehouseValidationFixOperations(
                     if (refId != null) {
                         applyReferenceItemFixes(c, refId, fix, schema, updatedAtClause)
                     }
-                    if (fix.askingPrice != null && fix.askingPrice > 0.0) {
-                        applyAskingPriceFixes(c, fix.inventoryItemId, fix.askingPrice, schema)
+                    val requestedPrice = fix.askingPrice
+                    if (requestedPrice != null && requestedPrice > 0.0) {
+                        applyAskingPriceFixes(c, fix.inventoryItemId, requestedPrice, schema)
                     }
 
                     healItemValidationStatusIfResolved(file, c, fix.inventoryItemId)
@@ -129,9 +130,10 @@ internal class WarehouseValidationFixOperations(
             }
         }
 
-        if (fix.issueYear != null) {
+        val requestedIssueYear = fix.issueYear
+        if (requestedIssueYear != null) {
             c.prepareStatement("UPDATE reference_item SET issue_year = ?$updatedAtClause WHERE id = ?").use { stmt ->
-                stmt.setLong(1, fix.issueYear)
+                stmt.setLong(1, requestedIssueYear)
                 stmt.setString(2, refId)
                 stmt.executeUpdate()
             }

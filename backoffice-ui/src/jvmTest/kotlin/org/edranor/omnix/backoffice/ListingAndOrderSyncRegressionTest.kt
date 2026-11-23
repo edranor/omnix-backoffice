@@ -406,8 +406,8 @@ class ListingAndOrderSyncRegressionTest : DecompositionRegressionTestBase() {
         assertEquals(setOf("ORD-2026-0100", "ORD-2026-0200", "LEGACY-500"), refSet)
 
         val lookup = aggregator.buildOrderReferenceLookup()
-        assertEquals("ord-2026-0100", lookup.resolveForListing(repository.getListing("inv_100")!!)?.lowercase())
-        assertEquals("LEGACY-500", lookup.resolveForListing(repository.getListing("inv_500")!!))
+        assertEquals("ord-2026-0100", lookup.resolveForListing(repository.getListing("inv_100")!!.toDomain())?.lowercase())
+        assertEquals("LEGACY-500", lookup.resolveForListing(repository.getListing("inv_500")!!.toDomain()))
 
         val reconciledListings = aggregator.mergeListingsWithCompletedOrderItems()
         val soldSkus = reconciledListings.filter { it.listing_status == "SOLD" }.map { it.sku }.toSet()

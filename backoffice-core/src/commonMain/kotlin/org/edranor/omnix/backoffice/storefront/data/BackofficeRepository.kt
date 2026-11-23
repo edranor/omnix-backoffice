@@ -77,33 +77,6 @@ data class SaveInquiryParams(
     val receivedAt: String,
 )
 
-@kotlinx.serialization.Serializable
-data class SaveReservationParams(
-    val reservationId: String,
-    val inventoryItemId: String,
-    val storefrontListingId: String?,
-    val sku: String,
-    val itemTitle: String,
-    val buyerName: String,
-    val buyerEmail: String?,
-    val buyerPostalAddress: String?,
-    val paymentMethod: String = "CHEQUE",
-    val agreedPrice: Double,
-    val postageAmount: Double = 0.0,
-    val currency: String = "GBP",
-    val paymentReference: String? = null,
-    val status: String = ReservationStatus.PENDING_PAYMENT.name,
-    val reservedAt: String,
-    val holdExpiresAt: String,
-    val completedAt: String? = null,
-    val notes: String? = null,
-    val sourceInquiryId: String? = null,
-    val dispatchedAt: String? = null,
-    val trackingNumber: String? = null,
-    val trackingCarrier: String? = null,
-    val deliveryMethod: String? = null,
-)
-
 /**
  * Facade over local BackOffice SQLite persistence, delegating settings, customer/order mirrors,
  * and CMS config/asset storage to focused internal store classes.

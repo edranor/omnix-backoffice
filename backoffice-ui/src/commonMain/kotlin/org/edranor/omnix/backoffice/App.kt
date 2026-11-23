@@ -35,10 +35,7 @@ import org.edranor.omnix.backoffice.platform.BackgroundServiceController
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
 import org.edranor.omnix.backoffice.platform.PlatformFilePicker
-import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
-import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
-import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.theme.OmnixBackofficeTheme
 import org.edranor.omnix.backoffice.ui.BackofficeAppSession
 import org.edranor.omnix.backoffice.ui.cms.StorefrontCmsViewModel
@@ -48,7 +45,6 @@ import org.edranor.omnix.backoffice.ui.fulfillment.FulfillmentViewModel
 import org.edranor.omnix.backoffice.ui.listings.ListingsViewModel
 import org.edranor.omnix.backoffice.ui.reports.ReportsViewModel
 import org.edranor.omnix.backoffice.ui.settings.SettingsViewModel
-import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 
 enum class AppNavigationDestination {
     DASHBOARD,
@@ -61,10 +57,6 @@ enum class AppNavigationDestination {
 }
 
 data class AppDependencies(
-    val repository: BackofficeRepository? = null,
-    val warehouseGateway: WarehouseGateway? = null,
-    val apiClient: StorefrontApiClient? = null,
-    val orchestrator: StorefrontSyncOrchestrator? = null,
     val engine: BackofficeEngine? = null,
     val documentPrinter: DocumentPrinter? = null,
     val autostartController: BackgroundServiceController? = null,
