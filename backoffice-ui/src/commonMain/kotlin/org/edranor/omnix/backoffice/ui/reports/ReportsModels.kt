@@ -54,11 +54,15 @@ enum class ReportColumn(val header: String, val isNumeric: Boolean = false) {
 
 enum class ReportTemplateId(
     val title: String,
+    val shortTitle: String,
+    val badgeLabel: String,
     val description: String,
     val defaultColumns: List<ReportColumn>,
 ) {
     COLLECTOR_SALES_PROFIT(
         title = "Collector Sales & Profit (No VAT)",
+        shortTitle = "Collector P&L",
+        badgeLabel = "No VAT • 12 cols",
         description = "Default collector report: tracks sale price, warehouse acquisition cost, gross profit, margin %, and postage. Strictly omits VAT/tax.",
         defaultColumns = listOf(
             ReportColumn.DATE,
@@ -77,6 +81,8 @@ enum class ReportTemplateId(
     ),
     ANNUAL_ACCOUNTS(
         title = "Annual Income & Expense Summary (No VAT)",
+        shortTitle = "Annual Accounts",
+        badgeLabel = "No VAT • 11 cols",
         description = "Clean accounting ledger for standard income self-assessment: sale price, cost of goods, gross profit, postage, and total collected. Omits VAT.",
         defaultColumns = listOf(
             ReportColumn.DATE,
@@ -94,6 +100,8 @@ enum class ReportTemplateId(
     ),
     MARGIN_SCHEME_VAT(
         title = "UK/EU VAT Margin Scheme Ledger (Dealer)",
+        shortTitle = "VAT Margin Scheme",
+        badgeLabel = "Margin VAT • 9 cols",
         description = "Optional preset for VAT-registered dealers using the Second-Hand Margin Scheme (calculates 1/6 VAT on positive item profit margins).",
         defaultColumns = listOf(
             ReportColumn.DATE,

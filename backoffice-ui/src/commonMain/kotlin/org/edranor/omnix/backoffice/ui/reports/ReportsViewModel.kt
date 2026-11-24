@@ -71,6 +71,14 @@ data class ReportsUiState(
 
     val isMarginVatVisible: Boolean
         get() = ReportColumn.MARGIN_VAT in visibleColumns
+
+    val hasActiveFilters: Boolean
+        get() = datePreset != ReportDatePreset.ALL_TIME ||
+            !channelFilter.equals("ALL", ignoreCase = true) ||
+            searchQuery.isNotBlank()
+
+    val hasCustomizedColumns: Boolean
+        get() = visibleColumns != selectedTemplate.defaultColumns
 }
 
 class ReportsViewModel(
@@ -202,6 +210,26 @@ class ReportsViewModel(
 
     fun clearFeedback() {
         _uiState.update { it.copy(feedbackMessage = null, isError = false) }
+    }
+
+    fun resetFilters() {
+        _uiState.update { current ->
+            recomputeDerivedState(
+                current.copy(
+                    datePreset = ReportDatePreset.ALL_TIME,
+                    customStartDate = "",
+                    customEndDate = "",
+                    channelFilter = "ALL",
+                    searchQuery = "",
+                ),
+            )
+        }
+    }
+
+    fun suggestedCsvFileName(): String {
+        val tplSlug = _uiState.value.selectedTemplate.name.lowercase()
+        val dateSlug = referenceDateProvider()
+        return "omnix_sales_report_${tplSlug}_$dateSlug.csv"
     }
 
     private suspend fun gatherCompletedOrders(

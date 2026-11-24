@@ -302,7 +302,7 @@ internal fun AppWorkspaceContent(
         AppNavigationDestination.REPORTS -> {
             val reportsVm = viewModels.reports
             if (reportsVm != null) {
-                ReportsScreen(viewModel = reportsVm)
+                ReportsScreen(viewModel = reportsVm, filePicker = filePicker)
             } else {
                 PlaceholderWorkspaceScreen(
                     title = "Sales & Profit Reports",

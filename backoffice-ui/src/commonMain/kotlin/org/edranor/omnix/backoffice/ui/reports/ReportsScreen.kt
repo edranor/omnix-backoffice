@@ -37,7 +37,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Assessment
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
 import androidx.compose.material.icons.outlined.ExpandLess
@@ -53,6 +55,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import org.edranor.omnix.backoffice.theme.OmnixColors
@@ -77,6 +80,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.edranor.omnix.backoffice.platform.PlatformFilePicker
+import org.edranor.omnix.backoffice.platform.copyTextToClipboard
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixBlue
 import org.edranor.omnix.backoffice.theme.OmnixNavy
@@ -86,6 +91,7 @@ import org.edranor.omnix.backoffice.ui.components.KpiCard
 @Composable
 fun ReportsScreen(
     viewModel: ReportsViewModel? = null,
+    filePicker: PlatformFilePicker? = null,
 ) {
     val state by viewModel?.uiState?.collectAsState() ?: remember { mutableStateOf(ReportsUiState()) }
     val sym = state.currencySymbol
@@ -97,14 +103,17 @@ fun ReportsScreen(
     ) {
         ReportsHeaderBar(
             description = state.selectedTemplate.description,
+            isLoading = state.isLoading,
+            hasRows = state.filteredLineItems.isNotEmpty(),
             onRefresh = { viewModel?.refreshReports() },
             onPrint = { viewModel?.printReportSummary() },
-            onExportCsv = { viewModel?.exportCsvToFile() },
+            onExportCsv = { triggerCsvExport(viewModel, filePicker) },
         )
         if (!state.feedbackMessage.isNullOrBlank()) {
             ReportsFeedbackBanner(
                 message = state.feedbackMessage ?: "",
                 isError = state.isError,
+                exportPath = state.lastExportPath,
                 onDismiss = { viewModel?.clearFeedback() },
             )
         }
@@ -124,6 +133,25 @@ fun ReportsScreen(
             viewModel = viewModel,
             modifier = Modifier.weight(1f).fillMaxWidth(),
         )
+    }
+}
+
+private fun triggerCsvExport(
+    viewModel: ReportsViewModel?,
+    filePicker: PlatformFilePicker?,
+) {
+    if (viewModel == null) return
+    if (filePicker != null) {
+        val chosenPath = filePicker.pickSaveFile(
+            title = "Export Sales Report CSV",
+            suggestedFileName = viewModel.suggestedCsvFileName(),
+            allowedExtensions = listOf("csv"),
+        )
+        if (!chosenPath.isNullOrBlank()) {
+            viewModel.exportCsvToFile(chosenPath)
+        }
+    } else {
+        viewModel.exportCsvToFile()
     }
 }
 
@@ -164,6 +192,8 @@ private fun ReportsCustomDateRangeBar(
 @Composable
 private fun ReportsHeaderBar(
     description: String,
+    isLoading: Boolean,
+    hasRows: Boolean,
     onRefresh: () -> Unit,
     onPrint: () -> Unit,
     onExportCsv: () -> Unit,
@@ -191,18 +221,27 @@ private fun ReportsHeaderBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            OutlinedButton(onClick = onRefresh) {
-                Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+            OutlinedButton(onClick = onRefresh, enabled = !isLoading) {
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = OmnixNavy,
+                    )
+                } else {
+                    Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                }
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Refresh", fontSize = 12.sp)
+                Text(if (isLoading) "Refreshing..." else "Refresh", fontSize = 12.sp)
             }
-            OutlinedButton(onClick = onPrint) {
+            OutlinedButton(onClick = onPrint, enabled = hasRows && !isLoading) {
                 Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Print / View HTML", fontSize = 12.sp)
             }
             Button(
                 onClick = onExportCsv,
+                enabled = hasRows && !isLoading,
                 colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
             ) {
                 Icon(Icons.Outlined.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -217,8 +256,10 @@ private fun ReportsHeaderBar(
 private fun ReportsFeedbackBanner(
     message: String,
     isError: Boolean,
+    exportPath: String?,
     onDismiss: () -> Unit,
 ) {
+    var copiedPath by remember(exportPath, message) { mutableStateOf(false) }
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(8.dp),
@@ -238,6 +279,20 @@ private fun ReportsFeedbackBanner(
                 fontWeight = FontWeight.Medium,
                 modifier = Modifier.weight(1f),
             )
+            if (!isError && !exportPath.isNullOrBlank()) {
+                Text(
+                    text = if (copiedPath) "Copied" else "Copy Path",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = OmnixBlue,
+                    modifier = Modifier
+                        .clickable {
+                            copyTextToClipboard(exportPath)
+                            copiedPath = true
+                        }
+                        .padding(start = 12.dp),
+                )
+            }
             Text(
                 text = "Dismiss",
                 fontSize = 11.sp,
@@ -254,8 +309,6 @@ private fun ReportsFilterBar(
     state: ReportsUiState,
     viewModel: ReportsViewModel?,
 ) {
-    var templateMenuExpanded by remember { mutableStateOf(false) }
-    var dateMenuExpanded by remember { mutableStateOf(false) }
     var columnsMenuExpanded by remember { mutableStateOf(false) }
 
     Card(
@@ -274,52 +327,16 @@ private fun ReportsFilterBar(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box {
-                    OutlinedButton(onClick = { templateMenuExpanded = true }) {
-                        Icon(Icons.Outlined.Assessment, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Template: ${state.selectedTemplate.title}", fontSize = 12.sp)
-                    }
-                    DropdownMenu(
-                        expanded = templateMenuExpanded,
-                        onDismissRequest = { templateMenuExpanded = false },
-                    ) {
-                        ReportTemplateId.entries.forEach { tpl ->
-                            DropdownMenuItem(
-                                text = {
-                                    Column {
-                                        Text(tpl.title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                        Text(tpl.description, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                },
-                                onClick = {
-                                    viewModel?.selectTemplate(tpl)
-                                    templateMenuExpanded = false
-                                },
-                            )
-                        }
-                    }
-                }
+                ReportsTemplateDropdown(
+                    selectedTemplate = state.selectedTemplate,
+                    hasCustomizedColumns = state.hasCustomizedColumns,
+                    onSelectTemplate = { viewModel?.selectTemplate(it) },
+                )
 
-                Box {
-                    OutlinedButton(onClick = { dateMenuExpanded = true }) {
-                        Text("Period: ${state.datePreset.label}", fontSize = 12.sp)
-                    }
-                    DropdownMenu(
-                        expanded = dateMenuExpanded,
-                        onDismissRequest = { dateMenuExpanded = false },
-                    ) {
-                        ReportDatePreset.entries.forEach { preset ->
-                            DropdownMenuItem(
-                                text = { Text(preset.label, fontSize = 13.sp) },
-                                onClick = {
-                                    viewModel?.selectDatePreset(preset)
-                                    dateMenuExpanded = false
-                                },
-                            )
-                        }
-                    }
-                }
+                ReportsPeriodDropdown(
+                    selectedPreset = state.datePreset,
+                    onSelectPreset = { viewModel?.selectDatePreset(it) },
+                )
 
                 Row(
                     modifier = Modifier
@@ -382,6 +399,8 @@ private fun ReportsFilterBar(
                         Icon(Icons.Outlined.ViewColumn, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Columns (${state.visibleColumns.size})", fontSize = 12.sp)
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Icon(Icons.Outlined.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
                     }
                     DropdownMenu(
                         expanded = columnsMenuExpanded,
@@ -421,6 +440,195 @@ private fun ReportsFilterBar(
                 onRangeChange = { start, end -> viewModel?.updateCustomDateRange(start, end) },
             )
         }
+        if (state.allLineItems.isNotEmpty() || state.hasActiveFilters) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+            ReportsFilterStatusStrip(
+                shownCount = state.filteredLineItems.size,
+                totalCount = state.allLineItems.size,
+                hasActiveFilters = state.hasActiveFilters,
+                onResetFilters = { viewModel?.resetFilters() },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReportsTemplateDropdown(
+    selectedTemplate: ReportTemplateId,
+    hasCustomizedColumns: Boolean,
+    onSelectTemplate: (ReportTemplateId) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val modifiedSuffix = if (hasCustomizedColumns) " (Custom)" else ""
+
+    Box {
+        OutlinedButton(onClick = { expanded = true }) {
+            Icon(Icons.Outlined.Assessment, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = "Template: ${selectedTemplate.shortTitle}$modifiedSuffix",
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.width(2.dp))
+            Icon(Icons.Outlined.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.width(390.dp),
+        ) {
+            ReportTemplateId.entries.forEachIndexed { idx, tpl ->
+                val isSelected = tpl == selectedTemplate
+                DropdownMenuItem(
+                    modifier = Modifier.background(
+                        if (isSelected) OmnixBlue.copy(alpha = 0.08f) else Color.Transparent,
+                    ),
+                    leadingIcon = {
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = "Selected",
+                                tint = OmnixBlue,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.size(18.dp))
+                        }
+                    },
+                    text = {
+                        Column(
+                            modifier = Modifier.padding(vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = tpl.title,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                    fontSize = 12.5.sp,
+                                    color = if (isSelected) OmnixNavy else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                )
+                                Text(
+                                    text = tpl.badgeLabel,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = OmnixNavy,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(OmnixColors.SurfaceMuted)
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                            Text(
+                                text = tpl.description,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                    onClick = {
+                        onSelectTemplate(tpl)
+                        expanded = false
+                    },
+                )
+                if (idx < ReportTemplateId.entries.lastIndex) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReportsPeriodDropdown(
+    selectedPreset: ReportDatePreset,
+    onSelectPreset: (ReportDatePreset) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Box {
+        OutlinedButton(onClick = { expanded = true }) {
+            Text("Period: ${selectedPreset.label}", fontSize = 12.sp)
+            Spacer(modifier = Modifier.width(2.dp))
+            Icon(Icons.Outlined.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp))
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.width(230.dp),
+        ) {
+            ReportDatePreset.entries.forEach { preset ->
+                val isSelected = preset == selectedPreset
+                DropdownMenuItem(
+                    modifier = Modifier.background(
+                        if (isSelected) OmnixBlue.copy(alpha = 0.08f) else Color.Transparent,
+                    ),
+                    leadingIcon = {
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Outlined.Check,
+                                contentDescription = "Selected",
+                                tint = OmnixBlue,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.size(16.dp))
+                        }
+                    },
+                    text = {
+                        Text(
+                            text = preset.label,
+                            fontSize = 13.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isSelected) OmnixNavy else MaterialTheme.colorScheme.onSurface,
+                        )
+                    },
+                    onClick = {
+                        onSelectPreset(preset)
+                        expanded = false
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReportsFilterStatusStrip(
+    shownCount: Int,
+    totalCount: Int,
+    hasActiveFilters: Boolean,
+    onResetFilters: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "Showing $shownCount of $totalCount sold item(s)",
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (hasActiveFilters) {
+            Text(
+                text = "Reset filters",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = OmnixBlue,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .clickable(onClick = onResetFilters)
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
     }
 }
 
@@ -430,64 +638,104 @@ private fun ReportsKpiRow(
     sym: String,
 ) {
     val sum = state.summary
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        KpiCard(
-            title = "Net Item Sales",
-            value = "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(sum.totalNetSales)}",
-            subtitle = "${sum.orderCount} Orders • ${sum.itemsSoldCount} Items",
-            icon = Icons.AutoMirrored.Outlined.ReceiptLong,
-            iconTint = OmnixBlue,
-            modifier = Modifier.weight(1f),
-        )
-        KpiCard(
-            title = "Cost of Goods (COGS)",
-            value = "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(sum.totalCogs)}",
-            subtitle = "Warehouse Acquisition Cost",
-            warning = if (sum.missingCostCount > 0) "${sum.missingCostCount} item(s) missing cost basis" else null,
-            icon = Icons.Outlined.AccountBalanceWallet,
-            iconTint = if (sum.missingCostCount > 0) OmnixColors.Warning else OmnixColors.Slate,
-            modifier = Modifier.weight(1f),
-        )
-        KpiCard(
-            title = "Gross Profit",
-            value = "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(sum.totalGrossProfit)}",
-            subtitle = "Margin: ${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatPercent(sum.grossMarginPercent, decimals = 1)}",
-            icon = Icons.AutoMirrored.Outlined.TrendingUp,
-            iconTint = if (sum.totalGrossProfit >= 0.0) OmnixColors.Success else OmnixColors.Error,
-            modifier = Modifier.weight(1f),
-        )
-        KpiCard(
-            title = "Postage Collected",
-            value = "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(sum.totalPostage)}",
-            subtitle = "Avg Order: $sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(sum.averageOrderValue)}",
-            icon = Icons.Outlined.LocalShipping,
-            iconTint = OmnixColors.TealDark,
-            modifier = Modifier.weight(1f),
-        )
-        if (state.isTaxVisible) {
-            KpiCard(
-                title = "Tax / VAT Collected",
-                value = "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(sum.totalTax)}",
-                subtitle = "Opt-in Tax Column",
-                icon = Icons.Outlined.Assessment,
-                iconTint = OmnixColors.PurpleAccent,
-                modifier = Modifier.weight(1f),
-            )
+    val hasExtraTaxCards = state.isTaxVisible || state.isMarginVatVisible
+    if (!hasExtraTaxCards) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            NetSalesKpiCard(sum, sym, Modifier.weight(1f))
+            CogsKpiCard(sum, sym, Modifier.weight(1f))
+            GrossProfitKpiCard(sum, sym, Modifier.weight(1f))
+            PostageKpiCard(sum, sym, Modifier.weight(1f))
         }
-        if (state.isMarginVatVisible) {
-            KpiCard(
-                title = "Margin Scheme VAT",
-                value = "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(sum.totalMarginSchemeVat)}",
-                subtitle = "1/6 of Positive Margin",
-                icon = Icons.Outlined.Assessment,
-                iconTint = OmnixColors.Warning,
-                modifier = Modifier.weight(1f),
-            )
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                NetSalesKpiCard(sum, sym, Modifier.weight(1f))
+                CogsKpiCard(sum, sym, Modifier.weight(1f))
+                GrossProfitKpiCard(sum, sym, Modifier.weight(1f))
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                PostageKpiCard(sum, sym, Modifier.weight(1f))
+                if (state.isTaxVisible) {
+                    KpiCard(
+                        title = "Tax / VAT Collected",
+                        value = "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(sum.totalTax)}",
+                        subtitle = "Opt-in Tax Column",
+                        icon = Icons.Outlined.Assessment,
+                        iconTint = OmnixColors.PurpleAccent,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (state.isMarginVatVisible) {
+                    KpiCard(
+                        title = "Margin Scheme VAT",
+                        value = "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(sum.totalMarginSchemeVat)}",
+                        subtitle = "1/6 of Positive Margin",
+                        icon = Icons.Outlined.Assessment,
+                        iconTint = OmnixColors.Warning,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
         }
     }
+}
+
+@Composable
+private fun NetSalesKpiCard(sum: SalesReportSummary, sym: String, modifier: Modifier) {
+    KpiCard(
+        title = "Net Item Sales",
+        value = "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(sum.totalNetSales)}",
+        subtitle = "${sum.orderCount} Orders • ${sum.itemsSoldCount} Items",
+        icon = Icons.AutoMirrored.Outlined.ReceiptLong,
+        iconTint = OmnixBlue,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun CogsKpiCard(sum: SalesReportSummary, sym: String, modifier: Modifier) {
+    KpiCard(
+        title = "Cost of Goods (COGS)",
+        value = "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(sum.totalCogs)}",
+        subtitle = "Warehouse Acquisition Cost",
+        warning = if (sum.missingCostCount > 0) "${sum.missingCostCount} item(s) missing cost basis" else null,
+        icon = Icons.Outlined.AccountBalanceWallet,
+        iconTint = if (sum.missingCostCount > 0) OmnixColors.Warning else OmnixColors.Slate,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun GrossProfitKpiCard(sum: SalesReportSummary, sym: String, modifier: Modifier) {
+    KpiCard(
+        title = "Gross Profit",
+        value = "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(sum.totalGrossProfit)}",
+        subtitle = "Margin: ${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatPercent(sum.grossMarginPercent, decimals = 1)}",
+        icon = Icons.AutoMirrored.Outlined.TrendingUp,
+        iconTint = if (sum.totalGrossProfit >= 0.0) OmnixColors.Success else OmnixColors.Error,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun PostageKpiCard(sum: SalesReportSummary, sym: String, modifier: Modifier) {
+    KpiCard(
+        title = "Postage Collected",
+        value = "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(sum.totalPostage)}",
+        subtitle = "Avg Order: $sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(sum.averageOrderValue)}",
+        icon = Icons.Outlined.LocalShipping,
+        iconTint = OmnixColors.TealDark,
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -595,6 +843,14 @@ private fun ReportsBreakdownStrip(
                         )
                     }
                 }
+                if (state.channelBreakdown.size > 4) {
+                    Text(
+                        text = "+${state.channelBreakdown.size - 4} more channel(s)",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
             }
         }
 
@@ -620,6 +876,14 @@ private fun ReportsBreakdownStrip(
                             color = OmnixNavy,
                         )
                     }
+                }
+                if (state.categoryBreakdown.size > 4) {
+                    Text(
+                        text = "+${state.categoryBreakdown.size - 4} more category(ies)",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
                 }
             }
         }
@@ -655,11 +919,25 @@ private fun ReportsLedgerTable(
                         modifier = Modifier.weight(1f).fillMaxWidth().padding(36.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = if (state.isLoading) "Loading sales report data..." else "No completed sales match the current filter criteria.",
-                            fontSize = 14.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = when {
+                                    state.isLoading -> "Loading sales report data..."
+                                    state.allLineItems.isEmpty() -> "No completed sales recorded yet."
+                                    else -> "No completed sales match your current filter criteria."
+                                },
+                                fontSize = 14.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (!state.isLoading && state.hasActiveFilters) {
+                                OutlinedButton(onClick = { viewModel?.resetFilters() }) {
+                                    Text("Reset Filters", fontSize = 12.sp)
+                                }
+                            }
+                        }
                     }
                 } else {
                     LazyColumn(modifier = Modifier.weight(1f)) {

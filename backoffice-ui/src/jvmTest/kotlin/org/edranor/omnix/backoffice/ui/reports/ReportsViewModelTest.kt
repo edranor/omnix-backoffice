@@ -575,5 +575,28 @@ class ReportsViewModelTest {
         vm.updateCustomDateRange("2026-04-01", "2026-04-05")
         assertEquals(ReportDatePreset.CUSTOM, vm.uiState.value.datePreset)
         assertEquals(listOf("ORD-TY-PREV"), vm.uiState.value.filteredLineItems.map { it.orderNumber })
+        assertTrue(vm.uiState.value.hasActiveFilters)
+
+        // 6. Reset filters restores all rows and clears active filter flags
+        vm.updateSearchQuery("nonexistent")
+        assertEquals(0, vm.uiState.value.filteredLineItems.size)
+        vm.resetFilters()
+        assertFalse(vm.uiState.value.hasActiveFilters)
+        assertEquals(ReportDatePreset.ALL_TIME, vm.uiState.value.datePreset)
+        assertEquals("", vm.uiState.value.customStartDate)
+        assertEquals("", vm.uiState.value.customEndDate)
+        assertEquals("ALL", vm.uiState.value.channelFilter)
+        assertEquals("", vm.uiState.value.searchQuery)
+        assertEquals(2, vm.uiState.value.filteredLineItems.size)
+
+        // 7. Suggested CSV filename reflects template and reference date
+        assertEquals("omnix_sales_report_collector_sales_profit_2026-11-24.csv", vm.suggestedCsvFileName())
+
+        // 8. Customized columns flag tracks divergence from active template preset
+        assertFalse(vm.uiState.value.hasCustomizedColumns)
+        vm.toggleColumn(ReportColumn.TAX_AMOUNT)
+        assertTrue(vm.uiState.value.hasCustomizedColumns)
+        vm.selectTemplate(ReportTemplateId.COLLECTOR_SALES_PROFIT)
+        assertFalse(vm.uiState.value.hasCustomizedColumns)
     }
 }
