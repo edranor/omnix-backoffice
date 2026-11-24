@@ -127,10 +127,6 @@ internal fun BrandingTab(
             BrandingSectionDivider()
 
             BrandAssetsSection(state = state, viewModel = viewModel, filePicker = filePicker)
-
-            BrandingSectionDivider()
-
-            PaymentGatewaysAndSmtpSection(state = state, viewModel = viewModel)
         }
     }
 }

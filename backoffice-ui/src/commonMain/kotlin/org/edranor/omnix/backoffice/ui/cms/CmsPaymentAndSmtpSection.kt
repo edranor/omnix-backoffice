@@ -24,12 +24,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
@@ -69,53 +72,85 @@ import org.edranor.omnix.backoffice.theme.OmnixColors
 import org.edranor.omnix.backoffice.theme.OmnixNavy
 
 @Composable
-internal fun PaymentGatewaysAndSmtpSection(
+internal fun PaymentsTab(
     state: StorefrontCmsUiState,
     viewModel: StorefrontCmsViewModel,
 ) {
-    Text(text = "Available Payment Methods & Gateways", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
-    Text(
-        text = "Configure payment methods and credentials. Credentials saved here are encrypted and securely synchronized to your storefront without modifying server files.",
-        fontSize = 12.sp,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-
-    Column(
-        modifier = Modifier.fillMaxWidth(0.85f),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+    Card(
+        modifier = Modifier.fillMaxSize(),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
     ) {
-        PayPalGatewayCard(state = state, viewModel = viewModel)
-        StripeGatewayCard(state = state, viewModel = viewModel)
-
-        Row(
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+                .fillMaxSize()
+                .padding(Dimens.paddingLarge)
+                .verticalScroll(rememberScrollState()),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Pay by Invoice (Bank Transfer, Cheque, Postal Order)", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = OmnixNavy)
-                Text(
-                    "Places items on 14-day hold awaiting offline settlement. Available only to users approved in the Customers screen.",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Switch(
-                checked = state.enableInvoice,
-                onCheckedChange = { viewModel.updatePaymentMethods(enableInvoice = it) },
+            Text(text = "Available Payment Methods & Gateways", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
+            Text(
+                text = "Configure payment methods and credentials. Credentials saved here are encrypted and securely synchronized to your storefront without modifying server files.",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+            Column(
+                modifier = Modifier.fillMaxWidth(0.85f),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                PayPalGatewayCard(state = state, viewModel = viewModel)
+                StripeGatewayCard(state = state, viewModel = viewModel)
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Pay by Invoice (Bank Transfer, Cheque, Postal Order)", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = OmnixNavy)
+                        Text(
+                            "Places items on 14-day hold awaiting offline settlement. Available only to users approved in the Customers screen.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = state.enableInvoice,
+                        onCheckedChange = { viewModel.updatePaymentMethods(enableInvoice = it) },
+                    )
+                }
+            }
         }
+    }
+}
 
-        Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-        HorizontalDivider()
-        Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-
-        SmtpSettingsCard(state = state, viewModel = viewModel)
+@Composable
+internal fun EmailTab(
+    state: StorefrontCmsUiState,
+    viewModel: StorefrontCmsViewModel,
+) {
+    Card(
+        modifier = Modifier.fillMaxSize(),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(Dimens.paddingLarge)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth(0.85f)) {
+                SmtpSettingsCard(state = state, viewModel = viewModel)
+            }
+        }
     }
 }
 

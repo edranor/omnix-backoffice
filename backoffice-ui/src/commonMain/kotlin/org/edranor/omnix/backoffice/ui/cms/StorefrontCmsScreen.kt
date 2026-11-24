@@ -48,6 +48,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.CreditCard
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -119,13 +120,13 @@ fun StorefrontCmsScreen(
         ) {
             Column {
                 Text(
-                    text = "Storefront Content & Theme",
+                    text = "Storefront",
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
                     color = OmnixNavy,
                 )
                 Text(
-                    text = "Customise public storefront branding, content, and price bands.",
+                    text = "Customise public storefront branding, payments, email, content pages, and price bands.",
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -204,8 +205,8 @@ fun StorefrontCmsScreen(
                 text = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.Palette, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Branding & Identity", fontWeight = FontWeight.SemiBold)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Branding", fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                 },
             )
@@ -214,9 +215,9 @@ fun StorefrontCmsScreen(
                 onClick = { viewModel.selectTab(1) },
                 text = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.AutoMirrored.Outlined.Article, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Content Pages (Markdown)", fontWeight = FontWeight.SemiBold)
+                        Icon(Icons.Outlined.CreditCard, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Payments", fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                 },
             )
@@ -225,9 +226,31 @@ fun StorefrontCmsScreen(
                 onClick = { viewModel.selectTab(2) },
                 text = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Email, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Email", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                },
+            )
+            Tab(
+                selected = state.selectedTab == 3,
+                onClick = { viewModel.selectTab(3) },
+                text = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.AutoMirrored.Outlined.Article, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Content Pages", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                },
+            )
+            Tab(
+                selected = state.selectedTab == 4,
+                onClick = { viewModel.selectTab(4) },
+                text = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.FormatListNumbered, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Price Bands (${state.priceBands.size})", fontWeight = FontWeight.SemiBold)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Price Bands (${state.priceBands.size})", fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                 },
             )
@@ -243,8 +266,10 @@ fun StorefrontCmsScreen(
         } else {
             when (state.selectedTab) {
                 0 -> BrandingTab(state, viewModel, filePicker)
-                1 -> ContentPagesTab(state, viewModel, filePicker)
-                2 -> PriceBandsTab(state, viewModel)
+                1 -> PaymentsTab(state, viewModel)
+                2 -> EmailTab(state, viewModel)
+                3 -> ContentPagesTab(state, viewModel, filePicker)
+                else -> PriceBandsTab(state, viewModel)
             }
         }
     }
