@@ -60,6 +60,7 @@ import org.edranor.omnix.backoffice.theme.OmnixColors
 import org.edranor.omnix.backoffice.util.BackofficeLogger
 import java.awt.Dimension
 import java.awt.GraphicsEnvironment
+import java.awt.SystemTray
 import java.net.HttpURLConnection
 import java.net.URI
 import kotlin.system.exitProcess
@@ -112,7 +113,14 @@ private fun ApplicationScope.DesktopApplicationShell(
     val repository = host.repository
     val orchestrator = host.orchestrator
     val initialWindowBounds = remember(repository) { resolveInitialWindowBounds(repository) }
-    var isWindowVisible by remember { mutableStateOf(!startMinimized) }
+    val trayAvailable = remember {
+        DaemonLifecyclePolicy.isDesktopTrayLikelyVisible(
+            osName = System.getProperty("os.name", ""),
+            systemTraySupported = SystemTray.isSupported(),
+            env = System.getenv(),
+        )
+    }
+    var isWindowVisible by remember { mutableStateOf(!startMinimized || !trayAvailable) }
     val windowState = rememberWindowState(
         placement = initialWindowBounds.placement,
         position = initialWindowBounds.position,
@@ -160,28 +168,30 @@ private fun ApplicationScope.DesktopApplicationShell(
 
     val trayIcon = remember { ColorPainter(OmnixColors.Navy) }
 
-    Tray(
-        state = trayState,
-        icon = trayIcon,
-        tooltip = "Omnix BackOffice Service",
-        onAction = { isWindowVisible = true },
-        menu = {
-            Item("Open Omnix BackOffice", onClick = { isWindowVisible = true })
-            Separator()
-            Item("Exit", onClick = {
-                val snapshot = captureWindowBoundsSnapshot(windowState)
-                persistWindowBoundsSnapshot(repository, snapshot)
-                host.close()
-                exitApplication()
-            })
-        },
-    )
+    if (trayAvailable) {
+        Tray(
+            state = trayState,
+            icon = trayIcon,
+            tooltip = "Omnix BackOffice Service",
+            onAction = { isWindowVisible = true },
+            menu = {
+                Item("Open Omnix BackOffice", onClick = { isWindowVisible = true })
+                Separator()
+                Item("Exit", onClick = {
+                    val snapshot = captureWindowBoundsSnapshot(windowState)
+                    persistWindowBoundsSnapshot(repository, snapshot)
+                    host.close()
+                    exitApplication()
+                })
+            },
+        )
+    }
 
     Window(
         visible = isWindowVisible,
         onCloseRequest = {
             val snapshot = captureWindowBoundsSnapshot(windowState)
-            when (DaemonLifecyclePolicy.resolveWindowCloseAction(repository)) {
+            when (DaemonLifecyclePolicy.resolveWindowCloseAction(repository, trayAvailable = trayAvailable)) {
                 WindowCloseAction.MINIMIZE_TO_TRAY -> {
                     host.backgroundScope.launch {
                         persistWindowBoundsSnapshot(repository, snapshot)

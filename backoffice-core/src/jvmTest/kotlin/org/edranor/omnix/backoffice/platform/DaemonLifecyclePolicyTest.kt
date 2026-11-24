@@ -84,4 +84,51 @@ class DaemonLifecyclePolicyTest {
             DaemonLifecyclePolicy.resolveWindowCloseAction(repository),
         )
     }
+
+    @Test
+    fun unavailableOrGnomeTrayFallsBackToExitApplicationEvenWhenDaemonActive() {
+        assertEquals(
+            WindowCloseAction.EXIT_APPLICATION,
+            DaemonLifecyclePolicy.resolveWindowCloseAction(repository, trayAvailable = false),
+        )
+
+        // GNOME on Linux lacks legacy AWT XEmbed tray rendering by default
+        assertFalse(
+            DaemonLifecyclePolicy.isDesktopTrayLikelyVisible(
+                osName = "Linux",
+                systemTraySupported = true,
+                env = mapOf("XDG_CURRENT_DESKTOP" to "ubuntu:GNOME"),
+            ),
+        )
+        // Explicit OMNIX_FORCE_TRAY=1 overrides GNOME fallback
+        assertTrue(
+            DaemonLifecyclePolicy.isDesktopTrayLikelyVisible(
+                osName = "Linux",
+                systemTraySupported = true,
+                env = mapOf("XDG_CURRENT_DESKTOP" to "GNOME", "OMNIX_FORCE_TRAY" to "1"),
+            ),
+        )
+        // KDE Plasma / macOS / Windows remain tray-enabled when supported
+        assertTrue(
+            DaemonLifecyclePolicy.isDesktopTrayLikelyVisible(
+                osName = "Linux",
+                systemTraySupported = true,
+                env = mapOf("XDG_CURRENT_DESKTOP" to "KDE"),
+            ),
+        )
+        assertTrue(
+            DaemonLifecyclePolicy.isDesktopTrayLikelyVisible(
+                osName = "Mac OS X",
+                systemTraySupported = true,
+                env = emptyMap(),
+            ),
+        )
+        assertFalse(
+            DaemonLifecyclePolicy.isDesktopTrayLikelyVisible(
+                osName = "Windows 11",
+                systemTraySupported = false,
+                env = emptyMap(),
+            ),
+        )
+    }
 }

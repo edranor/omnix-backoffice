@@ -22,7 +22,15 @@ enum class ReportDatePreset(val label: String) {
     LAST_90_DAYS("Last 90 Days"),
     THIS_YEAR("This Year (YTD)"),
     LAST_YEAR("Previous Year"),
+    UK_TAX_YEAR_CURRENT("UK Tax Year (Current)"),
+    UK_TAX_YEAR_PREVIOUS("UK Tax Year (Previous)"),
+    CUSTOM("Custom Range"),
     ALL_TIME("All Time"),
+}
+
+enum class SortDirection {
+    ASC,
+    DESC,
 }
 
 enum class ReportColumn(val header: String, val isNumeric: Boolean = false) {
@@ -141,6 +149,7 @@ data class SalesReportSummary(
     val totalMarginSchemeVat: Double = 0.0,
     val totalGrossRevenue: Double = 0.0,
     val averageOrderValue: Double = 0.0,
+    val missingCostCount: Int = 0,
     val currency: String = "GBP",
 )
 

@@ -45,8 +45,12 @@ data class ReportsUiState(
     val selectedTemplate: ReportTemplateId = ReportTemplateId.COLLECTOR_SALES_PROFIT,
     val visibleColumns: List<ReportColumn> = ReportTemplateId.COLLECTOR_SALES_PROFIT.defaultColumns,
     val datePreset: ReportDatePreset = ReportDatePreset.ALL_TIME,
+    val customStartDate: String = "",
+    val customEndDate: String = "",
     val channelFilter: String = "ALL", // ALL, DIRECT, OFFLINE
     val searchQuery: String = "",
+    val sortColumn: ReportColumn = ReportColumn.DATE,
+    val sortDirection: SortDirection = SortDirection.DESC,
     val allLineItems: List<SalesReportLineItem> = emptyList(),
     val filteredLineItems: List<SalesReportLineItem> = emptyList(),
     val summary: SalesReportSummary = SalesReportSummary(),
@@ -158,6 +162,29 @@ class ReportsViewModel(
     fun selectDatePreset(preset: ReportDatePreset) {
         _uiState.update { current ->
             recomputeDerivedState(current.copy(datePreset = preset))
+        }
+    }
+
+    fun updateCustomDateRange(startDate: String, endDate: String) {
+        _uiState.update { current ->
+            recomputeDerivedState(
+                current.copy(
+                    datePreset = ReportDatePreset.CUSTOM,
+                    customStartDate = startDate.trim(),
+                    customEndDate = endDate.trim(),
+                ),
+            )
+        }
+    }
+
+    fun toggleSort(column: ReportColumn) {
+        _uiState.update { current ->
+            val nextDir = if (current.sortColumn == column) {
+                if (current.sortDirection == SortDirection.DESC) SortDirection.ASC else SortDirection.DESC
+            } else {
+                if (column.isNumeric || column == ReportColumn.DATE) SortDirection.DESC else SortDirection.ASC
+            }
+            recomputeDerivedState(current.copy(sortColumn = column, sortDirection = nextDir))
         }
     }
 
@@ -281,7 +308,13 @@ class ReportsViewModel(
     private fun recomputeDerivedState(state: ReportsUiState): ReportsUiState {
         val today = referenceDateProvider()
         val filtered = state.allLineItems.filter { item ->
-            val matchesDate = matchesDatePreset(item.date, state.datePreset, today)
+            val matchesDate = matchesDatePreset(
+                dateStr = item.date,
+                preset = state.datePreset,
+                todayIso = today,
+                customStart = state.customStartDate,
+                customEnd = state.customEndDate,
+            )
             val matchesChannel = when (state.channelFilter.uppercase()) {
                 "ALL" -> true
                 else -> item.channel.equals(state.channelFilter, ignoreCase = true)
@@ -306,9 +339,13 @@ class ReportsViewModel(
             .sortedWith(compareBy<String> { if (it == "GBP") 0 else 1 }.thenBy { it })
             .ifEmpty { listOf("GBP") }
         val activeCurrency = state.selectedCurrency?.uppercase()?.takeIf { it in currencies } ?: currencies.first()
-        val currencyFiltered = filtered.filter {
-            it.currency.trim().uppercase().ifEmpty { "GBP" } == activeCurrency
-        }
+        val currencyFiltered = sortLineItems(
+            items = filtered.filter {
+                it.currency.trim().uppercase().ifEmpty { "GBP" } == activeCurrency
+            },
+            column = state.sortColumn,
+            direction = state.sortDirection,
+        )
 
         val distinctOrderIds = currencyFiltered.map { it.orderNumber }.distinct()
         val orderCount = distinctOrderIds.size
@@ -322,6 +359,7 @@ class ReportsViewModel(
         val totalMarginVat = round2(currencyFiltered.sumOf { it.marginSchemeVat })
         val totalGrossRevenue = round2(totalNetSales + totalPostage + totalTax)
         val aov = if (orderCount > 0) round2(totalNetSales / orderCount) else 0.0
+        val missingCostCount = currencyFiltered.count { it.purchaseCost == null }
 
         val summary = SalesReportSummary(
             orderCount = orderCount,
@@ -335,6 +373,7 @@ class ReportsViewModel(
             totalMarginSchemeVat = totalMarginVat,
             totalGrossRevenue = totalGrossRevenue,
             averageOrderValue = aov,
+            missingCostCount = missingCostCount,
             currency = activeCurrency,
         )
 
@@ -378,22 +417,76 @@ class ReportsViewModel(
         )
     }
 
+    private fun sortLineItems(
+        items: List<SalesReportLineItem>,
+        column: ReportColumn,
+        direction: SortDirection,
+    ): List<SalesReportLineItem> {
+        val baseComparator: Comparator<SalesReportLineItem> = when (column) {
+            ReportColumn.DATE -> compareBy { it.date }
+            ReportColumn.ORDER_NUMBER -> compareBy { it.orderNumber.lowercase() }
+            ReportColumn.CUSTOMER -> compareBy { it.customerName.lowercase() }
+            ReportColumn.CHANNEL -> compareBy { it.channel.lowercase() }
+            ReportColumn.CATEGORY -> compareBy { it.categoryName.lowercase() }
+            ReportColumn.COUNTRY -> compareBy { it.countryName.lowercase() }
+            ReportColumn.SKU -> compareBy { it.sku.lowercase() }
+            ReportColumn.ITEM_TITLE -> compareBy { it.itemTitle.lowercase() }
+            ReportColumn.SALE_PRICE -> compareBy { it.salePrice }
+            ReportColumn.PURCHASE_COST -> compareBy { it.purchaseCost ?: Double.NEGATIVE_INFINITY }
+            ReportColumn.GROSS_PROFIT -> compareBy { it.grossProfit }
+            ReportColumn.MARGIN_PERCENT -> compareBy { it.marginPercent }
+            ReportColumn.POSTAGE -> compareBy { it.allocatedPostage }
+            ReportColumn.TAX_AMOUNT -> compareBy { it.allocatedTax }
+            ReportColumn.MARGIN_VAT -> compareBy { it.marginSchemeVat }
+            ReportColumn.TOTAL_AMOUNT -> compareBy { it.totalCollected }
+        }
+        val directed = if (direction == SortDirection.DESC) baseComparator.reversed() else baseComparator
+        return items.sortedWith(
+            directed
+                .thenByDescending { it.date }
+                .thenByDescending { it.orderNumber },
+        )
+    }
+
     private fun matchesDatePreset(
         dateStr: String,
         preset: ReportDatePreset,
         todayIso: String,
+        customStart: String = "",
+        customEnd: String = "",
     ): Boolean {
         if (preset == ReportDatePreset.ALL_TIME) return true
-        val daysAgo = PlatformTime.daysBetweenLocalDates(dateStr.take(10), todayIso) ?: return true
-        val itemYear = dateStr.take(4).toIntOrNull()
+        val day = dateStr.take(10)
+        val daysAgo = PlatformTime.daysBetweenLocalDates(day, todayIso) ?: return true
+        val itemYear = day.take(4).toIntOrNull()
         val todayYear = todayIso.take(4).toIntOrNull()
         return when (preset) {
             ReportDatePreset.LAST_30_DAYS -> daysAgo <= 30L
             ReportDatePreset.LAST_90_DAYS -> daysAgo <= 90L
             ReportDatePreset.THIS_YEAR -> itemYear != null && todayYear != null && itemYear == todayYear
             ReportDatePreset.LAST_YEAR -> itemYear != null && todayYear != null && itemYear == todayYear - 1
+            ReportDatePreset.UK_TAX_YEAR_CURRENT -> matchesUkTaxYear(day, todayIso, previous = false)
+            ReportDatePreset.UK_TAX_YEAR_PREVIOUS -> matchesUkTaxYear(day, todayIso, previous = true)
+            ReportDatePreset.CUSTOM -> {
+                val validStart = customStart.takeIf { ISO_DATE_REGEX.matches(it) }
+                val validEnd = customEnd.takeIf { ISO_DATE_REGEX.matches(it) }
+                (validStart == null || day >= validStart) && (validEnd == null || day <= validEnd)
+            }
             ReportDatePreset.ALL_TIME -> true
         }
+    }
+
+    private fun matchesUkTaxYear(dayIso: String, todayIso: String, previous: Boolean): Boolean {
+        val todayYear = todayIso.take(4).toIntOrNull() ?: return true
+        val currentStartYear = if (todayIso.take(10) >= "$todayYear-04-06") todayYear else todayYear - 1
+        val startYear = if (previous) currentStartYear - 1 else currentStartYear
+        val startIso = "$startYear-04-06"
+        val endIso = "${startYear + 1}-04-05"
+        return dayIso in startIso..endIso
+    }
+
+    companion object {
+        private val ISO_DATE_REGEX = Regex("""^\d{4}-\d{2}-\d{2}$""")
     }
 
     fun formatCellValue(item: SalesReportLineItem, column: ReportColumn, sym: String): String {

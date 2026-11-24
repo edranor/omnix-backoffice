@@ -469,4 +469,111 @@ class ReportsViewModelTest {
         assertEquals(0, fakeWarehouse.getItemByIdCalls, "ReportsViewModel must not issue N+1 getItemById calls")
         assertEquals(1, fakeWarehouse.getItemsByIdsCalls, "ReportsViewModel should batch-fetch warehouse items once")
     }
+
+    @Test
+    fun testSortingUkTaxYearCustomDateRangeAndMissingCostCount() = runTest {
+        repository.clearAllStorefrontRecords()
+        repository.setSetting("storefront_url", "")
+        repository.setSetting("storefront_token", "")
+        repository.upsertStorefrontOrders(
+            listOf(
+                org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto(
+                    id = "ord_ty_prev",
+                    orderNumber = "ORD-TY-PREV",
+                    customerId = "cust_1",
+                    customerEmail = "a@example.com",
+                    customerName = "Alice",
+                    status = "PAID",
+                    paymentMethod = "STRIPE",
+                    subtotalAmount = 50.0,
+                    shippingOptionId = "std",
+                    shippingLabel = "Tracked",
+                    shippingAmount = 0.0,
+                    totalAmount = 50.0,
+                    currency = "GBP",
+                    createdAt = "2026-04-05T12:00:00Z", // Last day of 2025/26 UK tax year
+                    updatedAt = "2026-04-05T12:00:00Z",
+                    items = listOf(
+                        org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto(
+                            id = "oi_prev",
+                            orderId = "ord_ty_prev",
+                            inventoryItemId = "inv_missing_cost",
+                            sku = "COIN-B",
+                            title = "Item Without Cost",
+                            price = 50.0,
+                            currency = "GBP",
+                        ),
+                    ),
+                ),
+                org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto(
+                    id = "ord_ty_curr",
+                    orderNumber = "ORD-TY-CURR",
+                    customerId = "cust_2",
+                    customerEmail = "b@example.com",
+                    customerName = "Bob",
+                    status = "PAID",
+                    paymentMethod = "STRIPE",
+                    subtotalAmount = 200.0,
+                    shippingOptionId = "std",
+                    shippingLabel = "Tracked",
+                    shippingAmount = 0.0,
+                    totalAmount = 200.0,
+                    currency = "GBP",
+                    createdAt = "2026-04-06T09:00:00Z", // First day of 2026/27 UK tax year
+                    updatedAt = "2026-04-06T09:00:00Z",
+                    items = listOf(
+                        org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto(
+                            id = "oi_curr",
+                            orderId = "ord_ty_curr",
+                            inventoryItemId = "inv_1",
+                            sku = "COIN-A",
+                            title = "Item With Cost",
+                            price = 200.0,
+                            currency = "GBP",
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        val vm = ReportsViewModel(
+            repository = repository,
+            warehouseGateway = fakeWarehouse,
+            apiClient = apiClient,
+            documentPrinter = null,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            referenceDateProvider = { "2026-11-24" },
+        )
+
+        // 1. Missing cost count accurately flags inv_missing_cost (purchaseCost == null)
+        assertEquals(2, vm.uiState.value.filteredLineItems.size)
+        assertEquals(1, vm.uiState.value.summary.missingCostCount)
+
+        // 2. Column sorting: sort by SALE_PRICE (defaults to DESC, then toggles to ASC)
+        vm.toggleSort(ReportColumn.SALE_PRICE)
+        assertEquals(SortDirection.DESC, vm.uiState.value.sortDirection)
+        assertEquals("ORD-TY-CURR", vm.uiState.value.filteredLineItems.first().orderNumber)
+        vm.toggleSort(ReportColumn.SALE_PRICE)
+        assertEquals(SortDirection.ASC, vm.uiState.value.sortDirection)
+        assertEquals("ORD-TY-PREV", vm.uiState.value.filteredLineItems.first().orderNumber)
+
+        // 3. Column sorting: text column SKU defaults to ASC
+        vm.toggleSort(ReportColumn.SKU)
+        assertEquals(SortDirection.ASC, vm.uiState.value.sortDirection)
+        assertEquals("COIN-A", vm.uiState.value.filteredLineItems.first().sku)
+
+        // 4. UK Tax Year boundary (6 Apr 2026 -> current; 5 Apr 2026 -> previous)
+        vm.selectDatePreset(ReportDatePreset.UK_TAX_YEAR_CURRENT)
+        assertEquals(listOf("ORD-TY-CURR"), vm.uiState.value.filteredLineItems.map { it.orderNumber })
+        assertEquals(0, vm.uiState.value.summary.missingCostCount)
+
+        vm.selectDatePreset(ReportDatePreset.UK_TAX_YEAR_PREVIOUS)
+        assertEquals(listOf("ORD-TY-PREV"), vm.uiState.value.filteredLineItems.map { it.orderNumber })
+        assertEquals(1, vm.uiState.value.summary.missingCostCount)
+
+        // 5. Custom ISO date range filtering
+        vm.updateCustomDateRange("2026-04-01", "2026-04-05")
+        assertEquals(ReportDatePreset.CUSTOM, vm.uiState.value.datePreset)
+        assertEquals(listOf("ORD-TY-PREV"), vm.uiState.value.filteredLineItems.map { it.orderNumber })
+    }
 }

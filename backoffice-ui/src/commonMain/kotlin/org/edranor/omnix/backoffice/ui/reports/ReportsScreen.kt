@@ -32,7 +32,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -40,6 +40,8 @@ import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.Print
@@ -58,6 +60,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -86,11 +89,11 @@ fun ReportsScreen(
 ) {
     val state by viewModel?.uiState?.collectAsState() ?: remember { mutableStateOf(ReportsUiState()) }
     val sym = state.currencySymbol
+    var breakdownExpanded by remember { mutableStateOf(false) }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(Dimens.paddingLarge),
+        modifier = Modifier.fillMaxSize().padding(Dimens.paddingLarge),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         ReportsHeaderBar(
             description = state.selectedTemplate.description,
@@ -98,32 +101,63 @@ fun ReportsScreen(
             onPrint = { viewModel?.printReportSummary() },
             onExportCsv = { viewModel?.exportCsvToFile() },
         )
-
         if (!state.feedbackMessage.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(10.dp))
             ReportsFeedbackBanner(
                 message = state.feedbackMessage ?: "",
                 isError = state.isError,
                 onDismiss = { viewModel?.clearFeedback() },
             )
         }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
         ReportsFilterBar(state = state, viewModel = viewModel)
-
-        Spacer(modifier = Modifier.height(14.dp))
-
         ReportsKpiRow(state = state, sym = sym)
-
-        Spacer(modifier = Modifier.height(14.dp))
-
         if (state.channelBreakdown.isNotEmpty() || state.categoryBreakdown.isNotEmpty()) {
-            ReportsBreakdownStrip(state = state, sym = sym)
-            Spacer(modifier = Modifier.height(14.dp))
+            CollapsibleBreakdownSection(
+                state = state,
+                sym = sym,
+                expanded = breakdownExpanded,
+                onToggleExpanded = { breakdownExpanded = !breakdownExpanded },
+            )
         }
+        ReportsLedgerTable(
+            state = state,
+            sym = sym,
+            viewModel = viewModel,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        )
+    }
+}
 
-        ReportsLedgerTable(state = state, sym = sym, viewModel = viewModel)
+@Composable
+private fun ReportsCustomDateRangeBar(
+    startDate: String,
+    endDate: String,
+    onRangeChange: (String, String) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "Custom Range (ISO):",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = OmnixNavy,
+        )
+        OutlinedTextField(
+            value = startDate,
+            onValueChange = { onRangeChange(it, endDate) },
+            label = { Text("From (YYYY-MM-DD)", fontSize = 11.sp) },
+            singleLine = true,
+            modifier = Modifier.width(175.dp),
+        )
+        OutlinedTextField(
+            value = endDate,
+            onValueChange = { onRangeChange(startDate, it) },
+            label = { Text("To (YYYY-MM-DD)", fontSize = 11.sp) },
+            singleLine = true,
+            modifier = Modifier.width(175.dp),
+        )
     }
 }
 
@@ -379,6 +413,14 @@ private fun ReportsFilterBar(
                 modifier = Modifier.width(220.dp),
             )
         }
+        if (state.datePreset == ReportDatePreset.CUSTOM) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+            ReportsCustomDateRangeBar(
+                startDate = state.customStartDate,
+                endDate = state.customEndDate,
+                onRangeChange = { start, end -> viewModel?.updateCustomDateRange(start, end) },
+            )
+        }
     }
 }
 
@@ -404,8 +446,9 @@ private fun ReportsKpiRow(
             title = "Cost of Goods (COGS)",
             value = "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(sum.totalCogs)}",
             subtitle = "Warehouse Acquisition Cost",
+            warning = if (sum.missingCostCount > 0) "${sum.missingCostCount} item(s) missing cost basis" else null,
             icon = Icons.Outlined.AccountBalanceWallet,
-            iconTint = OmnixColors.Slate,
+            iconTint = if (sum.missingCostCount > 0) OmnixColors.Warning else OmnixColors.Slate,
             modifier = Modifier.weight(1f),
         )
         KpiCard(
@@ -443,6 +486,79 @@ private fun ReportsKpiRow(
                 iconTint = OmnixColors.Warning,
                 modifier = Modifier.weight(1f),
             )
+        }
+    }
+}
+
+@Composable
+private fun CollapsibleBreakdownSection(
+    state: ReportsUiState,
+    sym: String,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+) {
+    val topChannel = state.channelBreakdown.firstOrNull()
+    val topCategory = state.categoryBreakdown.firstOrNull()
+    val summaryPreview = buildString {
+        if (topChannel != null) {
+            append("Top channel: ${topChannel.channel} (${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatPercent(topChannel.sharePercent, decimals = 0)})")
+        }
+        if (topCategory != null) {
+            if (isNotEmpty()) append("  •  ")
+            append("Top category: ${topCategory.categoryName} ($sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(topCategory.netSales)})")
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(OmnixColors.SurfaceMuted.copy(alpha = 0.7f))
+                .clickable(onClick = onToggleExpanded)
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(
+                    text = "Channel & Category Breakdown",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = OmnixNavy,
+                )
+                if (!expanded && summaryPreview.isNotBlank()) {
+                    Text(
+                        text = summaryPreview,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = if (expanded) "Hide" else "Show",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = OmnixNavy,
+                )
+                Icon(
+                    imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = null,
+                    tint = OmnixNavy,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+        if (expanded) {
+            Spacer(modifier = Modifier.height(8.dp))
+            ReportsBreakdownStrip(state = state, sym = sym)
         }
     }
 }
@@ -515,82 +631,217 @@ private fun ReportsLedgerTable(
     state: ReportsUiState,
     sym: String,
     viewModel: ReportsViewModel?,
+    modifier: Modifier = Modifier,
 ) {
     Card(
-        modifier = Modifier.fillMaxSize(),
+        modifier = modifier,
         shape = RoundedCornerShape(10.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
     ) {
         val horizScroll = rememberScrollState()
-        Column(modifier = Modifier.fillMaxSize().horizontalScroll(horizScroll)) {
-            Row(
-                modifier = Modifier
-                    .background(OmnixColors.SurfaceMuted)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                state.visibleColumns.forEach { col ->
-                    Text(
-                        text = col.header,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = OmnixNavy,
-                        textAlign = if (col.isNumeric) TextAlign.End else TextAlign.Start,
-                        modifier = Modifier.width(columnWidth(col)).padding(horizontal = 6.dp),
-                    )
-                }
-            }
-            HorizontalDivider()
+        Column(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.weight(1f).fillMaxWidth().horizontalScroll(horizScroll)) {
+                ReportsLedgerHeaderRow(
+                    columns = state.visibleColumns,
+                    sortColumn = state.sortColumn,
+                    sortDirection = state.sortDirection,
+                    onSortClick = { col -> viewModel?.toggleSort(col) },
+                )
+                HorizontalDivider()
 
-            if (state.filteredLineItems.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxSize().padding(36.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = if (state.isLoading) "Loading sales report data..." else "No completed sales match the current filter criteria.",
-                        fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                if (state.filteredLineItems.isEmpty()) {
+                    Box(
+                        modifier = Modifier.weight(1f).fillMaxWidth().padding(36.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = if (state.isLoading) "Loading sales report data..." else "No completed sales match the current filter criteria.",
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                    LazyColumn(modifier = Modifier.weight(1f)) {
+                        itemsIndexed(
+                            items = state.filteredLineItems,
+                            key = { index, item -> "${index}_${item.orderId}_${item.inventoryItemId}_${item.sku}" },
+                        ) { index, item ->
+                            val rowBg = if (index % 2 == 1) OmnixColors.SurfaceMuted.copy(alpha = 0.35f) else Color.Transparent
+                            Row(
+                                modifier = Modifier
+                                    .background(rowBg)
+                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                state.visibleColumns.forEach { col ->
+                                    val isMissingCost = col == ReportColumn.PURCHASE_COST && item.purchaseCost == null
+                                    val cellText = viewModel?.formatCellValue(item, col, sym) ?: ""
+                                    val textColor = when {
+                                        isMissingCost -> OmnixColors.Warning
+                                        col == ReportColumn.GROSS_PROFIT -> if (item.grossProfit >= 0.0) OmnixColors.SuccessDark else OmnixColors.Error
+                                        col == ReportColumn.ORDER_NUMBER || col == ReportColumn.SKU -> OmnixNavy
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    }
+                                    val weight = when {
+                                        isMissingCost -> FontWeight.SemiBold
+                                        col == ReportColumn.ORDER_NUMBER || col == ReportColumn.SKU || col == ReportColumn.SALE_PRICE || col == ReportColumn.GROSS_PROFIT -> FontWeight.SemiBold
+                                        else -> FontWeight.Normal
+                                    }
+                                    Text(
+                                        text = cellText,
+                                        fontSize = 12.sp,
+                                        fontWeight = weight,
+                                        color = textColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = if (col.isNumeric) TextAlign.End else TextAlign.Start,
+                                        modifier = Modifier.width(columnWidth(col)).padding(horizontal = 6.dp),
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                        }
+                    }
+
+                    HorizontalDivider(color = OmnixNavy.copy(alpha = 0.25f))
+                    ReportsLedgerTotalsRow(
+                        columns = state.visibleColumns,
+                        summary = state.summary,
+                        sym = sym,
                     )
                 }
-            } else {
-                LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    items(
-                        items = state.filteredLineItems,
-                        key = { "${it.orderId}_${it.inventoryItemId}_${it.sku}" },
-                    ) { item ->
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            state.visibleColumns.forEach { col ->
-                                val cellText = viewModel?.formatCellValue(item, col, sym) ?: ""
-                                val textColor = when (col) {
-                                    ReportColumn.GROSS_PROFIT -> if (item.grossProfit >= 0.0) OmnixColors.SuccessDark else OmnixColors.Error
-                                    ReportColumn.ORDER_NUMBER, ReportColumn.SKU -> OmnixNavy
-                                    else -> MaterialTheme.colorScheme.onSurface
-                                }
-                                val weight = when (col) {
-                                    ReportColumn.ORDER_NUMBER, ReportColumn.SKU, ReportColumn.SALE_PRICE, ReportColumn.GROSS_PROFIT -> FontWeight.SemiBold
-                                    else -> FontWeight.Normal
-                                }
-                                Text(
-                                    text = cellText,
-                                    fontSize = 12.sp,
-                                    fontWeight = weight,
-                                    color = textColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    textAlign = if (col.isNumeric) TextAlign.End else TextAlign.Start,
-                                    modifier = Modifier.width(columnWidth(col)).padding(horizontal = 6.dp),
-                                )
-                            }
-                        }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                    }
-                }
             }
+
+            if (horizScroll.maxValue > 0) {
+                HorizontalScrollProgressTrack(
+                    scrollValue = horizScroll.value,
+                    maxValue = horizScroll.maxValue,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReportsLedgerHeaderRow(
+    columns: List<ReportColumn>,
+    sortColumn: ReportColumn,
+    sortDirection: SortDirection,
+    onSortClick: (ReportColumn) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .background(OmnixColors.SurfaceMuted)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        columns.forEach { col ->
+            val isSorted = col == sortColumn
+            val arrow = if (isSorted) {
+                if (sortDirection == SortDirection.DESC) " ▼" else " ▲"
+            } else {
+                ""
+            }
+            Text(
+                text = "${col.header}$arrow",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (isSorted) OmnixBlue else OmnixNavy,
+                textAlign = if (col.isNumeric) TextAlign.End else TextAlign.Start,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .width(columnWidth(col))
+                    .clip(RoundedCornerShape(4.dp))
+                    .clickable { onSortClick(col) }
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReportsLedgerTotalsRow(
+    columns: List<ReportColumn>,
+    summary: SalesReportSummary,
+    sym: String,
+) {
+    val labelCol = columns.firstOrNull { !it.isNumeric } ?: columns.firstOrNull()
+    Row(
+        modifier = Modifier
+            .background(OmnixColors.SurfaceMuted)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        columns.forEach { col ->
+            val text = when {
+                col == labelCol -> "Totals (${summary.itemsSoldCount} items)"
+                col == ReportColumn.SALE_PRICE -> "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(summary.totalNetSales)}"
+                col == ReportColumn.PURCHASE_COST -> "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(summary.totalCogs)}"
+                col == ReportColumn.GROSS_PROFIT -> {
+                    val p = summary.totalGrossProfit
+                    val absStr = org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(kotlin.math.abs(p))
+                    if (p < 0.0 && absStr != "0.00") "-$sym$absStr" else "$sym$absStr"
+                }
+                col == ReportColumn.MARGIN_PERCENT -> org.edranor.omnix.backoffice.util.CurrencyFormatter.formatPercent(summary.grossMarginPercent, decimals = 1)
+                col == ReportColumn.POSTAGE -> "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(summary.totalPostage)}"
+                col == ReportColumn.TAX_AMOUNT -> "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(summary.totalTax)}"
+                col == ReportColumn.MARGIN_VAT -> "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(summary.totalMarginSchemeVat)}"
+                col == ReportColumn.TOTAL_AMOUNT -> "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(summary.totalGrossRevenue)}"
+                else -> ""
+            }
+            val color = when (col) {
+                ReportColumn.GROSS_PROFIT -> if (summary.totalGrossProfit >= 0.0) OmnixColors.SuccessDark else OmnixColors.Error
+                else -> OmnixNavy
+            }
+            Text(
+                text = text,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = color,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = if (col.isNumeric) TextAlign.End else TextAlign.Start,
+                modifier = Modifier.width(columnWidth(col)).padding(horizontal = 6.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun HorizontalScrollProgressTrack(
+    scrollValue: Int,
+    maxValue: Int,
+) {
+    val fraction = (scrollValue.toFloat() / maxValue.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(OmnixColors.SurfaceMuted.copy(alpha = 0.6f))
+            .padding(horizontal = 14.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = "Scroll columns →",
+            fontSize = 10.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(4.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth((0.25f + 0.75f * fraction).coerceIn(0.25f, 1f))
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(OmnixNavy.copy(alpha = 0.45f)),
+            )
         }
     }
 }

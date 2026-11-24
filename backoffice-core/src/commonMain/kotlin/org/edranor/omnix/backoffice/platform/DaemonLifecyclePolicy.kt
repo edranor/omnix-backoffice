@@ -25,15 +25,51 @@ enum class WindowCloseAction {
 }
 
 object DaemonLifecyclePolicy {
-    fun resolveWindowCloseAction(isDaemonServiceActive: Boolean): WindowCloseAction {
-        return if (isDaemonServiceActive) {
+    fun resolveWindowCloseAction(
+        isDaemonServiceActive: Boolean,
+        trayAvailable: Boolean = true,
+    ): WindowCloseAction {
+        return if (isDaemonServiceActive && trayAvailable) {
             WindowCloseAction.MINIMIZE_TO_TRAY
         } else {
             WindowCloseAction.EXIT_APPLICATION
         }
     }
 
-    fun resolveWindowCloseAction(repository: BackofficeRepository): WindowCloseAction {
-        return resolveWindowCloseAction(isDaemonServiceActive = repository.isDaemonServiceActive())
+    fun resolveWindowCloseAction(
+        repository: BackofficeRepository,
+        trayAvailable: Boolean = true,
+    ): WindowCloseAction {
+        return resolveWindowCloseAction(
+            isDaemonServiceActive = repository.isDaemonServiceActive(),
+            trayAvailable = trayAvailable,
+        )
+    }
+
+    /**
+     * Determines whether an AWT/Compose [SystemTray] icon is likely visible to the user.
+     *
+     * GNOME Shell on Linux removed legacy XEmbed system tray support (which Java AWT
+     * `SystemTray` relies on), even when `SystemTray.isSupported()` reports `true` under
+     * XWayland/X11. Minimizing to an invisible tray would strand the user with a running
+     * process and no way to reopen or exit it, so GNOME defaults to exiting cleanly on
+     * window close unless `OMNIX_FORCE_TRAY=1` is explicitly set.
+     */
+    fun isDesktopTrayLikelyVisible(
+        osName: String,
+        systemTraySupported: Boolean,
+        env: Map<String, String>,
+    ): Boolean {
+        if (!systemTraySupported) return false
+        val os = osName.lowercase()
+        if (!os.contains("linux")) return true
+        val forceTray = env["OMNIX_FORCE_TRAY"]?.trim()?.lowercase() in setOf("1", "true", "yes")
+        if (forceTray) return true
+        val desktopTokens = listOfNotNull(
+            env["XDG_CURRENT_DESKTOP"],
+            env["XDG_SESSION_DESKTOP"],
+            env["DESKTOP_SESSION"],
+        ).joinToString(":").lowercase()
+        return !desktopTokens.contains("gnome")
     }
 }

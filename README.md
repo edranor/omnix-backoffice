@@ -2,7 +2,7 @@
 
 **Commercial Operations, Immutable SKU Authority, Fulfillment, Accounting & Storefront CMS Desk for the Omnix Ecosystem**
 
-`omnix-backoffice` is a Kotlin & Compose Multiplatform desktop application (plus optional headless `--daemon` background tray service) that bridges the offline **Omnix Desktop** SQLite catalog (`~/Documents/Omnix/Data/Databases`) with the public **Omnix Storefront** (`omnix-storefront`) and **Omnix Pulse** mobile monitor (`omnix-pulse`).
+`omnix-backoffice` is a Kotlin & Compose Multiplatform desktop application—with an optional standalone headless daemon (`:backoffice-daemon`) and remote thin-client mode (`--remote-url`)—that bridges the offline **Omnix Desktop** SQLite catalog (`~/Documents/Omnix/Data/Databases`) with the public **Omnix Storefront** (`omnix-storefront`) and **Omnix Pulse** mobile monitor (`omnix-pulse`).
 
 ---
 
@@ -85,14 +85,17 @@ Built strictly on standard JVM `javax.crypto` / `java.security` APIs (zero nativ
 
 ---
 
-### 3. Always-On Sync Orchestrator, Local IPC Server (`:8090`) & Background Daemon
-- **Local Single-Instance & Omnix IPC Server (`BackofficeLocalApiServer.kt`):** Listens strictly on `127.0.0.1:8090` (enforcing loopback `Host` header validation, rejecting browser `Origin`/`Referer`/`Sec-Fetch-*` headers with `403`, and optionally requiring `Authorization: Bearer <local_ipc_token>` on mutating/listing/sync routes):
+### 3. Always-On Sync Orchestrator, Local IPC & Remote Engine API (`:8090`)
+- **HTTP IPC & Remote Engine API (`BackofficeLocalApiServer.kt`, `BackofficeEngineRpcRoutes.kt`):** Defaults to `127.0.0.1:8090` (enforcing loopback `Host` header validation) and supports non-loopback binds (`--api-host 0.0.0.0` / `OMNIX_API_HOST`) for LAN, NAS, Tailscale, or cloud daemon deployments. Enforces `Authorization: Bearer <token>` on listing, sync, and engine RPC routes (and on `/api/v1/local/show-window` when bound to a non-loopback host), with explicit token provisioning via `OMNIX_API_TOKEN` / `--api-token`. Blocks cross-origin browser requests (`Origin`/`Referer`/`Sec-Fetch-*`) with `403`, with opt-in same-origin browser support (`--allow-browser-same-origin` / `OMNIX_ALLOW_BROWSER_SAME_ORIGIN`) that verifies `Sec-Fetch-Site` + `http`/`https` `Origin`/`Referer` against `Host` while keeping Bearer auth enforced:
   - `GET /api/v1/health`
   - `GET /api/v1/adapters/capabilities`
   - `POST /api/v1/local/show-window` (focuses existing instance from tray/CLI or Omnix Desktop)
   - `GET|POST /api/v1/listings`, `PUT|DELETE /api/v1/listings/{id}`
   - `GET /api/v1/sync/updates`, `POST /api/v1/sync/ack`
-- **Daemon & OS Login Autostart (`Main.kt`, `AutostartManager.jvm.kt`):** Supports `--daemon` / `--minimized` system tray operation with desktop notifications and autostart registration on Linux (`~/.config/autostart/omnix-backoffice.desktop`), macOS (`~/Library/LaunchAgents/org.edranor.omnix.backoffice.plist`), and Windows (`HKCU\...\Run\OmnixBackOffice`).
+  - `POST /api/v1/engine/rpc` (authenticated JSON-RPC dispatch over the full `BackofficeEngine` contract)
+  - `GET /api/v1/engine/state` (authenticated live `syncGeneration`, `syncProgress`, and `customers` snapshot with `ETag` / `304 Not Modified` support)
+- **Decoupled `BackofficeEngine` & Optional Thin-Client Mode (`BackofficeEnginePorts.kt`, `LocalBackofficeEngine.kt`, `RemoteBackofficeEngine.kt`):** All 7 UI ViewModels and coordinators talk exclusively to the `suspend` `BackofficeEngine` contract in `:backoffice-contract`. Local desktop mode uses `LocalBackofficeEngine` in-process; remote thin-client mode (`--remote-url` / `OMNIX_REMOTE_URL`) connects `:desktopApp` via the pure KMP `RemoteBackofficeEngine` (with HTTP timeouts and `ETag` live-state polling) to a remote `:backoffice-daemon` with zero local SQLite or warehouse access on the client.
+- **Daemon & OS Login Autostart (`Main.kt`, `HeadlessMain.kt`, `AutostartManager.jvm.kt`):** Supports `--daemon` / `--minimized` system tray operation with desktop notifications, pure headless JVM daemon execution via `:backoffice-daemon` (or `--headless`), and OS login autostart registration on Linux (`~/.config/autostart/omnix-backoffice.desktop`), macOS (`~/Library/LaunchAgents/org.edranor.omnix.backoffice.plist`), and Windows (`HKCU\...\Run\OmnixBackOffice`).
 - **Real-Time Sync (`StorefrontSyncOrchestrator.kt`):** Combines SSE wakeups (`GET /api/v1/sync/stream`) and periodic polling, drains remote `QUEUED` listings (`drainHoldingQueue`), pulls/acknowledges `sync_events`, mirrors Storefront orders/customers/CMS assets locally, auto-publishes staged warehouse items, detects warehouse edits via SHA-256 revision hashing, runs scheduled local/off-PC auto-backups + daily Storefront Vault uploads, and reports parity + split backup telemetry (`lastBackupAt`, `localBackupStatus`, `offPcBackupStatus`, `lastOffPcBackupAt`, `backupEncrypted`) via `POST /api/v1/sync/heartbeat`.
 
 ---
@@ -121,32 +124,52 @@ Built strictly on standard JVM `javax.crypto` / `java.security` APIs (zero nativ
 
 ## Project Structure
 
-- `/backoffice-core` — Compose-free core engine: SQLDelight database (`BackofficeDatabase.sq`, `BackofficeDatabaseFactory.jvm.kt`), `BackofficeRepository`, `SqliteWarehouseGateway`, `SqliteDatabaseBackupManager`, `OmnixBackupCrypto`, `FilesystemPermissionHardener`, `StorefrontApiClient`, `StorefrontSyncOrchestrator`, `BackofficeServiceHost`, `BackofficeLocalApiServer`, `PdfOrderSlipPrinter`, and `ShopDataExporter`.
-- `/backoffice-ui` — Compose Multiplatform UI screens, ViewModels, `BackofficeAppSession`, design tokens, and Compose resources (`App.kt`, `AppNavigationShell.kt`).
-- `/backoffice-daemon` — Headless JVM daemon entrypoint (`HeadlessMain.kt`) depending solely on `:backoffice-core` (zero Compose dependencies) for NAS, Docker, and systemd deployments.
-- `/desktopApp` — Compose Desktop JVM entry point (`Main.kt`), System Tray integration, single-instance lock, and native packaging configuration (`mainClass = "org.edranor.omnix.backoffice.MainKt"`).
+- `/backoffice-contract` — Pure Kotlin Multiplatform client/domain contract (zero SQLDelight, zero Ktor Server, zero `Dispatchers.IO`): `BackofficeEngine` port interfaces (`BackofficeEnginePorts.kt`), `RemoteBackofficeEngine`, JSON-RPC wire protocol (`BackofficeEngineRpcProtocol.kt`), domain models & DTOs, `BackofficeSettingKeys`, `OrderSlipGenerator`, `SkuGenerator`, `SpecimenDescriptionFormatter`, `PlatformDispatchers`, `KmpPlatformSupport`, `DatabaseBackupController`, `OmnixBackupCrypto`, `FilesystemPermissionHardener`, and `QrCodeGenerator`.
+- `/backoffice-core` — Compose-free backend engine (depends on `:backoffice-contract`): SQLDelight database (`BackofficeDatabase.sq`, `BackofficeDatabaseFactory.jvm.kt`), `BackofficeRepository`, `LocalBackofficeEngine`, `SqliteWarehouseGateway`, `SqliteDatabaseBackupManager`, `StorefrontApiClient`, `StorefrontSyncOrchestrator`, `BackofficeServiceHost`, `BackofficeLocalApiServer`, `BackofficeEngineRpcRoutes`, `PdfOrderSlipPrinter`, and `ShopDataExporter`.
+- `/backoffice-ui` — Pure Compose Multiplatform UI (`commonMain` depends solely on `:backoffice-contract` — zero SQLDelight or `:backoffice-core` dependency): all 7 screens, ViewModels, coordinators, `BackofficeAppSession`, design tokens, and Compose resources (`App.kt`, `AppNavigationShell.kt`).
+- `/backoffice-daemon` — Headless JVM daemon entrypoint (`HeadlessMain.kt`) depending solely on `:backoffice-core` (zero Compose dependencies) for NAS, Docker, VPS, and systemd deployments.
+- `/desktopApp` — Compose Desktop JVM entrypoint (`Main.kt`), System Tray integration, single-instance lock, optional remote thin-client launcher (`--remote-url` / `--remote-token`), and native packaging configuration (`mainClass = "org.edranor.omnix.backoffice.MainKt"`).
+
+---
+
+## Runtime Configuration (CLI Flags & Environment Variables)
+
+| CLI Flag | Environment Variable | Default | Purpose |
+| :--- | :--- | :--- | :--- |
+| `--headless` | `OMNIX_HEADLESS` | `false` | Run without Compose/AWT UI (`BackofficeServiceHost.awaitShutdown()`). |
+| `--daemon` / `--minimized` | — | `false` | Start desktop UI minimized in the system tray (shows window if tray is unavailable, e.g. Linux GNOME). |
+| — | `OMNIX_FORCE_TRAY` | `false` | Force system tray minimize-on-close on Linux GNOME if an XEmbed tray extension is installed. |
+| `--data-dir=<path>` | `OMNIX_DATA_DIR` | OS app-data dir | Directory for `backoffice.db` (also overridable via `-Dbackoffice.db.path=<file>`). |
+| `--api-host=<host>` | `OMNIX_API_HOST` | `127.0.0.1` | Bind address for `BackofficeLocalApiServer` (use `0.0.0.0` for LAN/NAS/cloud daemon). |
+| `--api-port=<port>` | `OMNIX_API_PORT` | `8090` | HTTP port for IPC and `/api/v1/engine/*` endpoints. |
+| `--api-token=<token>` | `OMNIX_API_TOKEN` | auto-generated | Explicit Bearer token for `/api/v1/*` routes (prefer env var over CLI arg in production). |
+| `--allow-browser-same-origin` | `OMNIX_ALLOW_BROWSER_SAME_ORIGIN` | `false` | Allow same-origin browser requests while still rejecting cross-origin (`403`) and enforcing Bearer auth. |
+| `--remote-url=<url>` | `OMNIX_REMOTE_URL` | unset | Launch `:desktopApp` as a thin client connected to a remote `:backoffice-daemon`. |
+| `--remote-token=<token>` | `OMNIX_REMOTE_TOKEN` | unset | Bearer token used by `RemoteBackofficeEngine` when connecting to `--remote-url`. |
+| — | `OMNIX_WAREHOUSE_DB_PATH` | unset | One-time bootstrap path for Omnix Warehouse SQLite DB/folder if not yet configured. |
+| — | `OMNIX_STOREFRONT_URL` / `OMNIX_STOREFRONT_TOKEN` | unset | One-time bootstrap Storefront URL and `omnix_sk_...` API key if not yet configured. |
 
 ---
 
 ## Running, Packaging & Testing
 
 ```bash
-# Run Omnix BackOffice desktop UI
+# Run Omnix BackOffice desktop UI (local embedded engine)
 ./gradlew :desktopApp:run
 
 # Run minimized in background system tray (--daemon)
 ./gradlew :desktopApp:run --args="--daemon"
 
-# Run pure headless daemon (no Compose/UI)
-./gradlew :backoffice-daemon:run
+# Run pure headless daemon (no Compose/UI) for NAS / Docker / systemd
+OMNIX_API_HOST=0.0.0.0 OMNIX_API_TOKEN=<secret-token> ./gradlew :backoffice-daemon:run
 
-# Run desktop UI as a thin remote client connected to a headless daemon (LAN/NAS/Tailscale)
-./gradlew :desktopApp:run --args="--remote-url=http://127.0.0.1:8090 --remote-token=<token>"
+# Run desktop UI as a thin remote client connected to a headless daemon (LAN/NAS/Tailscale/Cloud)
+OMNIX_REMOTE_URL=http://<daemon-host>:8090 OMNIX_REMOTE_TOKEN=<secret-token> ./gradlew :desktopApp:run
 
 # Package native OS installer (.deb, .dmg, or .msi)
 ./gradlew :desktopApp:packageDistributionForCurrentOS
 
-# Run all unit tests across core, UI, and daemon modules
+# Run all unit, integration, and architecture guard tests across all 5 modules
 ./gradlew check
 
 # Compile desktop JVM target
