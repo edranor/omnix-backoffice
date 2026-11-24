@@ -80,24 +80,24 @@ internal fun BackupAndVaultSection(
     var showVaultRestoreDialog by remember { mutableStateOf(false) }
 
     Text(
-        text = "BackOffice Master Backup & Disaster Recovery",
+        text = "Backups & Disaster Recovery",
         fontSize = 16.sp,
         fontWeight = FontWeight.Bold,
         color = OmnixNavy,
     )
     Spacer(modifier = Modifier.height(4.dp))
     Text(
-        text = "BackOffice mirrors customers, password hashes, orders, CMS configuration, and CMS images alongside your listings. Local app-data rollback snapshots remain optional to encrypt, while automated off-site backups (custom folders, cloud-synced drives, USB/NAS, and Storefront Vault) always require client-side .omnixbak encryption.",
+        text = "Back up your listings, mirrored Storefront data, and settings locally or to an encrypted off-site vault.",
         fontSize = 12.sp,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     Spacer(modifier = Modifier.height(6.dp))
     Text(
         text = buildString {
-            append("Mirrored locally: ${state.mirroredCustomerCount} customer(s)")
-            append(" • ${state.mirroredOrderCount} order(s)")
-            append(" • ${state.mirroredCmsAssetCount} CMS image(s)")
-            append(" • CMS Snapshot: ${if (state.hasStorefrontConfigSnapshot) "Ready" else "Not pulled yet"}")
+            append("Mirrored: ${state.mirroredCustomerCount} customers")
+            append(" • ${state.mirroredOrderCount} orders")
+            append(" • ${state.mirroredCmsAssetCount} CMS images")
+            append(" • Config: ${if (state.hasStorefrontConfigSnapshot) "Ready" else "Pending"}")
         },
         fontSize = 12.sp,
         fontWeight = FontWeight.Medium,
@@ -106,7 +106,7 @@ internal fun BackupAndVaultSection(
     if (state.databasePath.isNotBlank()) {
         Spacer(modifier = Modifier.height(2.dp))
         Text(
-            text = "Active DB: ${state.databasePath}  |  Auto-Backups: ${state.autoBackupDirPath}",
+            text = "DB: ${state.databasePath}",
             fontSize = 11.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -227,7 +227,7 @@ private fun BackupHealthStatusCards(state: BackupAndVaultState) {
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Local Rollback Snapshots: ${state.backupHealth.localSnapshotStatus}",
+                    text = "Local Snapshots · ${state.backupHealth.localSnapshotStatus}",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = localAccent,
@@ -235,16 +235,16 @@ private fun BackupHealthStatusCards(state: BackupAndVaultState) {
             }
             Text(
                 text = state.backupHealth.localLastBackupAtEpochMs?.let {
-                    "Last snapshot: ${formatBackupEpoch(it)}"
-                } ?: "No local rollback snapshot recorded yet.",
+                    "Last: ${formatBackupEpoch(it)}"
+                } ?: "No snapshot yet.",
                 fontSize = 11.sp,
                 color = localAccent,
             )
             Text(
                 text = if (state.encryptLocalSnapshots && state.isBackupEncryptionConfigured) {
-                    "Format: Encrypted (.omnixbak)"
+                    "Encrypted (.omnixbak)"
                 } else {
-                    "Format: Owner-only SQLite (.db · 0600 / User ACL)"
+                    "SQLite (.db · owner-only)"
                 },
                 fontSize = 10.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -255,9 +255,9 @@ private fun BackupHealthStatusCards(state: BackupAndVaultState) {
         val offPcBg = if (offPcGreen) OmnixColors.SuccessContainer else OmnixColors.WarningContainerSoft
         val offPcAccent = if (offPcGreen) OmnixColors.SuccessDark else OmnixColors.Warning
         val offPcLabel = when (state.backupHealth.offPcStatus) {
-            "GREEN" -> "Protected (Encrypted)"
-            "DISCONNECTED" -> "Drive Disconnected (Local Fallback)"
-            else -> "Local Only / Needs Off-PC Copy"
+            "GREEN" -> "Protected"
+            "DISCONNECTED" -> "Drive Disconnected"
+            else -> "Local Only"
         }
         Column(
             modifier = Modifier
@@ -277,7 +277,7 @@ private fun BackupHealthStatusCards(state: BackupAndVaultState) {
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Off-PC Disaster Backup: $offPcLabel",
+                    text = "Off-PC Backup · $offPcLabel",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = offPcAccent,
@@ -285,14 +285,14 @@ private fun BackupHealthStatusCards(state: BackupAndVaultState) {
             }
             Text(
                 text = state.backupHealth.offPcStatusDetail.ifBlank {
-                    "Pick a cloud-synced folder, USB drive, or Storefront Vault (with encryption)."
+                    "Configure a cloud folder, USB drive, or Storefront Vault."
                 },
                 fontSize = 11.sp,
                 color = offPcAccent,
             )
             state.backupHealth.offPcLastBackupAtEpochMs?.let { ts ->
                 Text(
-                    text = "Last encrypted off-PC copy: ${formatBackupEpoch(ts)}",
+                    text = "Last copy: ${formatBackupEpoch(ts)}",
                     fontSize = 10.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -331,9 +331,9 @@ private fun BackupEncryptionCard(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = if (state.isBackupEncryptionConfigured) {
-                            "Backup Encryption: Enabled (.omnixbak • Key ID ${state.backupKeyFingerprint ?: "Active"})"
+                            "Encryption · Enabled (Key ${state.backupKeyFingerprint ?: "Active"})"
                         } else {
-                            "Backup Encryption: Optional for Local Snapshots (Not Configured)"
+                            "Encryption · Not Configured"
                         },
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp,
@@ -342,7 +342,7 @@ private fun BackupEncryptionCard(
                 }
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "Uses hybrid RSA-3072 + AES-256-GCM encryption: scheduled backups stay unattended using only your public key, while restores require your Recovery Passphrase.",
+                    text = "Backups encrypt automatically (.omnixbak); restores require your Recovery Passphrase.",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -356,7 +356,7 @@ private fun BackupEncryptionCard(
                     Icon(Icons.Outlined.Security, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(modifier = Modifier.width(5.dp))
                     Text(
-                        text = if (state.isBackupEncryptionConfigured) "Rotate Encryption Key..." else "Set Up Encryption...",
+                        text = if (state.isBackupEncryptionConfigured) "Rotate Key..." else "Set Up Encryption...",
                         fontSize = 12.sp,
                     )
                 }
@@ -380,7 +380,7 @@ private fun BackupEncryptionCard(
                 ) {
                     Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(modifier = Modifier.width(5.dp))
-                    Text("Print / Save Recovery Sheet (PDF)", fontSize = 12.sp)
+                    Text("Recovery PDF", fontSize = 12.sp)
                 }
             }
         }
@@ -391,7 +391,7 @@ private fun BackupEncryptionCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Also encrypt default local app-data snapshots (.omnixbak instead of .db)",
+                text = "Encrypt local snapshots (.omnixbak instead of .db)",
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurface,
             )

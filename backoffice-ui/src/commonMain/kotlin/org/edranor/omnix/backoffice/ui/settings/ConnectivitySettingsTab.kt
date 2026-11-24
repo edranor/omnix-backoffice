@@ -79,24 +79,20 @@ import org.edranor.omnix.backoffice.util.generateQrCodeMatrix
 @Composable
 internal fun ConnectivitySettingsTab(
     viewModel: SettingsViewModel,
-    filePicker: PlatformFilePicker? = null,
     onResetComplete: (() -> Unit)? = null,
-    onDatabaseRestored: (() -> Unit)? = null,
 ) {
     val state by viewModel.connectivityState.collectAsState()
-    val backupState by viewModel.backupVaultState.collectAsState()
+    var selectedSubTab by remember { mutableStateOf(0) }
     var urlText by remember(state.storefrontUrl) { mutableStateOf(state.storefrontUrl) }
     var tokenText by remember(state.storefrontToken) { mutableStateOf(state.storefrontToken) }
-    var dbPathText by remember(state.warehouseDbPath) { mutableStateOf(state.warehouseDbPath) }
     var intervalSec by remember(state.syncIntervalSeconds) { mutableStateOf(state.syncIntervalSeconds) }
-    var autoBackupEnabled by remember(backupState.autoBackupEnabled) { mutableStateOf(backupState.autoBackupEnabled) }
-    var autoBackupDirText by remember(backupState.customAutoBackupDir) { mutableStateOf(backupState.customAutoBackupDir) }
-    var autoBackupIntervalHours by remember(backupState.autoBackupIntervalHours) { mutableStateOf(backupState.autoBackupIntervalHours) }
-    var autoBackupMaxRetained by remember(backupState.autoBackupMaxRetained) { mutableStateOf(backupState.autoBackupMaxRetained) }
-    var showResetDialog by remember { mutableStateOf(false) }
     var showPulsePairingModal by remember { mutableStateOf(false) }
     var showStorefrontToken by remember { mutableStateOf(false) }
     var showPulseApiKey by remember { mutableStateOf(false) }
+
+    val hasUnsavedChanges = urlText != state.storefrontUrl ||
+        tokenText != state.storefrontToken ||
+        intervalSec != state.syncIntervalSeconds
 
     LaunchedEffect(state.storefrontKeyRotationCount) {
         if (state.storefrontKeyRotationCount > 0) showStorefrontToken = true
@@ -111,138 +107,78 @@ internal fun ConnectivitySettingsTab(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(Dimens.paddingLarge)
-                .verticalScroll(rememberScrollState()),
-        ) {
-            DaemonAndAutostartSection(
-                state = state,
-                onToggleDaemon = { viewModel.toggleDaemon(it, onChanged = onResetComplete) },
-                onToggleAutostart = { viewModel.toggleAutostart(it) },
+        Column(modifier = Modifier.fillMaxSize()) {
+            SettingsSubTabBar(
+                tabs = listOf("Storefront & Pulse", "Daemon & Local API"),
+                selectedIndex = selectedSubTab,
+                onSelect = { selectedSubTab = it },
             )
 
-            SectionDividerSpacer()
-
-            WarehouseDatabaseSection(
-                state = state,
-                dbPathText = dbPathText,
-                filePicker = filePicker,
-                onDbPathChange = {
-                    dbPathText = it
-                    viewModel.validateAndSetDbPath(it, onChanged = onResetComplete)
-                },
-            )
-
-            SectionDividerSpacer()
-
-            StorefrontCloudSyncSection(
-                state = state,
-                viewModel = viewModel,
-                urlText = urlText,
-                onUrlChange = { urlText = it },
-                tokenText = tokenText,
-                onTokenChange = { tokenText = it },
-                intervalSec = intervalSec,
-                onIntervalChange = { intervalSec = it },
-                showStorefrontToken = showStorefrontToken,
-                onToggleStorefrontToken = { showStorefrontToken = !showStorefrontToken },
-                showPulseApiKey = showPulseApiKey,
-                onTogglePulseApiKey = { showPulseApiKey = !showPulseApiKey },
-                onOpenPulsePairing = {
-                    if (state.pulseApiKey.isBlank()) {
-                        viewModel.ensurePulseApiKey(urlText, tokenText)
-                    }
-                    showPulsePairingModal = true
-                },
-            )
-
-            if (showPulsePairingModal) {
-                val storeTitle = viewModel.printersAndTemplatesState.collectAsState().value.packingSlipHeader
-                PulsePairingModalDialog(
-                    urlText = urlText,
-                    pulseApiKey = state.pulseApiKey,
-                    storeTitle = storeTitle,
-                    onDismiss = { showPulsePairingModal = false },
-                )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(Dimens.paddingLarge)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                if (selectedSubTab == 0) {
+                    StorefrontCloudSyncSection(
+                        state = state,
+                        viewModel = viewModel,
+                        urlText = urlText,
+                        onUrlChange = { urlText = it },
+                        tokenText = tokenText,
+                        onTokenChange = { tokenText = it },
+                        intervalSec = intervalSec,
+                        onIntervalChange = { intervalSec = it },
+                        showStorefrontToken = showStorefrontToken,
+                        onToggleStorefrontToken = { showStorefrontToken = !showStorefrontToken },
+                        showPulseApiKey = showPulseApiKey,
+                        onTogglePulseApiKey = { showPulseApiKey = !showPulseApiKey },
+                        onOpenPulsePairing = {
+                            if (state.pulseApiKey.isBlank()) {
+                                viewModel.ensurePulseApiKey(urlText, tokenText)
+                            }
+                            showPulsePairingModal = true
+                        },
+                    )
+                } else {
+                    DaemonAndAutostartSection(
+                        state = state,
+                        onToggleDaemon = { viewModel.toggleDaemon(it, onChanged = onResetComplete) },
+                        onToggleAutostart = { viewModel.toggleAutostart(it) },
+                    )
+                }
             }
 
-            SectionDividerSpacer()
-
-            BackupAndVaultSection(
-                viewModel = viewModel,
-                filePicker = filePicker,
-                urlText = urlText,
-                tokenText = tokenText,
-                autoBackupEnabled = autoBackupEnabled,
-                onAutoBackupEnabledChange = { autoBackupEnabled = it },
-                autoBackupDirText = autoBackupDirText,
-                onAutoBackupDirTextChange = { autoBackupDirText = it },
-                autoBackupIntervalHours = autoBackupIntervalHours,
-                onAutoBackupIntervalHoursChange = { autoBackupIntervalHours = it },
-                autoBackupMaxRetained = autoBackupMaxRetained,
-                onAutoBackupMaxRetainedChange = { autoBackupMaxRetained = it },
-                onDatabaseRestored = onDatabaseRestored,
-            )
-
-            SectionDividerSpacer()
-
-            OcfImportExportSection(
-                viewModel = viewModel,
-                filePicker = filePicker,
-                onResetComplete = onResetComplete,
-            )
-
-            SectionDividerSpacer()
-
-            StorefrontResetDangerSection(
-                isResetting = state.isResettingStorefront,
-                onOpenResetDialog = { showResetDialog = true },
-            )
-
-            if (showResetDialog) {
-                StorefrontResetConfirmDialog(
-                    isResetting = state.isResettingStorefront,
-                    onDismiss = { showResetDialog = false },
-                    onConfirm = { flushOrders, flushCustomers ->
-                        showResetDialog = false
-                        viewModel.resetStorefrontAndBackoffice(
-                            flushOrders = flushOrders,
-                            flushCustomers = flushCustomers,
-                            onResetComplete = onResetComplete,
-                        )
-                    },
-                )
-            }
-
-            SectionDividerSpacer()
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                Button(
-                    onClick = {
+            if (selectedSubTab == 0) {
+                StickySettingsSaveBar(
+                    buttonLabel = "Save Connectivity",
+                    hasUnsavedChanges = hasUnsavedChanges,
+                    onSave = {
                         viewModel.saveConnectivitySettings(
                             SaveConnectivitySettingsParams(
                                 url = urlText,
                                 token = tokenText,
                                 intervalSeconds = intervalSec,
-                                dbPath = dbPathText,
-                                autoBackupEnabled = autoBackupEnabled,
-                                customAutoBackupDir = autoBackupDirText,
-                                autoBackupIntervalHours = autoBackupIntervalHours,
-                                autoBackupMaxRetained = autoBackupMaxRetained,
+                                dbPath = state.warehouseDbPath,
                             ),
                             onSaved = onResetComplete,
                         )
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
-                ) {
-                    Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Save Configuration")
-                }
+                )
             }
         }
+    }
+
+    if (showPulsePairingModal) {
+        val storeTitle = viewModel.printersAndTemplatesState.collectAsState().value.packingSlipHeader
+        PulsePairingModalDialog(
+            urlText = urlText,
+            pulseApiKey = state.pulseApiKey,
+            storeTitle = storeTitle,
+            onDismiss = { showPulsePairingModal = false },
+        )
     }
 }
 
@@ -338,7 +274,7 @@ private fun DaemonAndAutostartSection(
 }
 
 @Composable
-private fun WarehouseDatabaseSection(
+internal fun WarehouseDatabaseSection(
     state: ConnectivitySettingsState,
     dbPathText: String,
     filePicker: PlatformFilePicker?,

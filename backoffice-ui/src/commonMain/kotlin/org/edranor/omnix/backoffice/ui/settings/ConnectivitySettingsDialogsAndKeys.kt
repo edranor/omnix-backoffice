@@ -38,6 +38,8 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Error
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.QrCode
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Visibility
@@ -355,34 +357,87 @@ internal fun StorefrontResetDangerSection(
     isResetting: Boolean,
     onOpenResetDialog: () -> Unit,
 ) {
-    Row(
+    var expanded by remember { mutableStateOf(false) }
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
             .background(OmnixColors.ErrorContainer.copy(alpha = 0.55f))
-            .padding(16.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+            .border(BorderStroke(1.dp, OmnixColors.ErrorDark.copy(alpha = 0.25f)), RoundedCornerShape(8.dp)),
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "Delist All & Reset Storefront Tracking",
-                fontWeight = FontWeight.Bold,
-                fontSize = 14.sp,
-                color = OmnixColors.ErrorDark,
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Purges all listings on Storefront, clears BackOffice listing/hold records, and unlocks the connected Omnix database so it can be replaced or deleted cleanly.",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded }
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Error,
+                    contentDescription = null,
+                    tint = OmnixColors.ErrorDark,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column {
+                    Text(
+                        text = "Danger Zone — Storefront & BackOffice Reset",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = OmnixColors.ErrorDark,
+                    )
+                    if (!expanded) {
+                        Text(
+                            text = "Collapsed by default. Click to reveal destructive reset controls.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            Icon(
+                imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                contentDescription = if (expanded) "Collapse Danger Zone" else "Expand Danger Zone",
+                tint = OmnixColors.ErrorDark,
+                modifier = Modifier.size(20.dp),
             )
         }
 
-        Spacer(modifier = Modifier.width(16.dp))
+        if (expanded) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Delist All & Reset Storefront Tracking",
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        color = OmnixColors.ErrorDark,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Purges all listings on Storefront, clears BackOffice listing/hold records, and unlocks the connected Omnix database so it can be replaced or deleted cleanly.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
 
-        OutlinedButton(onClick = onOpenResetDialog, enabled = !isResetting) {
-            Text("Reset Storefront...", color = OmnixColors.ErrorDark)
+                Spacer(modifier = Modifier.width(16.dp))
+
+                OutlinedButton(onClick = onOpenResetDialog, enabled = !isResetting) {
+                    Text("Reset Storefront...", color = OmnixColors.ErrorDark)
+                }
+            }
         }
     }
 }

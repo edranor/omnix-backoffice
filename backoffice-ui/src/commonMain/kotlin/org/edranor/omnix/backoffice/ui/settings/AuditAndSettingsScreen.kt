@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.Policy
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Storefront
 import androidx.compose.material.icons.outlined.SyncProblem
 import androidx.compose.material3.Icon
@@ -72,7 +73,6 @@ fun AuditAndSettingsScreen(
     onDatabaseRestored: () -> Unit = {},
 ) {
     val feedbackState by viewModel.feedbackState.collectAsState()
-    val driftState by viewModel.driftAndArchiveState.collectAsState()
     var selectedTab by remember { mutableStateOf(0) }
 
     Column(
@@ -89,13 +89,13 @@ fun AuditAndSettingsScreen(
         ) {
             Column {
                 Text(
-                    text = "Settings & Audit",
+                    text = "Settings",
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
                     color = OmnixNavy,
                 )
                 Text(
-                    text = "Configure local Omnix database connections, storefront sync, shipping & tax plugins, templates, and check catalog sync.",
+                    text = "Manage storefront connectivity, databases, backups, plugins, policies, printers, and templates.",
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -164,8 +164,8 @@ fun AuditAndSettingsScreen(
                 text = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.Security, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Connectivity", fontWeight = FontWeight.SemiBold)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Connectivity", fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                 },
             )
@@ -174,9 +174,9 @@ fun AuditAndSettingsScreen(
                 onClick = { selectedTab = 1 },
                 text = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Storefront, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Plugins", fontWeight = FontWeight.SemiBold)
+                        Icon(Icons.Outlined.Storage, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Data & Backups", fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                 },
             )
@@ -185,9 +185,9 @@ fun AuditAndSettingsScreen(
                 onClick = { selectedTab = 2 },
                 text = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Policy, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Policies", fontWeight = FontWeight.SemiBold)
+                        Icon(Icons.Outlined.Storefront, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Plugins", fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                 },
             )
@@ -196,9 +196,9 @@ fun AuditAndSettingsScreen(
                 onClick = { selectedTab = 3 },
                 text = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Printers", fontWeight = FontWeight.SemiBold)
+                        Icon(Icons.Outlined.Policy, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Policies", fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                 },
             )
@@ -207,9 +207,9 @@ fun AuditAndSettingsScreen(
                 onClick = { selectedTab = 4 },
                 text = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Description, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Templates", fontWeight = FontWeight.SemiBold)
+                        Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Printers", fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                 },
             )
@@ -218,9 +218,9 @@ fun AuditAndSettingsScreen(
                 onClick = { selectedTab = 5 },
                 text = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.SyncProblem, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Sync Check (${driftState.auditIssues.size})", fontWeight = FontWeight.SemiBold)
+                        Icon(Icons.Outlined.Description, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Templates", fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
                 },
             )
@@ -232,15 +232,18 @@ fun AuditAndSettingsScreen(
         when (selectedTab) {
             0 -> ConnectivitySettingsTab(
                 viewModel = viewModel,
+                onResetComplete = onDatabaseRestored,
+            )
+            1 -> BackupsAndDataTab(
+                viewModel = viewModel,
                 filePicker = filePicker,
                 onResetComplete = onDatabaseRestored,
                 onDatabaseRestored = onDatabaseRestored,
             )
-            1 -> SalesChannelsTab(viewModel)
-            2 -> PublishingPoliciesTab(viewModel)
-            3 -> PrintersHardwareTab(viewModel)
-            4 -> TemplatesLayoutTab(viewModel)
-            else -> DriftAuditorTab(viewModel)
+            2 -> SalesChannelsTab(viewModel)
+            3 -> PublishingPoliciesTab(viewModel)
+            4 -> PrintersHardwareTab(viewModel)
+            else -> TemplatesLayoutTab(viewModel)
         }
     }
 }

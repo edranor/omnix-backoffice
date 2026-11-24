@@ -46,6 +46,101 @@ import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixNavy
 
 @Composable
+internal fun SyncCheckSection(
+    viewModel: SettingsViewModel,
+) {
+    val state by viewModel.driftAndArchiveState.collectAsState()
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (state.auditIssues.isNotEmpty()) "Sync Check (${state.auditIssues.size})" else "Sync Check",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = OmnixNavy,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Compare live Storefront listings against your Omnix database to detect price drift, unlinked items, and hold conflicts.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = { viewModel.reconcileCatalog() },
+                enabled = !state.isAuditing,
+            ) {
+                Icon(Icons.Outlined.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Reconcile Catalog")
+            }
+
+            Button(
+                onClick = { viewModel.runDriftAudit() },
+                enabled = !state.isAuditing,
+                colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+            ) {
+                if (state.isAuditing) {
+                    CircularProgressIndicator(color = Color.White, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(modifier = Modifier.width(8.dp))
+                } else {
+                    Icon(Icons.Outlined.CloudDone, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
+                Text("Run Sync Check")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+        if (state.auditIssues.isEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = OmnixColors.Success, modifier = Modifier.size(20.dp))
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = if (state.isAuditing) "Comparing Storefront with local database..." else "No discrepancies detected. Catalog is synchronized.",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                state.auditIssues.forEach { issue ->
+                    AuditIssueCard(
+                        issue = issue,
+                        onResolve = { action -> viewModel.resolveAuditIssue(issue, action) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun DriftAuditorTab(
     viewModel: SettingsViewModel,
 ) {
