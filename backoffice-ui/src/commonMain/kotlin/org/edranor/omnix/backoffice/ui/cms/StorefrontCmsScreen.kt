@@ -45,6 +45,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudUpload
@@ -204,6 +205,17 @@ fun StorefrontCmsScreen(
                 onClick = { viewModel.selectTab(0) },
                 text = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Outlined.Campaign, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Announcement", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                },
+            )
+            Tab(
+                selected = state.selectedTab == 1,
+                onClick = { viewModel.selectTab(1) },
+                text = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.Palette, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Branding", fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -211,8 +223,8 @@ fun StorefrontCmsScreen(
                 },
             )
             Tab(
-                selected = state.selectedTab == 1,
-                onClick = { viewModel.selectTab(1) },
+                selected = state.selectedTab == 2,
+                onClick = { viewModel.selectTab(2) },
                 text = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.CreditCard, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -222,8 +234,8 @@ fun StorefrontCmsScreen(
                 },
             )
             Tab(
-                selected = state.selectedTab == 2,
-                onClick = { viewModel.selectTab(2) },
+                selected = state.selectedTab == 3,
+                onClick = { viewModel.selectTab(3) },
                 text = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.Email, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -233,8 +245,8 @@ fun StorefrontCmsScreen(
                 },
             )
             Tab(
-                selected = state.selectedTab == 3,
-                onClick = { viewModel.selectTab(3) },
+                selected = state.selectedTab == 4,
+                onClick = { viewModel.selectTab(4) },
                 text = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.AutoMirrored.Outlined.Article, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -244,8 +256,8 @@ fun StorefrontCmsScreen(
                 },
             )
             Tab(
-                selected = state.selectedTab == 4,
-                onClick = { viewModel.selectTab(4) },
+                selected = state.selectedTab == 5,
+                onClick = { viewModel.selectTab(5) },
                 text = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Outlined.FormatListNumbered, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -265,10 +277,11 @@ fun StorefrontCmsScreen(
             }
         } else {
             when (state.selectedTab) {
-                0 -> BrandingTab(state, viewModel, filePicker)
-                1 -> PaymentsTab(state, viewModel)
-                2 -> EmailTab(state, viewModel)
-                3 -> ContentPagesTab(state, viewModel, filePicker)
+                0 -> AnnouncementTab(state, viewModel)
+                1 -> BrandingTab(state, viewModel, filePicker)
+                2 -> PaymentsTab(state, viewModel)
+                3 -> EmailTab(state, viewModel)
+                4 -> ContentPagesTab(state, viewModel, filePicker)
                 else -> PriceBandsTab(state, viewModel)
             }
         }

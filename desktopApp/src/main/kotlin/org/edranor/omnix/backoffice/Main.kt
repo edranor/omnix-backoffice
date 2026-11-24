@@ -146,20 +146,24 @@ private fun ApplicationScope.DesktopApplicationShell(
 
     val trayState = rememberTrayState()
 
-    DisposableEffect(orchestrator) {
+    DisposableEffect(orchestrator, trayAvailable) {
         orchestrator.onNotification = { notif ->
-            val composeType = when (notif.type) {
-                StorefrontNotificationType.ERROR -> Notification.Type.Error
-                StorefrontNotificationType.WARNING -> Notification.Type.Warning
-                StorefrontNotificationType.INFO -> Notification.Type.Info
+            if (trayAvailable) {
+                val composeType = when (notif.type) {
+                    StorefrontNotificationType.ERROR -> Notification.Type.Error
+                    StorefrontNotificationType.WARNING -> Notification.Type.Warning
+                    StorefrontNotificationType.INFO -> Notification.Type.Info
+                }
+                trayState.sendNotification(
+                    Notification(
+                        title = notif.title,
+                        message = notif.message,
+                        type = composeType,
+                    ),
+                )
+            } else {
+                sendLinuxDesktopNotification(notif.title, notif.message, notif.type)
             }
-            trayState.sendNotification(
-                Notification(
-                    title = notif.title,
-                    message = notif.message,
-                    type = composeType,
-                ),
-            )
         }
         onDispose {
             orchestrator.onNotification = null
@@ -395,5 +399,39 @@ private fun notifyExistingDaemonInstance(host: String, port: Int): Boolean {
     } catch (e: Exception) {
         BackofficeLogger.warn("DesktopMain", "Existing daemon wakeup check failed: ${e.message ?: e::class.simpleName}", e)
         false
+    }
+}
+
+private fun sendLinuxDesktopNotification(
+    title: String,
+    message: String,
+    type: StorefrontNotificationType,
+) {
+    val osName = System.getProperty("os.name", "").lowercase()
+    if (!osName.contains("linux")) return
+    val urgency = when (type) {
+        StorefrontNotificationType.ERROR -> "critical"
+        StorefrontNotificationType.WARNING -> "normal"
+        StorefrontNotificationType.INFO -> "normal"
+    }
+    try {
+        ProcessBuilder(
+            listOf(
+                "notify-send",
+                "--app-name=Omnix BackOffice",
+                "--urgency=$urgency",
+                "--",
+                title.ifBlank { "Omnix BackOffice" },
+                message,
+            ),
+        )
+            .redirectErrorStream(true)
+            .start()
+    } catch (e: Exception) {
+        BackofficeLogger.warn(
+            "DesktopMain",
+            "Linux notify-send notification failed: ${e.message ?: e::class.simpleName}",
+            e,
+        )
     }
 }

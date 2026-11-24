@@ -20,9 +20,10 @@ package org.edranor.omnix.backoffice.ui.cms
 import org.edranor.omnix.backoffice.storefront.domain.PriceBandConfig
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateConfig
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateOption
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontAnnouncementBanner
 
 data class StorefrontCmsUiState(
-    val selectedTab: Int = 0, // 0 = Branding, 1 = Payments, 2 = Email, 3 = Content Pages, 4 = Price Bands
+    val selectedTab: Int = 0, // 0 = Announcement, 1 = Branding, 2 = Payments, 3 = Email, 4 = Content Pages, 5 = Price Bands
     val selectedPageTab: Int = 0, // 0 = About Us, 1 = Terms, 2 = Contact
 
     // Branding
@@ -33,6 +34,14 @@ data class StorefrontCmsUiState(
     val accentColorHex: String = "#041E49",
     val logoImageHash: String = "",
     val heroBannerImageHash: String = "",
+
+    // Flash Announcement Banner
+    val announcementEnabled: Boolean = false,
+    val announcementMessage: String = "",
+    val announcementStyle: String = "INFO", // "INFO", "PROMO", "NOTICE"
+    val announcementLinkLabel: String = "",
+    val announcementLinkUrl: String = "",
+    val announcementExpiresAt: String = "",
 
     // About Us
     val aboutHeadline: String = "About Our Collection",
@@ -170,3 +179,29 @@ internal fun updateFirstMarkdownImageMeta(
     }
     return markdown
 }
+
+internal fun StorefrontCmsUiState.withAnnouncement(
+    enabled: Boolean? = null,
+    message: String? = null,
+    style: String? = null,
+    linkLabel: String? = null,
+    linkUrl: String? = null,
+    expiresAt: String? = null,
+): StorefrontCmsUiState = copy(
+    announcementEnabled = enabled ?: announcementEnabled,
+    announcementMessage = message ?: announcementMessage,
+    announcementStyle = style ?: announcementStyle,
+    announcementLinkLabel = linkLabel ?: announcementLinkLabel,
+    announcementLinkUrl = linkUrl ?: announcementLinkUrl,
+    announcementExpiresAt = expiresAt ?: announcementExpiresAt,
+)
+
+internal fun StorefrontCmsUiState.toAnnouncementBanner(): StorefrontAnnouncementBanner =
+    StorefrontAnnouncementBanner(
+        enabled = announcementEnabled,
+        message = announcementMessage.trim(),
+        style = announcementStyle.ifBlank { "INFO" },
+        linkLabel = announcementLinkLabel.trim().ifBlank { null },
+        linkUrl = announcementLinkUrl.trim().ifBlank { null },
+        expiresAt = announcementExpiresAt.trim().ifBlank { null },
+    )

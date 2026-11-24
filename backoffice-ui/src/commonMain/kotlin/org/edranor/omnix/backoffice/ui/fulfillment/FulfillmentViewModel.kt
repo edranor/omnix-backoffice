@@ -454,6 +454,9 @@ class FulfillmentViewModel(
         _uiState.update { it.copy(feedbackMessage = null) }
     }
 
+    suspend fun getWarehouseImageBytes(hash: String): ByteArray? =
+        engine.getWarehouseImageBytes(hash)
+
     suspend fun buildEnquiryMailtoUrl(
         recipientEmail: String,
         senderName: String,

@@ -203,6 +203,7 @@ internal fun InquiriesInboxTab(
                         onIssueInvoice = { activeHold?.let { viewModel.issueInvoice(it) } },
                         onPrintShippingLabel = { activeHold?.let { viewModel.printShippingLabel(it) } },
                         onBuildMailtoUrl = { email, name, sku, title -> viewModel.buildEnquiryMailtoUrl(email, name, sku, title) },
+                        onLoadImageBytes = { hash -> viewModel.getWarehouseImageBytes(hash) },
                     )
                 }
             }
@@ -235,7 +236,13 @@ private fun InquiriesFilterBar(
                     InquiryFilterKey.RESERVED -> state.inquiries.count { isInquiryOnHold(it, state.reservations) }
                     else -> state.inquiries.count { it.status.equals(filter, ignoreCase = true) }
                 }
-                val displayLabel = if (filterKey == InquiryFilterKey.RESERVED) "ON HOLD" else filter
+                val displayLabel = when (filterKey) {
+                    InquiryFilterKey.ALL -> "All"
+                    InquiryFilterKey.UNREAD -> "Unread"
+                    InquiryFilterKey.RESERVED -> "On Hold"
+                    InquiryFilterKey.REPLIED -> "Replied"
+                    InquiryFilterKey.CLOSED -> "Closed"
+                }
                 FilterChip(
                     label = "$displayLabel ($count)",
                     isSelected = state.inquiryFilter.equals(filter, ignoreCase = true),

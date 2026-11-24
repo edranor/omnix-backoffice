@@ -89,10 +89,10 @@ class StorefrontPayloadBuilderTest {
         assertEquals("St George and the Dragon", details.additionalText)
         assertEquals("EF45", details.conditionCode)
 
-        assertNotNull(details.certification)
-        assertEquals("PCGS", details.certification.service)
-        assertEquals("48392019", details.certification.certNumber)
-        assertEquals("EF 45", details.certification.grade)
+        val cert = assertNotNull(details.certification)
+        assertEquals("PCGS", cert.service)
+        assertEquals("48392019", cert.certNumber)
+        assertEquals("EF 45", cert.grade)
 
         // Sensitive attributes must be filtered out
         assertTrue(details.attributes.containsKey("Mintage"))

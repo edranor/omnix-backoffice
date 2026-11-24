@@ -194,6 +194,16 @@ data class EmailTemplatesConfig(
 )
 
 @Serializable
+data class StorefrontAnnouncementBanner(
+    val enabled: Boolean = false,
+    val message: String = "",
+    val style: String = "INFO", // "INFO", "PROMO", "NOTICE"
+    val linkLabel: String? = null,
+    val linkUrl: String? = null,
+    val expiresAt: String? = null, // Optional ISO date YYYY-MM-DD
+)
+
+@Serializable
 data class StorefrontConfigPayload(
     val branding: StorefrontBranding,
     val aboutPage: StorefrontAboutPage = StorefrontAboutPage(),
@@ -204,4 +214,5 @@ data class StorefrontConfigPayload(
     val paymentMethods: PaymentMethodConfig? = PaymentMethodConfig(),
     val smtpConfig: SmtpServerConfig? = null,
     val emailTemplates: EmailTemplatesConfig? = null,
+    val announcement: StorefrontAnnouncementBanner? = null,
 )

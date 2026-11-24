@@ -258,17 +258,20 @@ class DashboardViewModel(
                 val activeOrdersCount = pendingHolds + needsDispatch
 
                 // Events & Sales
-                val localSoldOrdersCount = orderGroups.count { it.typedStatus == ReservationStatus.PAID_SOLD }
+                val paidOrderGroups = orderGroups.filter { it.typedStatus == ReservationStatus.PAID_SOLD }
+                val localSoldOrdersCount = paidOrderGroups.size
                 val soldOrdersCount = if (localSoldOrdersCount > 0) {
                     localSoldOrdersCount
                 } else {
                     sfHealth?.metrics?.shopFloor?.soldOrdersLast30Days?.takeIf { it > 0 }
                         ?: sfHealth?.metrics?.shopFloor?.soldLast30Days ?: 0
                 }
-                val soldRevenue = soldListings.sumOf { listing ->
+                val soldItemsCount = maxOf(soldCount, paidOrderGroups.sumOf { it.itemCount })
+                val soldListingsRevenue = soldListings.sumOf { listing ->
                     val p = listing.askingPrice
                     if (p != null && p > 0.0) p else (batchWhItems[listing.inventoryItemId]?.askingPrice ?: 0.0)
                 }
+                val soldRevenue = maxOf(soldListingsRevenue, paidOrderGroups.sumOf { it.itemsSubtotal })
 
                 val listingsById = allListings.associateBy { it.inventoryItemId }
                 val descriptions = mutableMapOf<String, String>()
@@ -314,9 +317,9 @@ class DashboardViewModel(
                         needsDispatchCount = needsDispatch,
                         expiringReservationsCount = 0,
                         unreadInquiriesCount = unreadInquiries,
-                        recentSalesCount = soldCount,
+                        recentSalesCount = soldItemsCount,
                         recentSalesOrdersCount = soldOrdersCount,
-                        recentSalesItemsCount = soldCount,
+                        recentSalesItemsCount = soldItemsCount,
                         recentSalesRevenue = soldRevenue,
                         recentEvents = sanitizedEvents,
                         itemDescriptions = descriptions,

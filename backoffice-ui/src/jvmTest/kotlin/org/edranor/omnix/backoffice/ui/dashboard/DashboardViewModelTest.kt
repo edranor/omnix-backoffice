@@ -345,6 +345,42 @@ class DashboardViewModelTest {
                             ),
                         ),
                     ),
+                    org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto(
+                        id = "ord_drupal_paid_1",
+                        orderNumber = "ORD-1002",
+                        customerId = "cust_2",
+                        customerEmail = "collector@example.com",
+                        customerName = "Migrated Collector",
+                        status = "DISPATCHED",
+                        paymentMethod = "PAYPAL",
+                        subtotalAmount = 140.0,
+                        shippingOptionId = "uk_1st",
+                        shippingLabel = "Royal Mail 1st Class",
+                        shippingAmount = 3.5,
+                        totalAmount = 143.5,
+                        currency = "GBP",
+                        createdAt = "2026-11-18T10:00:00Z",
+                        updatedAt = "2026-11-19T10:00:00Z",
+                        dispatchedAt = "2026-11-19T10:00:00Z",
+                        items = listOf(
+                            org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto(
+                                id = "oi_2",
+                                orderId = "ord_drupal_paid_1",
+                                inventoryItemId = "item_drupal_sold_1",
+                                sku = "COIN-90002",
+                                title = "1887 Florin",
+                                price = 60.0,
+                            ),
+                            org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto(
+                                id = "oi_3",
+                                orderId = "ord_drupal_paid_1",
+                                inventoryItemId = "item_drupal_sold_2",
+                                sku = "COIN-90003",
+                                title = "1887 Shilling",
+                                price = 80.0,
+                            ),
+                        ),
+                    ),
                 ),
             )
 
@@ -354,6 +390,9 @@ class DashboardViewModelTest {
 
             assertEquals(1, vm.uiState.value.pendingHoldsCount)
             assertEquals(1, vm.uiState.value.pendingReservationsCount)
+            assertEquals(1, vm.uiState.value.recentSalesOrdersCount)
+            assertEquals(2, vm.uiState.value.recentSalesItemsCount)
+            assertEquals(140.0, vm.uiState.value.recentSalesRevenue)
         } finally {
             vm.close()
         }

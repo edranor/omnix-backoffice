@@ -478,8 +478,8 @@ class SqliteDatabaseBackupManagerTest {
             val restoreStats = goodRestore.getOrThrow()
             assertEquals("FULL_SUITE", restoreStats.bundleType)
             assertEquals(1, restoreStats.restoredWarehouseFiles.size)
-            assertNotNull(restoreStats.recoveredEncryptionConfig)
-            assertEquals(encCfg.keyFingerprint, restoreStats.recoveredEncryptionConfig.keyFingerprint)
+            val recoveredCfg = assertNotNull(restoreStats.recoveredEncryptionConfig)
+            assertEquals(encCfg.keyFingerprint, recoveredCfg.keyFingerprint)
 
             assertNotNull(freshRepo.getListing("inv_coin_1"))
             assertEquals(1L, freshRepo.countStorefrontCustomers())

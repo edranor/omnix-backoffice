@@ -161,12 +161,21 @@ internal class StorefrontEventProcessor(
                                 )
                             }
                             val sender = inquiry.senderName.takeIf { it.isNotBlank() } ?: inquiry.senderEmail ?: "Buyer"
+                            val notifSubject = listing?.sku?.takeIf { it.isNotBlank() }
+                                ?: listing?.listing_title_override?.takeIf { it.isNotBlank() }
+                                ?: "General enquiry"
+                            val snippet = inquiry.message.trim().replace(Regex("\\s+"), " ").take(100)
+                            val notifMessage = if (snippet.isNotBlank()) {
+                                "$sender ($notifSubject): $snippet"
+                            } else {
+                                "Enquiry from $sender ($notifSubject)"
+                            }
                             onNotification()?.invoke(
                                 StorefrontNotification(
                                     title = "New Buyer Enquiry",
-                                    message = "Enquiry from $sender regarding ${listing?.sku ?: "catalog item"}",
+                                    message = notifMessage,
                                     type = StorefrontNotificationType.INFO,
-                                )
+                                ),
                             )
                         }
                         val inquirySubject = if (!resolvedItemId.isNullOrBlank()) {

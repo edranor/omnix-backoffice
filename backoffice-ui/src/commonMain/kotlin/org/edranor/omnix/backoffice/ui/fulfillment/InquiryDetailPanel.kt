@@ -17,6 +17,7 @@
 
 package org.edranor.omnix.backoffice.ui.fulfillment
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.HourglassBottom
 import androidx.compose.material.icons.outlined.HourglassTop
@@ -54,28 +56,35 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.edranor.omnix.backoffice.platform.copyTextToClipboard
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeInquiry
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeReservation
+import org.edranor.omnix.backoffice.storefront.domain.InquiryStatus
 import org.edranor.omnix.backoffice.storefront.domain.ReservationStatus
 import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
 import org.edranor.omnix.backoffice.theme.Dimens
@@ -83,6 +92,7 @@ import org.edranor.omnix.backoffice.theme.OmnixColors
 import org.edranor.omnix.backoffice.theme.OmnixNavy
 import org.edranor.omnix.backoffice.ui.components.StatusBadge
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
+import org.jetbrains.compose.resources.decodeToImageBitmap
 
 @Composable
 internal fun InquiryDetailPanel(
@@ -101,12 +111,15 @@ internal fun InquiryDetailPanel(
     onIssueInvoice: (() -> Unit)? = null,
     onPrintShippingLabel: (() -> Unit)? = null,
     onBuildMailtoUrl: (suspend (String, String, String?, String?) -> String)? = null,
+    onLoadImageBytes: (suspend (String) -> ByteArray?)? = null,
 ) {
     var notesText by remember(inquiry.inquiryId) { mutableStateOf(inquiry.sellerReplyNotes ?: "") }
+    val hasUnsavedNotes = notesText != (inquiry.sellerReplyNotes ?: "")
+    val isGeneralEnquiry = inquiry.inventoryItemId.isNullOrBlank() && inquiry.sku.isNullOrBlank() && itemSummary == null
     val uriHandler = LocalUriHandler.current
     val coroutineScope = rememberCoroutineScope()
     val derivedDescription = remember(itemSummary) { itemSummary?.toDerivedDescription() }
-    val primaryTitle = inquiry.itemTitle ?: itemSummary?.title ?: derivedDescription ?: "Item Enquiry"
+    val primaryTitle = inquiry.itemTitle ?: itemSummary?.title ?: derivedDescription ?: if (isGeneralEnquiry) "General Storefront Enquiry" else "Item Enquiry"
 
     Column(
         modifier = Modifier
@@ -118,17 +131,17 @@ internal fun InquiryDetailPanel(
             itemSummary = itemSummary,
             primaryTitle = primaryTitle,
             derivedDescription = derivedDescription,
+            isGeneralEnquiry = isGeneralEnquiry,
             isReserved = isReserved,
             activeHold = activeHold,
             onInspectItem = onInspectItem,
+            onLoadImageBytes = onLoadImageBytes,
         )
 
         Spacer(modifier = Modifier.height(10.dp))
 
         InquiryMessageCard(
             inquiry = inquiry,
-            itemSummary = itemSummary,
-            primaryTitle = primaryTitle,
             onReplyViaEmail = {
                 val senderEmail = inquiry.senderEmail ?: return@InquiryMessageCard
                 coroutineScope.launch {
@@ -153,7 +166,10 @@ internal fun InquiryDetailPanel(
         Spacer(modifier = Modifier.height(10.dp))
 
         InquiryNotesAndActionsFooter(
+            inquiryStatus = inquiry.status,
+            isGeneralEnquiry = isGeneralEnquiry,
             notesText = notesText,
+            hasUnsavedNotes = hasUnsavedNotes,
             onNotesChange = { notesText = it },
             onSaveNotes = { onSaveNotes(notesText) },
             onUpdateStatus = onUpdateStatus,
@@ -176,10 +192,35 @@ private fun InquiryItemHeaderCard(
     itemSummary: WarehouseItemSummary?,
     primaryTitle: String,
     derivedDescription: String?,
+    isGeneralEnquiry: Boolean,
     isReserved: Boolean,
     activeHold: BackofficeReservation?,
     onInspectItem: () -> Unit,
+    onLoadImageBytes: (suspend (String) -> ByteArray?)?,
 ) {
+    val primaryHash = remember(itemSummary) {
+        itemSummary?.images?.firstOrNull { it.isPrimary }?.hash
+            ?: itemSummary?.images?.firstOrNull()?.hash
+    }
+    var thumbnailBitmap by remember(primaryHash) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(primaryHash, onLoadImageBytes) {
+        thumbnailBitmap = null
+        if (!primaryHash.isNullOrBlank() && onLoadImageBytes != null) {
+            val bytes = org.edranor.omnix.backoffice.util.runCatchingNonFatal(
+                "InquiryDetailPanel",
+                "Failed to load enquiry thumbnail $primaryHash",
+                null,
+            ) { onLoadImageBytes(primaryHash) }
+            if (bytes != null && bytes.isNotEmpty()) {
+                thumbnailBitmap = org.edranor.omnix.backoffice.util.runCatchingNonFatal(
+                    "InquiryDetailPanel",
+                    "Failed to decode enquiry thumbnail $primaryHash",
+                    null,
+                ) { bytes.decodeToImageBitmap() }
+            }
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -193,96 +234,128 @@ private fun InquiryItemHeaderCard(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(OmnixNavy),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Outlined.Sell, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+            val thumb = thumbnailBitmap
+            if (thumb != null) {
+                Image(
+                    bitmap = thumb,
+                    contentDescription = primaryTitle,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .border(1.dp, OmnixNavy.copy(alpha = 0.2f), RoundedCornerShape(6.dp)),
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(if (isGeneralEnquiry) 36.dp else 44.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(OmnixNavy),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (isGeneralEnquiry) Icons.Outlined.Email else Icons.Outlined.Sell,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = inquiry.sku ?: itemSummary?.sku ?: "SKU PENDING",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = OmnixNavy,
-                        )
-                        if (isReserved) {
-                            Spacer(modifier = Modifier.width(6.dp))
-                            StatusBadge(org.edranor.omnix.backoffice.storefront.domain.BackofficeListingStatus.RESERVED.name)
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        itemSummary?.askingPrice?.let { askingPrice ->
-                            Text(
-                                text = "Price: ${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(askingPrice)}",
-                                fontWeight = FontWeight.Bold,
-                                color = OmnixNavy,
-                                fontSize = 13.sp,
-                            )
-                        }
-                        if (itemSummary != null) {
-                            OutlinedButton(
-                                onClick = onInspectItem,
-                                shape = RoundedCornerShape(6.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                modifier = Modifier.height(24.dp),
-                            ) {
-                                Icon(Icons.Outlined.Info, contentDescription = "Inspect Item", modifier = Modifier.size(12.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Inspect", fontSize = 10.sp)
-                            }
-                        }
-                    }
-                }
-                Text(
-                    text = primaryTitle,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                if (!derivedDescription.isNullOrBlank() && derivedDescription != primaryTitle) {
+                if (isGeneralEnquiry) {
                     Text(
-                        text = derivedDescription,
+                        text = "General Storefront Enquiry",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = OmnixNavy,
+                    )
+                    Text(
+                        text = "Submitted via public contact form (no specific catalog item linked).",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Outlined.LocationOn,
-                            contentDescription = null,
-                            tint = OmnixNavy,
-                            modifier = Modifier.size(12.dp),
-                        )
-                        Spacer(modifier = Modifier.width(3.dp))
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = inquiry.sku ?: itemSummary?.sku ?: "SKU PENDING",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = OmnixNavy,
+                            )
+                            if (isReserved) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                StatusBadge(org.edranor.omnix.backoffice.storefront.domain.BackofficeListingStatus.RESERVED.name)
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            itemSummary?.askingPrice?.let { askingPrice ->
+                                Text(
+                                    text = "Price: ${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(askingPrice)}",
+                                    fontWeight = FontWeight.Bold,
+                                    color = OmnixNavy,
+                                    fontSize = 13.sp,
+                                )
+                            }
+                            if (itemSummary != null) {
+                                OutlinedButton(
+                                    onClick = onInspectItem,
+                                    shape = RoundedCornerShape(6.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.height(24.dp),
+                                ) {
+                                    Icon(Icons.Outlined.Info, contentDescription = "Inspect Item", modifier = Modifier.size(12.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Inspect", fontSize = 10.sp)
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        text = primaryTitle,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (!derivedDescription.isNullOrBlank() && derivedDescription != primaryTitle) {
                         Text(
-                            text = "Storage: ${itemSummary?.storageLocation?.takeIf { it.isNotBlank() } ?: "Not Specified"}",
+                            text = derivedDescription,
                             fontSize = 11.sp,
-                            color = OmnixNavy,
-                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    if (activeHold != null) {
-                        Text(
-                            text = "Held for ${activeHold.buyerName} (Expires ${activeHold.holdExpiresAt.take(10)})",
-                            fontSize = 11.sp,
-                            color = OmnixColors.Warning,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Outlined.LocationOn,
+                                contentDescription = null,
+                                tint = OmnixNavy,
+                                modifier = Modifier.size(12.dp),
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = "Storage: ${itemSummary?.storageLocation?.takeIf { it.isNotBlank() } ?: "Not Specified"}",
+                                fontSize = 11.sp,
+                                color = OmnixNavy,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                        if (activeHold != null) {
+                            Text(
+                                text = "Held for ${activeHold.buyerName} (Expires ${activeHold.holdExpiresAt.take(10)})",
+                                fontSize = 11.sp,
+                                color = OmnixColors.Warning,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
                     }
                 }
             }
@@ -293,11 +366,17 @@ private fun InquiryItemHeaderCard(
 @Composable
 private fun InquiryMessageCard(
     inquiry: BackofficeInquiry,
-    itemSummary: WarehouseItemSummary?,
-    primaryTitle: String,
     onReplyViaEmail: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var copiedEmail by remember(inquiry.inquiryId) { mutableStateOf(false) }
+    LaunchedEffect(copiedEmail) {
+        if (copiedEmail) {
+            delay(2000L)
+            copiedEmail = false
+        }
+    }
+
     Card(
         modifier = modifier,
         shape = RoundedCornerShape(8.dp),
@@ -313,17 +392,39 @@ private fun InquiryMessageCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                SelectionContainer(modifier = Modifier.weight(1f, fill = false)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(text = inquiry.senderName, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        if (!inquiry.senderEmail.isNullOrBlank()) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "<${inquiry.senderEmail}>",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.outline,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f, fill = false),
+                ) {
+                    SelectionContainer {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(text = inquiry.senderName, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            if (!inquiry.senderEmail.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "<${inquiry.senderEmail}>",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.outline,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                    if (!inquiry.senderEmail.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        IconButton(
+                            onClick = {
+                                copyTextToClipboard(inquiry.senderEmail.orEmpty())
+                                copiedEmail = true
+                            },
+                            modifier = Modifier.size(22.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (copiedEmail) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                                contentDescription = if (copiedEmail) "Email copied" else "Copy buyer email",
+                                tint = if (copiedEmail) OmnixColors.Success else MaterialTheme.colorScheme.outline,
+                                modifier = Modifier.size(13.dp),
                             )
                         }
                     }
@@ -342,7 +443,7 @@ private fun InquiryMessageCard(
                         }
                     }
                     Text(
-                        text = inquiry.receivedAt.take(19).replace('T', ' '),
+                        text = inquiry.receivedAt.take(16).replace('T', ' '),
                         fontSize = 10.sp,
                         color = MaterialTheme.colorScheme.outline,
                     )
@@ -374,7 +475,10 @@ private fun InquiryMessageCard(
 
 @Composable
 private fun InquiryNotesAndActionsFooter(
+    inquiryStatus: String,
+    isGeneralEnquiry: Boolean,
     notesText: String,
+    hasUnsavedNotes: Boolean,
     onNotesChange: (String) -> Unit,
     onSaveNotes: () -> Unit,
     onUpdateStatus: (String) -> Unit,
@@ -388,19 +492,45 @@ private fun InquiryNotesAndActionsFooter(
     onViewHoldInTab: () -> Unit,
     onConvertToReservation: () -> Unit,
 ) {
+    val isAlreadyReplied = inquiryStatus.equals(InquiryStatus.REPLIED.name, ignoreCase = true)
+    val isAlreadyClosed = inquiryStatus.equals("CLOSED", ignoreCase = true)
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text = "Internal Notes & Dispatch Directives", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-        OutlinedButton(
-            onClick = onSaveNotes,
-            shape = RoundedCornerShape(6.dp),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-            modifier = Modifier.height(26.dp),
-        ) {
-            Text("Save Notes", fontSize = 11.sp)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(text = "Internal Notes & Dispatch Directives", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+            if (hasUnsavedNotes) {
+                Text(
+                    text = "Unsaved",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = OmnixColors.Warning,
+                )
+            }
+        }
+        if (hasUnsavedNotes) {
+            Button(
+                onClick = onSaveNotes,
+                shape = RoundedCornerShape(6.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                modifier = Modifier.height(26.dp),
+            ) {
+                Text("Save Notes", fontSize = 11.sp)
+            }
+        } else {
+            OutlinedButton(
+                onClick = onSaveNotes,
+                enabled = false,
+                shape = RoundedCornerShape(6.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                modifier = Modifier.height(26.dp),
+            ) {
+                Text("Saved", fontSize = 11.sp)
+            }
         }
     }
     Spacer(modifier = Modifier.height(4.dp))
@@ -424,22 +554,24 @@ private fun InquiryNotesAndActionsFooter(
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             OutlinedButton(
-                onClick = { onUpdateStatus(org.edranor.omnix.backoffice.storefront.domain.InquiryStatus.REPLIED.name) },
+                onClick = { onUpdateStatus(InquiryStatus.REPLIED.name) },
+                enabled = !isAlreadyReplied,
                 shape = RoundedCornerShape(6.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
             ) {
                 Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(14.dp))
                 Spacer(modifier = Modifier.width(4.dp))
-                Text("Mark Replied", fontSize = 11.sp)
+                Text(if (isAlreadyReplied) "Replied" else "Mark Replied", fontSize = 11.sp)
             }
             OutlinedButton(
                 onClick = { onUpdateStatus("CLOSED") },
+                enabled = !isAlreadyClosed,
                 shape = RoundedCornerShape(6.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
             ) {
                 Icon(Icons.Outlined.Archive, contentDescription = null, modifier = Modifier.size(14.dp))
                 Spacer(modifier = Modifier.width(4.dp))
-                Text("Close", fontSize = 11.sp)
+                Text(if (isAlreadyClosed) "Closed" else "Close", fontSize = 11.sp)
             }
         }
 
@@ -475,24 +607,26 @@ private fun InquiryNotesAndActionsFooter(
                 }
             }
 
-            Button(
-                onClick = onConvertToReservation,
-                enabled = !isReserved,
-                shape = RoundedCornerShape(6.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = OmnixNavy,
-                    disabledContainerColor = OmnixColors.Warning.copy(alpha = 0.15f),
-                    disabledContentColor = OmnixColors.Warning,
-                ),
-            ) {
-                Icon(
-                    if (isReserved) Icons.Outlined.HourglassBottom else Icons.Outlined.HourglassTop,
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(if (isReserved) "On Hold" else "Hold", fontSize = 11.sp)
+            if (!isGeneralEnquiry || isReserved) {
+                Button(
+                    onClick = onConvertToReservation,
+                    enabled = !isReserved,
+                    shape = RoundedCornerShape(6.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = OmnixNavy,
+                        disabledContainerColor = OmnixColors.Warning.copy(alpha = 0.15f),
+                        disabledContentColor = OmnixColors.Warning,
+                    ),
+                ) {
+                    Icon(
+                        if (isReserved) Icons.Outlined.HourglassBottom else Icons.Outlined.HourglassTop,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (isReserved) "On Hold" else "Hold", fontSize = 11.sp)
+                }
             }
         }
     }

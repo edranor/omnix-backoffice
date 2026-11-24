@@ -37,6 +37,7 @@ import org.edranor.omnix.backoffice.storefront.domain.ShippingRateConfig
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateOption
 import org.edranor.omnix.backoffice.storefront.domain.SmtpServerConfig
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontAboutPage
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontAnnouncementBanner
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontBranding
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontConfigPayload
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontContactPage
@@ -98,6 +99,15 @@ class StorefrontCmsViewModel(
             )
         }
     }
+
+    fun updateAnnouncement(
+        enabled: Boolean? = null,
+        message: String? = null,
+        style: String? = null,
+        linkLabel: String? = null,
+        linkUrl: String? = null,
+        expiresAt: String? = null,
+    ) = _uiState.update { it.withAnnouncement(enabled, message, style, linkLabel, linkUrl, expiresAt) }
 
     fun updateAboutPage(headline: String? = null, markdown: String? = null) {
         _uiState.update { current ->
@@ -414,6 +424,13 @@ class StorefrontCmsViewModel(
                 locationSummary = remote.contactPage.locationSummary ?: "",
                 enableInquiryForm = remote.contactPage.enableGeneralInquiryForm,
                 priceBands = remote.priceBands ?: current.priceBands,
+            ).withAnnouncement(
+                enabled = remote.announcement?.enabled,
+                message = remote.announcement?.message,
+                style = remote.announcement?.style,
+                linkLabel = remote.announcement?.linkLabel,
+                linkUrl = remote.announcement?.linkUrl,
+                expiresAt = remote.announcement?.expiresAt,
             )
         }
     }
@@ -520,6 +537,7 @@ class StorefrontCmsViewModel(
                 from = state.smtpFrom.ifBlank { null },
             ),
             emailTemplates = preservedEmailTemplates,
+            announcement = state.toAnnouncementBanner(),
         )
     }
 
