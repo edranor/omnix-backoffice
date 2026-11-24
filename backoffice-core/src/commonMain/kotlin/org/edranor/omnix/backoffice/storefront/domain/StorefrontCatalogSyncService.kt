@@ -682,6 +682,7 @@ class StorefrontCatalogSyncService(
         isStopped = isStopped,
         updateProgress = updateProgress,
         resolveHumanItemLabel = resolveHumanItemLabel,
+        onBatchPublished = { syncGeneration.update { it + 1L } },
     )
 
     suspend fun propagateWarehouseRevisions(

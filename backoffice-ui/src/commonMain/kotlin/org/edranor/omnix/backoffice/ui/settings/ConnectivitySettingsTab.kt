@@ -279,6 +279,7 @@ internal fun WarehouseDatabaseSection(
     dbPathText: String,
     filePicker: PlatformFilePicker?,
     onDbPathChange: (String) -> Unit,
+    onDbPathPicked: (String) -> Unit = onDbPathChange,
 ) {
     Text(text = "Omnix Database", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
     Spacer(modifier = Modifier.height(4.dp))
@@ -305,7 +306,7 @@ internal fun WarehouseDatabaseSection(
         if (filePicker != null) {
             Spacer(modifier = Modifier.width(Dimens.spacingSmall))
             OutlinedButton(
-                onClick = { filePicker.pickDatabaseFile("Select Omnix Database", dbPathText)?.let(onDbPathChange) },
+                onClick = { filePicker.pickDatabaseFile("Select Omnix Database", dbPathText)?.let(onDbPathPicked) },
                 modifier = Modifier.height(54.dp),
             ) {
                 Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -315,7 +316,7 @@ internal fun WarehouseDatabaseSection(
 
             Spacer(modifier = Modifier.width(Dimens.spacingSmall))
             OutlinedButton(
-                onClick = { filePicker.pickDatabaseFolder("Select Omnix Databases Folder", dbPathText)?.let(onDbPathChange) },
+                onClick = { filePicker.pickDatabaseFolder("Select Omnix Databases Folder", dbPathText)?.let(onDbPathPicked) },
                 modifier = Modifier.height(54.dp),
             ) {
                 Icon(Icons.Outlined.Folder, contentDescription = null, modifier = Modifier.size(18.dp))

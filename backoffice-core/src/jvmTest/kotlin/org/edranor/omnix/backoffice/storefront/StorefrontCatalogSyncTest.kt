@@ -633,4 +633,42 @@ class StorefrontCatalogSyncTest : StorefrontSyncOrchestratorTestBase() {
         assertEquals(55.0, saved.asking_price)
         assertEquals(null, repository.getListing("inv_other_2"))
     }
+
+    @Test
+    fun testFailedBatchPublishDoesNotBurnSkuSequenceOnNextCycle() = runTest {
+        val baseUrl = "http://127.0.0.1:$port"
+        val token = "test_token"
+        enableBatchPublishEndpoint = true
+
+        fakeWarehouse.items["inv_seq_1"] = WarehouseItemSummary(
+            inventoryItemId = "inv_seq_1",
+            title = "1901 Sovereign",
+            categoryCode = "COIN",
+            status = "FOR_SALE",
+            askingPrice = 410.0,
+            images = listOf(WarehouseImageInfo(hash = "hash_seq_1", isPrimary = true)),
+        )
+        fakeWarehouse.items["inv_seq_2"] = WarehouseItemSummary(
+            inventoryItemId = "inv_seq_2",
+            title = "1902 Sovereign",
+            categoryCode = "COIN",
+            status = "FOR_SALE",
+            askingPrice = 420.0,
+            images = listOf(WarehouseImageInfo(hash = "hash_seq_2", isPrimary = true)),
+        )
+
+        // First cycle: both initial attempt and retry fail -> aborts without persisting
+        remainingPublishConnectivityFailures = 2
+        val genBefore = orchestrator.syncGeneration.value
+        val firstRun = orchestrator.catalogSyncService.publishStagedWarehouseItems(baseUrl, token).getOrThrow()
+        assertEquals(0, firstRun)
+        assertEquals(genBefore, orchestrator.syncGeneration.value)
+
+        // Second cycle: succeeds and reuses COIN-10001 / COIN-10002 (no burned sequence numbers) and bumps syncGeneration
+        val secondRun = orchestrator.catalogSyncService.publishStagedWarehouseItems(baseUrl, token).getOrThrow()
+        assertEquals(2, secondRun)
+        assertTrue(orchestrator.syncGeneration.value > genBefore)
+        assertEquals("COIN-10001", repository.getListing("inv_seq_1")?.sku)
+        assertEquals("COIN-10002", repository.getListing("inv_seq_2")?.sku)
+    }
 }

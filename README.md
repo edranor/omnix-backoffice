@@ -1,5 +1,8 @@
 # Omnix BackOffice (`omnix-backoffice`)
 
+> **Looking for how to use the app?** Start with the plain-English **[User Guide](docs/USER_GUIDE.md)** for setup, day-to-day workflows, backups, and troubleshooting.  
+> The rest of this `README.md` covers technical architecture, security internals, and developer build instructions.
+
 **Commercial Operations, Immutable SKU Authority, Fulfillment, Accounting & Storefront CMS Desk for the Omnix Ecosystem**
 
 `omnix-backoffice` is a Kotlin & Compose Multiplatform desktop application—with an optional standalone headless daemon (`:backoffice-daemon`) and remote thin-client mode (`--remote-url`)—that bridges the offline **Omnix Desktop** SQLite catalog (`~/Documents/Omnix/Data/Databases`) with the public **Omnix Storefront** (`omnix-storefront`) and **Omnix Pulse** mobile monitor (`omnix-pulse`).

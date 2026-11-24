@@ -191,7 +191,8 @@ internal fun BackupsAndDataTab(
                             state = connectivityState,
                             dbPathText = dbPathText,
                             filePicker = filePicker,
-                            onDbPathChange = {
+                            onDbPathChange = { dbPathText = it },
+                            onDbPathPicked = {
                                 dbPathText = it
                                 viewModel.validateAndSetDbPath(it, onChanged = onResetComplete)
                             },

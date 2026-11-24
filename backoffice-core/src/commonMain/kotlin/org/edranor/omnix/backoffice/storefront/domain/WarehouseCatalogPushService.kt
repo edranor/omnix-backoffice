@@ -21,6 +21,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
+import org.edranor.omnix.backoffice.platform.PlatformCollections
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.SaveListingParams
 import org.edranor.omnix.backoffice.util.runCatchingNonFatal
@@ -36,8 +37,10 @@ internal class WarehouseCatalogPushService(
     private val isStopped: () -> Boolean,
     private val updateProgress: (String, String, Int, Int) -> Unit,
     private val resolveHumanItemLabel: suspend (String?, String?, String?) -> String,
+    private val onBatchPublished: () -> Unit = {},
     private val transientRetryDelayMs: Long = 500L,
 ) {
+    private val pendingSkuByItemId = PlatformCollections.createConcurrentMap<String, String>()
     suspend fun propagateWarehouseRevisions(
         baseUrl: String,
         token: String,
@@ -368,8 +371,9 @@ internal class WarehouseCatalogPushService(
             categoryCode = item.categoryCode,
             categoryName = item.categoryName,
             existingListing = existingListing,
-            candidateSku = item.sku,
+            candidateSku = item.sku ?: pendingSkuByItemId[item.inventoryItemId],
         )
+        pendingSkuByItemId[item.inventoryItemId] = assignedSku
         val resolvedChannel = ChannelPolicy.resolveForItem(item).effectiveChannel
         val payload = StorefrontPayloadBuilder.buildListingPayload(
             item = item,
@@ -553,6 +557,13 @@ internal class WarehouseCatalogPushService(
             }
         }
 
+        for (itemId in publishedItemIds) {
+            pendingSkuByItemId.remove(itemId)
+        }
+        if (publishedItemIds.isNotEmpty()) {
+            onBatchPublished()
+        }
+
         return StagedBatchOutcome(handled = true, publishedCount = publishedItemIds.size, aborted = false)
     }
 
@@ -617,7 +628,10 @@ internal class WarehouseCatalogPushService(
                 }
             }
             when (outcome) {
-                is ListingPublishOutcome.Published -> publishedCount++
+                is ListingPublishOutcome.Published -> {
+                    pendingSkuByItemId.remove(item.inventoryItemId)
+                    publishedCount++
+                }
                 is ListingPublishOutcome.ValidationFailed -> continue
                 is ListingPublishOutcome.RemoteRejected -> {
                     if (outcome.isConnectivityFailure) {

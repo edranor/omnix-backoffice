@@ -22,7 +22,7 @@ import org.edranor.omnix.backoffice.storefront.domain.ShippingRateConfig
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateOption
 
 data class StorefrontCmsUiState(
-    val selectedTab: Int = 0, // 0 = Branding, 1 = Pages (Markdown), 2 = Price Bands
+    val selectedTab: Int = 0, // 0 = Branding, 1 = Payments, 2 = Email, 3 = Content Pages, 4 = Price Bands
     val selectedPageTab: Int = 0, // 0 = About Us, 1 = Terms, 2 = Contact
 
     // Branding

@@ -14,8 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Build
@@ -134,101 +132,6 @@ internal fun SyncCheckSection(
                         issue = issue,
                         onResolve = { action -> viewModel.resolveAuditIssue(issue, action) },
                     )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun DriftAuditorTab(
-    viewModel: SettingsViewModel,
-) {
-    val state by viewModel.driftAndArchiveState.collectAsState()
-    Card(
-        modifier = Modifier.fillMaxSize(),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(Dimens.paddingLarge),
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = "Sync Check",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = OmnixNavy,
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Cross-references live Storefront listings against your Omnix database to detect price discrepancies, unlinked items, and reservation conflicts.",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedButton(
-                    onClick = { viewModel.reconcileCatalog() },
-                    enabled = !state.isAuditing,
-                ) {
-                    Icon(Icons.Outlined.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Reconcile Catalog")
-                }
-
-                Button(
-                    onClick = { viewModel.runDriftAudit() },
-                    enabled = !state.isAuditing,
-                    colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
-                ) {
-                    if (state.isAuditing) {
-                        CircularProgressIndicator(color = Color.White, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Spacer(modifier = Modifier.width(8.dp))
-                    } else {
-                        Icon(Icons.Outlined.CloudDone, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                    }
-                    Text("Run Sync Check")
-                }
-            }
-
-            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-            HorizontalDivider()
-            Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-
-            if (state.auditIssues.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = OmnixColors.Success, modifier = Modifier.size(48.dp))
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = if (state.isAuditing) "Comparing storefront with local database..." else "No discrepancies detected. Catalog is fully synchronized.",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            } else {
-                LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    items(state.auditIssues) { issue ->
-                        AuditIssueCard(
-                            issue = issue,
-                            onResolve = { action -> viewModel.resolveAuditIssue(issue, action) },
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                    }
                 }
             }
         }
