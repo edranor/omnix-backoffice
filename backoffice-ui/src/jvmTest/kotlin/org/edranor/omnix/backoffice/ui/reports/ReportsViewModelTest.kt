@@ -598,5 +598,116 @@ class ReportsViewModelTest {
         assertTrue(vm.uiState.value.hasCustomizedColumns)
         vm.selectTemplate(ReportTemplateId.COLLECTOR_SALES_PROFIT)
         assertFalse(vm.uiState.value.hasCustomizedColumns)
+
+        // 9. Collection Performance template & Country / Value Band / Monthly breakdowns
+        vm.selectTemplate(ReportTemplateId.COLLECTION_PERFORMANCE)
+        assertEquals(9, vm.uiState.value.visibleColumns.size)
+        assertTrue(ReportColumn.COUNTRY in vm.uiState.value.visibleColumns)
+        assertFalse(ReportColumn.ORDER_NUMBER in vm.uiState.value.visibleColumns)
+
+        val countries = vm.uiState.value.countryBreakdown
+        assertTrue(countries.isNotEmpty())
+        assertEquals(2, countries.sumOf { it.itemCount })
+
+        val valueBands = vm.uiState.value.valueBandBreakdown
+        assertEquals(listOf("25_TO_99", "100_TO_249"), valueBands.map { it.bandId })
+        assertEquals("£25–£99", valueBands[0].formatLabel("£"))
+        assertEquals("£100–£249", valueBands[1].formatLabel("£"))
+        assertEquals(50.0, valueBands[0].itemSharePercent, 0.1)
+        assertEquals(80.0, valueBands[1].revenueSharePercent, 0.1)
+
+        val months = vm.uiState.value.monthlyBreakdown
+        assertEquals(listOf("2026-04"), months.map { it.monthKey })
+        assertEquals(2, months.single().itemCount)
+        assertEquals(250.0, months.single().netSales, 0.01)
+    }
+
+    @Test
+    fun testCountryResolvesFromListingPayloadBySkuWhenWarehouseItemMissing() = runTest {
+        repository.clearAllStorefrontRecords()
+        repository.setSetting("storefront_url", "")
+        repository.setSetting("storefront_token", "")
+        repository.saveListing(
+            org.edranor.omnix.backoffice.storefront.data.SaveListingParams(
+                inventoryItemId = "db_coins::legacy_99",
+                storefrontListingId = "lst_99",
+                sku = "COIN-999",
+                listingStatus = "SOLD",
+                askingPrice = 85.0,
+                payloadJson = """{"inventoryItemId":"db_coins::legacy_99","targetChannel":"DIRECT","pricing":{"askingPrice":85.0,"currency":"GBP"},"item":{"title":"1911 Sovereign","categoryCode":"COINS","countryName":"Great Britain","sku":"COIN-999"}}""",
+            ),
+        )
+        repository.upsertStorefrontOrders(
+            listOf(
+                org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto(
+                    id = "ord_sku_fallback",
+                    orderNumber = "ORD-SKU-999",
+                    customerId = "cust_99",
+                    customerEmail = "collector@example.com",
+                    customerName = "Collector",
+                    status = "PAID",
+                    paymentMethod = "STRIPE",
+                    subtotalAmount = 85.0,
+                    shippingOptionId = "std",
+                    shippingLabel = "Tracked",
+                    shippingAmount = 0.0,
+                    totalAmount = 85.0,
+                    currency = "GBP",
+                    createdAt = "2026-11-20T10:00:00Z",
+                    updatedAt = "2026-11-20T10:00:00Z",
+                    items = listOf(
+                        org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto(
+                            id = "oi_99",
+                            orderId = "ord_sku_fallback",
+                            inventoryItemId = "", // Blank ID as seen on archived/legacy orders
+                            sku = "COIN-999",
+                            title = "1911 Sovereign",
+                            price = 85.0,
+                            currency = "GBP",
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        val vm = ReportsViewModel(
+            repository = repository,
+            warehouseGateway = fakeWarehouse,
+            apiClient = apiClient,
+            documentPrinter = null,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+        )
+        val row = vm.uiState.value.filteredLineItems.single()
+        assertEquals("Great Britain", row.countryName)
+        assertEquals("Coins", row.categoryName)
+        assertEquals("Great Britain", vm.uiState.value.countryBreakdown.single().countryName)
+    }
+
+    @Test
+    fun testCountryResolvesFromArchivedTitleEvenWithoutWarehouseOrListing() {
+        assertEquals(
+            "Armenia",
+            ReportCountryResolver.resolve(
+                whCountry = null,
+                whDetails = null,
+                payloadCountry = null,
+                payloadAttributes = null,
+                payloadCountryCode = null,
+                title = "ARMENIA TEN DRAM 1994 FINE PLUS",
+                knownWarehouseCountries = emptyList(),
+            ),
+        )
+        assertEquals(
+            "Great Britain",
+            ReportCountryResolver.resolve(null, null, null, null, null, "1902 UK Victoria Crown", emptyList()),
+        )
+        assertEquals(
+            "United States",
+            ReportCountryResolver.resolve(null, null, null, null, null, "USA 1921 Morgan Dollar", emptyList()),
+        )
+        assertEquals(
+            "British India",
+            ReportCountryResolver.resolve(null, null, null, null, null, "BRITISH INDIA 1918 ONE RUPEE", emptyList()),
+        )
     }
 }

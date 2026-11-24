@@ -115,6 +115,31 @@ enum class ReportTemplateId(
             ReportColumn.POSTAGE,
         ),
     ),
+    COLLECTION_PERFORMANCE(
+        title = "Collection Performance & Margin (Analysis)",
+        shortTitle = "Performance & Margin",
+        badgeLabel = "Analysis • 9 cols",
+        description = "Focused 1-of-1 specimen analysis: country, category, SKU, cost basis, sale price, gross profit, and margin % without order/postage clutter.",
+        defaultColumns = listOf(
+            ReportColumn.DATE,
+            ReportColumn.COUNTRY,
+            ReportColumn.CATEGORY,
+            ReportColumn.SKU,
+            ReportColumn.ITEM_TITLE,
+            ReportColumn.PURCHASE_COST,
+            ReportColumn.SALE_PRICE,
+            ReportColumn.GROSS_PROFIT,
+            ReportColumn.MARGIN_PERCENT,
+        ),
+    ),
+}
+
+enum class ReportBreakdownTab(val label: String) {
+    COUNTRY("By Country"),
+    CATEGORY("By Category"),
+    VALUE_BAND("By Value"),
+    MONTHLY("By Month"),
+    CHANNEL("By Channel"),
 }
 
 data class SalesReportLineItem(
@@ -176,4 +201,40 @@ data class CategoryBreakdownRow(
     val netSales: Double,
     val cogs: Double,
     val grossProfit: Double,
+    val itemSharePercent: Double = 0.0,
+    val averagePrice: Double = 0.0,
+)
+
+data class CountryBreakdownRow(
+    val countryName: String,
+    val itemCount: Int,
+    val itemSharePercent: Double,
+    val netSales: Double,
+    val averagePrice: Double,
+    val grossProfit: Double,
+)
+
+data class ValueBandBreakdownRow(
+    val bandId: String,
+    val itemCount: Int,
+    val itemSharePercent: Double,
+    val netSales: Double,
+    val revenueSharePercent: Double,
+    val grossProfit: Double,
+) {
+    fun formatLabel(sym: String): String = when (bandId) {
+        "UNDER_25" -> "Under ${sym}25"
+        "25_TO_99" -> "${sym}25–${sym}99"
+        "100_TO_249" -> "${sym}100–${sym}249"
+        "250_TO_499" -> "${sym}250–${sym}499"
+        else -> "${sym}500+"
+    }
+}
+
+data class MonthlyBreakdownRow(
+    val monthKey: String,
+    val itemCount: Int,
+    val netSales: Double,
+    val grossProfit: Double,
+    val revenueSharePercent: Double,
 )

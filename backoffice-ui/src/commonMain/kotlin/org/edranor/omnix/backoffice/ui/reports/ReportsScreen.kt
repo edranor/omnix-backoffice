@@ -745,15 +745,16 @@ private fun CollapsibleBreakdownSection(
     expanded: Boolean,
     onToggleExpanded: () -> Unit,
 ) {
-    val topChannel = state.channelBreakdown.firstOrNull()
-    val topCategory = state.categoryBreakdown.firstOrNull()
+    var selectedTab by remember { mutableStateOf(ReportBreakdownTab.COUNTRY) }
+    val topCountry = state.countryBreakdown.firstOrNull()
+    val topValueBand = state.valueBandBreakdown.maxByOrNull { it.itemCount }
     val summaryPreview = buildString {
-        if (topChannel != null) {
-            append("Top channel: ${topChannel.channel} (${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatPercent(topChannel.sharePercent, decimals = 0)})")
+        if (topCountry != null) {
+            append("Top country: ${topCountry.countryName} (${topCountry.itemCount} • ${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatPercent(topCountry.itemSharePercent, decimals = 0)})")
         }
-        if (topCategory != null) {
+        if (topValueBand != null) {
             if (isNotEmpty()) append("  •  ")
-            append("Top category: ${topCategory.categoryName} ($sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(topCategory.netSales)})")
+            append("Most popular value: ${topValueBand.formatLabel(sym)} (${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatPercent(topValueBand.itemSharePercent, decimals = 0)})")
         }
     }
 
@@ -774,7 +775,7 @@ private fun CollapsibleBreakdownSection(
                 modifier = Modifier.weight(1f),
             ) {
                 Text(
-                    text = "Channel & Category Breakdown",
+                    text = "Sales Popularity & Breakdown",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = OmnixNavy,
@@ -806,87 +807,184 @@ private fun CollapsibleBreakdownSection(
         }
         if (expanded) {
             Spacer(modifier = Modifier.height(8.dp))
-            ReportsBreakdownStrip(state = state, sym = sym)
+            ReportsAnalyticsPanel(
+                state = state,
+                sym = sym,
+                selectedTab = selectedTab,
+                onSelectTab = { selectedTab = it },
+            )
         }
     }
 }
 
 @Composable
-private fun ReportsBreakdownStrip(
+private fun ReportsAnalyticsPanel(
     state: ReportsUiState,
     sym: String,
+    selectedTab: ReportBreakdownTab,
+    onSelectTab: (ReportBreakdownTab) -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                ReportBreakdownTab.entries.forEach { tab ->
+                    val isSel = tab == selectedTab
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (isSel) OmnixNavy else Color.Transparent)
+                            .clickable { onSelectTab(tab) }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    ) {
+                        Text(
+                            text = tab.label,
+                            fontSize = 11.sp,
+                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            when (selectedTab) {
+                ReportBreakdownTab.COUNTRY -> {
+                    val rows = state.countryBreakdown
+                    rows.take(6).forEach { row ->
+                        AnalyticsBarRow(
+                            label = row.countryName,
+                            countSummary = "${row.itemCount} item(s) (${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatPercent(row.itemSharePercent, decimals = 0)})",
+                            shareFraction = (row.itemSharePercent / 100.0).toFloat(),
+                            metricsText = "Sales: $sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(row.netSales)} • Avg: $sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(row.averagePrice)} • Profit: $sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(row.grossProfit)}",
+                            isProfitPositive = row.grossProfit >= 0.0,
+                        )
+                    }
+                    if (rows.size > 6) {
+                        Text("+${rows.size - 6} more country(ies)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                ReportBreakdownTab.CATEGORY -> {
+                    val rows = state.categoryBreakdown
+                    rows.take(6).forEach { row ->
+                        AnalyticsBarRow(
+                            label = row.categoryName,
+                            countSummary = "${row.itemCount} item(s) (${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatPercent(row.itemSharePercent, decimals = 0)})",
+                            shareFraction = (row.itemSharePercent / 100.0).toFloat(),
+                            metricsText = "Sales: $sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(row.netSales)} • Avg: $sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(row.averagePrice)} • Profit: $sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(row.grossProfit)}",
+                            isProfitPositive = row.grossProfit >= 0.0,
+                        )
+                    }
+                    if (rows.size > 6) {
+                        Text("+${rows.size - 6} more category(ies)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                ReportBreakdownTab.VALUE_BAND -> {
+                    state.valueBandBreakdown.forEach { row ->
+                        AnalyticsBarRow(
+                            label = row.formatLabel(sym),
+                            countSummary = "${row.itemCount} item(s) (${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatPercent(row.itemSharePercent, decimals = 0)})",
+                            shareFraction = (row.itemSharePercent / 100.0).toFloat(),
+                            metricsText = "Sales: $sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(row.netSales)} (${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatPercent(row.revenueSharePercent, decimals = 0)} rev) • Profit: $sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(row.grossProfit)}",
+                            isProfitPositive = row.grossProfit >= 0.0,
+                        )
+                    }
+                }
+                ReportBreakdownTab.MONTHLY -> {
+                    val rows = state.monthlyBreakdown
+                    val maxMonthSales = rows.maxOfOrNull { it.netSales }?.coerceAtLeast(1.0) ?: 1.0
+                    rows.take(6).forEach { row ->
+                        AnalyticsBarRow(
+                            label = row.monthKey,
+                            countSummary = "${row.itemCount} item(s)",
+                            shareFraction = (row.netSales / maxMonthSales).toFloat(),
+                            metricsText = "Sales: $sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(row.netSales)} • Profit: $sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(row.grossProfit)}",
+                            isProfitPositive = row.grossProfit >= 0.0,
+                        )
+                    }
+                    if (rows.size > 6) {
+                        Text("+${rows.size - 6} earlier month(s)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                ReportBreakdownTab.CHANNEL -> {
+                    state.channelBreakdown.take(6).forEach { row ->
+                        AnalyticsBarRow(
+                            label = row.channel,
+                            countSummary = "${row.orderCount} ord / ${row.itemCount} item(s)",
+                            shareFraction = (row.sharePercent / 100.0).toFloat(),
+                            metricsText = "Sales: $sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(row.netSales)} (${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatPercent(row.sharePercent, decimals = 0)}) • Profit: $sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(row.grossProfit)}",
+                            isProfitPositive = row.grossProfit >= 0.0,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnalyticsBarRow(
+    label: String,
+    countSummary: String,
+    shareFraction: Float,
+    metricsText: String,
+    isProfitPositive: Boolean,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Card(
-            modifier = Modifier.weight(1f),
-            shape = RoundedCornerShape(10.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = OmnixNavy,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.width(135.dp),
+        )
+        Text(
+            text = countSummary,
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            modifier = Modifier.width(125.dp),
+        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(8.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(OmnixColors.SurfaceMuted),
         ) {
-            Column(modifier = Modifier.padding(12.dp)) {
-                Text("Sales by Channel", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = OmnixNavy)
-                Spacer(modifier = Modifier.height(6.dp))
-                state.channelBreakdown.take(4).forEach { ch ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text("${ch.channel} (${ch.orderCount} ord / ${ch.itemCount} items)", fontSize = 12.sp)
-                        Text(
-                            "$sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(ch.netSales)} (${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatPercent(ch.sharePercent, decimals = 0)})",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = OmnixNavy,
-                        )
-                    }
-                }
-                if (state.channelBreakdown.size > 4) {
-                    Text(
-                        text = "+${state.channelBreakdown.size - 4} more channel(s)",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
-                }
-            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(shareFraction.coerceIn(0.03f, 1f))
+                    .height(8.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(if (isProfitPositive) OmnixBlue.copy(alpha = 0.65f) else OmnixColors.Error.copy(alpha = 0.65f)),
+            )
         }
-
-        Card(
-            modifier = Modifier.weight(1f),
-            shape = RoundedCornerShape(10.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        ) {
-            Column(modifier = Modifier.padding(12.dp)) {
-                Text("Sales by Category", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = OmnixNavy)
-                Spacer(modifier = Modifier.height(6.dp))
-                state.categoryBreakdown.take(4).forEach { cat ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text("${cat.categoryName} (${cat.itemCount} items)", fontSize = 12.sp)
-                        Text(
-                            "Sales: $sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(cat.netSales)} • Profit: $sym${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(cat.grossProfit)}",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = OmnixNavy,
-                        )
-                    }
-                }
-                if (state.categoryBreakdown.size > 4) {
-                    Text(
-                        text = "+${state.categoryBreakdown.size - 4} more category(ies)",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
-                }
-            }
-        }
+        Text(
+            text = metricsText,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = OmnixNavy,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.width(290.dp),
+        )
     }
 }
 

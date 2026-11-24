@@ -56,6 +56,9 @@ data class ReportsUiState(
     val summary: SalesReportSummary = SalesReportSummary(),
     val channelBreakdown: List<ChannelBreakdownRow> = emptyList(),
     val categoryBreakdown: List<CategoryBreakdownRow> = emptyList(),
+    val countryBreakdown: List<CountryBreakdownRow> = emptyList(),
+    val valueBandBreakdown: List<ValueBandBreakdownRow> = emptyList(),
+    val monthlyBreakdown: List<MonthlyBreakdownRow> = emptyList(),
     val availableCurrencies: List<String> = listOf("GBP"),
     val selectedCurrency: String? = null,
     val storeName: String = "Omnix BackOffice",
@@ -246,10 +249,32 @@ class ReportsViewModel(
     )
 
     private suspend fun buildEnrichedLineItems(orders: List<StorefrontOrderDto>): List<SalesReportLineItem> {
-        val allItemIds = orders
-            .flatMap { ord -> ord.items.map { it.inventoryItemId } }
-            .filter { it.isNotBlank() }
-            .distinct()
+        val allListings = org.edranor.omnix.backoffice.util.runCatchingNonFatal(
+            "ReportsViewModel",
+            "Failed to load listings for report enrichment",
+            emptyList(),
+        ) {
+            engine.getAllListings()
+        }
+        val listingsById = allListings.associateBy { it.inventoryItemId }
+        val listingsByStorefrontId = allListings
+            .mapNotNull { l -> l.storefrontListingId?.takeIf { it.isNotBlank() }?.let { it to l } }
+            .toMap()
+        val listingsBySku = allListings
+            .filter { it.sku.isNotBlank() }
+            .associateBy { it.sku.trim().uppercase() }
+
+        val allItemIds = buildSet {
+            for (ord in orders) {
+                for (item in ord.items) {
+                    if (item.inventoryItemId.isNotBlank()) add(item.inventoryItemId)
+                    val matchedListing = resolveListingForOrderItem(item, listingsById, listingsByStorefrontId, listingsBySku)
+                    if (matchedListing != null && matchedListing.inventoryItemId.isNotBlank()) {
+                        add(matchedListing.inventoryItemId)
+                    }
+                }
+            }
+        }.toList()
 
         val whById = if (allItemIds.isNotEmpty() && engine.isWarehouseAvailable()) {
             org.edranor.omnix.backoffice.util.runCatchingNonFatal(
@@ -262,13 +287,19 @@ class ReportsViewModel(
         } else {
             emptyMap()
         }
-        val listingsById = org.edranor.omnix.backoffice.util.runCatchingNonFatal(
-            "ReportsViewModel",
-            "Failed to load listings for report enrichment",
-            emptyMap(),
-        ) {
-            engine.getAllListings().associateBy { it.inventoryItemId }
+        val knownCountries = if (engine.isWarehouseAvailable()) {
+            org.edranor.omnix.backoffice.util.runCatchingNonFatal(
+                "ReportsViewModel",
+                "Failed to load warehouse countries for report fallback",
+                emptyList(),
+            ) {
+                engine.getWarehouseAvailableCountries()
+            }.filter { it.isNotBlank() && !it.equals("Various", ignoreCase = true) }
+                .sortedByDescending { it.length }
+        } else {
+            emptyList()
         }
+        val decodedPayloads = mutableMapOf<String, org.edranor.omnix.backoffice.storefront.domain.ListingPayload?>()
 
         val result = mutableListOf<SalesReportLineItem>()
         for (ord in orders) {
@@ -276,22 +307,47 @@ class ReportsViewModel(
             if (items.isEmpty()) continue
 
             for ((idx, item) in items.withIndex()) {
-                val whItem = whById[item.inventoryItemId]
-                val localListing = listingsById[item.inventoryItemId]
+                val localListing = resolveListingForOrderItem(item, listingsById, listingsByStorefrontId, listingsBySku)
+                val whItem = whById[item.inventoryItemId] ?: localListing?.let { whById[it.inventoryItemId] }
+                val payloadItem = localListing?.let { listing ->
+                    decodedPayloads.getOrPut(listing.inventoryItemId) {
+                        listing.payloadJson.takeIf { it.isNotBlank() && it != "{}" }?.let { raw ->
+                            org.edranor.omnix.backoffice.util.runCatchingNonFatal(
+                                "ReportsViewModel",
+                                "Failed to decode listing payload for ${listing.inventoryItemId}",
+                                null,
+                            ) {
+                                json.decodeFromString(
+                                    org.edranor.omnix.backoffice.storefront.domain.ListingPayload.serializer(),
+                                    raw,
+                                )
+                            }
+                        }
+                    }?.item
+                }
 
                 val resolvedChannel = when {
                     ord.paymentMethod.uppercase() in listOf("CHEQUE", "POSTAL_ORDER", "BACS", "CASH") -> "OFFLINE"
                     else -> "DIRECT"
                 }
 
-                val categoryName = whItem?.categoryName?.takeIf { it.isNotBlank() } ?: "Coins"
-                val countryName = whItem?.countryName?.takeIf { it.isNotBlank() } ?: "Various"
                 val sku = item.sku?.takeIf { it.isNotBlank() }
                     ?: localListing?.sku?.takeIf { it.isNotBlank() }
                     ?: whItem?.sku?.takeIf { it.isNotBlank() }
                     ?: "SKU-PENDING"
                 val title = whItem?.title?.takeIf { it.isNotBlank() && it != "Untitled Item" }
+                    ?: payloadItem?.title?.takeIf { it.isNotBlank() && it != "Untitled Item" }
                     ?: item.title
+                val categoryName = resolveCategoryName(whItem?.categoryName, payloadItem?.categoryCode, payloadItem?.attributes, sku)
+                val countryName = ReportCountryResolver.resolve(
+                    whCountry = whItem?.countryName,
+                    whDetails = whItem?.details,
+                    payloadCountry = payloadItem?.countryName,
+                    payloadAttributes = payloadItem?.attributes,
+                    payloadCountryCode = payloadItem?.countryCode,
+                    title = title,
+                    knownWarehouseCountries = knownCountries,
+                )
 
                 // Allocate order postage and tax on the first line item of the order so order sums match exact totals
                 val allocatedPostage = if (idx == 0) ord.shippingAmount else 0.0
@@ -308,7 +364,7 @@ class ReportsViewModel(
                         channel = resolvedChannel,
                         paymentMethod = ord.paymentMethod,
                         status = ord.status,
-                        inventoryItemId = item.inventoryItemId,
+                        inventoryItemId = item.inventoryItemId.ifBlank { localListing?.inventoryItemId.orEmpty() },
                         sku = sku,
                         itemTitle = title,
                         categoryName = categoryName,
@@ -324,6 +380,42 @@ class ReportsViewModel(
             }
         }
         return result.sortedWith(compareByDescending<SalesReportLineItem> { it.date }.thenByDescending { it.orderNumber })
+    }
+
+    private fun resolveListingForOrderItem(
+        item: org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto,
+        listingsById: Map<String, org.edranor.omnix.backoffice.storefront.domain.BackofficeListing>,
+        listingsByStorefrontId: Map<String, org.edranor.omnix.backoffice.storefront.domain.BackofficeListing>,
+        listingsBySku: Map<String, org.edranor.omnix.backoffice.storefront.domain.BackofficeListing>,
+    ): org.edranor.omnix.backoffice.storefront.domain.BackofficeListing? {
+        return listingsById[item.inventoryItemId]
+            ?: item.listingId?.takeIf { it.isNotBlank() }?.let { listingsByStorefrontId[it] }
+            ?: item.sku?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }?.let { listingsBySku[it] }
+    }
+
+    private fun resolveCategoryName(
+        whCategory: String?,
+        payloadCategoryCode: String?,
+        payloadAttributes: Map<String, String>?,
+        sku: String,
+    ): String {
+        whCategory?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        payloadAttributes?.get("Category")?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        when (payloadCategoryCode?.trim()?.uppercase()) {
+            "COINS", "COIN" -> return "Coins"
+            "BANKNOTES", "BANKNOTE", "NOTES" -> return "Banknotes"
+            "STAMPS", "STAMP" -> return "Stamps"
+            "POSTCARDS", "POSTCARD" -> return "Postcards"
+            "TOKENS", "TOKEN" -> return "Tokens"
+            "MEDALS", "MEDAL" -> return "Medals"
+        }
+        val upperSku = sku.trim().uppercase()
+        return when {
+            upperSku.startsWith("NOTE-") -> "Banknotes"
+            upperSku.startsWith("STMP-") -> "Stamps"
+            upperSku.startsWith("CARD-") -> "Postcards"
+            else -> "Coins"
+        }
     }
 
     private fun round2(v: Double): Double = kotlin.math.round(v * 100.0) / 100.0
@@ -425,21 +517,86 @@ class ReportsViewModel(
         val categoryBreakdown = currencyFiltered
             .groupBy { it.categoryName }
             .map { (cat, rows) ->
+                val catSales = round2(rows.sumOf { it.salePrice })
+                val itemShare = if (itemsSoldCount > 0) round2((rows.size.toDouble() / itemsSoldCount) * 100.0) else 0.0
+                val avgPrice = if (rows.isNotEmpty()) round2(catSales / rows.size) else 0.0
                 CategoryBreakdownRow(
                     categoryName = cat,
                     itemCount = rows.size,
-                    netSales = round2(rows.sumOf { it.salePrice }),
+                    netSales = catSales,
                     cogs = round2(rows.sumOf { it.effectiveCost }),
+                    grossProfit = round2(rows.sumOf { it.grossProfit }),
+                    itemSharePercent = itemShare,
+                    averagePrice = avgPrice,
+                )
+            }
+            .sortedWith(compareByDescending<CategoryBreakdownRow> { it.itemCount }.thenByDescending { it.netSales })
+
+        val countryBreakdown = currencyFiltered
+            .groupBy { it.countryName.ifBlank { "Various" } }
+            .map { (country, rows) ->
+                val countrySales = round2(rows.sumOf { it.salePrice })
+                val itemShare = if (itemsSoldCount > 0) round2((rows.size.toDouble() / itemsSoldCount) * 100.0) else 0.0
+                val avgPrice = if (rows.isNotEmpty()) round2(countrySales / rows.size) else 0.0
+                CountryBreakdownRow(
+                    countryName = country,
+                    itemCount = rows.size,
+                    itemSharePercent = itemShare,
+                    netSales = countrySales,
+                    averagePrice = avgPrice,
                     grossProfit = round2(rows.sumOf { it.grossProfit }),
                 )
             }
-            .sortedByDescending { it.netSales }
+            .sortedWith(compareByDescending<CountryBreakdownRow> { it.itemCount }.thenByDescending { it.netSales })
+
+        val valueBandOrder = listOf("UNDER_25", "25_TO_99", "100_TO_249", "250_TO_499", "500_PLUS")
+        val valueBandBreakdown = currencyFiltered
+            .groupBy { item ->
+                when {
+                    item.salePrice < 25.0 -> "UNDER_25"
+                    item.salePrice < 100.0 -> "25_TO_99"
+                    item.salePrice < 250.0 -> "100_TO_249"
+                    item.salePrice < 500.0 -> "250_TO_499"
+                    else -> "500_PLUS"
+                }
+            }
+            .let { grouped ->
+                valueBandOrder.mapNotNull { bandId ->
+                    val rows = grouped[bandId] ?: return@mapNotNull null
+                    val bandSales = round2(rows.sumOf { it.salePrice })
+                    ValueBandBreakdownRow(
+                        bandId = bandId,
+                        itemCount = rows.size,
+                        itemSharePercent = if (itemsSoldCount > 0) round2((rows.size.toDouble() / itemsSoldCount) * 100.0) else 0.0,
+                        netSales = bandSales,
+                        revenueSharePercent = if (totalNetSales > 0.0) round2((bandSales / totalNetSales) * 100.0) else 0.0,
+                        grossProfit = round2(rows.sumOf { it.grossProfit }),
+                    )
+                }
+            }
+
+        val monthlyBreakdown = currencyFiltered
+            .groupBy { it.date.take(7).ifBlank { "Unknown" } }
+            .map { (month, rows) ->
+                val monthSales = round2(rows.sumOf { it.salePrice })
+                MonthlyBreakdownRow(
+                    monthKey = month,
+                    itemCount = rows.size,
+                    netSales = monthSales,
+                    grossProfit = round2(rows.sumOf { it.grossProfit }),
+                    revenueSharePercent = if (totalNetSales > 0.0) round2((monthSales / totalNetSales) * 100.0) else 0.0,
+                )
+            }
+            .sortedByDescending { it.monthKey }
 
         return state.copy(
             filteredLineItems = currencyFiltered,
             summary = summary,
             channelBreakdown = channelBreakdown,
             categoryBreakdown = categoryBreakdown,
+            countryBreakdown = countryBreakdown,
+            valueBandBreakdown = valueBandBreakdown,
+            monthlyBreakdown = monthlyBreakdown,
             availableCurrencies = currencies,
             selectedCurrency = activeCurrency,
         )
