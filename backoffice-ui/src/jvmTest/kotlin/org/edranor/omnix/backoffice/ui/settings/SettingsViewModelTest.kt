@@ -384,4 +384,20 @@ class SettingsViewModelTest : SettingsViewModelTestBase() {
         assertTrue(uri.contains("url=https%3A%2F%2Fstore.example.com"))
         assertTrue(uri.contains("token=omnix_pk_abc123"))
     }
+
+    @Test
+    fun testLoadSettingsPopulatesLocalIpcToken() = runTest {
+        repository.setSetting(
+            org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.LOCAL_IPC_TOKEN,
+            "local_ipc_bearer_secret_42",
+        )
+        val viewModel = SettingsViewModel(
+            repository = repository,
+            warehouseGateway = fakeWarehouse,
+            apiClient = org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient(),
+            ioDispatcher = kotlinx.coroutines.Dispatchers.Unconfined,
+            scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Unconfined),
+        )
+        assertEquals("local_ipc_bearer_secret_42", viewModel.connectivityState.value.localIpcToken)
+    }
 }

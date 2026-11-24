@@ -235,6 +235,7 @@ class SettingsViewModel(
     private suspend fun loadConnectivityAndPoliciesSettings(): LoadedSettingsRemoteContext {
         val url = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: "https://storefront.example.com"
         val token = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) ?: ""
+        val localIpcToken = engine.getSetting(BackofficeSettingKeys.LOCAL_IPC_TOKEN).orEmpty()
         val cachedPulseKey = engine.getSetting(BackofficeSettingKeys.PULSE_API_KEY) ?: ""
         val interval = engine.getIntSetting(BackofficeSettingKeys.STOREFRONT_SYNC_INTERVAL, 30)
         val savedPath = engine.getSetting(BackofficeSettingKeys.WAREHOUSE_DB_PATH)
@@ -263,6 +264,7 @@ class SettingsViewModel(
                 isKeyManagementError = false,
                 storefrontUrl = url,
                 storefrontToken = token,
+                localIpcToken = localIpcToken,
                 pulseApiKey = cachedPulseKey,
                 syncIntervalSeconds = interval,
                 warehouseDbPath = dbPath,

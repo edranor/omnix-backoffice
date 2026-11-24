@@ -333,6 +333,8 @@ private fun DaemonAndAutostartSection(
             colors = SwitchDefaults.colors(checkedThumbColor = OmnixNavy),
         )
     }
+
+    if (state.localIpcToken.isNotBlank()) LocalIpcTokenCard(state.localIpcToken)
 }
 
 @Composable

@@ -648,4 +648,74 @@ class SqliteWarehouseGatewayTest : SqliteWarehouseGatewayTestBase() {
         assertEquals("inv_sov_1", gateway.findItemIdByStorefrontOrSku("lst-armenia-94"))
         assertEquals(null, gateway.findItemIdByStorefrontOrSku("   "))
     }
+
+    @Test
+    fun testFolderModeSkipsNonWarehouseAndIncompatibleDatabases() = runTest {
+        val tempDir = java.nio.file.Files.createTempDirectory("omnix_folder_resilience_test").toFile()
+        try {
+            // Alphabetically BEFORE coins.db: a non-warehouse SQLite DB (e.g. app/settings DB)
+            val appDb = File(tempDir, "app.db")
+            DriverManager.getConnection("jdbc:sqlite:${appDb.absolutePath}").use { c ->
+                c.createStatement().use { stmt ->
+                    stmt.execute("CREATE TABLE app_metadata (key TEXT PRIMARY KEY, value TEXT);")
+                    stmt.execute("INSERT INTO app_metadata (key, value) VALUES ('version', '1');")
+                }
+            }
+
+            // Alphabetically BEFORE coins.db: a broken/partial DB with inventory_item & inventory_item_storefront but missing reference_item
+            val brokenDb = File(tempDir, "broken.db")
+            DriverManager.getConnection("jdbc:sqlite:${brokenDb.absolutePath}").use { c ->
+                c.createStatement().use { stmt ->
+                    stmt.execute("CREATE TABLE inventory_item (id TEXT PRIMARY KEY, status TEXT);")
+                    stmt.execute("CREATE TABLE inventory_item_storefront (inventory_item_id TEXT PRIMARY KEY, listing_status TEXT);")
+                }
+            }
+
+            // Valid warehouse DB alphabetically AFTER app.db and broken.db
+            val coinsDb = File(tempDir, "coins.db")
+            DriverManager.getConnection("jdbc:sqlite:${coinsDb.absolutePath}").use { c ->
+                c.createStatement().use { stmt ->
+                    stmt.execute("CREATE TABLE category_schema (id TEXT PRIMARY KEY, code TEXT, name TEXT);")
+                    stmt.execute("CREATE TABLE country (id TEXT PRIMARY KEY, code TEXT, name TEXT);")
+                    stmt.execute("CREATE TABLE catalog_section (id TEXT PRIMARY KEY, name TEXT);")
+                    stmt.execute("CREATE TABLE condition_grade (id INTEGER PRIMARY KEY, code TEXT, description TEXT);")
+                    stmt.execute("CREATE TABLE reference_item (id TEXT PRIMARY KEY, category_id TEXT, country_id TEXT, section_id TEXT, title TEXT, issue_year INTEGER, face_value TEXT, face_value_inscription TEXT, additional_text TEXT, details TEXT DEFAULT '{}');")
+                    stmt.execute("CREATE TABLE inventory_item (id TEXT PRIMARY KEY, reference_item_id TEXT, condition_id INTEGER, status TEXT, acquisition_date TEXT, acquisition_date_num INTEGER, acquired_from TEXT, sold_date TEXT, sold_date_num INTEGER, sold_to TEXT, custom_attributes TEXT);")
+                    stmt.execute("CREATE TABLE inventory_item_image (id TEXT PRIMARY KEY, inventory_item_id TEXT, image_hash TEXT, is_primary INTEGER, sort_order INTEGER, caption TEXT, original_filename TEXT);")
+                    stmt.execute("CREATE TABLE images (hash TEXT PRIMARY KEY, image_data BLOB);")
+                    stmt.execute("CREATE TABLE inventory_item_storefront (inventory_item_id TEXT PRIMARY KEY, storefront_listing_id TEXT, sku TEXT, listing_status TEXT, asking_price REAL, target_channel TEXT, seller_notes TEXT, showcase_url TEXT, last_error_message TEXT, last_synced_at TEXT, updated_at TEXT);")
+                    stmt.execute("INSERT INTO reference_item (id, title, details) VALUES ('ref_coin_99', '1887 Jubilee Sovereign', '{}');")
+                    stmt.execute("INSERT INTO inventory_item (id, reference_item_id, status) VALUES ('coin_99', 'ref_coin_99', 'FOR_SALE');")
+                    stmt.execute("INSERT INTO inventory_item_storefront (inventory_item_id, storefront_listing_id, sku, listing_status, asking_price) VALUES ('coin_99', 'lst_99', 'COIN-99', 'QUEUED', 450.0);")
+                }
+            }
+
+            val folderGateway = SqliteWarehouseGateway(explicitDatabasePath = tempDir.absolutePath)
+            try {
+                assertTrue(folderGateway.isAvailable())
+
+                val items = folderGateway.getItemsForSale()
+                assertEquals(1, items.size)
+                assertEquals("coin_99", items.first().inventoryItemId)
+                assertEquals("1887 Jubilee Sovereign", items.first().title)
+
+                val byId = folderGateway.getItemById("coin_99")
+                assertNotNull(byId)
+                assertEquals("1887 Jubilee Sovereign", byId.title)
+
+                val byIds = folderGateway.getItemsByIds(listOf("coin_99"))
+                assertEquals(1, byIds.size)
+                assertEquals("1887 Jubilee Sovereign", byIds["coin_99"]?.title)
+
+                assertEquals("coin_99", folderGateway.findItemIdByStorefrontOrSku("coin-99"))
+                // Reconcile should also run cleanly without throwing on app.db / broken.db
+                val reconciled = folderGateway.reconcileValidationStatuses(allowZeroPrice = false)
+                assertTrue(reconciled >= 0)
+            } finally {
+                folderGateway.close()
+            }
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }

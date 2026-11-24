@@ -45,7 +45,7 @@ class ListingLifecycleCoordinator(
     private val apiClient: StorefrontApiClient,
     private val json: Json = org.edranor.omnix.backoffice.util.BackofficeJson.Default,
 ) {
-    private val inputValidator = ListingInputValidator(
+    internal val inputValidator = ListingInputValidator(
         warehouseGateway = warehouseGateway,
         isZeroPriceAllowed = ::isZeroPriceAllowed,
     )
@@ -114,6 +114,13 @@ class ListingLifecycleCoordinator(
             }
         }
     }
+
+    internal suspend fun publishListingsBatchRemote(
+        baseUrl: String,
+        token: String,
+        payloads: List<ListingPayload>,
+    ): Result<BatchListingResponse> =
+        apiClient.publishListingsBatch(baseUrl, token, payloads)
 
     /**
      * Validates, assigns SKU, resolves channel policy, uploads missing images, publishes to Storefront,

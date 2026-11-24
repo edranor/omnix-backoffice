@@ -47,6 +47,7 @@ class DashboardViewModelTest {
     private lateinit var driver: JdbcSqliteDriver
     private lateinit var repository: BackofficeRepository
     private lateinit var fakeWarehouse: FakeWarehouseGateway
+    private lateinit var orchestrator: StorefrontSyncOrchestrator
     private lateinit var viewModel: DashboardViewModel
 
     @Before
@@ -57,7 +58,7 @@ class DashboardViewModelTest {
         repository = BackofficeRepository(db)
         fakeWarehouse = FakeWarehouseGateway()
         val apiClient = StorefrontApiClient()
-        val orchestrator = StorefrontSyncOrchestrator(apiClient, repository, fakeWarehouse)
+        orchestrator = StorefrontSyncOrchestrator(apiClient, repository, fakeWarehouse)
 
         // Seed listings and inquiries in repository
         repository.saveListing(
@@ -291,6 +292,71 @@ class DashboardViewModelTest {
         advanceUntilIdle()
 
         assertEquals(true, viewModel.uiState.value.isDaemonRunning)
+    }
+
+    @Test
+    fun testMirroredActiveHoldCountedOnDashboard() = runTest(testDispatcher) {
+        val localEngine = org.edranor.omnix.backoffice.storefront.domain.LocalBackofficeEngine(
+            repository = repository,
+            warehouseGateway = fakeWarehouse,
+            apiClient = StorefrontApiClient(),
+            orchestrator = orchestrator,
+        )
+        val offlineHealthEngine = object : org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine by localEngine {
+            override suspend fun getStorefrontHealth(
+                baseUrl: String,
+                token: String?,
+            ): Result<org.edranor.omnix.backoffice.storefront.domain.HealthResponse> =
+                Result.failure(IllegalStateException("Offline in unit test"))
+        }
+        val vm = DashboardViewModel(offlineHealthEngine, ioDispatcher = testDispatcher)
+        try {
+            advanceUntilIdle()
+            assertEquals(0, vm.uiState.value.pendingHoldsCount)
+
+            // Seed an active hold mirrored from Storefront / Drupal migration (no local storefront_reservation row)
+            repository.setSetting("storefront_url", "https://shop.example.co.uk")
+            repository.upsertStorefrontOrders(
+                listOf(
+                    org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto(
+                        id = "ord_drupal_hold_1",
+                        orderNumber = "ORD-1001",
+                        customerId = "cust_1",
+                        customerEmail = "buyer@example.com",
+                        customerName = "Migrated Buyer",
+                        status = "PENDING_PAYMENT",
+                        paymentMethod = "BACS",
+                        subtotalAmount = 75.0,
+                        shippingOptionId = "uk_1st",
+                        shippingLabel = "Royal Mail 1st Class",
+                        shippingAmount = 3.5,
+                        totalAmount = 78.5,
+                        currency = "GBP",
+                        createdAt = "2026-11-20T10:00:00Z",
+                        updatedAt = "2026-11-20T10:00:00Z",
+                        items = listOf(
+                            org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto(
+                                id = "oi_1",
+                                orderId = "ord_drupal_hold_1",
+                                inventoryItemId = "item_drupal_hold_1",
+                                sku = "COIN-90001",
+                                title = "1902 Crown",
+                                price = 75.0,
+                            ),
+                        ),
+                    ),
+                ),
+            )
+
+            orchestrator.reloadLocalMirrors()
+            vm.refresh()
+            advanceUntilIdle()
+
+            assertEquals(1, vm.uiState.value.pendingHoldsCount)
+            assertEquals(1, vm.uiState.value.pendingReservationsCount)
+        } finally {
+            vm.close()
+        }
     }
 
     private class FakeWarehouseGateway : WarehouseGateway {

@@ -133,18 +133,21 @@ class SqliteWarehouseGateway(
     override suspend fun getItemById(inventoryItemId: String): WarehouseItemSummary? = withContext(Dispatchers.IO) {
         val files = resolveDatabaseFiles()
         for (file in files) {
-            val item = locator.withConnection(file) { c ->
-                val schema = locator.getSchemaCapabilities(file, c)
-                val sql = "${schema.baseSelectFromClause}\nWHERE ii.id = ?"
-                c.prepareStatement(sql).use { stmt ->
-                    stmt.setString(1, inventoryItemId)
-                    stmt.executeQuery().use { rs ->
-                        if (rs.next()) {
-                            val summary = rowMapper.mapRowToSummary(rs)
-                            val images = imageLoader.loadImagesForConn(c, inventoryItemId)
-                            deriveValidationView(summary, images)
-                        } else {
-                            null
+            val item = runCatchingNonFatal("SqliteWarehouseGateway", "Query item '$inventoryItemId' in ${file.name}", null) {
+                locator.withConnection(file) { c ->
+                    val schema = locator.getSchemaCapabilities(file, c)
+                    if (!schema.hasInventoryItemTable || !schema.hasStorefrontTable) return@withConnection null
+                    val sql = "${schema.baseSelectFromClause}\nWHERE ii.id = ?"
+                    c.prepareStatement(sql).use { stmt ->
+                        stmt.setString(1, inventoryItemId)
+                        stmt.executeQuery().use { rs ->
+                            if (rs.next()) {
+                                val summary = rowMapper.mapRowToSummary(rs)
+                                val images = imageLoader.loadImagesForConn(c, inventoryItemId)
+                                deriveValidationView(summary, images)
+                            } else {
+                                null
+                            }
                         }
                     }
                 }
@@ -165,19 +168,22 @@ class SqliteWarehouseGateway(
         for (file in files) {
             val remaining = distinctIds.filterNot { results.containsKey(it) }
             if (remaining.isEmpty()) break
-            locator.withConnection(file) { c ->
-                val schema = locator.getSchemaCapabilities(file, c)
-                val imagesByItem = imageLoader.loadImagesMapForItemIds(c, remaining)
-                for (chunk in remaining.chunked(200)) {
-                    val placeholders = chunk.joinToString(",") { "?" }
-                    val sql = "${schema.baseSelectFromClause}\nWHERE ii.id IN ($placeholders)"
-                    c.prepareStatement(sql).use { stmt ->
-                        chunk.forEachIndexed { idx, id -> stmt.setString(idx + 1, id) }
-                        stmt.executeQuery().use { rs ->
-                            while (rs.next()) {
-                                val summary = rowMapper.mapRowToSummary(rs)
-                                val images = imagesByItem[summary.inventoryItemId] ?: emptyList()
-                                results[summary.inventoryItemId] = deriveValidationView(summary, images)
+            runCatchingNonFatal("SqliteWarehouseGateway", "Batch-query ${remaining.size} item(s) in ${file.name}", Unit) {
+                locator.withConnection(file) { c ->
+                    val schema = locator.getSchemaCapabilities(file, c)
+                    if (!schema.hasInventoryItemTable || !schema.hasStorefrontTable) return@withConnection
+                    val imagesByItem = imageLoader.loadImagesMapForItemIds(c, remaining)
+                    for (chunk in remaining.chunked(200)) {
+                        val placeholders = chunk.joinToString(",") { "?" }
+                        val sql = "${schema.baseSelectFromClause}\nWHERE ii.id IN ($placeholders)"
+                        c.prepareStatement(sql).use { stmt ->
+                            chunk.forEachIndexed { idx, id -> stmt.setString(idx + 1, id) }
+                            stmt.executeQuery().use { rs ->
+                                while (rs.next()) {
+                                    val summary = rowMapper.mapRowToSummary(rs)
+                                    val images = imagesByItem[summary.inventoryItemId] ?: emptyList()
+                                    results[summary.inventoryItemId] = deriveValidationView(summary, images)
+                                }
                             }
                         }
                     }
@@ -192,21 +198,24 @@ class SqliteWarehouseGateway(
         val files = resolveDatabaseFiles()
         val allItems = mutableListOf<WarehouseItemSummary>()
         for (file in files) {
-            locator.withConnection(file) { c ->
-                val schema = locator.getSchemaCapabilities(file, c)
-                val sql = """
-                    ${schema.baseSelectFromClause}
-                    WHERE ii.status IN ('FOR_SALE', 'FOR_SALE_INVALID', 'FOR_SALE_VALIDATION') OR s.listing_status IN ('ACTIVE', 'RESERVED')
-                    ORDER BY ii.id DESC
-                """.trimIndent()
+            runCatchingNonFatal("SqliteWarehouseGateway", "Load items for sale from ${file.name}", Unit) {
+                locator.withConnection(file) { c ->
+                    val schema = locator.getSchemaCapabilities(file, c)
+                    if (!schema.hasInventoryItemTable || !schema.hasStorefrontTable) return@withConnection
+                    val sql = """
+                        ${schema.baseSelectFromClause}
+                        WHERE ii.status IN ('FOR_SALE', 'FOR_SALE_INVALID', 'FOR_SALE_VALIDATION') OR s.listing_status IN ('ACTIVE', 'RESERVED')
+                        ORDER BY ii.id DESC
+                    """.trimIndent()
 
-                val imagesByItem = imageLoader.loadImagesMapForForSaleItems(c)
-                c.prepareStatement(sql).use { stmt ->
-                    stmt.executeQuery().use { rs ->
-                        while (rs.next()) {
-                            val summary = rowMapper.mapRowToSummary(rs)
-                            val images = imagesByItem[summary.inventoryItemId] ?: emptyList()
-                            allItems.add(deriveValidationView(summary, images))
+                    val imagesByItem = imageLoader.loadImagesMapForForSaleItems(c)
+                    c.prepareStatement(sql).use { stmt ->
+                        stmt.executeQuery().use { rs ->
+                            while (rs.next()) {
+                                val summary = rowMapper.mapRowToSummary(rs)
+                                val images = imagesByItem[summary.inventoryItemId] ?: emptyList()
+                                allItems.add(deriveValidationView(summary, images))
+                            }
                         }
                     }
                 }
@@ -220,85 +229,88 @@ class SqliteWarehouseGateway(
         val files = resolveDatabaseFiles()
         var updatedCount = 0
         for (file in files) {
-            locator.withConnection(file) { c ->
-                val schema = locator.getSchemaCapabilities(file, c)
-                val sql = """
-                    ${schema.baseSelectFromClause}
-                    WHERE ii.status IN ('FOR_SALE', 'FOR_SALE_INVALID', 'FOR_SALE_VALIDATION') OR s.listing_status IN ('ACTIVE', 'RESERVED')
-                """.trimIndent()
-                val imagesByItem = imageLoader.loadImagesMapForForSaleItems(c)
-                val healedIds = mutableListOf<String>()
-                val invalidatedIds = mutableListOf<String>()
-                val missingImageStorefrontIds = mutableListOf<String>()
+            runCatchingNonFatal("SqliteWarehouseGateway", "Reconcile validation statuses in ${file.name}", Unit) {
+                locator.withConnection(file) { c ->
+                    val schema = locator.getSchemaCapabilities(file, c)
+                    if (!schema.hasInventoryItemTable || !schema.hasStorefrontTable) return@withConnection
+                    val sql = """
+                        ${schema.baseSelectFromClause}
+                        WHERE ii.status IN ('FOR_SALE', 'FOR_SALE_INVALID', 'FOR_SALE_VALIDATION') OR s.listing_status IN ('ACTIVE', 'RESERVED')
+                    """.trimIndent()
+                    val imagesByItem = imageLoader.loadImagesMapForForSaleItems(c)
+                    val healedIds = mutableListOf<String>()
+                    val invalidatedIds = mutableListOf<String>()
+                    val missingImageStorefrontIds = mutableListOf<String>()
 
-                c.prepareStatement(sql).use { stmt ->
-                    stmt.executeQuery().use { rs ->
-                        while (rs.next()) {
-                            val dbStatus = rs.getString("status") ?: "OWNED"
-                            val dbStorefrontStatus = rs.getString("listing_status")
-                            val summary = rowMapper.mapRowToSummary(rs)
-                            val images = imagesByItem[summary.inventoryItemId] ?: emptyList()
-                            val derived = deriveValidationView(summary, images, allowZeroPrice = allowZeroPrice)
-                            val derivedStatus = WarehouseItemStatus.fromRaw(derived.status)
-                            val currentDbStatus = WarehouseItemStatus.fromRaw(dbStatus)
-                            if (derivedStatus == WarehouseItemStatus.FOR_SALE_INVALID && currentDbStatus != WarehouseItemStatus.FOR_SALE_INVALID) {
-                                invalidatedIds.add(summary.inventoryItemId)
-                            } else if (derivedStatus == WarehouseItemStatus.FOR_SALE && currentDbStatus != WarehouseItemStatus.FOR_SALE) {
-                                healedIds.add(summary.inventoryItemId)
-                            }
-                            if (derived.storefrontStatus == BackofficeListingStatus.ERROR.name && dbStorefrontStatus == BackofficeListingStatus.ACTIVE.name) {
-                                missingImageStorefrontIds.add(summary.inventoryItemId)
+                    c.prepareStatement(sql).use { stmt ->
+                        stmt.executeQuery().use { rs ->
+                            while (rs.next()) {
+                                val dbStatus = rs.getString("status") ?: "OWNED"
+                                val dbStorefrontStatus = rs.getString("listing_status")
+                                val summary = rowMapper.mapRowToSummary(rs)
+                                val images = imagesByItem[summary.inventoryItemId] ?: emptyList()
+                                val derived = deriveValidationView(summary, images, allowZeroPrice = allowZeroPrice)
+                                val derivedStatus = WarehouseItemStatus.fromRaw(derived.status)
+                                val currentDbStatus = WarehouseItemStatus.fromRaw(dbStatus)
+                                if (derivedStatus == WarehouseItemStatus.FOR_SALE_INVALID && currentDbStatus != WarehouseItemStatus.FOR_SALE_INVALID) {
+                                    invalidatedIds.add(summary.inventoryItemId)
+                                } else if (derivedStatus == WarehouseItemStatus.FOR_SALE && currentDbStatus != WarehouseItemStatus.FOR_SALE) {
+                                    healedIds.add(summary.inventoryItemId)
+                                }
+                                if (derived.storefrontStatus == BackofficeListingStatus.ERROR.name && dbStorefrontStatus == BackofficeListingStatus.ACTIVE.name) {
+                                    missingImageStorefrontIds.add(summary.inventoryItemId)
+                                }
                             }
                         }
                     }
-                }
 
-                if (invalidatedIds.isNotEmpty()) {
-                    try {
-                        c.prepareStatement("UPDATE inventory_item SET status = 'FOR_SALE_INVALID' WHERE id = ?").use { uStmt ->
-                            for (id in invalidatedIds) {
-                                uStmt.setString(1, id)
-                                uStmt.addBatch()
+                    if (invalidatedIds.isNotEmpty()) {
+                        try {
+                            c.prepareStatement("UPDATE inventory_item SET status = 'FOR_SALE_INVALID' WHERE id = ?").use { uStmt ->
+                                for (id in invalidatedIds) {
+                                    uStmt.setString(1, id)
+                                    uStmt.addBatch()
+                                }
+                                uStmt.executeBatch()
+                                updatedCount += invalidatedIds.size
                             }
-                            uStmt.executeBatch()
-                            updatedCount += invalidatedIds.size
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            BackofficeLogger.warn("SqliteWarehouseGateway", "Failed to mark FOR_SALE_INVALID batch: ${e.message}", e)
                         }
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        BackofficeLogger.warn("SqliteWarehouseGateway", "Failed to mark FOR_SALE_INVALID batch: ${e.message}", e)
                     }
-                }
-                if (missingImageStorefrontIds.isNotEmpty()) {
-                    try {
-                        c.prepareStatement("UPDATE inventory_item_storefront SET listing_status = 'ERROR', last_error_message = 'Missing Image(s)' WHERE inventory_item_id = ?").use { sStmt ->
-                            for (id in missingImageStorefrontIds) {
-                                sStmt.setString(1, id)
-                                sStmt.addBatch()
+                    if (missingImageStorefrontIds.isNotEmpty()) {
+                        try {
+                            c.prepareStatement("UPDATE inventory_item_storefront SET listing_status = 'ERROR', last_error_message = 'Missing Image(s)' WHERE inventory_item_id = ?").use { sStmt ->
+                                for (id in missingImageStorefrontIds) {
+                                    sStmt.setString(1, id)
+                                    sStmt.addBatch()
+                                }
+                                sStmt.executeBatch()
+                                updatedCount += missingImageStorefrontIds.size
                             }
-                            sStmt.executeBatch()
-                            updatedCount += missingImageStorefrontIds.size
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            BackofficeLogger.warn("SqliteWarehouseGateway", "Failed to mark missing-image storefront errors: ${e.message}", e)
                         }
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        BackofficeLogger.warn("SqliteWarehouseGateway", "Failed to mark missing-image storefront errors: ${e.message}", e)
                     }
-                }
-                if (healedIds.isNotEmpty()) {
-                    try {
-                        c.prepareStatement("UPDATE inventory_item SET status = 'FOR_SALE' WHERE id = ?").use { uStmt ->
-                            for (id in healedIds) {
-                                uStmt.setString(1, id)
-                                uStmt.addBatch()
+                    if (healedIds.isNotEmpty()) {
+                        try {
+                            c.prepareStatement("UPDATE inventory_item SET status = 'FOR_SALE' WHERE id = ?").use { uStmt ->
+                                for (id in healedIds) {
+                                    uStmt.setString(1, id)
+                                    uStmt.addBatch()
+                                }
+                                uStmt.executeBatch()
+                                updatedCount += healedIds.size
                             }
-                            uStmt.executeBatch()
-                            updatedCount += healedIds.size
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            BackofficeLogger.warn("SqliteWarehouseGateway", "Failed to heal FOR_SALE batch: ${e.message}", e)
                         }
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        BackofficeLogger.warn("SqliteWarehouseGateway", "Failed to heal FOR_SALE batch: ${e.message}", e)
                     }
                 }
             }
@@ -419,8 +431,10 @@ class SqliteWarehouseGateway(
         if (cleanId.isEmpty()) return@withContext null
         val files = resolveDatabaseFiles()
         for (file in files) {
-            val found = locator.withConnection(file) { c ->
-                runCatchingNonFatal("SqliteWarehouseGateway", "Lookup item by storefront/SKU '$cleanId'", null) {
+            val found = runCatchingNonFatal("SqliteWarehouseGateway", "Lookup item by storefront/SKU '$cleanId' in ${file.name}", null) {
+                locator.withConnection(file) { c ->
+                    val schema = locator.getSchemaCapabilities(file, c)
+                    if (!schema.hasStorefrontTable) return@withConnection null
                     val sql = "SELECT inventory_item_id FROM inventory_item_storefront WHERE storefront_listing_id = ? COLLATE NOCASE OR sku = ? COLLATE NOCASE LIMIT 1"
                     c.prepareStatement(sql).use { stmt ->
                         stmt.setString(1, cleanId)

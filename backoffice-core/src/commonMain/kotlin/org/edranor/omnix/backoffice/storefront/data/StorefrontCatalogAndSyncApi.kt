@@ -92,7 +92,12 @@ internal suspend fun StorefrontApiClient.checkImagesImpl(baseUrl: String, token:
             requestBody = ImagesCheckRequest(hashes),
             responseDeserializer = ImagesCheckResponse.serializer(),
             operation = "Check images",
-        ).map { it.missing }
+        ) {
+            timeout {
+                requestTimeoutMillis = 30_000L
+                socketTimeoutMillis = 30_000L
+            }
+        }.map { it.missing }
     }
 
 internal suspend fun StorefrontApiClient.uploadImageImpl(
@@ -118,6 +123,10 @@ internal suspend fun StorefrontApiClient.uploadImageImpl(
             expectedStatuses = STATUS_OK_OR_CREATED,
             operation = "Upload image",
         ) {
+            timeout {
+                requestTimeoutMillis = 60_000L
+                socketTimeoutMillis = 60_000L
+            }
             header("X-Image-Hash", hash)
             header("X-Image-Sha256", hash)
             contentType(parsedMime)
@@ -323,7 +332,12 @@ internal suspend fun StorefrontApiClient.publishListingsBatchImpl(
             responseDeserializer = BatchListingResponse.serializer(),
             expectedStatuses = STATUS_OK_OR_CREATED,
             operation = "Batch publish",
-        )
+        ) {
+            timeout {
+                requestTimeoutMillis = 60_000L
+                socketTimeoutMillis = 60_000L
+            }
+        }
     }
 
 internal suspend fun StorefrontApiClient.pullUpdatesImpl(

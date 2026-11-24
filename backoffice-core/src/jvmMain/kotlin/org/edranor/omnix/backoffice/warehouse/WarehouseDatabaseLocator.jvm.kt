@@ -62,6 +62,11 @@ internal data class WarehouseSchemaCapabilities(
         } else {
             "NULL AS sold_price"
         }
+        val faceValueInscriptionCol = if (hasReferenceFaceValueInscription) {
+            "ri.face_value_inscription"
+        } else {
+            "NULL AS face_value_inscription"
+        }
         val financialJoin = if (hasFinancialTable) {
             "LEFT JOIN inventory_item_financial iif ON ii.id = iif.inventory_item_id"
         } else {
@@ -81,7 +86,7 @@ internal data class WarehouseSchemaCapabilities(
                 ri.title,
                 ri.issue_year,
                 ri.face_value,
-                ri.face_value_inscription,
+                $faceValueInscriptionCol,
                 ri.additional_text,
                 ri.details,
                 cs.code AS category_code,

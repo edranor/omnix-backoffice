@@ -19,11 +19,14 @@ package org.edranor.omnix.backoffice.storefront.domain
 
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
+import org.edranor.omnix.backoffice.storefront.data.SaveListingParams
 import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
+import org.edranor.omnix.backoffice.warehouse.WarehouseTrackingUpdate
 
 internal class WarehouseCatalogPushService(
     private val repository: BackofficeRepository,
@@ -33,6 +36,7 @@ internal class WarehouseCatalogPushService(
     private val isStopped: () -> Boolean,
     private val updateProgress: (String, String, Int, Int) -> Unit,
     private val resolveHumanItemLabel: suspend (String?, String?, String?) -> String,
+    private val transientRetryDelayMs: Long = 500L,
 ) {
     suspend fun propagateWarehouseRevisions(
         baseUrl: String,
@@ -292,59 +296,340 @@ internal class WarehouseCatalogPushService(
 
         var publishedCount = 0
         val totalCandidates = candidates.size
-        for ((index, item) in candidates.withIndex()) {
+        for (chunk in candidates.withIndex().chunked(STAGED_PUBLISH_BATCH_SIZE)) {
             if (isStopped() || currentCoroutineContext()[Job]?.isActive == false) {
                 return Result.success(publishedCount)
             }
-            val itemNum = index + 1
-            val outcome = lifecycleCoordinator.publishWarehouseItem(
-                PublishWarehouseItemRequest(
-                    item = item,
-                    requireCatalogMetadata = true,
-                    skipDuplicateInvalidMarking = true,
-                    markInvalidOnConnectivityFailure = false,
-                    validationNotePrefix = "Auto-publish validation failed",
-                    rejectionNotePrefix = "Auto-publish rejected by storefront",
-                    baseUrlOverride = baseUrl,
-                    tokenOverride = token,
-                    eventId = "evt_autopub_${item.inventoryItemId}",
-                    eventSummaryBuilder = { _, assignedSku, payloadJson ->
-                        val itemLabel = resolveHumanItemLabel(
-                            item.inventoryItemId,
-                            payloadJson,
-                            assignedSku,
-                        )
-                        "Auto-published item $itemLabel with SKU $assignedSku."
-                    },
-                    onBeforeUploadImages = { assignedSku, missingCount ->
-                        updateProgress(
-                            "Uploading images to Storefront ($itemNum/$totalCandidates)",
-                            "$assignedSku — $missingCount image(s)",
-                            itemNum,
-                            totalCandidates,
-                        )
-                    },
-                    onBeforePublish = { assignedSku ->
-                        updateProgress(
-                            "Publishing items to Storefront ($itemNum/$totalCandidates)",
-                            "$assignedSku — ${item.title}",
-                            itemNum,
-                            totalCandidates,
-                        )
-                    },
-                ),
+
+            val prepared = mutableListOf<Pair<Int, PreparedStagedItem>>()
+            for ((index, item) in chunk) {
+                if (isStopped() || currentCoroutineContext()[Job]?.isActive == false) {
+                    return Result.success(publishedCount)
+                }
+                val prep = prepareStagedWarehouseItem(item)
+                if (prep != null) {
+                    prepared.add((index + 1) to prep)
+                }
+            }
+            if (prepared.isEmpty()) continue
+
+            if (prepared.size >= 2) {
+                val batchOutcome = publishStagedChunkBatch(
+                    baseUrl = baseUrl,
+                    token = token,
+                    prepared = prepared,
+                    totalCandidates = totalCandidates,
+                )
+                if (batchOutcome.handled) {
+                    publishedCount += batchOutcome.publishedCount
+                    if (batchOutcome.aborted) break
+                    continue
+                }
+            }
+
+            val (individualCount, aborted) = publishStagedChunkIndividually(
+                baseUrl = baseUrl,
+                token = token,
+                prepared = prepared,
+                totalCandidates = totalCandidates,
             )
+            publishedCount += individualCount
+            if (aborted) break
+        }
+
+        return Result.success(publishedCount)
+    }
+
+    private data class PreparedStagedItem(
+        val item: WarehouseItemSummary,
+        val assignedSku: String,
+        val payload: ListingPayload,
+        val existingListing: org.edranor.omnix.backoffice.database.Storefront_listing?,
+    )
+
+    private suspend fun prepareStagedWarehouseItem(item: WarehouseItemSummary): PreparedStagedItem? {
+        val effectiveAskingPrice = item.askingPrice ?: item.purchasePrice
+        val validationFailure = lifecycleCoordinator.inputValidator.validateListingInput(
+            inventoryItemId = item.inventoryItemId,
+            askingPrice = effectiveAskingPrice,
+            hasImages = item.images.isNotEmpty(),
+            warehouseItemForMetadataCheck = item,
+            requireCatalogMetadata = true,
+            currentItemStatus = item.status,
+            skipDuplicateInvalidMarking = true,
+            validationNotePrefix = "Auto-publish validation failed",
+        )
+        if (validationFailure != null) return null
+        if (item.status == WarehouseItemStatus.FOR_SALE_INVALID.name) return null
+
+        val existingListing = repository.getListing(item.inventoryItemId)
+        val assignedSku = lifecycleCoordinator.resolveOrAssignSku(
+            inventoryItemId = item.inventoryItemId,
+            categoryCode = item.categoryCode,
+            categoryName = item.categoryName,
+            existingListing = existingListing,
+            candidateSku = item.sku,
+        )
+        val resolvedChannel = ChannelPolicy.resolveForItem(item).effectiveChannel
+        val payload = StorefrontPayloadBuilder.buildListingPayload(
+            item = item,
+            options = StorefrontPayloadBuilder.ListingPayloadOptions(
+                sku = assignedSku,
+                targetChannel = resolvedChannel,
+                askingPrice = effectiveAskingPrice,
+            ),
+        )
+        return PreparedStagedItem(
+            item = item,
+            assignedSku = assignedSku,
+            payload = payload,
+            existingListing = existingListing,
+        )
+    }
+
+    private data class StagedBatchOutcome(
+        val handled: Boolean,
+        val publishedCount: Int = 0,
+        val aborted: Boolean = false,
+    )
+
+    private suspend fun publishStagedChunkBatch(
+        baseUrl: String,
+        token: String,
+        prepared: List<Pair<Int, PreparedStagedItem>>,
+        totalCandidates: Int,
+    ): StagedBatchOutcome {
+        val chunkEndNum = prepared.last().first
+        val chunkHashes = prepared.flatMap { it.second.payload.item.imageHashes.map { img -> img.hash } }
+        lifecycleCoordinator.syncMissingImages(
+            baseUrl = baseUrl,
+            token = token,
+            imageHashes = chunkHashes,
+            onMissingFound = { missingCount ->
+                updateProgress(
+                    "Uploading images to Storefront ($chunkEndNum/$totalCandidates)",
+                    "$missingCount image(s)",
+                    chunkEndNum,
+                    totalCandidates,
+                )
+            },
+        )
+        if (isStopped() || currentCoroutineContext()[Job]?.isActive == false) {
+            return StagedBatchOutcome(handled = true, publishedCount = 0, aborted = true)
+        }
+
+        val firstSku = prepared.first().second.assignedSku
+        val lastSku = prepared.last().second.assignedSku
+        updateProgress(
+            "Publishing items to Storefront ($chunkEndNum/$totalCandidates)",
+            "$firstSku .. $lastSku",
+            chunkEndNum,
+            totalCandidates,
+        )
+
+        val payloads = prepared.map { it.second.payload }
+        var batchRes = lifecycleCoordinator.publishListingsBatchRemote(baseUrl, token, payloads)
+        if (batchRes.isFailure) {
+            val err = batchRes.exceptionOrNull()?.message.orEmpty()
+            if (ListingLifecycleCoordinator.isConnectivityFailure(err) &&
+                !isStopped() &&
+                currentCoroutineContext()[Job]?.isActive != false
+            ) {
+                if (transientRetryDelayMs > 0L) {
+                    delay(transientRetryDelayMs)
+                }
+                if (!isStopped() && currentCoroutineContext()[Job]?.isActive != false) {
+                    batchRes = lifecycleCoordinator.publishListingsBatchRemote(baseUrl, token, payloads)
+                }
+            }
+        }
+
+        if (batchRes.isFailure) {
+            val err = batchRes.exceptionOrNull()?.message.orEmpty()
+            return if (ListingLifecycleCoordinator.isConnectivityFailure(err)) {
+                StagedBatchOutcome(handled = true, publishedCount = 0, aborted = true)
+            } else {
+                // Non-connectivity failure (e.g. HTTP 404 on older Storefront without /batch) -> fall back to individual
+                StagedBatchOutcome(handled = false)
+            }
+        }
+
+        val batchBody = batchRes.getOrThrow()
+        if (batchBody.results.isEmpty() && batchBody.errors.isEmpty()) {
+            return StagedBatchOutcome(handled = false)
+        }
+
+        val resultByItemId = batchBody.results.associateBy { it.inventoryItemId }
+        val errorByItemId = batchBody.errors.mapNotNull { e -> e.inventoryItemId?.let { it to e.error } }.toMap()
+        val timestamp = BackofficeRepository.currentIsoTimestamp()
+        val activeStatus = BackofficeListingStatus.ACTIVE.name
+        val trackingBatch = mutableListOf<WarehouseTrackingUpdate>()
+        val eventEntries = mutableListOf<Triple<String, String, String>>()
+        val publishedItemIds = mutableListOf<String>()
+
+        repository.transaction {
+            for ((_, prep) in prepared) {
+                val resItem = resultByItemId[prep.item.inventoryItemId] ?: continue
+                val remoteId = resItem.storefrontListingId.takeIf { it.isNotBlank() }
+                    ?: prep.existingListing?.storefront_listing_id?.takeIf { it.isNotBlank() }
+                    ?: "lst_${ListingLifecycleCoordinator.randomHexId(10)}"
+                val showcaseUrl = resItem.showcaseUrl ?: prep.existingListing?.showcase_url
+                val persistedPayload = prep.payload.copy(
+                    storefrontListingId = remoteId,
+                    sku = prep.assignedSku,
+                    status = activeStatus,
+                )
+                val payloadJson = json.encodeToString(ListingPayload.serializer(), persistedPayload)
+                repository.saveListing(
+                    SaveListingParams(
+                        inventoryItemId = prep.item.inventoryItemId,
+                        storefrontListingId = remoteId,
+                        sku = prep.assignedSku,
+                        targetChannel = persistedPayload.targetChannel,
+                        externalListingId = resItem.channelResult?.externalListingId ?: prep.existingListing?.external_listing_id,
+                        externalListingUrl = resItem.channelResult?.externalUrl ?: prep.existingListing?.external_listing_url,
+                        showcaseUrl = showcaseUrl,
+                        listingStatus = activeStatus,
+                        askingPrice = persistedPayload.pricing.askingPrice,
+                        currency = persistedPayload.pricing.currency,
+                        allowBestOffer = persistedPayload.pricing.bestOffer?.enabled == true,
+                        autoAcceptPrice = persistedPayload.pricing.bestOffer?.autoAcceptPrice,
+                        minimumOfferPrice = persistedPayload.pricing.bestOffer?.minimumOfferPrice,
+                        listingTitleOverride = prep.item.title,
+                        sellerNotes = prep.item.sellerNotes,
+                        payloadJson = payloadJson,
+                        lastSyncedAt = timestamp,
+                    ),
+                )
+                trackingBatch.add(
+                    WarehouseTrackingUpdate(
+                        inventoryItemId = prep.item.inventoryItemId,
+                        storefrontListingId = remoteId,
+                        sku = prep.assignedSku,
+                        status = activeStatus,
+                        askingPrice = persistedPayload.pricing.askingPrice,
+                        showcaseUrl = showcaseUrl,
+                    ),
+                )
+                eventEntries.add(Triple(prep.item.inventoryItemId, prep.assignedSku, payloadJson))
+                publishedItemIds.add(prep.item.inventoryItemId)
+            }
+        }
+
+        for ((itemId, assignedSku, payloadJson) in eventEntries) {
+            val itemLabel = resolveHumanItemLabel(itemId, payloadJson, assignedSku)
+            repository.logSyncEvent(
+                eventId = "evt_autopub_$itemId",
+                timestamp = timestamp,
+                eventType = "ITEM_PUBLISHED",
+                inventoryItemId = itemId,
+                channel = ChannelPolicy.DIRECT_CHANNEL,
+                summary = "Auto-published item $itemLabel with SKU $assignedSku.",
+                rawPayloadJson = payloadJson,
+            )
+        }
+
+        if (trackingBatch.isNotEmpty()) {
+            runCatchingNonFatal("StorefrontCatalogSync", "Failed to batch-update warehouse tracking (${trackingBatch.size} items)", Unit) {
+                warehouseGateway.updateStorefrontTrackingBatch(trackingBatch)
+            }
+            for (itemId in publishedItemIds) {
+                runCatchingNonFatal("StorefrontCatalogSync", "Failed to mark $itemId FOR_SALE after batch publish", Unit) {
+                    warehouseGateway.markItemStatus(itemId, WarehouseItemStatus.FOR_SALE.name)
+                }
+            }
+        }
+
+        for ((itemId, errorDetail) in errorByItemId) {
+            if (!ListingLifecycleCoordinator.isConnectivityFailure(errorDetail)) {
+                runCatchingNonFatal("StorefrontCatalogSync", "Failed to mark batch-rejected item $itemId invalid", Unit) {
+                    warehouseGateway.markItemStatus(itemId, WarehouseItemStatus.FOR_SALE_INVALID.name)
+                    warehouseGateway.addProvenanceNote(
+                        inventoryItemId = itemId,
+                        note = "Auto-publish rejected by storefront: $errorDetail",
+                        title = "Publishing Error",
+                    )
+                }
+            }
+        }
+
+        return StagedBatchOutcome(handled = true, publishedCount = publishedItemIds.size, aborted = false)
+    }
+
+    private suspend fun publishStagedChunkIndividually(
+        baseUrl: String,
+        token: String,
+        prepared: List<Pair<Int, PreparedStagedItem>>,
+        totalCandidates: Int,
+    ): Pair<Int, Boolean> {
+        var publishedCount = 0
+        for ((itemNum, prep) in prepared) {
+            if (isStopped() || currentCoroutineContext()[Job]?.isActive == false) {
+                return publishedCount to true
+            }
+            val item = prep.item.copy(sku = prep.assignedSku)
+            val publishRequest = PublishWarehouseItemRequest(
+                item = item,
+                requireCatalogMetadata = true,
+                skipDuplicateInvalidMarking = true,
+                markInvalidOnConnectivityFailure = false,
+                validationNotePrefix = "Auto-publish validation failed",
+                rejectionNotePrefix = "Auto-publish rejected by storefront",
+                baseUrlOverride = baseUrl,
+                tokenOverride = token,
+                eventId = "evt_autopub_${item.inventoryItemId}",
+                eventSummaryBuilder = { _, assignedSku, payloadJson ->
+                    val itemLabel = resolveHumanItemLabel(
+                        item.inventoryItemId,
+                        payloadJson,
+                        assignedSku,
+                    )
+                    "Auto-published item $itemLabel with SKU $assignedSku."
+                },
+                onBeforeUploadImages = { assignedSku, missingCount ->
+                    updateProgress(
+                        "Uploading images to Storefront ($itemNum/$totalCandidates)",
+                        "$assignedSku — $missingCount image(s)",
+                        itemNum,
+                        totalCandidates,
+                    )
+                },
+                onBeforePublish = { assignedSku ->
+                    updateProgress(
+                        "Publishing items to Storefront ($itemNum/$totalCandidates)",
+                        "$assignedSku — ${item.title}",
+                        itemNum,
+                        totalCandidates,
+                    )
+                },
+            )
+            var outcome = lifecycleCoordinator.publishWarehouseItem(publishRequest)
+            if (outcome is ListingPublishOutcome.RemoteRejected &&
+                outcome.isConnectivityFailure &&
+                !isStopped() &&
+                currentCoroutineContext()[Job]?.isActive != false
+            ) {
+                if (transientRetryDelayMs > 0L) {
+                    delay(transientRetryDelayMs)
+                }
+                if (!isStopped() && currentCoroutineContext()[Job]?.isActive != false) {
+                    outcome = lifecycleCoordinator.publishWarehouseItem(publishRequest)
+                }
+            }
             when (outcome) {
                 is ListingPublishOutcome.Published -> publishedCount++
                 is ListingPublishOutcome.ValidationFailed -> continue
                 is ListingPublishOutcome.RemoteRejected -> {
                     if (outcome.isConnectivityFailure) {
-                        break
+                        return publishedCount to true
                     }
                 }
             }
         }
+        return publishedCount to false
+    }
 
-        return Result.success(publishedCount)
+    companion object {
+        private const val STAGED_PUBLISH_BATCH_SIZE = 25
     }
 }

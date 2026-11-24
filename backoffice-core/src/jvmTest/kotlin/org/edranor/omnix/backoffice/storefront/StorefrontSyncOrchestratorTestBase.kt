@@ -48,6 +48,9 @@ open class StorefrontSyncOrchestratorTestBase {
     protected val uploadedImageHashes = mutableListOf<String>()
     protected var syncUpdatesResponseOverride: String? = null
     protected var listingsGetResponseOverride: String? = null
+    protected var remainingPublishConnectivityFailures: Int = 0
+    protected var enableBatchPublishEndpoint: Boolean = false
+    protected var batchPublishCallCount: Int = 0
 
     @Before
     fun setUp() {
@@ -119,6 +122,15 @@ open class StorefrontSyncOrchestratorTestBase {
                 exchange.responseBody.write(b)
             } else if (exchange.requestMethod == "POST") {
                 val reqBody = exchange.requestBody.reader().readText()
+                if (remainingPublishConnectivityFailures > 0) {
+                    remainingPublishConnectivityFailures--
+                    val errBody = """{"error":"Connection reset by peer (transient socket timeout)"}""".toByteArray()
+                    exchange.responseHeaders.add("Content-Type", "application/json")
+                    exchange.sendResponseHeaders(503, errBody.size.toLong())
+                    exchange.responseBody.write(errBody)
+                    exchange.close()
+                    return@createContext
+                }
                 publishedListingPayloads.add(reqBody)
                 val resp = """
                     {
@@ -133,6 +145,54 @@ open class StorefrontSyncOrchestratorTestBase {
                 exchange.sendResponseHeaders(201, b.size.toLong())
                 exchange.responseBody.write(b)
             }
+            exchange.close()
+        }
+
+        server.createContext("/api/v1/listings/batch") { exchange ->
+            if (!enableBatchPublishEndpoint) {
+                val errBody = """{"error":"Not Found"}""".toByteArray()
+                exchange.responseHeaders.add("Content-Type", "application/json")
+                exchange.sendResponseHeaders(404, errBody.size.toLong())
+                exchange.responseBody.write(errBody)
+                exchange.close()
+                return@createContext
+            }
+            val reqBody = exchange.requestBody.reader().readText()
+            if (remainingPublishConnectivityFailures > 0) {
+                remainingPublishConnectivityFailures--
+                val errBody = """{"error":"Connection reset by peer (transient socket timeout)"}""".toByteArray()
+                exchange.responseHeaders.add("Content-Type", "application/json")
+                exchange.sendResponseHeaders(503, errBody.size.toLong())
+                exchange.responseBody.write(errBody)
+                exchange.close()
+                return@createContext
+            }
+            batchPublishCallCount++
+            publishedListingPayloads.add(reqBody)
+            val parsed = org.edranor.omnix.backoffice.util.BackofficeJson.Default
+                .decodeFromString(org.edranor.omnix.backoffice.storefront.domain.BatchListingRequest.serializer(), reqBody)
+            val results = parsed.listings.mapIndexed { idx, p ->
+                org.edranor.omnix.backoffice.storefront.domain.BatchListingResultItem(
+                    storefrontListingId = "lst_batch_${idx + 1}",
+                    inventoryItemId = p.inventoryItemId,
+                    sku = p.sku,
+                    status = "ACTIVE",
+                    showcaseUrl = "https://coins.example.co.uk/item/${p.sku?.lowercase() ?: idx}",
+                )
+            }
+            val resp = org.edranor.omnix.backoffice.util.BackofficeJson.Default.encodeToString(
+                org.edranor.omnix.backoffice.storefront.domain.BatchListingResponse.serializer(),
+                org.edranor.omnix.backoffice.storefront.domain.BatchListingResponse(
+                    total = results.size,
+                    successful = results.size,
+                    failed = 0,
+                    results = results,
+                ),
+            )
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            val b = resp.toByteArray()
+            exchange.sendResponseHeaders(200, b.size.toLong())
+            exchange.responseBody.write(b)
             exchange.close()
         }
 
@@ -153,6 +213,15 @@ open class StorefrontSyncOrchestratorTestBase {
                 exchange.responseBody.write(b)
             } else if (exchange.requestMethod == "POST") {
                 val reqBody = exchange.requestBody.reader().readText()
+                if (remainingPublishConnectivityFailures > 0) {
+                    remainingPublishConnectivityFailures--
+                    val errBody = """{"error":"Connection reset by peer (transient socket timeout)"}""".toByteArray()
+                    exchange.responseHeaders.add("Content-Type", "application/json")
+                    exchange.sendResponseHeaders(503, errBody.size.toLong())
+                    exchange.responseBody.write(errBody)
+                    exchange.close()
+                    return@createContext
+                }
                 publishedListingPayloads.add(reqBody)
                 val resp = """
                     {

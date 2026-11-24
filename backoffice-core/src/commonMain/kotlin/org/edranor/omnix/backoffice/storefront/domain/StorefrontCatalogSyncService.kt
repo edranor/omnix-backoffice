@@ -115,6 +115,8 @@ class StorefrontCatalogSyncService(
 
         var reconciledCount = 0
         val warehouseUpdates = mutableListOf<WarehouseTrackingUpdate>()
+        val seenSkuByItemId = existingById.mapValues { it.value.sku }.toMutableMap()
+        val seenItemBySku = existingById.values.associate { it.sku.uppercase() to it.inventory_item_id }.toMutableMap()
 
         repository.transaction {
             for (remote in remoteListings) {
@@ -122,8 +124,14 @@ class StorefrontCatalogSyncService(
                 if (itemId.isNullOrBlank()) continue
 
                 val existing = existingById[itemId]
-                val sku = remote.sku ?: remote.item?.sku ?: existing?.sku
+                val sku = seenSkuByItemId[itemId]?.takeIf(String::isNotBlank)
+                    ?: remote.sku?.takeIf(String::isNotBlank)
+                    ?: remote.item?.sku?.takeIf(String::isNotBlank)
                 if (sku.isNullOrBlank()) continue
+                val skuOwner = seenItemBySku[sku.uppercase()]
+                if (skuOwner != null && skuOwner != itemId) continue
+                seenSkuByItemId[itemId] = sku
+                seenItemBySku[sku.uppercase()] = itemId
 
                 val channel = ChannelPolicy.DIRECT_CHANNEL
                 val whItem = whById[itemId]

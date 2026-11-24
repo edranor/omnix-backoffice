@@ -248,9 +248,9 @@ class DashboardViewModel(
                     }
                 } else 0
 
-                // Inquiries & Reservations
+                // Inquiries & Reservations (include mirrored Storefront & migrated holds/orders)
                 val allInquiries = engine.getAllInquiries()
-                val allReservations = engine.getAllReservations()
+                val allReservations = engine.getMergedReservationsWithMirrorAndArchive()
                 val unreadInquiries = allInquiries.count { isInquiryActionableUnread(it, allReservations) }
                 val orderGroups = buildReservationGroups(allReservations)
                 val pendingHolds = orderGroups.count { it.typedStatus == ReservationStatus.PENDING_PAYMENT }

@@ -478,4 +478,159 @@ class StorefrontCatalogSyncTest : StorefrontSyncOrchestratorTestBase() {
         assertEquals("1890 Jubilee Shilling", decodedNew.item.title)
         assertEquals("ACTIVE", decodedNew.status)
     }
+
+    @Test
+    fun testPublishStagedWarehouseItemsRetriesOnceOnTransientConnectivityFailure() = runTest {
+        val baseUrl = "http://127.0.0.1:$port"
+        val token = "test_token"
+
+        fakeWarehouse.items["inv_retry_1"] = WarehouseItemSummary(
+            inventoryItemId = "inv_retry_1",
+            title = "1901 Victoria Sovereign",
+            categoryCode = "COIN",
+            status = "FOR_SALE",
+            askingPrice = 450.0,
+            images = listOf(WarehouseImageInfo(hash = "hash_retry_1", isPrimary = true)),
+        )
+        fakeWarehouse.items["inv_retry_2"] = WarehouseItemSummary(
+            inventoryItemId = "inv_retry_2",
+            title = "1902 Edward Sovereign",
+            categoryCode = "COIN",
+            status = "FOR_SALE",
+            askingPrice = 460.0,
+            images = listOf(WarehouseImageInfo(hash = "hash_retry_2", isPrimary = true)),
+        )
+
+        // Single transient connectivity error on first publish should retry once and publish both items
+        remainingPublishConnectivityFailures = 1
+
+        val published = orchestrator.catalogSyncService.publishStagedWarehouseItems(baseUrl, token).getOrThrow()
+        assertEquals(2, published)
+        assertEquals(0, remainingPublishConnectivityFailures)
+        assertNotNull(repository.getListing("inv_retry_1"))
+        assertNotNull(repository.getListing("inv_retry_2"))
+    }
+
+    @Test
+    fun testPublishStagedWarehouseItemsAbortsWhenRetryAlsoFailsConnectivity() = runTest {
+        val baseUrl = "http://127.0.0.1:$port"
+        val token = "test_token"
+
+        fakeWarehouse.items["inv_down_1"] = WarehouseItemSummary(
+            inventoryItemId = "inv_down_1",
+            title = "1903 Edward Sovereign",
+            categoryCode = "COIN",
+            status = "FOR_SALE",
+            askingPrice = 450.0,
+            images = listOf(WarehouseImageInfo(hash = "hash_down_1", isPrimary = true)),
+        )
+        fakeWarehouse.items["inv_down_2"] = WarehouseItemSummary(
+            inventoryItemId = "inv_down_2",
+            title = "1904 Edward Sovereign",
+            categoryCode = "COIN",
+            status = "FOR_SALE",
+            askingPrice = 460.0,
+            images = listOf(WarehouseImageInfo(hash = "hash_down_2", isPrimary = true)),
+        )
+        fakeWarehouse.items["inv_down_3"] = WarehouseItemSummary(
+            inventoryItemId = "inv_down_3",
+            title = "1905 Edward Sovereign",
+            categoryCode = "COIN",
+            status = "FOR_SALE",
+            askingPrice = 470.0,
+            images = listOf(WarehouseImageInfo(hash = "hash_down_3", isPrimary = true)),
+        )
+
+        // Both initial attempt and retry fail on item 1 -> abort loop immediately without attempting items 2 or 3
+        remainingPublishConnectivityFailures = 5
+
+        val published = orchestrator.catalogSyncService.publishStagedWarehouseItems(baseUrl, token).getOrThrow()
+        assertEquals(0, published)
+        assertEquals(3, remainingPublishConnectivityFailures)
+        assertEquals(null, repository.getListing("inv_down_1"))
+        assertEquals(null, repository.getListing("inv_down_2"))
+        assertEquals(null, repository.getListing("inv_down_3"))
+    }
+
+    @Test
+    fun testPublishStagedWarehouseItemsUsesBatchEndpointAndRetriesTransientFailure() = runTest {
+        val baseUrl = "http://127.0.0.1:$port"
+        val token = "test_token"
+        enableBatchPublishEndpoint = true
+
+        for (i in 1..5) {
+            fakeWarehouse.items["inv_batch_$i"] = WarehouseItemSummary(
+                inventoryItemId = "inv_batch_$i",
+                title = "190$i Sovereign",
+                categoryCode = "COIN",
+                status = "FOR_SALE",
+                askingPrice = 400.0 + i * 10.0,
+                images = listOf(WarehouseImageInfo(hash = "hash_batch_$i", isPrimary = true)),
+            )
+        }
+
+        // Simulate a single transient keep-alive reset on the batch call -> should retry once and publish all 5 in 1 batch
+        remainingPublishConnectivityFailures = 1
+
+        val published = orchestrator.catalogSyncService.publishStagedWarehouseItems(baseUrl, token).getOrThrow()
+        assertEquals(5, published)
+        assertEquals(1, batchPublishCallCount)
+        assertEquals(0, remainingPublishConnectivityFailures)
+        for (i in 1..5) {
+            val saved = repository.getListing("inv_batch_$i")
+            assertNotNull(saved)
+            assertEquals("ACTIVE", saved.listing_status)
+            assertEquals("ACTIVE", fakeWarehouse.trackedStatuses["inv_batch_$i"])
+        }
+    }
+
+    @Test
+    fun testReconcileCatalogPreservesImmutableLocalSkuWhenRemoteSkuDiffers() = runTest {
+        val baseUrl = "http://127.0.0.1:$port"
+        val token = "test_token"
+
+        repository.saveListing(
+            inventoryItemId = "inv_immut_1",
+            storefrontListingId = "lst_immut_1",
+            sku = "COIN-10001",
+            targetChannel = "DIRECT",
+            listingStatus = "ACTIVE",
+            askingPrice = 50.0,
+            payloadJson = "{}",
+        )
+
+        // Storefront returns a different SKU for inv_immut_1 AND a second listing trying to reuse COIN-10001
+        listingsGetResponseOverride = """
+            {
+                "listings": [
+                    {
+                        "storefrontListingId": "lst_immut_1",
+                        "inventoryItemId": "inv_immut_1",
+                        "sku": "COIN-99999",
+                        "status": "ACTIVE",
+                        "targetChannel": "direct",
+                        "pricing": { "askingPrice": 55.0, "currency": "GBP" },
+                        "item": { "title": "1902 Sovereign", "sku": "COIN-99999" }
+                    },
+                    {
+                        "storefrontListingId": "lst_conflict_2",
+                        "inventoryItemId": "inv_other_2",
+                        "sku": "COIN-10001",
+                        "status": "ACTIVE",
+                        "targetChannel": "direct",
+                        "pricing": { "askingPrice": 20.0, "currency": "GBP" },
+                        "item": { "title": "Conflicting SKU Item", "sku": "COIN-10001" }
+                    }
+                ]
+            }
+        """.trimIndent()
+
+        val reconciled = orchestrator.catalogSyncService.reconcileCatalog(baseUrl, token).getOrThrow()
+        assertEquals(1, reconciled)
+        val saved = repository.getListing("inv_immut_1")
+        assertNotNull(saved)
+        assertEquals("COIN-10001", saved.sku)
+        assertEquals(55.0, saved.asking_price)
+        assertEquals(null, repository.getListing("inv_other_2"))
+    }
 }

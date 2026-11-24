@@ -85,6 +85,7 @@ data class ConnectivitySettingsState(
     val connectedDatabases: List<String> = emptyList(),
     val storefrontUrl: String = "https://storefront.example.com",
     val storefrontToken: String = "",
+    val localIpcToken: String = "",
     val pulseApiKey: String = "",
     val pulseKeySource: String = "none",
     val storefrontKeySource: String = "env",
