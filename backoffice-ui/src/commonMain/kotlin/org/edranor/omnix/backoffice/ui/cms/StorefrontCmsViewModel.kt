@@ -424,14 +424,17 @@ class StorefrontCmsViewModel(
                 locationSummary = remote.contactPage.locationSummary ?: "",
                 enableInquiryForm = remote.contactPage.enableGeneralInquiryForm,
                 priceBands = remote.priceBands ?: current.priceBands,
-            ).withAnnouncement(
-                enabled = remote.announcement?.enabled,
-                message = remote.announcement?.message,
-                style = remote.announcement?.style,
-                linkLabel = remote.announcement?.linkLabel,
-                linkUrl = remote.announcement?.linkUrl,
-                expiresAt = remote.announcement?.expiresAt,
-            )
+            ).let { updated ->
+                val ann = remote.announcement ?: return@let updated
+                updated.withAnnouncement(
+                    enabled = ann.enabled,
+                    message = ann.message,
+                    style = ann.style,
+                    linkLabel = ann.linkLabel.orEmpty(),
+                    linkUrl = ann.linkUrl.orEmpty(),
+                    expiresAt = ann.expiresAt.orEmpty(),
+                )
+            }
         }
     }
 

@@ -425,7 +425,8 @@ private fun sendLinuxDesktopNotification(
                 message,
             ),
         )
-            .redirectErrorStream(true)
+            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
             .start()
     } catch (e: Exception) {
         BackofficeLogger.warn(
