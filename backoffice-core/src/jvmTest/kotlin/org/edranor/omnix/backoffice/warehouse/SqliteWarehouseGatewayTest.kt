@@ -631,4 +631,21 @@ class SqliteWarehouseGatewayTest : SqliteWarehouseGatewayTestBase() {
         assertEquals(single.images, batch.images)
         assertEquals(single.images, forSale.images)
     }
+
+    @Test
+    fun testFindItemIdByStorefrontOrSkuIsCaseInsensitive() = runTest {
+        DriverManager.getConnection("jdbc:sqlite:${tempDbFile.absolutePath}").use { c ->
+            c.createStatement().use { stmt ->
+                stmt.execute(
+                    "INSERT OR REPLACE INTO inventory_item_storefront (inventory_item_id, storefront_listing_id, sku, listing_status) " +
+                        "VALUES ('inv_sov_1', 'LST-Armenia-94', 'COIN-10042', 'SOLD')",
+                )
+            }
+        }
+
+        assertEquals("inv_sov_1", gateway.findItemIdByStorefrontOrSku("coin-10042"))
+        assertEquals("inv_sov_1", gateway.findItemIdByStorefrontOrSku("  COIN-10042  "))
+        assertEquals("inv_sov_1", gateway.findItemIdByStorefrontOrSku("lst-armenia-94"))
+        assertEquals(null, gateway.findItemIdByStorefrontOrSku("   "))
+    }
 }

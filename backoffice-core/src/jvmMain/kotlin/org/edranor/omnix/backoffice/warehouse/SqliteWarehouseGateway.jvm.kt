@@ -415,14 +415,16 @@ class SqliteWarehouseGateway(
         writeOps.clearAllStorefrontTracking()
 
     override suspend fun findItemIdByStorefrontOrSku(identifier: String): String? = withContext(Dispatchers.IO) {
+        val cleanId = identifier.trim()
+        if (cleanId.isEmpty()) return@withContext null
         val files = resolveDatabaseFiles()
         for (file in files) {
             val found = locator.withConnection(file) { c ->
-                runCatchingNonFatal("SqliteWarehouseGateway", "Lookup item by storefront/SKU '$identifier'", null) {
-                    val sql = "SELECT inventory_item_id FROM inventory_item_storefront WHERE storefront_listing_id = ? OR sku = ? LIMIT 1"
+                runCatchingNonFatal("SqliteWarehouseGateway", "Lookup item by storefront/SKU '$cleanId'", null) {
+                    val sql = "SELECT inventory_item_id FROM inventory_item_storefront WHERE storefront_listing_id = ? COLLATE NOCASE OR sku = ? COLLATE NOCASE LIMIT 1"
                     c.prepareStatement(sql).use { stmt ->
-                        stmt.setString(1, identifier)
-                        stmt.setString(2, identifier)
+                        stmt.setString(1, cleanId)
+                        stmt.setString(2, cleanId)
                         val rs = stmt.executeQuery()
                         if (rs.next()) rs.getString("inventory_item_id") else null
                     }
