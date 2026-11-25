@@ -122,7 +122,7 @@ Built strictly on standard JVM `javax.crypto` / `java.security` APIs (zero nativ
    - **Policies:** Allow £0.00 listings, Minimum Order/Basket Value, Sold & Archive retention window, and OFAC jurisdiction policy view.
    - **Printers:** `VIEWER` vs `DIRECT` OS/CUPS printer routing + test prints for A4 Documents, A4 Invoices, and 4"×6" Thermal Labels.
    - **Templates:** Live template editors & previews for 4"×6" Shipping Labels, A4 Packing Slips, A4 Commercial Invoices, and Transactional/Reply Emails.
-- **Navigation Rail & Persistent Footer (`AppNavigationShell.kt`, `HealthIndicatorBar.kt`):** Left rail includes an **About** dialog (`AboutBackofficeDialog.kt`, also accessible by clicking the Omnix logo) showing app version, author/license, and open-source credits. Persistent footer shows live Local Service, Omnix DB, Storefront Cloud (`StorefrontPulseDrawer` with `Off-PC Backup` parity row), and `Off-PC Backup` (`Protected` / `Drive Unplugged` / `Local Only`) status pills plus ambient action badges.
+- **Navigation Rail & Persistent Footer (`AppNavigationShell.kt`, `HealthIndicatorBar.kt`):** Left rail includes an **About** dialog (`AboutBackofficeDialog.kt`, styled to match Omnix Desktop and also accessible by clicking the Omnix logo) showing app version, database schema version, and third-party software credits, plus a **Quit** item when running in daemon/tray mode. Persistent footer shows live Local Service, Omnix DB, Storefront Cloud (`StorefrontPulseDrawer` with `Off-PC Backup` parity row), and `Off-PC Backup` (`Protected` / `Drive Unplugged` / `Local Only`) status pills plus ambient action badges.
 
 ---
 
@@ -141,7 +141,7 @@ Built strictly on standard JVM `javax.crypto` / `java.security` APIs (zero nativ
 | CLI Flag | Environment Variable | Default | Purpose |
 | :--- | :--- | :--- | :--- |
 | `--headless` | `OMNIX_HEADLESS` | `false` | Run without Compose/AWT UI (`BackofficeServiceHost.awaitShutdown()`). |
-| `--daemon` / `--minimized` | — | `false` | Start desktop UI minimized in the system tray (shows window if tray is unavailable, e.g. Linux GNOME). |
+| `--daemon` / `--minimized` | — | `false` | Start desktop UI in daemon mode (minimized to tray where available; closing the window keeps the service running in the background even on Linux GNOME without a tray, with a sidebar **Quit** button to exit). |
 | — | `OMNIX_FORCE_TRAY` | `false` | Force system tray minimize-on-close on Linux GNOME if an XEmbed tray extension is installed. |
 | `--data-dir=<path>` | `OMNIX_DATA_DIR` | OS app-data dir | Directory for `backoffice.db` (also overridable via `-Dbackoffice.db.path=<file>`). |
 | `--api-host=<host>` | `OMNIX_API_HOST` | `127.0.0.1` | Bind address for `BackofficeLocalApiServer` (use `0.0.0.0` for LAN/NAS/cloud daemon). |
@@ -169,6 +169,9 @@ OMNIX_API_HOST=0.0.0.0 OMNIX_API_TOKEN=<secret-token> ./gradlew :backoffice-daem
 
 # Run desktop UI as a thin remote client connected to a headless daemon (LAN/NAS/Tailscale/Cloud)
 OMNIX_REMOTE_URL=http://<daemon-host>:8090 OMNIX_REMOTE_TOKEN=<secret-token> ./gradlew :desktopApp:run
+
+# Run the packaged jlink desktop app image (closest to installed release)
+./gradlew :desktopApp:runDistributable
 
 # Package native OS installer (.deb, .dmg, or .msi)
 ./gradlew :desktopApp:packageDistributionForCurrentOS

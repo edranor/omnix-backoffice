@@ -50,7 +50,7 @@ If you want Omnix Desktop to push changes directly to BackOffice while both apps
 Your home screen for checking everything at a glance:
 - **Getting Started Checklist:** On a fresh install, a compact 3-step checklist guides you through connecting your Omnix database, connecting your Storefront, and turning on Off-PC Backups (it disappears automatically once complete, or you can click **Dismiss**).
 - **Status Pills:** Shows whether the background sync daemon, your Omnix database, and your Storefront are online.
-- **Key Numbers:** Active listings & total value, Exceptions needing attention, Active Holds & Orders needing dispatch, Unread Enquiries, and recent Sales.
+- **Key Numbers:** Active listings & total value, Exceptions needing attention, Active Holds & Orders needing dispatch, Unread Enquiries, and Recent Sales (automatically matching the time window you choose in **Listings → Sold & Archive** — 30/60/90/365 days or All Time).
 - **Sync Now:** Runs an immediate sync with your Storefront (normally this happens automatically in the background).
 
 ### Listings
@@ -101,7 +101,8 @@ Six focused tabs to configure BackOffice:
 - **Policies:** Zero-price rules, hold durations, and minimum bundle value.
 - **Printers:** Default printer and label/slip settings.
 - **Templates:** Packing slip header, invoice footer, and email templates.
-- **About:** Click **About** at the bottom of the left sidebar (or click the Omnix logo) to view your app version, licence, and open-source credits.
+- **About:** Click **About** at the bottom of the left sidebar (or click the Omnix logo) to view your app version, database schema version, and open-source credits.
+- **Quit:** When running in background daemon or system tray mode, click **Quit** at the bottom of the left sidebar (or **Exit** in the system tray menu) to stop the background service and exit completely.
 
 ---
 
@@ -114,7 +115,7 @@ BackOffice checks that every item has at least one photo and a price above £0.0
 Yes. On a fresh setup, BackOffice uploads all missing item photos and publishes listings in batches of 25. Once the initial upload finishes, everyday syncs only send changes and take a couple of seconds.
 
 **I closed the window — is BackOffice still running?**
-If the background daemon is enabled and your desktop has a system tray, closing the window minimizes BackOffice to the tray so orders and enquiries keep syncing. To quit completely, use the tray icon's **Quit** menu (on desktops without a visible tray, closing the window exits normally).
+If the background daemon is enabled and either your desktop has a system tray or BackOffice was launched in daemon/autostart mode (`--daemon`), closing the window hides BackOffice in the background so orders, enquiries, and backups keep running. Relaunch the app to bring the window back, or click **Quit** at the bottom of the left sidebar (or **Exit** in the tray menu) to stop the service completely. On desktops without a visible tray (such as stock Linux GNOME) when launched normally without `--daemon`, closing the window exits immediately.
 
 **What happens if my computer is turned off when someone places an order?**
 Orders and enquiries sit safely on your Storefront website. As soon as you open BackOffice again, they sync down automatically.
