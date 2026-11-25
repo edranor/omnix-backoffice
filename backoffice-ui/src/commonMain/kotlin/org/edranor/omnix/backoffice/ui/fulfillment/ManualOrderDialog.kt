@@ -113,6 +113,8 @@ internal fun ManualOrderDialog(
         }.take(40)
     }
 
+    val orderCurrency = selectedLines.values.firstOrNull()?.currency?.ifBlank { "GBP" } ?: "GBP"
+    val orderCurrencySymbol = CurrencyFormatter.symbolFor(orderCurrency)
     val subtotal = selectedLines.values.sumOf { item ->
         priceOverrides[item.inventoryItemId]?.toDoubleOrNull() ?: item.askingPrice
     }
@@ -173,6 +175,7 @@ internal fun ManualOrderDialog(
                     paymentMethod = paymentMethod,
                     onPaymentMethodChange = { paymentMethod = it },
                     shippingRateOptions = shippingRateOptions,
+                    currencySymbol = orderCurrencySymbol,
                     postageText = postageText,
                     onPostageChange = { postageText = it },
                 )
@@ -201,13 +204,13 @@ internal fun ManualOrderDialog(
                 ) {
                     Column {
                         Text(
-                            text = "Order Total: ${CurrencyFormatter.formatMoney(total, "GBP")}",
+                            text = "Order Total: ${CurrencyFormatter.formatMoney(total, orderCurrency)}",
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             color = OmnixNavy,
                         )
                         Text(
-                            text = "${selectedLines.size} item${if (selectedLines.size == 1) "" else "s"} • Subtotal ${CurrencyFormatter.formatMoney(subtotal, "GBP")} + Postage ${CurrencyFormatter.formatMoney(postage, "GBP")}",
+                            text = "${selectedLines.size} item${if (selectedLines.size == 1) "" else "s"} • Subtotal ${CurrencyFormatter.formatMoney(subtotal, orderCurrency)} + Postage ${CurrencyFormatter.formatMoney(postage, orderCurrency)}",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -310,7 +313,7 @@ private fun ManualOrderItemPickerSection(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                            Text(item.sku, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = OmnixNavy, modifier = Modifier.width(96.dp))
+                            Text(item.sku.ifBlank { "Unlisted" }, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = OmnixNavy, modifier = Modifier.width(96.dp))
                             Text(item.title, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -337,7 +340,7 @@ private fun ManualOrderItemPickerSection(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(item.sku, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = OmnixNavy, modifier = Modifier.width(90.dp))
+                    Text(item.sku.ifBlank { "Unlisted" }, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = OmnixNavy, modifier = Modifier.width(90.dp))
                     Text(item.title, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     OutlinedTextField(
                         value = priceOverrides[item.inventoryItemId] ?: CurrencyFormatter.formatDecimal(item.askingPrice),
@@ -366,6 +369,7 @@ private fun ManualOrderModeAndPaymentSection(
     paymentMethod: String,
     onPaymentMethodChange: (String) -> Unit,
     shippingRateOptions: List<ShippingRateOption>,
+    currencySymbol: String,
     postageText: String,
     onPostageChange: (String) -> Unit,
 ) {
@@ -403,16 +407,16 @@ private fun ManualOrderModeAndPaymentSection(
         OutlinedTextField(
             value = postageText,
             onValueChange = onPostageChange,
-            label = { Text("Postage (£)", fontSize = 11.sp) },
+            label = { Text("Postage ($currencySymbol)", fontSize = 11.sp) },
             singleLine = true,
             modifier = Modifier.width(120.dp),
         )
-        ModePill("Free / Collection (£0.00)", selected = (postageText.toDoubleOrNull() ?: 0.0) == 0.0) {
+        ModePill("Free / Collection (${currencySymbol}0.00)", selected = (postageText.toDoubleOrNull() ?: 0.0) == 0.0) {
             onPostageChange("0.00")
         }
         shippingRateOptions.take(2).forEach { opt ->
             val formatted = CurrencyFormatter.formatDecimal(opt.amount)
-            ModePill("${opt.label} (£$formatted)", selected = postageText == formatted) {
+            ModePill("${opt.label} ($currencySymbol$formatted)", selected = postageText == formatted) {
                 onPostageChange(formatted)
             }
         }

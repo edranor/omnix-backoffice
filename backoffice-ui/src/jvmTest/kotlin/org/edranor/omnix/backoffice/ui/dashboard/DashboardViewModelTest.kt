@@ -133,9 +133,13 @@ class DashboardViewModelTest {
 
     @Test
     fun testOnboardingChecklistTracksProgressAndPersistsDismissal() = runTest(testDispatcher) {
+        // Before first refresh finishes, checklist must not flash prematurely
+        assertTrue(!DashboardUiState().showOnboardingChecklist)
+
         advanceUntilIdle()
 
         val initial = viewModel.uiState.value
+        assertTrue(initial.hasLoadedOnce)
         assertTrue(initial.isWarehouseConnected)
         assertTrue(initial.showOnboardingChecklist)
         assertEquals(1, initial.completedSetupStepsCount)

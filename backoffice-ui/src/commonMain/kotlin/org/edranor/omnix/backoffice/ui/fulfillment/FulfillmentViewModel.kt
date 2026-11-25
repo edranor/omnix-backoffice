@@ -423,7 +423,7 @@ class FulfillmentViewModel(
                     if (candidatesById.containsKey(wh.inventoryItemId)) continue
                     candidatesById[wh.inventoryItemId] = ManualOrderItemCandidate(
                         inventoryItemId = wh.inventoryItemId,
-                        sku = wh.sku?.takeIf { it.isNotBlank() } ?: "UNLISTED",
+                        sku = wh.sku?.trim().orEmpty(),
                         title = wh.toDerivedDescription().ifBlank { wh.title },
                         askingPrice = wh.askingPrice ?: 0.0,
                         currency = "GBP",

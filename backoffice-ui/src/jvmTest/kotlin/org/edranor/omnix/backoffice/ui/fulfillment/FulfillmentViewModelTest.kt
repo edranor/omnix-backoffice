@@ -503,6 +503,119 @@ class FulfillmentViewModelTest {
     }
 
     @Test
+    fun testRefundMultiItemMirroredOrderRelistsAllItemsAndCancelsMirror() = runTest(testDispatcher) {
+        advanceUntilIdle()
+        repository.setSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.STOREFRONT_URL, "https://shop.example.co.uk")
+        repository.saveListing(inventoryItemId = "item_m1", storefrontListingId = "lst_m1", sku = "COIN-M1", listingStatus = "SOLD", askingPrice = 50.0, payloadJson = "{}")
+        repository.saveListing(inventoryItemId = "item_m2", storefrontListingId = "lst_m2", sku = "COIN-M2", listingStatus = "SOLD", askingPrice = 75.0, payloadJson = "{}")
+        repository.upsertStorefrontOrders(
+            listOf(
+                org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto(
+                    id = "ord_mir_1",
+                    orderNumber = "ORD-2026-501",
+                    customerId = "cust_1",
+                    customerEmail = "buyer@example.com",
+                    customerName = "Mirrored Buyer",
+                    status = "PAID",
+                    paymentMethod = "STRIPE",
+                    subtotalAmount = 125.0,
+                    shippingOptionId = "std",
+                    shippingLabel = "Royal Mail",
+                    shippingAmount = 5.0,
+                    totalAmount = 130.0,
+                    currency = "GBP",
+                    createdAt = "2026-11-10T10:00:00Z",
+                    updatedAt = "2026-11-10T10:00:00Z",
+                    items = listOf(
+                        org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto("oi_1", "ord_mir_1", "item_m1", "lst_m1", "COIN-M1", "Coin 1", 50.0, "GBP"),
+                        org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto("oi_2", "ord_mir_1", "item_m2", "lst_m2", "COIN-M2", "Coin 2", 75.0, "GBP"),
+                    ),
+                ),
+            ),
+        )
+        viewModel.loadData()
+        advanceUntilIdle()
+
+        val mirroredGroup = viewModel.uiState.value.reservationGroups.first { it.orderRef == "ORD-2026-501" }
+        assertEquals(2, mirroredGroup.itemCount)
+
+        viewModel.refundOrCancelPaidOrder(mirroredGroup.primaryReservation, "Returned", relistItems = true)
+        advanceUntilIdle()
+
+        assertEquals("ACTIVE", repository.getListing("item_m1")?.listing_status)
+        assertEquals("ACTIVE", repository.getListing("item_m2")?.listing_status)
+        assertEquals("CANCELLED", repository.getAllStorefrontOrders().first { it.orderNumber == "ORD-2026-501" }.status)
+    }
+
+    @Test
+    fun testReleaseExpiredMirroredHoldUpdatesLocalMirrorAndClearsOverdueCount() = runTest(testDispatcher) {
+        advanceUntilIdle()
+        repository.setSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.STOREFRONT_URL, "https://shop.example.co.uk")
+        repository.saveListing(inventoryItemId = "item_mh1", storefrontListingId = "lst_mh1", sku = "COIN-MH1", listingStatus = "RESERVED", askingPrice = 35.0, payloadJson = "{}")
+        repository.upsertStorefrontOrders(
+            listOf(
+                org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto(
+                    id = "ord_mir_hold",
+                    orderNumber = "ORD-2026-601",
+                    customerId = "cust_2",
+                    customerEmail = "hold@example.com",
+                    customerName = "Mirrored Hold Buyer",
+                    status = "AWAITING_INVOICE_PAYMENT",
+                    paymentMethod = "INVOICE",
+                    subtotalAmount = 35.0,
+                    shippingOptionId = "std",
+                    shippingLabel = "Royal Mail",
+                    shippingAmount = 0.0,
+                    totalAmount = 35.0,
+                    currency = "GBP",
+                    expiresAt = "2020-01-10T23:59:59Z",
+                    createdAt = "2020-01-01T10:00:00Z",
+                    updatedAt = "2020-01-01T10:00:00Z",
+                    items = listOf(
+                        org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto("oi_h1", "ord_mir_hold", "item_mh1", "lst_mh1", "COIN-MH1", "Hold Coin", 35.0, "GBP"),
+                    ),
+                ),
+            ),
+        )
+        viewModel.loadData()
+        advanceUntilIdle()
+        assertEquals(1, viewModel.uiState.value.expiredHoldsCount)
+
+        viewModel.releaseAllExpiredHolds()
+        advanceUntilIdle()
+
+        assertEquals(0, viewModel.uiState.value.expiredHoldsCount)
+        assertEquals("ACTIVE", repository.getListing("item_mh1")?.listing_status)
+        assertEquals("EXPIRED_RELEASED", repository.getAllStorefrontOrders().first { it.orderNumber == "ORD-2026-601" }.status)
+    }
+
+    @Test
+    fun testCreateManualOrderWithMultipleUnlistedItemsMintsUniqueSkus() = runTest(testDispatcher) {
+        advanceUntilIdle()
+
+        viewModel.createManualOrder(
+            CreateManualOrderRequest(
+                items = listOf(
+                    ManualOrderLineRequest("unlisted_1", "", "Unlisted Coin A", 20.0, "GBP"),
+                    ManualOrderLineRequest("unlisted_2", "", "Unlisted Coin B", 25.0, "GBP"),
+                ),
+                buyerName = "Fair Buyer",
+                paymentMethod = "OTHER",
+                postageAmount = 0.0,
+                markPaidImmediately = true,
+                markDispatchedImmediately = true,
+            ),
+        )
+        advanceUntilIdle()
+
+        val reservations = repository.getAllReservations()
+        assertEquals(2, reservations.size)
+        val skus = reservations.map { it.sku }.toSet()
+        assertEquals(2, skus.size)
+        assertTrue(fakeWarehouse.soldItems.containsAll(listOf("unlisted_1", "unlisted_2")))
+    }
+
+    @Test
     fun testInquiryFilteringAndEnquiryFeedbackMessages() = runTest(testDispatcher) {
         advanceUntilIdle()
 

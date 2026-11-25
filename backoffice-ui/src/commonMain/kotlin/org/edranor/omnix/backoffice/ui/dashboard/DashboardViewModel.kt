@@ -73,6 +73,7 @@ data class DashboardUiState(
     val recentEvents: List<BackofficeSyncEvent> = emptyList(),
     val itemDescriptions: Map<String, String> = emptyMap(),
     val backupHealth: BackupHealthSummary? = null,
+    val hasLoadedOnce: Boolean = false,
     val isOnboardingChecklistDismissed: Boolean = false,
     val statusMessage: String? = null,
 ) {
@@ -85,7 +86,7 @@ data class DashboardUiState(
             (if (isOffPcBackupReady) 1 else 0)
 
     val showOnboardingChecklist: Boolean
-        get() = !isOnboardingChecklistDismissed && completedSetupStepsCount < 3
+        get() = hasLoadedOnce && !isOnboardingChecklistDismissed && completedSetupStepsCount < 3
 }
 
 class DashboardViewModel(
@@ -316,6 +317,7 @@ class DashboardViewModel(
                 _uiState.update { current ->
                     current.copy(
                         isLoading = false,
+                        hasLoadedOnce = true,
                         isDaemonRunning = !daemonPaused,
                         databaseName = effectiveDbName,
                         isWarehouseConnected = warehouseAvailable,
@@ -355,6 +357,7 @@ class DashboardViewModel(
                 _uiState.update { current ->
                     current.copy(
                         isLoading = false,
+                        hasLoadedOnce = true,
                         isDaemonRunning = !daemonPaused,
                         isWarehouseConnected = dbAvail,
                         databaseName = dbNames.firstOrNull() ?: "omnix.db",

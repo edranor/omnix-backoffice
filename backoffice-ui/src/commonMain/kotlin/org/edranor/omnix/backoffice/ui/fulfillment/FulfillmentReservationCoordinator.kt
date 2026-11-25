@@ -156,136 +156,153 @@ internal class FulfillmentReservationCoordinator(
     ) {
         if (request.items.isEmpty() || request.buyerName.isBlank()) return
         scope.launch {
-            val orderNumSuffix = Random.nextInt(100000, 999999)
-            val orderRef = "MAN-$orderNumSuffix"
-            val baseResId = "res_man_$orderNumSuffix"
-            val nowStr = engine.currentIsoTimestamp()
-            val expireStr = PlatformTime.addDaysToNowLocalDateTimeIso(request.holdDurationDays.toLong().coerceAtLeast(1L))
-            val normalizedMethod = org.edranor.omnix.backoffice.storefront.domain.PaymentMethod.normalizeDbCode(request.paymentMethod)
-            val sfUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
-            val sfToken = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
-            val remoteWarnings = mutableListOf<String>()
+            try {
+                val orderNumSuffix = Random.nextInt(100000, 999999)
+                val orderRef = "MAN-$orderNumSuffix"
+                val baseResId = "res_man_$orderNumSuffix"
+                val nowStr = engine.currentIsoTimestamp()
+                val expireStr = PlatformTime.addDaysToNowLocalDateTimeIso(request.holdDurationDays.toLong().coerceAtLeast(1L))
+                val normalizedMethod = org.edranor.omnix.backoffice.storefront.domain.PaymentMethod.normalizeDbCode(request.paymentMethod)
+                val sfUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+                val sfToken = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
+                val remoteWarnings = mutableListOf<String>()
 
-            request.items.forEachIndexed { idx, line ->
-                val resId = if (idx == 0) baseResId else "${baseResId}_${idx + 1}"
-                val listing = engine.getListing(line.inventoryItemId)
-                val resolvedSku = line.sku.ifBlank { listing?.sku ?: "SKU-PENDING" }
-                val baseNotes = request.notes?.trim()?.takeIf { it.isNotBlank() }
-                val initialStatus = if (request.markPaidImmediately) {
-                    ReservationStatus.PAID_SOLD.name
-                } else {
-                    ReservationStatus.PENDING_PAYMENT.name
-                }
+                request.items.forEachIndexed { idx, line ->
+                    val resId = if (idx == 0) baseResId else "${baseResId}_${idx + 1}"
+                    val listing = engine.getListing(line.inventoryItemId)
+                    val explicitSku = line.sku.trim().takeIf { it.isNotBlank() && !it.equals("UNLISTED", ignoreCase = true) }
+                    val baseNotes = request.notes?.trim()?.takeIf { it.isNotBlank() }
+                    val initialStatus = if (request.markPaidImmediately) {
+                        ReservationStatus.PAID_SOLD.name
+                    } else {
+                        ReservationStatus.PENDING_PAYMENT.name
+                    }
 
-                engine.saveReservation(
-                    SaveReservationParams(
-                        reservationId = resId,
-                        inventoryItemId = line.inventoryItemId,
-                        storefrontListingId = listing?.storefrontListingId,
-                        sku = resolvedSku,
-                        itemTitle = line.itemTitle,
-                        buyerName = request.buyerName.trim(),
-                        buyerEmail = request.buyerEmail?.trim()?.takeIf { it.isNotBlank() },
-                        buyerPostalAddress = request.buyerPostalAddress?.trim()?.takeIf { it.isNotBlank() },
-                        paymentMethod = normalizedMethod,
-                        agreedPrice = line.agreedPrice,
-                        postageAmount = if (idx == 0) request.postageAmount else 0.0,
-                        currency = line.currency.ifBlank { listing?.currency ?: "GBP" },
-                        paymentReference = orderRef,
-                        status = initialStatus,
-                        reservedAt = nowStr,
-                        holdExpiresAt = expireStr,
-                        notes = baseNotes,
-                        sourceInquiryId = null,
-                    ),
-                )
-
-                if (request.markPaidImmediately) {
-                    if (request.markDispatchedImmediately) {
-                        val dispatchedNotes = listOfNotNull(baseNotes, "[Dispatched - Handed Over / Collected]").joinToString(" ")
-                        engine.updateReservationDispatch(
-                            reservationId = resId,
-                            status = ReservationStatus.PAID_SOLD.name,
-                            completedAt = nowStr,
-                            dispatchedAt = nowStr,
-                            trackingNumber = null,
-                            trackingCarrier = "In Person / Fair",
-                            notes = dispatchedNotes,
+                    val transitionedListing = if (request.markPaidImmediately) {
+                        engine.transitionToSold(
+                            org.edranor.omnix.backoffice.storefront.domain.TransitionToSoldRequest(
+                                inventoryItemId = line.inventoryItemId,
+                                soldPrice = line.agreedPrice,
+                                soldDate = nowStr,
+                                soldTo = request.buyerName.trim(),
+                                fallbackSku = explicitSku,
+                                fallbackTitle = line.itemTitle,
+                                currency = line.currency.ifBlank { listing?.currency ?: "GBP" },
+                                baseUrlOverride = sfUrl,
+                                tokenOverride = sfToken,
+                                onRemoteWarning = { remoteWarnings += it },
+                            ),
                         )
                     } else {
-                        engine.updateReservationStatus(
-                            reservationId = resId,
-                            status = ReservationStatus.PAID_SOLD.name,
-                            completedAt = nowStr,
-                            notes = baseNotes,
+                        engine.transitionToReserved(
+                            org.edranor.omnix.backoffice.storefront.domain.TransitionToReservedRequest(
+                                inventoryItemId = line.inventoryItemId,
+                                timestamp = nowStr,
+                                fallbackSku = explicitSku,
+                                fallbackTitle = line.itemTitle,
+                                agreedPrice = line.agreedPrice,
+                                currency = line.currency.ifBlank { listing?.currency ?: "GBP" },
+                                baseUrlOverride = sfUrl,
+                                tokenOverride = sfToken,
+                                onRemoteWarning = { remoteWarnings += it },
+                            ),
                         )
                     }
-                    val updatedListing = engine.transitionToSold(
-                        org.edranor.omnix.backoffice.storefront.domain.TransitionToSoldRequest(
+
+                    val resolvedSku = transitionedListing?.sku?.takeIf { it.isNotBlank() }
+                        ?: explicitSku
+                        ?: listing?.sku?.takeIf { it.isNotBlank() }
+                        ?: "MAN-$orderNumSuffix-${idx + 1}"
+
+                    engine.saveReservation(
+                        SaveReservationParams(
+                            reservationId = resId,
                             inventoryItemId = line.inventoryItemId,
-                            soldPrice = line.agreedPrice,
-                            soldDate = nowStr,
-                            soldTo = request.buyerName.trim(),
-                            fallbackSku = resolvedSku,
-                            fallbackTitle = line.itemTitle,
-                            currency = line.currency.ifBlank { listing?.currency ?: "GBP" },
-                            baseUrlOverride = sfUrl,
-                            tokenOverride = sfToken,
-                            onRemoteWarning = { remoteWarnings += it },
-                        ),
-                    )
-                    engine.logSyncEvent(
-                        LogSyncEventRequest(
-                            eventId = "evt_man_sold_$resId",
-                            timestamp = nowStr,
-                            eventType = "ITEM_SOLD",
-                            inventoryItemId = line.inventoryItemId,
-                            channel = updatedListing?.targetChannel ?: "OFFLINE",
-                            summary = "Manual order $orderRef ($resolvedSku): sold to ${request.buyerName.trim()} for ${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(line.agreedPrice, line.currency)}.",
-                        ),
-                    )
-                } else {
-                    val updatedListing = engine.transitionToReserved(
-                        org.edranor.omnix.backoffice.storefront.domain.TransitionToReservedRequest(
-                            inventoryItemId = line.inventoryItemId,
-                            timestamp = nowStr,
-                            fallbackSku = resolvedSku,
-                            fallbackTitle = line.itemTitle,
+                            storefrontListingId = transitionedListing?.storefrontListingId ?: listing?.storefrontListingId,
+                            sku = resolvedSku,
+                            itemTitle = line.itemTitle,
+                            buyerName = request.buyerName.trim(),
+                            buyerEmail = request.buyerEmail?.trim()?.takeIf { it.isNotBlank() },
+                            buyerPostalAddress = request.buyerPostalAddress?.trim()?.takeIf { it.isNotBlank() },
+                            paymentMethod = normalizedMethod,
                             agreedPrice = line.agreedPrice,
+                            postageAmount = if (idx == 0) request.postageAmount else 0.0,
                             currency = line.currency.ifBlank { listing?.currency ?: "GBP" },
-                            baseUrlOverride = sfUrl,
-                            tokenOverride = sfToken,
-                            onRemoteWarning = { remoteWarnings += it },
+                            paymentReference = orderRef,
+                            status = initialStatus,
+                            reservedAt = nowStr,
+                            holdExpiresAt = expireStr,
+                            notes = baseNotes,
+                            sourceInquiryId = null,
                         ),
                     )
-                    engine.logSyncEvent(
-                        LogSyncEventRequest(
-                            eventId = "evt_man_hold_$resId",
-                            timestamp = nowStr,
-                            eventType = "ITEM_RESERVED",
-                            inventoryItemId = line.inventoryItemId,
-                            channel = updatedListing?.targetChannel ?: "OFFLINE",
-                            summary = "Manual hold $orderRef ($resolvedSku) placed for ${request.buyerName.trim()} (${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(line.agreedPrice, line.currency)}).",
-                        ),
+
+                    if (request.markPaidImmediately) {
+                        if (request.markDispatchedImmediately) {
+                            val dispatchedNotes = listOfNotNull(baseNotes, "[Dispatched - Handed Over / Collected]").joinToString(" ")
+                            engine.updateReservationDispatch(
+                                reservationId = resId,
+                                status = ReservationStatus.PAID_SOLD.name,
+                                completedAt = nowStr,
+                                dispatchedAt = nowStr,
+                                trackingNumber = null,
+                                trackingCarrier = "In Person / Fair",
+                                notes = dispatchedNotes,
+                            )
+                        } else {
+                            engine.updateReservationStatus(
+                                reservationId = resId,
+                                status = ReservationStatus.PAID_SOLD.name,
+                                completedAt = nowStr,
+                                notes = baseNotes,
+                            )
+                        }
+                        engine.logSyncEvent(
+                            LogSyncEventRequest(
+                                eventId = "evt_man_sold_$resId",
+                                timestamp = nowStr,
+                                eventType = "ITEM_SOLD",
+                                inventoryItemId = line.inventoryItemId,
+                                channel = transitionedListing?.targetChannel ?: "OFFLINE",
+                                summary = "Manual order $orderRef ($resolvedSku): sold to ${request.buyerName.trim()} for ${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(line.agreedPrice, line.currency)}.",
+                            ),
+                        )
+                    } else {
+                        engine.logSyncEvent(
+                            LogSyncEventRequest(
+                                eventId = "evt_man_hold_$resId",
+                                timestamp = nowStr,
+                                eventType = "ITEM_RESERVED",
+                                inventoryItemId = line.inventoryItemId,
+                                channel = transitionedListing?.targetChannel ?: "OFFLINE",
+                                summary = "Manual hold $orderRef ($resolvedSku) placed for ${request.buyerName.trim()} (${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(line.agreedPrice, line.currency)}).",
+                            ),
+                        )
+                    }
+                }
+
+                onCloseDialog()
+                onReloadData()
+                val warnSuffix = remoteWarnings.distinct().takeIf { it.isNotEmpty() }
+                    ?.let { " (Storefront sync warning: ${it.joinToString("; ")})" }
+                    .orEmpty()
+                val statusLabel = when {
+                    request.markPaidImmediately && request.markDispatchedImmediately -> "Paid & Dispatched"
+                    request.markPaidImmediately -> "Paid (Ready to Dispatch)"
+                    else -> "On Hold"
+                }
+                val itemCountLabel = if (request.items.size == 1) "1 item" else "${request.items.size} items"
+                uiState.update {
+                    it.copy(
+                        feedbackMessage = "Manual order $orderRef created ($itemCountLabel, $statusLabel) for ${request.buyerName.trim()}.$warnSuffix",
                     )
                 }
-            }
-
-            onCloseDialog()
-            onReloadData()
-            val warnSuffix = remoteWarnings.distinct().takeIf { it.isNotEmpty() }
-                ?.let { " (Storefront sync warning: ${it.joinToString("; ")})" }
-                .orEmpty()
-            val statusLabel = when {
-                request.markPaidImmediately && request.markDispatchedImmediately -> "Paid & Dispatched"
-                request.markPaidImmediately -> "Paid (Ready to Dispatch)"
-                else -> "On Hold"
-            }
-            val itemCountLabel = if (request.items.size == 1) "1 item" else "${request.items.size} items"
-            uiState.update {
-                it.copy(
-                    feedbackMessage = "Manual order $orderRef created ($itemCountLabel, $statusLabel) for ${request.buyerName.trim()}.$warnSuffix",
-                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                uiState.update {
+                    it.copy(feedbackMessage = "Failed to create manual order: ${e.message ?: e::class.simpleName}")
+                }
             }
         }
     }
@@ -293,9 +310,17 @@ internal class FulfillmentReservationCoordinator(
     suspend fun getRelatedOrderReservations(reservation: BackofficeReservation): List<BackofficeReservation> {
         val targetRef = resolveOrderReference(reservation)
         val targetStatus = reservation.status.uppercase()
-        val matching = engine.getAllReservations().filter {
+        val localMatches = engine.getAllReservations().filter {
             resolveOrderReference(it).equals(targetRef, ignoreCase = true) &&
                 it.status.uppercase() == targetStatus
+        }
+        val matching = if (localMatches.isNotEmpty()) {
+            localMatches
+        } else {
+            engine.getMergedReservationsWithMirrorAndArchive().filter {
+                resolveOrderReference(it).equals(targetRef, ignoreCase = true) &&
+                    it.status.uppercase() == targetStatus
+            }
         }
         return if (matching.isNotEmpty()) {
             matching.sortedWith(
@@ -755,13 +780,24 @@ internal class FulfillmentReservationCoordinator(
             }
             val sfUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
             val sfToken = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
+            val nowStr = engine.currentIsoTimestamp()
             val remoteWarnings = mutableListOf<String>()
+            val mirroredOrders = engine.getAllStorefrontOrders()
+            val mirroredUpdates = mutableListOf<org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto>()
             var totalItemsReleased = 0
 
             for (group in expiredGroups) {
                 remoteWarnings += releaseReservationsInternal(group.items)
                 totalItemsReleased += group.items.size
                 val orderRef = resolveOrderReference(group.primaryReservation).removePrefix("REF-")
+                mirroredOrders.filter { ord ->
+                    ord.orderNumber.trim().removePrefix("REF-").equals(orderRef, ignoreCase = true)
+                }.forEach { ord ->
+                    mirroredUpdates += ord.copy(
+                        status = ReservationStatus.EXPIRED_RELEASED.name,
+                        updatedAt = nowStr,
+                    )
+                }
                 if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && orderRef.startsWith("ORD-", ignoreCase = true)) {
                     try {
                         val ordRes = engine.updateRemoteOrder(
@@ -781,6 +817,10 @@ internal class FulfillmentReservationCoordinator(
                         remoteWarnings += e.message ?: "Storefront order sync failed"
                     }
                 }
+            }
+
+            if (mirroredUpdates.isNotEmpty()) {
+                engine.upsertStorefrontOrders(mirroredUpdates)
             }
 
             onReloadData()

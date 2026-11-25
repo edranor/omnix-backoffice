@@ -89,7 +89,7 @@ class UnifiedOrderAggregator(
             val mappedStatus = when {
                 isDispatched || ord.status.uppercase() in listOf("PAID", ReservationStatus.PAID_SOLD.name) -> ReservationStatus.PAID_SOLD.name
                 ord.status.uppercase() in listOf("CANCELLED", "REFUNDED") -> ReservationStatus.CANCELLED.name
-                ord.status.uppercase() in listOf("EXPIRED", "RELEASED") -> ReservationStatus.EXPIRED_RELEASED.name
+                ord.status.uppercase() in listOf("EXPIRED", "RELEASED", ReservationStatus.EXPIRED_RELEASED.name) -> ReservationStatus.EXPIRED_RELEASED.name
                 else -> ReservationStatus.PENDING_PAYMENT.name
             }
             val baseNotes = ord.customerNote?.takeIf { it.isNotBlank() } ?: "Order ${ord.orderNumber}"
