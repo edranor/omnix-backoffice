@@ -389,7 +389,7 @@ private fun DashboardKpiRow(
         }
 
         KpiCard(
-            title = "Recent Sales",
+            title = "Recent Sales (30d)",
             value = recentSalesValue,
             subtitle = revenueSubtitle,
             icon = Icons.Outlined.Paid,

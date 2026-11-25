@@ -270,21 +270,33 @@ class DashboardViewModel(
                 val needsDispatch = orderGroups.count { it.typedStatus == ReservationStatus.PAID_SOLD && !it.isDispatched }
                 val activeOrdersCount = pendingHolds + needsDispatch
 
-                // Events & Sales
-                val paidOrderGroups = orderGroups.filter { it.typedStatus == ReservationStatus.PAID_SOLD }
-                val localSoldOrdersCount = paidOrderGroups.size
+                // Events & Sales (Last 30 days)
+                val cutoff30d = org.edranor.omnix.backoffice.platform.PlatformTime.minusDaysToLocalDateTimeIso(30L)
+                val recentSoldListings = soldListings.filter { listing ->
+                    val raw = listing.lastSyncedAt?.takeIf { it.isNotBlank() }
+                        ?: listing.updatedAt.takeIf { it.isNotBlank() }
+                        ?: listing.createdAt
+                    raw.isBlank() || raw.replace(" ", "T") >= cutoff30d
+                }
+                val recentPaidOrderGroups = orderGroups.filter { grp ->
+                    if (grp.typedStatus != ReservationStatus.PAID_SOLD) return@filter false
+                    val raw = grp.primaryReservation.completedAt?.takeIf { it.isNotBlank() }
+                        ?: grp.reservedAt
+                    raw.isBlank() || raw.replace(" ", "T") >= cutoff30d
+                }
+                val localSoldOrdersCount = recentPaidOrderGroups.size
                 val soldOrdersCount = if (localSoldOrdersCount > 0) {
                     localSoldOrdersCount
                 } else {
                     sfHealth?.metrics?.shopFloor?.soldOrdersLast30Days?.takeIf { it > 0 }
                         ?: sfHealth?.metrics?.shopFloor?.soldLast30Days ?: 0
                 }
-                val soldItemsCount = maxOf(soldCount, paidOrderGroups.sumOf { it.itemCount })
-                val soldListingsRevenue = soldListings.sumOf { listing ->
+                val soldItemsCount = maxOf(recentSoldListings.size, recentPaidOrderGroups.sumOf { it.itemCount })
+                val soldListingsRevenue = recentSoldListings.sumOf { listing ->
                     val p = listing.askingPrice
                     if (p != null && p > 0.0) p else (batchWhItems[listing.inventoryItemId]?.askingPrice ?: 0.0)
                 }
-                val soldRevenue = maxOf(soldListingsRevenue, paidOrderGroups.sumOf { it.itemsSubtotal })
+                val soldRevenue = maxOf(soldListingsRevenue, recentPaidOrderGroups.sumOf { it.itemsSubtotal })
 
                 val listingsById = allListings.associateBy { it.inventoryItemId }
                 val descriptions = mutableMapOf<String, String>()

@@ -242,6 +242,63 @@ class DashboardViewModelTest {
     }
 
     @Test
+    fun testRecentSalesExcludesOrdersOlderThan30Days() = runTest(testDispatcher) {
+        val recentDate = org.edranor.omnix.backoffice.platform.PlatformTime.currentIsoTimestamp()
+        repository.saveReservation(
+            org.edranor.omnix.backoffice.storefront.data.SaveReservationParams(
+                reservationId = "res_old_sale",
+                inventoryItemId = "item_old_sale",
+                storefrontListingId = "lst_old_sale",
+                sku = "COIN-OLD-1",
+                itemTitle = "Old Sold Coin",
+                buyerName = "Old Buyer",
+                buyerEmail = "old@example.com",
+                buyerPostalAddress = null,
+                paymentMethod = "BACS",
+                agreedPrice = 500.0,
+                postageAmount = 0.0,
+                currency = "GBP",
+                paymentReference = "ORD-OLD-1",
+                status = "PAID_SOLD",
+                reservedAt = "2020-01-10T10:00:00Z",
+                holdExpiresAt = "2020-01-17T10:00:00Z",
+                notes = null,
+                sourceInquiryId = null,
+            ),
+        )
+        repository.saveReservation(
+            org.edranor.omnix.backoffice.storefront.data.SaveReservationParams(
+                reservationId = "res_new_sale",
+                inventoryItemId = "item_new_sale",
+                storefrontListingId = "lst_new_sale",
+                sku = "COIN-NEW-1",
+                itemTitle = "Recent Sold Coin",
+                buyerName = "Recent Buyer",
+                buyerEmail = "recent@example.com",
+                buyerPostalAddress = null,
+                paymentMethod = "BACS",
+                agreedPrice = 95.0,
+                postageAmount = 0.0,
+                currency = "GBP",
+                paymentReference = "ORD-NEW-1",
+                status = "PAID_SOLD",
+                reservedAt = recentDate,
+                holdExpiresAt = recentDate,
+                notes = null,
+                sourceInquiryId = null,
+            ),
+        )
+
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals(1, state.recentSalesOrdersCount)
+        assertEquals(1, state.recentSalesItemsCount)
+        assertEquals(95.0, state.recentSalesRevenue, 0.001)
+    }
+
+    @Test
     fun testRecentActivityItemDescriptionDerivedFromWarehouse() = runTest(testDispatcher) {
         val summary = WarehouseItemSummary(
             inventoryItemId = "item_event_1",
