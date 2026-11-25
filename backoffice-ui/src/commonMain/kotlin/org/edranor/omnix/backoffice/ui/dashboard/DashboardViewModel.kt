@@ -111,6 +111,8 @@ class DashboardViewModel(
     val uiState: StateFlow<DashboardUiState> = _uiState.asStateFlow()
     val syncProgress: StateFlow<SyncProgressState> = engine.syncProgress
     @Volatile
+    private var refreshJob: kotlinx.coroutines.Job? = null
+    @Volatile
     private var lastHealthCheckMs: Long = 0L
     @Volatile
     private var lastBackupHealthCheckMs: Long = 0L
@@ -203,8 +205,10 @@ class DashboardViewModel(
         _uiState.update { current ->
             current.copy(isLoading = true)
         }
-        scope.launch(ioDispatcher) {
+        refreshJob?.cancel()
+        refreshJob = scope.launch(ioDispatcher) {
             try {
+                val isSyncingNow = syncProgress.value.isSyncing
                 val daemonPaused = engine.isDaemonPaused()
                 val configuredPath = engine.getSetting(BackofficeSettingKeys.WAREHOUSE_DB_PATH)
                 if (!configuredPath.isNullOrBlank()) {
@@ -228,25 +232,45 @@ class DashboardViewModel(
 
                 val sfUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
                 val sfToken = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
-                val healthResult = if (!sfUrl.isNullOrBlank()) {
-                    lastHealthCheckMs = org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()
+                val nowMs = org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()
+                val shouldCheckHealth = !sfUrl.isNullOrBlank() &&
+                    (!isSyncingNow || nowMs - lastHealthCheckMs >= HEALTH_CHECK_TTL_MS)
+                val healthResult = if (shouldCheckHealth) {
+                    lastHealthCheckMs = nowMs
                     engine.getStorefrontHealth(sfUrl, sfToken?.ifBlank { null })
                 } else null
-                val sfOnline = healthResult?.isSuccess == true
+                val sfOnline = when {
+                    sfUrl.isNullOrBlank() -> false
+                    healthResult != null -> healthResult.isSuccess
+                    else -> _uiState.value.isStorefrontConnected
+                }
                 val sfHealth = healthResult?.getOrWarn("DashboardViewModel", "Storefront health check failed during refresh")
+                    ?: if (isSyncingNow) _uiState.value.storefrontHealth else null
 
                 // Query BackOffice listings
                 val allListings = engine.getAllListings()
+                val listingsById = allListings.associateBy { it.inventoryItemId }
                 val activeListings = allListings.filter { it.listingStatus == BackofficeListingStatus.ACTIVE.name }
                 val activeCount = activeListings.size
                 val soldListings = allListings.filter { it.listingStatus == BackofficeListingStatus.SOLD.name }
                 val events = engine.getRecentSyncEvents(30L)
                 val eventItemIds = events.mapNotNull { it.inventoryItemId?.takeIf { id -> id.isNotBlank() } }.distinct()
 
+                val localEventDescriptions = mutableMapOf<String, String>()
+                val missingEventDescIds = mutableListOf<String>()
+                for (itemId in eventItemIds) {
+                    val localDesc = listingsById[itemId]?.toDerivedDescription(json)
+                    if (localDesc != null) {
+                        localEventDescriptions[itemId] = localDesc
+                    } else {
+                        missingEventDescIds.add(itemId)
+                    }
+                }
+
                 val missingPriceIds = (activeListings + soldListings)
                     .filter { (it.askingPrice ?: 0.0) <= 0.0 }
                     .map { it.inventoryItemId }
-                val batchLookupIds = (missingPriceIds + eventItemIds).distinct()
+                val batchLookupIds = (missingPriceIds + missingEventDescIds).distinct()
                 val batchWhItems = if (warehouseAvailable && batchLookupIds.isNotEmpty()) {
                     runCatchingNonFatal("DashboardViewModel", "Failed to batch-load warehouse items for dashboard", emptyMap()) {
                         engine.getWarehouseItemsByIds(batchLookupIds)
@@ -261,7 +285,7 @@ class DashboardViewModel(
                 }
 
                 val activeIds = activeListings.map { it.inventoryItemId }.toSet()
-                val exceptionsInWarehouse = if (warehouseAvailable) {
+                val exceptionsInWarehouse = if (warehouseAvailable && !isSyncingNow) {
                     runCatchingNonFatal("DashboardViewModel", "Failed to count warehouse validation exceptions", 0) {
                         engine.getWarehouseItemsForSale().count {
                             it.status == WarehouseItemStatus.FOR_SALE_INVALID.name &&
@@ -269,7 +293,9 @@ class DashboardViewModel(
                                 it.storefrontStatus != BackofficeListingStatus.ACTIVE.name
                         }
                     }
-                } else 0
+                } else {
+                    if (warehouseAvailable) _uiState.value.exceptionsCount else 0
+                }
 
                 // Inquiries & Reservations (include mirrored Storefront & migrated holds/orders)
                 val allInquiries = engine.getAllInquiries()
@@ -319,12 +345,10 @@ class DashboardViewModel(
                 }
                 val soldRevenue = maxOf(soldListingsRevenue, recentPaidOrderGroups.sumOf { it.itemsSubtotal })
 
-                val listingsById = allListings.associateBy { it.inventoryItemId }
                 val descriptions = mutableMapOf<String, String>()
                 for (itemId in eventItemIds) {
-                    val whItem = batchWhItems[itemId]
-                    val desc = whItem?.toDerivedDescription()
-                        ?: listingsById[itemId]?.toDerivedDescription(json)
+                    val desc = localEventDescriptions[itemId]
+                        ?: batchWhItems[itemId]?.toDerivedDescription()
                     if (desc != null) {
                         descriptions[itemId] = desc
                     }
@@ -345,7 +369,7 @@ class DashboardViewModel(
                     if (cleanSummary == event.summary) event else event.copy(summary = cleanSummary)
                 }
 
-                val bHealth = computeBackupHealthSafe()
+                val bHealth = if (!isSyncingNow) computeBackupHealthSafe() else null
                 val onboardingDismissed = engine.getBooleanSetting(BackofficeSettingKeys.ONBOARDING_CHECKLIST_DISMISSED, false)
                 _uiState.update { current ->
                     current.copy(

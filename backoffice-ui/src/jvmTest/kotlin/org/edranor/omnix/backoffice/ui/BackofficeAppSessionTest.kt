@@ -73,13 +73,19 @@ class BackofficeAppSessionTest {
     private class FakeBackofficeEngine : BackofficeEngine {
         val mutableSyncGeneration = MutableStateFlow(0L)
         override val syncGeneration: StateFlow<Long> = mutableSyncGeneration.asStateFlow()
-        override val syncProgress: StateFlow<SyncProgressState> = MutableStateFlow(SyncProgressState()).asStateFlow()
+        val mutableSyncProgress = MutableStateFlow(SyncProgressState())
+        override val syncProgress: StateFlow<SyncProgressState> = mutableSyncProgress.asStateFlow()
         override val customers: StateFlow<List<StorefrontCustomerDto>> =
             MutableStateFlow<List<StorefrontCustomerDto>>(emptyList()).asStateFlow()
 
+        var warehouseAvailable = false
         var warehouseAvailableCalls = 0
+        var getWarehouseItemsForSaleCalls = 0
+        var getWarehouseItemsByIdsCalls = 0
         var getAllListingsCalls = 0
         var getAllInquiriesCalls = 0
+        var listingsData: List<BackofficeListing> = emptyList()
+        var recentEventsData: List<BackofficeSyncEvent> = emptyList()
         val settings = mutableMapOf<String, String>()
 
         override suspend fun runSyncCycle(baseUrl: String, token: String, reconcileCatalog: Boolean): Result<SyncCycleResult> =
@@ -100,7 +106,7 @@ class BackofficeAppSessionTest {
 
         override suspend fun getAllListings(): List<BackofficeListing> {
             getAllListingsCalls++
-            return emptyList()
+            return listingsData
         }
 
         override suspend fun getListing(inventoryItemId: String): BackofficeListing? = null
@@ -130,16 +136,21 @@ class BackofficeAppSessionTest {
         override suspend fun transitionToEnded(request: TransitionToEndedRequest): BackofficeListing? = null
         override suspend fun isWarehouseAvailable(): Boolean {
             warehouseAvailableCalls++
-            return false
+            return warehouseAvailable
         }
 
         override suspend fun getWarehouseDatabaseNames(): List<String> = emptyList()
         override suspend fun getWarehouseDatabasePath(): String? = null
         override suspend fun setWarehouseDatabasePath(path: String) {}
-        override suspend fun getWarehouseItemsForSale(): List<WarehouseItemSummary> = emptyList()
+        override suspend fun getWarehouseItemsForSale(): List<WarehouseItemSummary> {
+            getWarehouseItemsForSaleCalls++
+            return emptyList()
+        }
         override suspend fun getWarehouseItemById(inventoryItemId: String): WarehouseItemSummary? = null
-        override suspend fun getWarehouseItemsByIds(inventoryItemIds: Collection<String>): Map<String, WarehouseItemSummary> =
-            emptyMap()
+        override suspend fun getWarehouseItemsByIds(inventoryItemIds: Collection<String>): Map<String, WarehouseItemSummary> {
+            getWarehouseItemsByIdsCalls++
+            return emptyMap()
+        }
 
         override suspend fun getWarehouseAvailableCountries(): List<String> = listOf("Various")
         override suspend fun getWarehouseImageBytes(hash: String): ByteArray? = null
@@ -161,7 +172,7 @@ class BackofficeAppSessionTest {
         override suspend fun publishWarehouseItem(request: PublishWarehouseItemRequest): ListingPublishOutcome =
             ListingPublishOutcome.RemoteRejected("unsupported", isConnectivityFailure = false)
 
-        override suspend fun getRecentSyncEvents(limit: Long): List<BackofficeSyncEvent> = emptyList()
+        override suspend fun getRecentSyncEvents(limit: Long): List<BackofficeSyncEvent> = recentEventsData
         override suspend fun logSyncEvent(request: LogSyncEventRequest) {}
         override suspend fun getAllInquiries(): List<BackofficeInquiry> {
             getAllInquiriesCalls++
@@ -402,6 +413,81 @@ class BackofficeAppSessionTest {
 
         assertTrue(engine.getAllListingsCalls > initialListings, "Expected syncGeneration > 0 to refresh Dashboard & Listings")
         assertTrue(engine.getAllInquiriesCalls > initialInquiries, "Expected syncGeneration > 0 to refresh Fulfillment")
+
+        session.close()
+    }
+
+    @Test
+    fun `syncGeneration bursts during active sync coalesce and avoid off-tab and full warehouse scans`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val engine = FakeBackofficeEngine().apply {
+            warehouseAvailable = true
+            listingsData = listOf(
+                BackofficeListing(
+                    inventoryItemId = "inv_sync_1",
+                    storefrontListingId = "lst_sync_1",
+                    sku = "COIN-10001",
+                    listingStatus = "ACTIVE",
+                    askingPrice = 50.0,
+                    listingTitleOverride = "1902 Sovereign",
+                    payloadJson = """{"inventoryItemId":"inv_sync_1","targetChannel":"direct","pricing":{"askingPrice":50.0,"currency":"GBP"},"item":{"title":"1902 Sovereign","sku":"COIN-10001"}}""",
+                ),
+            )
+            recentEventsData = listOf(
+                BackofficeSyncEvent(
+                    eventId = "evt_autopub_inv_sync_1",
+                    timestamp = "2026-11-25T16:30:00",
+                    eventType = "ITEM_PUBLISHED",
+                    inventoryItemId = "inv_sync_1",
+                    channel = "DIRECT",
+                    summary = "Auto-published item 1902 Sovereign with SKU COIN-10001.",
+                    rawPayloadJson = "{}",
+                ),
+            )
+        }
+        val dashboard = DashboardViewModel(engine = engine, ioDispatcher = dispatcher)
+        val listings = ListingsViewModel(engine = engine, ioDispatcher = dispatcher)
+        val fulfillment = FulfillmentViewModel(engine = engine, ioDispatcher = dispatcher)
+
+        val session = BackofficeAppSession(
+            syncStatusPort = engine,
+            dashboard = dashboard,
+            listings = listings,
+            fulfillment = fulfillment,
+            customers = null,
+            reports = null,
+            cms = null,
+            settings = null,
+            initialDestination = AppNavigationDestination.DASHBOARD,
+            initialWindowVisible = true,
+            pollingIntervalMs = 60_000L,
+            ioDispatcher = dispatcher,
+        )
+
+        runCurrent()
+        val baselineListingsCalls = engine.getAllListingsCalls
+        val baselineForSaleCalls = engine.getWarehouseItemsForSaleCalls
+        val baselineByIdsCalls = engine.getWarehouseItemsByIdsCalls
+
+        // Simulate rapid batch completions during initial sync
+        engine.mutableSyncProgress.value = SyncProgressState(isSyncing = true, phase = "Publishing...")
+        for (gen in 1L..10L) {
+            engine.mutableSyncGeneration.value = gen
+            advanceTimeBy(100L)
+            runCurrent()
+        }
+        // Still within debounce window -> no refresh storm yet
+        assertEquals(baselineListingsCalls, engine.getAllListingsCalls)
+
+        // Advance past debounce window -> exactly 1 coalesced Dashboard refresh, 0 full warehouse scans, 0 by-ID lookups
+        advanceTimeBy(BackofficeAppSession.SYNCING_REFRESH_DEBOUNCE_MS)
+        runCurrent()
+        assertEquals(baselineListingsCalls + 1, engine.getAllListingsCalls, "Expected 1 coalesced Dashboard refresh while syncing")
+        assertEquals(baselineForSaleCalls, engine.getWarehouseItemsForSaleCalls, "Dashboard must skip full warehouse scan while syncing")
+        assertEquals(baselineByIdsCalls, engine.getWarehouseItemsByIdsCalls, "Dashboard must skip warehouse lookup when listing has local description")
+        assertEquals(1, dashboard.uiState.value.recentEvents.size)
+        assertEquals(1, dashboard.uiState.value.activeCount)
 
         session.close()
     }

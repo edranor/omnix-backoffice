@@ -84,8 +84,18 @@ class BackofficeAppSession(
     init {
         if (syncStatusPort != null) {
             scope.launch {
-                syncStatusPort.syncGeneration.collect { gen ->
-                    if (gen > 0L) {
+                syncStatusPort.syncGeneration.collectLatest { gen ->
+                    if (gen <= 0L) return@collectLatest
+                    if (syncStatusPort.syncProgress.value.isSyncing) {
+                        if (!_isWindowVisible.value) return@collectLatest
+                        delay(SYNCING_REFRESH_DEBOUNCE_MS)
+                        when (_currentDestination.value) {
+                            AppNavigationDestination.DASHBOARD -> dashboard?.refresh()
+                            AppNavigationDestination.LISTINGS -> listings?.loadData()
+                            AppNavigationDestination.FULFILLMENT -> fulfillment?.loadData()
+                            else -> {}
+                        }
+                    } else {
                         dashboard?.refresh()
                         fulfillment?.loadData()
                         listings?.loadData()
@@ -139,6 +149,7 @@ class BackofficeAppSession(
 
     companion object {
         const val DEFAULT_POLLING_INTERVAL_MS = 15_000L
+        const val SYNCING_REFRESH_DEBOUNCE_MS = 2_000L
 
         fun fromDependencies(
             dependencies: AppDependencies,
