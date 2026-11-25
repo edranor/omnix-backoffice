@@ -283,6 +283,98 @@ class FulfillmentViewModelTest {
     }
 
     @Test
+    fun testRefundPaidOrderRelistsOrEndsAndExcludesFromCompletedOrders() = runTest(testDispatcher) {
+        advanceUntilIdle()
+
+        // Create and mark an order as paid + dispatched
+        viewModel.createReservation(
+            CreateReservationRequest(
+                inventoryItemId = "item_1",
+                itemTitle = "1887 Double Florin",
+                sku = "COIN-10001",
+                agreedPrice = 120.0,
+                postageAmount = 4.50,
+                paymentMethod = "BACS",
+                holdDurationDays = 7,
+                buyerName = "Arthur Pendelton",
+                buyerEmail = "arthur@example.com",
+            ),
+        )
+        advanceUntilIdle()
+        val res = repository.getAllReservations().first()
+        viewModel.markReservationSold(res.toDomain())
+        advanceUntilIdle()
+        val paidRes = repository.getReservation(res.reservation_id)!!
+        viewModel.markOrderDispatched(paidRes.toDomain(), "RM123456GB", "Royal Mail")
+        advanceUntilIdle()
+
+        // Refund with relistItems = true
+        val dispatchedRes = repository.getReservation(res.reservation_id)!!
+        viewModel.refundOrCancelPaidOrder(
+            reservation = dispatchedRes.toDomain(),
+            reason = "Buyer return",
+            relistItems = true,
+        )
+        advanceUntilIdle()
+
+        val cancelledRes = repository.getReservation(res.reservation_id)!!
+        assertEquals("CANCELLED", cancelledRes.status)
+        assertEquals(null, cancelledRes.dispatched_at)
+        assertEquals(null, cancelledRes.tracking_number)
+        assertTrue(cancelledRes.notes?.contains("Buyer return") == true)
+        assertEquals("ACTIVE", repository.getListing("item_1")?.listing_status)
+        assertTrue(fakeWarehouse.activeItems.contains("item_1"))
+
+        // Verify excluded from completed orders (Sales Reports)
+        val completedOrders = org.edranor.omnix.backoffice.storefront.domain.UnifiedOrderAggregator(repository)
+            .aggregateStorefrontOrders(completedOnly = true, includeArchiveFile = false)
+        assertTrue(completedOrders.none { it.orderNumber.contains(res.reservation_id) })
+
+        // Test refund with relistItems = false -> listing becomes ENDED
+        repository.saveListing(
+            inventoryItemId = "item_2",
+            storefrontListingId = "lst_item_2",
+            sku = "COIN-10002",
+            listingStatus = "SOLD",
+            askingPrice = 60.0,
+            payloadJson = "{}",
+        )
+        repository.saveReservation(
+            reservationId = "res_paid_2",
+            inventoryItemId = "item_2",
+            storefrontListingId = "lst_item_2",
+            sku = "COIN-10002",
+            itemTitle = "1902 Crown",
+            buyerName = "Clara Oswald",
+            buyerEmail = "clara@example.com",
+            buyerPostalAddress = "10 Downing St",
+            paymentMethod = "CHEQUE",
+            agreedPrice = 60.0,
+            postageAmount = 0.0,
+            currency = "GBP",
+            paymentReference = "ORD-2026-999",
+            status = "PAID_SOLD",
+            reservedAt = "2026-11-10T10:00:00Z",
+            holdExpiresAt = "2026-11-17T10:00:00Z",
+            notes = null,
+            sourceInquiryId = null,
+        )
+        viewModel.loadData()
+        advanceUntilIdle()
+
+        val res2 = repository.getReservation("res_paid_2")!!
+        viewModel.refundOrCancelPaidOrder(
+            reservation = res2.toDomain(),
+            reason = "Lost in post",
+            relistItems = false,
+        )
+        advanceUntilIdle()
+
+        assertEquals("CANCELLED", repository.getReservation("res_paid_2")?.status)
+        assertEquals("ENDED", repository.getListing("item_2")?.listing_status)
+    }
+
+    @Test
     fun testInquiryFilteringAndEnquiryFeedbackMessages() = runTest(testDispatcher) {
         advanceUntilIdle()
 

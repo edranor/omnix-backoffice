@@ -143,20 +143,26 @@ internal fun ReservationsTab(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(
-                    ReservationFilterKey.ACTIVE.name,
-                    ReservationFilterKey.NEEDS_DISPATCH.name,
-                    ReservationStatus.PENDING_PAYMENT.name,
-                    ReservationFilterKey.DISPATCHED.name,
-                    ReservationStatus.EXPIRED_RELEASED.name,
-                    ReservationFilterKey.ALL.name,
-                ).forEach { filter ->
+                val cancelledCount = state.reservationGroups.count { it.typedStatus == ReservationStatus.CANCELLED }
+                val filters = buildList {
+                    add(ReservationFilterKey.ACTIVE.name)
+                    add(ReservationFilterKey.NEEDS_DISPATCH.name)
+                    add(ReservationStatus.PENDING_PAYMENT.name)
+                    add(ReservationFilterKey.DISPATCHED.name)
+                    add(ReservationStatus.EXPIRED_RELEASED.name)
+                    if (cancelledCount > 0 || state.reservationFilter.equals(ReservationStatus.CANCELLED.name, ignoreCase = true)) {
+                        add(ReservationStatus.CANCELLED.name)
+                    }
+                    add(ReservationFilterKey.ALL.name)
+                }
+                filters.forEach { filter ->
                     val count = when (filter) {
                         ReservationFilterKey.ALL.name -> state.reservationGroups.size
                         ReservationFilterKey.ACTIVE.name -> state.actionableOrdersCount
                         ReservationFilterKey.NEEDS_DISPATCH.name -> state.needsDispatchCount
                         ReservationStatus.PENDING_PAYMENT.name -> state.pendingHoldsCount
                         ReservationFilterKey.DISPATCHED.name -> state.reservationGroups.count { it.typedStatus == ReservationStatus.PAID_SOLD && it.isDispatched }
+                        ReservationStatus.CANCELLED.name -> cancelledCount
                         else -> state.reservationGroups.count { it.status.equals(filter, ignoreCase = true) }
                     }
                     val chipLabel = when (filter) {
@@ -165,6 +171,7 @@ internal fun ReservationsTab(
                         ReservationStatus.PENDING_PAYMENT.name -> "ON HOLD"
                         ReservationFilterKey.DISPATCHED.name -> ReservationFilterKey.DISPATCHED.name
                         ReservationStatus.EXPIRED_RELEASED.name -> "RELEASED"
+                        ReservationStatus.CANCELLED.name -> "CANCELLED"
                         ReservationFilterKey.ALL.name -> ReservationFilterKey.ALL.name
                         else -> filter
                     }
@@ -215,6 +222,7 @@ internal fun ReservationsTab(
                     onUpdatePostage = { res, rate -> viewModel.updateReservationPostage(res, rate) },
                     dispatchingReservationId = state.dispatchingReservationId,
                     onUndoDispatch = { viewModel.undoOrderDispatched(it) },
+                    onRefundOrder = { res, reason, relist -> viewModel.refundOrCancelPaidOrder(res, reason, relist) },
                 )
             }
         }
@@ -237,6 +245,7 @@ private fun ReservationsTable(
     onUpdatePostage: (BackofficeReservation, Double) -> Unit,
     dispatchingReservationId: String? = null,
     onUndoDispatch: (BackofficeReservation) -> Unit = {},
+    onRefundOrder: (BackofficeReservation, String?, Boolean) -> Unit = { _, _, _ -> },
 ) {
     var expandedGroupKey by remember { mutableStateOf<String?>(null) }
     val pageSize = 50
@@ -304,6 +313,7 @@ private fun ReservationsTable(
                 onPrintShippingLabel = onPrintShippingLabel,
                 onUpdatePostage = onUpdatePostage,
                 onUndoDispatch = onUndoDispatch,
+                onRefundOrder = onRefundOrder,
             )
         }
 

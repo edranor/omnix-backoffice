@@ -393,6 +393,144 @@ internal class FulfillmentReservationCoordinator(
         }
     }
 
+    fun refundOrCancelPaidOrder(
+        reservation: BackofficeReservation,
+        reason: String?,
+        relistItems: Boolean,
+    ) {
+        scope.launch {
+            uiState.update { it.copy(dispatchingReservationId = reservation.reservationId) }
+            try {
+                val nowStr = engine.currentIsoTimestamp()
+                val groupItems = getRelatedOrderReservations(reservation)
+                val sfUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+                val sfToken = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
+                val orderRef = resolveOrderReference(reservation).removePrefix("REF-")
+                val cleanReason = reason?.trim()?.takeIf { it.isNotBlank() }
+                val noteMarker = if (cleanReason != null) {
+                    " [Refunded / Cancelled: $cleanReason]"
+                } else {
+                    " [Refunded / Cancelled]"
+                }
+                val remoteWarnings = mutableListOf<String>()
+
+                for (item in groupItems) {
+                    val baseNotes = stripDispatchedNotesMarker(item.notes).orEmpty()
+                    val updatedNotes = (baseNotes + noteMarker).trim()
+                    engine.updateReservationDispatch(
+                        reservationId = item.reservationId,
+                        status = ReservationStatus.CANCELLED.name,
+                        completedAt = nowStr,
+                        dispatchedAt = null,
+                        trackingNumber = null,
+                        trackingCarrier = null,
+                        notes = updatedNotes,
+                    )
+
+                    val listing = if (relistItems) {
+                        engine.transitionToActive(
+                            org.edranor.omnix.backoffice.storefront.domain.TransitionToActiveRequest(
+                                inventoryItemId = item.inventoryItemId,
+                                timestamp = nowStr,
+                                fallbackSku = item.sku,
+                                fallbackTitle = item.itemTitle,
+                                fallbackPrice = item.agreedPrice,
+                                currency = item.currency,
+                                baseUrlOverride = sfUrl,
+                                tokenOverride = sfToken,
+                                onRemoteWarning = { remoteWarnings += it },
+                            ),
+                        )
+                    } else {
+                        engine.transitionToEnded(
+                            org.edranor.omnix.backoffice.storefront.domain.TransitionToEndedRequest(
+                                inventoryItemId = item.inventoryItemId,
+                                timestamp = nowStr,
+                                baseUrlOverride = sfUrl,
+                                tokenOverride = sfToken,
+                                onRemoteWarning = { remoteWarnings += it },
+                            ),
+                        )
+                    }
+
+                    val relistDesc = if (relistItems) "relisted as Active" else "marked Ended (not relisted)"
+                    val reasonDesc = cleanReason?.let { " — $it" }.orEmpty()
+                    engine.logSyncEvent(
+                        LogSyncEventRequest(
+                            eventId = "evt_refund_${item.reservationId}_${nowStr.hashCode().toUInt()}",
+                            timestamp = nowStr,
+                            eventType = "ORDER_REFUNDED",
+                            inventoryItemId = item.inventoryItemId,
+                            channel = listing?.targetChannel ?: "DIRECT",
+                            summary = "Order $orderRef refunded/cancelled (${item.sku}); item $relistDesc$reasonDesc.",
+                        ),
+                    )
+                }
+
+                // Update local mirrored Storefront order immediately so Reports & Customer history exclude it
+                val matchingMirrored = engine.getAllStorefrontOrders().filter { ord ->
+                    ord.orderNumber.trim().removePrefix("REF-").equals(orderRef, ignoreCase = true)
+                }
+                if (matchingMirrored.isNotEmpty()) {
+                    engine.upsertStorefrontOrders(
+                        matchingMirrored.map { ord ->
+                            ord.copy(
+                                status = ReservationStatus.CANCELLED.name,
+                                updatedAt = nowStr,
+                            )
+                        },
+                    )
+                }
+
+                // Sync CANCELLED status back to remote Storefront if linked to an ORD- number
+                if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && orderRef.startsWith("ORD-", ignoreCase = true)) {
+                    try {
+                        val ordRes = engine.updateRemoteOrder(
+                            baseUrl = sfUrl,
+                            token = sfToken,
+                            request = UpdateStorefrontOrderRequest(
+                                orderNumber = orderRef,
+                                status = ReservationStatus.CANCELLED.name,
+                            ),
+                        )
+                        if (ordRes.isFailure) {
+                            remoteWarnings += ordRes.exceptionOrNull()?.message ?: "Storefront order cancellation sync failed"
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        remoteWarnings += e.message ?: "Storefront order cancellation sync failed"
+                    }
+                }
+
+                onReloadData()
+                val warnSuffix = remoteWarnings.distinct().takeIf { it.isNotEmpty() }
+                    ?.let { " (Storefront sync warning: ${it.joinToString("; ")})" }
+                    .orEmpty()
+                val itemOutcome = if (relistItems) {
+                    if (groupItems.size > 1) "${groupItems.size} items relisted as Active" else "item relisted as Active"
+                } else {
+                    if (groupItems.size > 1) "${groupItems.size} items marked Ended" else "item marked Ended"
+                }
+                uiState.update {
+                    it.copy(
+                        dispatchingReservationId = null,
+                        feedbackMessage = "Order $orderRef refunded/cancelled ($itemOutcome) and excluded from Sales Reports.$warnSuffix",
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                uiState.update {
+                    it.copy(
+                        dispatchingReservationId = null,
+                        feedbackMessage = "Failed to refund/cancel order: ${e.message}",
+                    )
+                }
+            }
+        }
+    }
+
     fun extendHold(reservation: BackofficeReservation, daysToAdd: Int = 7) {
         scope.launch {
             val groupItems = getRelatedOrderReservations(reservation)

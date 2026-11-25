@@ -59,13 +59,15 @@ fun StatusBadge(
         BackofficeListingStatus.QUEUED.name, WarehouseItemStatus.FOR_SALE.name, InquiryStatus.REPLIED.name, "LISTING_REVISED", "HOLD_RELEASED" -> QueuedPillBg to QueuedPillText
         BackofficeListingStatus.SOLD.name, "ITEM_SOLD" -> SoldPillBg to SoldPillText
         BackofficeListingStatus.ENDED.name, InquiryStatus.CLOSED.name, ReservationStatus.EXPIRED_RELEASED.name, "LISTING_ENDED" -> EndedPillBg to EndedPillText
-        BackofficeListingStatus.ERROR.name, "LISTING_ERROR" -> ErrorPillBg to ErrorPillText
+        BackofficeListingStatus.ERROR.name, ReservationStatus.CANCELLED.name, "LISTING_ERROR", "ORDER_REFUNDED" -> ErrorPillBg to ErrorPillText
         else -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
     }
 
     val displayText = when (norm) {
         BackofficeListingStatus.RESERVED.name, InquiryStatus.CONVERTED_TO_HOLD.name, InquiryStatus.CONVERTED.name, "HELD", "ON_HOLD", "ON HOLD" -> "ON HOLD"
         ReservationStatus.PAID_SOLD.name -> "PAID"
+        ReservationStatus.CANCELLED.name -> "CANCELLED"
+        "ORDER_REFUNDED" -> "ORDER REFUNDED"
         "ITEM_RESERVED" -> "ITEM ON HOLD"
         "ITEM_RELISTED" -> "ITEM RELISTED"
         "INQUIRY_RECEIVED" -> "ENQUIRY RECEIVED"

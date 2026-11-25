@@ -41,8 +41,10 @@ import androidx.compose.material.icons.outlined.HourglassTop
 import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.Paid
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -50,6 +52,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -90,6 +93,7 @@ internal fun ReservationOrderGroupRow(
     onPrintShippingLabel: (BackofficeReservation) -> Unit,
     onUpdatePostage: (BackofficeReservation, Double) -> Unit,
     onUndoDispatch: (BackofficeReservation) -> Unit,
+    onRefundOrder: (BackofficeReservation, String?, Boolean) -> Unit = { _, _, _ -> },
 ) {
     val res = group.primaryReservation
     val sym = CurrencyFormatter.symbolFor(group.currency)
@@ -135,6 +139,7 @@ internal fun ReservationOrderGroupRow(
                 onIssueInvoice = onIssueInvoice,
                 onUpdatePostage = onUpdatePostage,
                 onUndoDispatch = onUndoDispatch,
+                onRefundOrder = onRefundOrder,
             )
         }
 
@@ -348,6 +353,7 @@ private fun ReservationOrderExpandedDrawer(
     onIssueInvoice: (BackofficeReservation) -> Unit,
     onUpdatePostage: (BackofficeReservation, Double) -> Unit,
     onUndoDispatch: (BackofficeReservation) -> Unit,
+    onRefundOrder: (BackofficeReservation, String?, Boolean) -> Unit = { _, _, _ -> },
 ) {
     val res = group.primaryReservation
     Box(
@@ -374,9 +380,11 @@ private fun ReservationOrderExpandedDrawer(
                 ReservationPaidDispatchControls(
                     group = group,
                     res = res,
+                    sym = sym,
                     dispatchingReservationId = dispatchingReservationId,
                     onMarkDispatched = onMarkDispatched,
                     onUndoDispatch = onUndoDispatch,
+                    onRefundOrder = onRefundOrder,
                 )
             }
             if (group.isBasketOrder) {
@@ -424,6 +432,18 @@ private fun ReservationOrderMetadataBanner(group: ReservationOrderGroup) {
                         text = "Hold Expires: ${group.holdExpiresAt.take(19).replace('T', ' ')}",
                         fontSize = 10.sp,
                         color = OmnixColors.Error,
+                    )
+                } else if (group.typedStatus == ReservationStatus.CANCELLED) {
+                    Text(
+                        text = "Order Status: Refunded / Cancelled",
+                        fontSize = 10.sp,
+                        color = OmnixColors.Error,
+                    )
+                } else if (group.typedStatus == ReservationStatus.EXPIRED_RELEASED) {
+                    Text(
+                        text = "Hold Status: Released",
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.outline,
                     )
                 } else {
                     Text(
@@ -518,9 +538,11 @@ private fun ReservationPendingPaymentControls(
 private fun ReservationPaidDispatchControls(
     group: ReservationOrderGroup,
     res: BackofficeReservation,
+    sym: String,
     dispatchingReservationId: String?,
     onMarkDispatched: (BackofficeReservation, String?, String?) -> Unit,
     onUndoDispatch: (BackofficeReservation) -> Unit,
+    onRefundOrder: (BackofficeReservation, String?, Boolean) -> Unit,
 ) {
     var trackingInput by remember(group.groupKey, group.trackingNumber) {
         mutableStateOf(group.trackingNumber ?: "")
@@ -528,8 +550,9 @@ private fun ReservationPaidDispatchControls(
     var carrierInput by remember(group.groupKey, group.trackingCarrier) {
         mutableStateOf(group.trackingCarrier ?: "Royal Mail")
     }
+    var showRefundDialog by remember(group.groupKey) { mutableStateOf(false) }
     val isDispatched = group.isDispatched
-    val isUndoing = dispatchingReservationId == res.reservationId
+    val isBusy = dispatchingReservationId == res.reservationId
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -558,6 +581,7 @@ private fun ReservationPaidDispatchControls(
             )
             Button(
                 onClick = { onMarkDispatched(res, trackingInput, carrierInput) },
+                enabled = !isBusy,
                 colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
                 shape = RoundedCornerShape(6.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -566,21 +590,133 @@ private fun ReservationPaidDispatchControls(
             }
         }
 
-        if (isDispatched) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (isDispatched) {
+                OutlinedButton(
+                    onClick = { onUndoDispatch(res) },
+                    enabled = !isBusy,
+                    shape = RoundedCornerShape(6.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    if (isBusy) {
+                        CircularProgressIndicator(modifier = Modifier.size(10.dp), strokeWidth = 1.5.dp)
+                    } else {
+                        Text("Undo Dispatch", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
             OutlinedButton(
-                onClick = { onUndoDispatch(res) },
-                enabled = !isUndoing,
+                onClick = { showRefundDialog = true },
+                enabled = !isBusy,
                 shape = RoundedCornerShape(6.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
             ) {
-                if (isUndoing) {
-                    CircularProgressIndicator(modifier = Modifier.size(10.dp), strokeWidth = 1.5.dp)
-                } else {
-                    Text("Undo Dispatch", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(13.dp), tint = OmnixColors.Error)
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Refund / Cancel", fontSize = 11.sp, color = OmnixColors.Error)
             }
         }
     }
+
+    if (showRefundDialog) {
+        RefundOrderDialog(
+            group = group,
+            sym = sym,
+            onConfirm = { reason, relist ->
+                showRefundDialog = false
+                onRefundOrder(res, reason, relist)
+            },
+            onDismiss = { showRefundDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun RefundOrderDialog(
+    group: ReservationOrderGroup,
+    sym: String,
+    onConfirm: (reason: String?, relistItems: Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var reasonText by remember { mutableStateOf("") }
+    var relistItems by remember { mutableStateOf(true) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Refund / Cancel Order ${group.orderRef}",
+                fontWeight = FontWeight.Bold,
+                color = OmnixNavy,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Buyer: ${group.buyerName} • ${group.itemCount} item${if (group.itemCount == 1) "" else "s"} • $sym${CurrencyFormatter.formatDecimal(group.totalAmount)}",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "This marks the order Cancelled/Refunded in BackOffice and Storefront, and removes it from Sales & VAT reports. Remember to issue any PayPal, Stripe, or bank refund in your payment provider.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = reasonText,
+                    onValueChange = { reasonText = it },
+                    label = { Text("Reason (optional)", fontSize = 12.sp) },
+                    placeholder = { Text("e.g. Buyer return, cancelled before dispatch", fontSize = 12.sp) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { relistItems = !relistItems },
+                ) {
+                    Checkbox(
+                        checked = relistItems,
+                        onCheckedChange = { relistItems = it },
+                    )
+                    Column {
+                        Text(
+                            text = "Relist item(s) as Active for sale",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = if (relistItems) {
+                                "Restores item(s) to For Sale in Omnix and Active on Storefront."
+                            } else {
+                                "Marks item(s) as Ended/Owned instead of relisting (e.g. damaged or lost)."
+                            },
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(reasonText.trim().takeIf { it.isNotBlank() }, relistItems) },
+                colors = ButtonDefaults.buttonColors(containerColor = OmnixColors.Error),
+            ) {
+                Text("Confirm Refund & Cancel")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Keep Order")
+            }
+        },
+    )
 }
 
 @Composable

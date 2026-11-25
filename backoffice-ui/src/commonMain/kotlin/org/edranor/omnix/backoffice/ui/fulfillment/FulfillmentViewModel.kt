@@ -420,6 +420,12 @@ class FulfillmentViewModel(
     fun undoOrderDispatched(reservation: BackofficeReservation) =
         reservationCoordinator.undoOrderDispatched(reservation)
 
+    fun refundOrCancelPaidOrder(
+        reservation: BackofficeReservation,
+        reason: String?,
+        relistItems: Boolean,
+    ) = reservationCoordinator.refundOrCancelPaidOrder(reservation, reason, relistItems)
+
     fun extendHold(reservation: BackofficeReservation, daysToAdd: Int = 7) =
         reservationCoordinator.extendHold(reservation, daysToAdd)
 

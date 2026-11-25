@@ -88,7 +88,8 @@ class UnifiedOrderAggregator(
             val isDispatched = ord.status.uppercase() in listOf("DISPATCHED", "COMPLETED")
             val mappedStatus = when {
                 isDispatched || ord.status.uppercase() in listOf("PAID", ReservationStatus.PAID_SOLD.name) -> ReservationStatus.PAID_SOLD.name
-                ord.status.uppercase() in listOf("CANCELLED", "EXPIRED", "RELEASED") -> ReservationStatus.EXPIRED_RELEASED.name
+                ord.status.uppercase() in listOf("CANCELLED", "REFUNDED") -> ReservationStatus.CANCELLED.name
+                ord.status.uppercase() in listOf("EXPIRED", "RELEASED") -> ReservationStatus.EXPIRED_RELEASED.name
                 else -> ReservationStatus.PENDING_PAYMENT.name
             }
             val baseNotes = ord.customerNote?.takeIf { it.isNotBlank() } ?: "Order ${ord.orderNumber}"
@@ -494,7 +495,7 @@ class UnifiedOrderAggregator(
             }
         }
         for (res in sortedReservations) {
-            if (res.status.uppercase() == "EXPIRED_RELEASED") continue
+            if (res.status.uppercase() in listOf("EXPIRED_RELEASED", "CANCELLED")) continue
             val ref = res.payment_reference?.takeIf { it.isNotBlank() }?.removePrefix("REF-") ?: res.reservation_id
             if (res.inventory_item_id.isNotBlank() && !byItemId.containsKey(res.inventory_item_id)) {
                 byItemId[res.inventory_item_id] = ref
