@@ -428,6 +428,81 @@ class FulfillmentViewModelTest {
     }
 
     @Test
+    fun testReleaseAllExpiredHoldsOnlyReleasesOverdueHolds() = runTest(testDispatcher) {
+        advanceUntilIdle()
+
+        repository.saveListing(
+            inventoryItemId = "item_overdue",
+            storefrontListingId = "lst_overdue",
+            sku = "COIN-OVR-1",
+            listingStatus = "RESERVED",
+            askingPrice = 30.0,
+            payloadJson = "{}",
+        )
+        repository.saveListing(
+            inventoryItemId = "item_future",
+            storefrontListingId = "lst_future",
+            sku = "COIN-FUT-1",
+            listingStatus = "RESERVED",
+            askingPrice = 40.0,
+            payloadJson = "{}",
+        )
+        repository.saveReservation(
+            reservationId = "res_overdue",
+            inventoryItemId = "item_overdue",
+            storefrontListingId = "lst_overdue",
+            sku = "COIN-OVR-1",
+            itemTitle = "Overdue Coin",
+            buyerName = "Late Buyer",
+            buyerEmail = "late@example.com",
+            buyerPostalAddress = null,
+            paymentMethod = "CHEQUE",
+            agreedPrice = 30.0,
+            postageAmount = 0.0,
+            currency = "GBP",
+            paymentReference = "REF-OVR-1",
+            status = "PENDING_PAYMENT",
+            reservedAt = "2020-01-01T10:00:00Z",
+            holdExpiresAt = "2020-01-15T23:59:59",
+            notes = null,
+            sourceInquiryId = null,
+        )
+        repository.saveReservation(
+            reservationId = "res_future",
+            inventoryItemId = "item_future",
+            storefrontListingId = "lst_future",
+            sku = "COIN-FUT-1",
+            itemTitle = "Future Coin",
+            buyerName = "Active Buyer",
+            buyerEmail = "active@example.com",
+            buyerPostalAddress = null,
+            paymentMethod = "BACS",
+            agreedPrice = 40.0,
+            postageAmount = 0.0,
+            currency = "GBP",
+            paymentReference = "REF-FUT-1",
+            status = "PENDING_PAYMENT",
+            reservedAt = "2026-11-01T10:00:00Z",
+            holdExpiresAt = "2099-12-31T23:59:59",
+            notes = null,
+            sourceInquiryId = null,
+        )
+
+        viewModel.loadData()
+        advanceUntilIdle()
+        assertEquals(1, viewModel.uiState.value.expiredHoldsCount)
+
+        viewModel.releaseAllExpiredHolds()
+        advanceUntilIdle()
+
+        assertEquals("EXPIRED_RELEASED", repository.getReservation("res_overdue")?.status)
+        assertEquals("ACTIVE", repository.getListing("item_overdue")?.listing_status)
+        assertEquals("PENDING_PAYMENT", repository.getReservation("res_future")?.status)
+        assertEquals("RESERVED", repository.getListing("item_future")?.listing_status)
+        assertEquals(0, viewModel.uiState.value.expiredHoldsCount)
+    }
+
+    @Test
     fun testInquiryFilteringAndEnquiryFeedbackMessages() = runTest(testDispatcher) {
         advanceUntilIdle()
 

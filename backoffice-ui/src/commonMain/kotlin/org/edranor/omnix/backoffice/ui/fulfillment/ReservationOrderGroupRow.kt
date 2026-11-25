@@ -249,11 +249,17 @@ private fun RowScope.ReservationOrderSummaryCells(
     }
 
     val isPendingPayment = group.status.uppercase() == ReservationStatus.PENDING_PAYMENT.name
+    val isExpiredHold = group.isHoldExpired()
     val orderDateText = group.reservedAt.take(10).ifBlank { "—" }
     Column(modifier = Modifier.weight(0.95f).padding(end = 8.dp)) {
         Text(text = orderDateText, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
         if (isPendingPayment && group.holdExpiresAt.isNotBlank()) {
-            Text(text = "Exp: ${group.holdExpiresAt.take(10)}", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = OmnixColors.Error)
+            Text(
+                text = if (isExpiredHold) "OVERDUE (${group.holdExpiresAt.take(10)})" else "Exp: ${group.holdExpiresAt.take(10)}",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = OmnixColors.Error,
+            )
         }
     }
 

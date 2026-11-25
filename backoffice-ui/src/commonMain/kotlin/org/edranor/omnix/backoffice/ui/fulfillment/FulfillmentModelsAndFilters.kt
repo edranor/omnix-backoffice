@@ -56,6 +56,12 @@ data class ReservationOrderGroup(
     val isActionable: Boolean
         get() = typedStatus == ReservationStatus.PENDING_PAYMENT ||
             (typedStatus == ReservationStatus.PAID_SOLD && !isDispatched)
+
+    fun isHoldExpired(todayIsoDate: String = org.edranor.omnix.backoffice.platform.PlatformTime.currentIsoTimestamp().take(10)): Boolean {
+        if (typedStatus != ReservationStatus.PENDING_PAYMENT) return false
+        val expDate = holdExpiresAt.trim().take(10)
+        return expDate.length == 10 && todayIsoDate.length == 10 && expDate < todayIsoDate
+    }
 }
 
 fun isInquiryOnHoldOrReserved(
@@ -281,6 +287,12 @@ data class FulfillmentUiState(
 
     val pendingHoldsCount: Int
         get() = reservationGroups.count { it.typedStatus == ReservationStatus.PENDING_PAYMENT }
+
+    val expiredHoldsCount: Int
+        get() {
+            val today = org.edranor.omnix.backoffice.platform.PlatformTime.currentIsoTimestamp().take(10)
+            return reservationGroups.count { it.isHoldExpired(today) }
+        }
 
     val needsDispatchCount: Int
         get() = reservationGroups.count { it.typedStatus == ReservationStatus.PAID_SOLD && !it.isDispatched }

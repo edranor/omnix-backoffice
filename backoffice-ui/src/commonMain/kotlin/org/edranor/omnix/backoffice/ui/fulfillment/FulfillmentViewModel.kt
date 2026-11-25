@@ -485,6 +485,9 @@ class FulfillmentViewModel(
     fun releaseHold(reservation: BackofficeReservation) =
         reservationCoordinator.releaseHold(reservation)
 
+    fun releaseAllExpiredHolds() =
+        reservationCoordinator.releaseAllExpiredHolds()
+
     fun releaseSingleItemHold(reservation: BackofficeReservation) =
         reservationCoordinator.releaseSingleItemHold(reservation)
 

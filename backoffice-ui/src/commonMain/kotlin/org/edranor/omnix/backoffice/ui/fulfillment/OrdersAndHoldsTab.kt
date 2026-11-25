@@ -65,6 +65,7 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material.icons.outlined.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -79,6 +80,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -198,6 +200,14 @@ internal fun ReservationsTab(
         }
 
         Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+
+        if (state.expiredHoldsCount > 0) {
+            ExpiredHoldsBanner(
+                expiredCount = state.expiredHoldsCount,
+                onReleaseExpired = { viewModel.releaseAllExpiredHolds() },
+            )
+            Spacer(modifier = Modifier.height(Dimens.spacingSmall))
+        }
 
         // Reservations Table Card
         Card(
@@ -434,6 +444,80 @@ internal fun OrderPrintMenuButton(
                 },
             )
         }
+    }
+}
+
+@Composable
+private fun ExpiredHoldsBanner(
+    expiredCount: Int,
+    onReleaseExpired: () -> Unit,
+) {
+    var showConfirmDialog by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(OmnixColors.Error.copy(alpha = 0.08f))
+            .border(1.dp, OmnixColors.Error.copy(alpha = 0.3f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Outlined.HourglassBottom, contentDescription = null, tint = OmnixColors.Error, modifier = Modifier.size(16.dp))
+            Text(
+                text = if (expiredCount == 1) {
+                    "1 customer hold has passed its expiry date."
+                } else {
+                    "$expiredCount customer holds have passed their expiry date."
+                },
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = OmnixColors.Error,
+            )
+        }
+        OutlinedButton(
+            onClick = { showConfirmDialog = true },
+            shape = RoundedCornerShape(6.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+        ) {
+            Text(
+                text = "Release Expired Holds ($expiredCount)",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = OmnixColors.Error,
+            )
+        }
+    }
+
+    if (showConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showConfirmDialog = false },
+            title = { Text("Release Expired Holds?", fontWeight = FontWeight.Bold, color = OmnixNavy) },
+            text = {
+                Text(
+                    text = "This will release $expiredCount overdue hold${if (expiredCount == 1) "" else "s"} and restore the reserved item(s) back to Active in Omnix and on Storefront. If a buyer's payment is still in transit, extend their hold instead.",
+                    fontSize = 12.sp,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showConfirmDialog = false
+                        onReleaseExpired()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = OmnixColors.Error),
+                ) {
+                    Text("Release Expired Holds")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirmDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 }
 

@@ -744,6 +744,57 @@ internal class FulfillmentReservationCoordinator(
         }
     }
 
+    fun releaseAllExpiredHolds() {
+        scope.launch {
+            val today = engine.currentIsoTimestamp().take(10)
+            val allGroups = buildReservationGroups(engine.getMergedReservationsWithMirrorAndArchive())
+            val expiredGroups = allGroups.filter { it.isHoldExpired(today) }
+            if (expiredGroups.isEmpty()) {
+                uiState.update { it.copy(feedbackMessage = "No expired holds found.") }
+                return@launch
+            }
+            val sfUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+            val sfToken = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
+            val remoteWarnings = mutableListOf<String>()
+            var totalItemsReleased = 0
+
+            for (group in expiredGroups) {
+                remoteWarnings += releaseReservationsInternal(group.items)
+                totalItemsReleased += group.items.size
+                val orderRef = resolveOrderReference(group.primaryReservation).removePrefix("REF-")
+                if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && orderRef.startsWith("ORD-", ignoreCase = true)) {
+                    try {
+                        val ordRes = engine.updateRemoteOrder(
+                            baseUrl = sfUrl,
+                            token = sfToken,
+                            request = UpdateStorefrontOrderRequest(
+                                orderNumber = orderRef,
+                                status = ReservationStatus.CANCELLED.name,
+                            ),
+                        )
+                        if (ordRes.isFailure) {
+                            remoteWarnings += ordRes.exceptionOrNull()?.message ?: "Storefront order sync failed"
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        remoteWarnings += e.message ?: "Storefront order sync failed"
+                    }
+                }
+            }
+
+            onReloadData()
+            val warnSuffix = remoteWarnings.distinct().takeIf { it.isNotEmpty() }
+                ?.let { " (Storefront sync warning: ${it.joinToString("; ")})" }
+                .orEmpty()
+            uiState.update {
+                it.copy(
+                    feedbackMessage = "Released ${expiredGroups.size} expired hold${if (expiredGroups.size == 1) "" else "s"} ($totalItemsReleased item${if (totalItemsReleased == 1) "" else "s"} restored to Active).$warnSuffix",
+                )
+            }
+        }
+    }
+
     fun releaseSingleItemHold(reservation: BackofficeReservation) {
         scope.launch {
             val groupItems = getRelatedOrderReservations(reservation)
