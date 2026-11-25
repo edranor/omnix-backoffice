@@ -686,4 +686,104 @@ class SettingsBackupAndVaultTest : SettingsViewModelTestBase() {
             tempRoot.deleteRecursively()
         }
     }
+
+    @Test
+    fun testResetPreResetSafetyBackupSuccessFailureAndOptOut() = runTest(testDispatcher) {
+        var failSnapshot = true
+        var snapshotCalls = 0
+        val fakeBackup = object : org.edranor.omnix.backoffice.platform.DatabaseBackupController {
+            override val databasePath: String = "/tmp/omnix-backoffice.db"
+            override val defaultAutoBackupDirectoryPath: String = "/tmp/omnix-default-backups"
+            override val autoBackupDirectoryPath: String = "/tmp/omnix-default-backups"
+            override fun setAutoBackupDirectory(directoryPath: String?) {}
+            override fun setEncryptionConfig(config: org.edranor.omnix.backoffice.platform.BackupEncryptionConfig?) {}
+            override fun getEncryptionConfig(): org.edranor.omnix.backoffice.platform.BackupEncryptionConfig? = null
+            override suspend fun createBackup(destinationPath: String) =
+                Result.failure<org.edranor.omnix.backoffice.platform.BackupFileInfo>(UnsupportedOperationException())
+            override suspend fun ensureDailyAutoBackup(maxRetained: Int) =
+                Result.success<org.edranor.omnix.backoffice.platform.BackupFileInfo?>(null)
+            override suspend fun createSafetySnapshot(prefix: String): Result<org.edranor.omnix.backoffice.platform.BackupFileInfo> {
+                snapshotCalls++
+                return if (failSnapshot) {
+                    Result.failure(IllegalStateException("Disk full"))
+                } else {
+                    Result.success(
+                        org.edranor.omnix.backoffice.platform.BackupFileInfo(
+                            path = "/tmp/omnix-default-backups/$prefix-2026-11-25.db",
+                            fileName = "$prefix-2026-11-25.db",
+                            sizeBytes = 4096L,
+                            modifiedAtEpochMillis = 1_763_200_000_000L,
+                            isAutomatic = false,
+                        ),
+                    )
+                }
+            }
+            override suspend fun listLocalBackups() = emptyList<org.edranor.omnix.backoffice.platform.BackupFileInfo>()
+            override suspend fun validateBackupFile(backupPath: String) =
+                Result.failure<org.edranor.omnix.backoffice.platform.BackupValidationResult>(UnsupportedOperationException())
+            override suspend fun restoreFromBackup(backupPath: String) =
+                Result.failure<org.edranor.omnix.backoffice.platform.BackupValidationResult>(UnsupportedOperationException())
+        }
+
+        val backupVm = SettingsViewModel(
+            repository = repository,
+            warehouseGateway = fakeWarehouse,
+            apiClient = apiClient,
+            orchestrator = null,
+            autostartController = fakeAutostart,
+            scope = kotlinx.coroutines.CoroutineScope(testDispatcher),
+            backupController = fakeBackup,
+        )
+        advanceUntilIdle()
+
+        repository.saveListing(
+            inventoryItemId = "item_coin_1",
+            storefrontListingId = "store_1",
+            sku = "COIN-10001",
+            targetChannel = "DIRECT",
+            listingStatus = "ACTIVE",
+            askingPrice = 120.0,
+            payloadJson = "{}",
+        )
+
+        // 1. Failing pre-reset safety backup aborts reset without wiping listings
+        backupVm.resetStorefrontAndBackoffice(createSafetyBackup = true)
+        advanceUntilIdle()
+        assertEquals(1, snapshotCalls)
+        assertTrue(backupVm.feedbackState.value.isError)
+        assertTrue(backupVm.feedbackState.value.feedbackMessage?.contains("Reset aborted: pre-reset safety backup failed (Disk full)") == true)
+        assertEquals(1, repository.getAllListings().size)
+        assertFalse(fakeWarehouse.clearedAllTracking)
+
+        // 2. Successful pre-reset safety backup surfaces filename and completes reset
+        failSnapshot = false
+        backupVm.resetStorefrontAndBackoffice(createSafetyBackup = true)
+        var attempts = 0
+        while (backupVm.feedbackState.value.feedbackMessage?.contains("Storefront reset complete") != true && attempts++ < 50) {
+            advanceUntilIdle()
+            Thread.sleep(20)
+        }
+        advanceUntilIdle()
+        assertEquals(2, snapshotCalls)
+        assertFalse(backupVm.feedbackState.value.isError)
+        assertTrue(backupVm.feedbackState.value.feedbackMessage?.contains("Safety backup saved: backoffice-pre-reset-2026-11-25.db") == true)
+        assertTrue(repository.getAllListings().isEmpty())
+        assertTrue(fakeWarehouse.clearedAllTracking)
+
+        // 3. Opting out skips safety backup even when it would fail
+        failSnapshot = true
+        var optOutComplete = false
+        backupVm.resetStorefrontAndBackoffice(createSafetyBackup = false, onResetComplete = { optOutComplete = true })
+        attempts = 0
+        while (!optOutComplete && attempts++ < 50) {
+            advanceUntilIdle()
+            Thread.sleep(20)
+        }
+        advanceUntilIdle()
+        assertTrue(optOutComplete)
+        assertEquals(2, snapshotCalls)
+        assertFalse(backupVm.feedbackState.value.isError)
+        assertTrue(backupVm.feedbackState.value.feedbackMessage?.contains("Storefront reset complete") == true)
+        assertFalse(backupVm.feedbackState.value.feedbackMessage?.contains("Safety backup saved:") == true)
+    }
 }

@@ -446,11 +446,12 @@ internal fun StorefrontResetDangerSection(
 internal fun StorefrontResetConfirmDialog(
     isResetting: Boolean,
     onDismiss: () -> Unit,
-    onConfirm: (flushOrders: Boolean, flushCustomers: Boolean) -> Unit,
+    onConfirm: (flushOrders: Boolean, flushCustomers: Boolean, createSafetyBackup: Boolean) -> Unit,
 ) {
     var confirmResetText by remember { mutableStateOf("") }
     var flushOrdersOnReset by remember { mutableStateOf(false) }
     var flushCustomersOnReset by remember { mutableStateOf(false) }
+    var createSafetyBackupOnReset by remember { mutableStateOf(true) }
 
     val trimmed = confirmResetText.trim().uppercase()
     val isConfirmationValid = trimmed in setOf(
@@ -500,6 +501,11 @@ internal fun StorefrontResetConfirmDialog(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 ResetOptionCheckboxRow(
+                    checked = createSafetyBackupOnReset,
+                    label = "Create pre-reset safety backup before purging (recommended)",
+                    onToggle = { createSafetyBackupOnReset = it },
+                )
+                ResetOptionCheckboxRow(
                     checked = flushOrdersOnReset,
                     label = "Also flush Storefront orders & sales history",
                     onToggle = { flushOrdersOnReset = it },
@@ -530,7 +536,7 @@ internal fun StorefrontResetConfirmDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(flushOrdersOnReset, flushCustomersOnReset) },
+                onClick = { onConfirm(flushOrdersOnReset, flushCustomersOnReset, createSafetyBackupOnReset) },
                 enabled = isConfirmationValid && !isResetting,
                 colors = ButtonDefaults.buttonColors(containerColor = OmnixColors.Error),
             ) {

@@ -567,8 +567,14 @@ class SettingsViewModel(
     fun resetStorefrontAndBackoffice(
         flushOrders: Boolean = false,
         flushCustomers: Boolean = false,
+        createSafetyBackup: Boolean = true,
         onResetComplete: (() -> Unit)? = null,
-    ) = connectivityCoordinator.resetStorefrontAndBackoffice(flushOrders, flushCustomers, onResetComplete)
+    ) = connectivityCoordinator.resetStorefrontAndBackoffice(
+        flushOrders = flushOrders,
+        flushCustomers = flushCustomers,
+        createSafetyBackup = createSafetyBackup,
+        onResetComplete = onResetComplete,
+    )
 
     fun testStorefrontConnection(
         urlOverride: String? = null,

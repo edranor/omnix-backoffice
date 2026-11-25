@@ -663,6 +663,10 @@ class UnifiedOrderAggregator(
         @Volatile
         private var cachedArchive: CachedArchiveEntry? = null
 
+        fun clearArchiveCache() {
+            cachedArchive = null
+        }
+
         fun normalizeOrderReferenceKey(rawRef: String?): String? =
             rawRef?.trim()?.removePrefix("REF-")?.uppercase()?.takeIf { it.isNotBlank() }
 

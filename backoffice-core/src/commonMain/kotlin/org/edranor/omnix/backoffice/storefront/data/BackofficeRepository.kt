@@ -37,6 +37,7 @@ import org.edranor.omnix.backoffice.storefront.domain.SkuGenerator
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontConfigPayload
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontCustomerDto
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto
+import org.edranor.omnix.backoffice.storefront.domain.UnifiedOrderAggregator
 import org.edranor.omnix.backoffice.util.BackofficeJson
 import org.edranor.omnix.backoffice.util.BackofficeLogger
 
@@ -302,7 +303,10 @@ class BackofficeRepository(
             queries.setSetting(BackofficeSettingKeys.STOREFRONT_CONFIG_JSON, "")
             queries.setSetting(BackofficeSettingKeys.STOREFRONT_PLUGINS_JSON, "")
             queries.setSetting(BackofficeSettingKeys.STOREFRONT_CONFIG_DIRTY, "false")
+            queries.setSetting(BackofficeSettingKeys.OCF_IMPORT_PATH, "")
+            queries.setSetting(BackofficeSettingKeys.DRUPAL_ARCHIVE_ORDERS_PATH, "")
         }
+        UnifiedOrderAggregator.clearArchiveCache()
     }
 
     // Inquiries

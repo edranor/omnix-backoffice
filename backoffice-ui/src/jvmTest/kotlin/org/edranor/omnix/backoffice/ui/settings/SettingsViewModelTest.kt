@@ -183,6 +183,71 @@ class SettingsViewModelTest : SettingsViewModelTestBase() {
     }
 
     @Test
+    fun testResetStorefrontAndBackofficeClearsOcfArchivePathAndRecentSales() = runTest(testDispatcher) {
+        val recentDate = org.edranor.omnix.backoffice.platform.PlatformTime.currentIsoTimestamp()
+        val archiveFile = java.io.File.createTempFile("omnix-reset-ocf-", ".json")
+        try {
+            archiveFile.writeText(
+                """
+                {
+                  "format": "omnix_common_v1",
+                  "orders": [
+                    {
+                      "id": "ord_archive_1",
+                      "orderNumber": "ARCH-1001",
+                      "customerName": "Archive Collector",
+                      "customerEmail": "collector@example.com",
+                      "status": "COMPLETED",
+                      "currency": "GBP",
+                      "totalAmount": 175.0,
+                      "createdAt": "$recentDate",
+                      "items": [
+                        {
+                          "inventoryItemId": "item_archive_1",
+                          "sku": "COIN-ARCH-1",
+                          "title": "1902 Sovereign",
+                          "price": 175.0,
+                          "currency": "GBP"
+                        }
+                      ]
+                    }
+                  ]
+                }
+                """.trimIndent(),
+            )
+            repository.setSetting(
+                org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.STOREFRONT_URL,
+                "https://shop.example.com",
+            )
+            repository.setSetting(
+                org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.STOREFRONT_TOKEN,
+                "",
+            )
+            repository.setSetting(
+                org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.OCF_IMPORT_PATH,
+                archiveFile.absolutePath,
+            )
+            val aggregator = org.edranor.omnix.backoffice.storefront.domain.UnifiedOrderAggregator(repository)
+            assertEquals(1, aggregator.mergeReservationsWithMirrorAndArchive().size)
+
+            viewModel.resetStorefrontAndBackoffice(flushOrders = true)
+            var attempts = 0
+            while (viewModel.feedbackState.value.feedbackMessage?.contains("Storefront reset complete") != true && attempts++ < 50) {
+                advanceUntilIdle()
+                Thread.sleep(20)
+            }
+            advanceUntilIdle()
+
+            assertEquals("", repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.OCF_IMPORT_PATH))
+            assertEquals("", repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.DRUPAL_ARCHIVE_ORDERS_PATH))
+            assertEquals("", viewModel.driftAndArchiveState.value.ocfImportPath)
+            assertTrue(aggregator.mergeReservationsWithMirrorAndArchive().isEmpty())
+        } finally {
+            archiveFile.delete()
+        }
+    }
+
+    @Test
     fun testPrinterSettingsPersistence() = runTest(testDispatcher) {
         viewModel.savePrinterSettings(
             documentPrinter = "HP-5470DW",

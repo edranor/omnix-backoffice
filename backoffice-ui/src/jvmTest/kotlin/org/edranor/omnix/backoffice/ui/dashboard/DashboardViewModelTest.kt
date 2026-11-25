@@ -491,6 +491,19 @@ class DashboardViewModelTest {
             assertEquals(1, vm.uiState.value.recentSalesOrdersCount)
             assertEquals(2, vm.uiState.value.recentSalesItemsCount)
             assertEquals(140.0, vm.uiState.value.recentSalesRevenue)
+
+            // Clearing all storefront records (Reset) must also clear recent sales on refresh
+            localEngine.clearAllStorefrontRecords()
+            vm.refresh()
+            advanceUntilIdle()
+
+            assertEquals(0, vm.uiState.value.pendingHoldsCount)
+            assertEquals(0, vm.uiState.value.pendingReservationsCount)
+            assertEquals(0, vm.uiState.value.recentSalesCount)
+            assertEquals(0, vm.uiState.value.recentSalesOrdersCount)
+            assertEquals(0, vm.uiState.value.recentSalesItemsCount)
+            assertEquals(0.0, vm.uiState.value.recentSalesRevenue, 0.001)
+            assertTrue(orchestrator.orders.value.isEmpty())
         } finally {
             vm.close()
         }

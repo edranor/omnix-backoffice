@@ -236,6 +236,7 @@ internal class SettingsConnectivityCoordinator(
     fun resetStorefrontAndBackoffice(
         flushOrders: Boolean = false,
         flushCustomers: Boolean = false,
+        createSafetyBackup: Boolean = true,
         onResetComplete: (() -> Unit)? = null,
     ) {
         scope.launch {
@@ -247,18 +248,44 @@ internal class SettingsConnectivityCoordinator(
                 )
             }
             feedbackState.value = SettingsFeedbackState(
-                feedbackMessage = "Stopping sync daemon, delisting Storefront & clearing BackOffice state...",
+                feedbackMessage = if (createSafetyBackup && backupController != null) {
+                    "Stopping sync daemon, creating pre-reset safety backup, delisting Storefront & clearing BackOffice state..."
+                } else {
+                    "Stopping sync daemon, delisting Storefront & clearing BackOffice state..."
+                },
                 isError = false,
             )
             engine.stopSyncLoopAndAwait()
-            runCatchingNonFatal("SettingsConnectivity", "Create pre-reset safety snapshot", null) {
-                backupController?.createSafetySnapshot("backoffice-pre-reset")
+            var safetyBackupFileName: String? = null
+            if (createSafetyBackup && backupController != null) {
+                val snapshotRes = try {
+                    backupController.createSafetySnapshot("backoffice-pre-reset")
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+                if (snapshotRes.isFailure) {
+                    val err = snapshotRes.exceptionOrNull()?.message ?: "Unknown backup error"
+                    state.update { it.copy(isResettingStorefront = false) }
+                    feedbackState.value = SettingsFeedbackState(
+                        feedbackMessage = "Reset aborted: pre-reset safety backup failed ($err). Uncheck 'Create pre-reset safety backup' to reset anyway.",
+                        isError = true,
+                    )
+                    return@launch
+                }
+                safetyBackupFileName = snapshotRes.getOrNull()?.fileName
             }
-            val url = state.value.storefrontUrl
-            val token = state.value.storefrontToken
+            val url = state.value.storefrontUrl.ifBlank {
+                engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL).orEmpty()
+            }.trim()
+            val token = state.value.storefrontToken.ifBlank {
+                engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN).orEmpty()
+            }.trim()
             var remoteCleared = 0
             var ordersCleared = 0
             var customersCleared = 0
+            var remotePurgeError: String? = null
             if (url.isNotBlank() && token.isNotBlank()) {
                 val purgeRes = engine.purgeAllRemoteListings(
                     baseUrl = url,
@@ -272,20 +299,28 @@ internal class SettingsConnectivityCoordinator(
                     remoteCleared = resp.clearedCount
                     ordersCleared = resp.clearedOrdersCount
                     customersCleared = resp.clearedCustomersCount
+                } else {
+                    remotePurgeError = purgeRes.exceptionOrNull()?.message ?: "Storefront unreachable"
                 }
             }
             engine.clearAllStorefrontRecords()
             val whCleared = engine.clearAllWarehouseStorefrontTracking()
             state.update { it.copy(isResettingStorefront = false) }
-            driftAndArchiveState.update { it.copy(auditIssues = emptyList()) }
+            driftAndArchiveState.update { it.copy(auditIssues = emptyList(), ocfImportPath = "") }
             feedbackState.value = SettingsFeedbackState(
                 feedbackMessage = buildString {
                     append("Storefront reset complete: purged $remoteCleared remote listings")
                     if (flushOrders) append(", $ordersCleared orders")
                     if (flushCustomers) append(", $customersCleared customers")
                     append(" and unlocked $whCleared Omnix database items. (Sync daemon paused until re-enabled.)")
+                    if (!safetyBackupFileName.isNullOrBlank()) {
+                        append(" Safety backup saved: $safetyBackupFileName.")
+                    }
+                    if (remotePurgeError != null) {
+                        append(" Warning: remote Storefront purge failed ($remotePurgeError).")
+                    }
                 },
-                isError = false,
+                isError = remotePurgeError != null,
             )
             onResetComplete?.invoke()
         }

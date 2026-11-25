@@ -580,7 +580,11 @@ class LocalBackofficeEngine(
         purgeCustomers = purgeCustomers,
     )
 
-    override suspend fun clearAllStorefrontRecords() = repository.clearAllStorefrontRecords()
+    override suspend fun clearAllStorefrontRecords() {
+        repository.clearAllStorefrontRecords()
+        UnifiedOrderAggregator.clearArchiveCache()
+        orchestrator?.reloadLocalMirrors()
+    }
 
     override suspend fun exportShopData(options: ShopExportOptions): ShopExportResult {
         val gateway = warehouseGateway

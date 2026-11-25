@@ -282,11 +282,12 @@ internal fun BackupsAndDataTab(
         StorefrontResetConfirmDialog(
             isResetting = connectivityState.isResettingStorefront,
             onDismiss = { showResetDialog = false },
-            onConfirm = { flushOrders, flushCustomers ->
+            onConfirm = { flushOrders, flushCustomers, createSafetyBackup ->
                 showResetDialog = false
                 viewModel.resetStorefrontAndBackoffice(
                     flushOrders = flushOrders,
                     flushCustomers = flushCustomers,
+                    createSafetyBackup = createSafetyBackup,
                     onResetComplete = onResetComplete,
                 )
             },
