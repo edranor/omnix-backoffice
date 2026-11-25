@@ -48,6 +48,7 @@ If you want Omnix Desktop to push changes directly to BackOffice while both apps
 
 ### Dashboard
 Your home screen for checking everything at a glance:
+- **Getting Started Checklist:** On a fresh install, a compact 3-step checklist guides you through connecting your Omnix database, connecting your Storefront, and turning on Off-PC Backups (it disappears automatically once complete, or you can click **Dismiss**).
 - **Status Pills:** Shows whether the background sync daemon, your Omnix database, and your Storefront are online.
 - **Key Numbers:** Active listings & total value, Exceptions needing attention, Active Holds & Orders needing dispatch, Unread Enquiries, and recent Sales.
 - **Sync Now:** Runs an immediate sync with your Storefront (normally this happens automatically in the background).
@@ -62,9 +63,12 @@ Manage everything you have for sale:
 Handle buyer activity in one place:
 - **Enquiries:** Read buyer messages and reply or convert an enquiry into a reserved hold.
 - **Orders & Holds:** View active holds awaiting payment and paid orders awaiting dispatch.
-  - Mark holds as **Paid** when payment arrives.
-  - Enter tracking details and mark orders as **Dispatched**.
-  - Print **Packing Slips** and **Invoices** straight from the order.
+  - **New Manual Order:** Click **New Manual Order** to record an in-person, coin fair, phone, or email sale (single or multi-item), either as **Paid Now** (optionally marked handed over/dispatched immediately) or as a **Hold** awaiting payment.
+  - Mark holds as **Paid** when payment arrives, extend a hold by 7 days, or release an unpaid hold.
+  - **Overdue Holds:** Holds past their expiry date are highlighted as **OVERDUE**, with a one-click **Release Expired Holds** banner to restore unclaimed items back to Active.
+  - Enter tracking details and mark orders as **Dispatched** (or **Undo Dispatch** if needed).
+  - **Refund / Cancel Paid Order:** Expand any paid or dispatched order and click **Refund / Cancel** to record a return or cancellation, exclude it from Sales & VAT reports, and choose whether to relist the item(s) as Active or mark them Ended.
+  - Print **Picking Lists**, **Packing Slips**, **Invoices**, and **Shipping Labels** straight from the order.
 
 ### Customers
 Your buyer directory, synced with Storefront:
@@ -77,6 +81,7 @@ Customise your public website without touching server files — click **Save & P
 - **Payments:** Turn on/off **PayPal**, **Stripe (Card)**, and **Pay by Invoice**, and enter your gateway keys.
 - **Email:** Configure outbound SMTP settings for order confirmations and send a **Test Email**.
 - **Content Pages:** Edit your About, Terms & Shipping, and Contact pages with a live preview.
+- **Announcement:** Publish a temporary **Flash Announcement** banner on your Storefront (e.g., holiday dispatch dates or weekend offers) with an optional expiry date and link.
 - **Price Bands:** Define the price filter ranges shown to buyers on your website.
 
 ### Reports
@@ -96,6 +101,7 @@ Six focused tabs to configure BackOffice:
 - **Policies:** Zero-price rules, hold durations, and minimum bundle value.
 - **Printers:** Default printer and label/slip settings.
 - **Templates:** Packing slip header, invoice footer, and email templates.
+- **About:** Click **About** at the bottom of the left sidebar (or click the Omnix logo) to view your app version, licence, and open-source credits.
 
 ---
 
