@@ -1,0 +1,51 @@
+# Sample system-wide systemd service for Omnix BackOffice headless server (NAS / VPS / home server).
+#
+# Desktop Notifications Note:
+#   System-wide services run outside any interactive desktop D-Bus session
+#   (no DBUS_SESSION_BUS_ADDRESS), so Linux desktop toast notifications
+#   (`notify-send`) are automatically skipped. Alerts are still delivered to
+#   the Omnix Pulse mobile app and surfaced as badges whenever you connect the
+#   desktop GUI in thin-client mode. For local workstation desktop toasts, use
+#   the per-user template in docs/omnix-backoffice.service instead.
+#
+# Install (as root / sudo):
+#   sudo useradd --system --home-dir /var/lib/omnix-backoffice --create-home --shell /usr/sbin/nologin omnix
+#   sudo mkdir -p /etc/omnix-backoffice
+#   # Create /etc/omnix-backoffice/daemon.env (chmod 600, owned by root:omnix) with:
+#   #   OMNIX_DATA_DIR=/var/lib/omnix-backoffice
+#   #   OMNIX_API_HOST=0.0.0.0
+#   #   OMNIX_API_PORT=8090
+#   #   OMNIX_API_TOKEN=<strong-random-token>
+#   sudo cp docs/omnix-backoffice-system.service /etc/systemd/system/omnix-backoffice.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now omnix-backoffice
+#
+# Logs:
+#   sudo journalctl -u omnix-backoffice -f
+
+[Unit]
+Description=Omnix BackOffice Headless Server Daemon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=omnix
+Group=omnix
+WorkingDirectory=/var/lib/omnix-backoffice
+EnvironmentFile=/etc/omnix-backoffice/daemon.env
+# Installed .deb binary path (or point to your :backoffice-daemon distribution binary):
+ExecStart="/opt/omnix-backoffice/bin/Omnix BackOffice" --headless
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+
+# Basic systemd hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/omnix-backoffice
+
+[Install]
+WantedBy=multi-user.target

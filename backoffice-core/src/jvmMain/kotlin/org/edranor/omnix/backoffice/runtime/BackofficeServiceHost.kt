@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
 import org.edranor.omnix.backoffice.database.BackofficeDatabaseFactory
 import org.edranor.omnix.backoffice.database.ManagedBackofficeDatabase
 import org.edranor.omnix.backoffice.platform.BackupStorageTopology
+import org.edranor.omnix.backoffice.platform.LinuxDesktopNotifier
 import org.edranor.omnix.backoffice.platform.SqliteDatabaseBackupManager
 import org.edranor.omnix.backoffice.server.BackofficeLocalApiServer
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
@@ -143,6 +144,11 @@ class BackofficeServiceHost private constructor(
                 warehouseGateway = warehouseGateway,
                 backupController = backupManager,
             )
+            if (config.headless) {
+                orchestrator.onNotification = { notif ->
+                    LinuxDesktopNotifier.send(notif.title, notif.message, notif.type)
+                }
+            }
             val engine = LocalBackofficeEngine(
                 repository = repository,
                 warehouseGateway = warehouseGateway,

@@ -167,6 +167,14 @@ Built strictly on standard JVM `javax.crypto` / `java.security` APIs (zero nativ
 # Run pure headless daemon (no Compose/UI) for NAS / Docker / systemd
 OMNIX_API_HOST=0.0.0.0 OMNIX_API_TOKEN=<secret-token> ./gradlew :backoffice-daemon:run
 
+# Optional Linux systemd --user service (auto-restart, journalctl logs, GNOME notify-send toasts;
+# launching Omnix BackOffice GUI automatically attaches to the running local service)
+mkdir -p ~/.config/systemd/user && cp docs/omnix-backoffice.service ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now omnix-backoffice
+
+# Optional system-wide Linux server template (NAS / VPS; see docs/omnix-backoffice-system.service)
+sudo cp docs/omnix-backoffice-system.service /etc/systemd/system/omnix-backoffice.service
+
 # Run desktop UI as a thin remote client connected to a headless daemon (LAN/NAS/Tailscale/Cloud)
 OMNIX_REMOTE_URL=http://<daemon-host>:8090 OMNIX_REMOTE_TOKEN=<secret-token> ./gradlew :desktopApp:run
 

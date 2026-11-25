@@ -51,6 +51,7 @@ import kotlinx.coroutines.withContext
 import org.edranor.omnix.backoffice.platform.AutostartManager
 import org.edranor.omnix.backoffice.platform.DaemonLifecyclePolicy
 import org.edranor.omnix.backoffice.platform.JvmPlatformFilePicker
+import org.edranor.omnix.backoffice.platform.LinuxDesktopNotifier
 import org.edranor.omnix.backoffice.platform.PdfOrderSlipPrinter
 import org.edranor.omnix.backoffice.platform.WindowCloseAction
 import org.edranor.omnix.backoffice.runtime.BackofficeRuntimeConfig
@@ -172,7 +173,7 @@ private fun ApplicationScope.DesktopApplicationShell(
                     ),
                 )
             } else {
-                sendLinuxDesktopNotification(notif.title, notif.message, notif.type)
+                LinuxDesktopNotifier.send(notif.title, notif.message, notif.type)
             }
         }
         onDispose {
@@ -222,7 +223,7 @@ private fun ApplicationScope.DesktopApplicationShell(
                     isWindowVisible = false
                     if (!trayAvailable && !hasNotifiedBackgroundHide) {
                         hasNotifiedBackgroundHide = true
-                        sendLinuxDesktopNotification(
+                        LinuxDesktopNotifier.send(
                             title = "Omnix BackOffice",
                             message = "Still running in the background. Relaunch the app to reopen the window, or click Quit in the sidebar to stop.",
                             type = StorefrontNotificationType.INFO,
@@ -499,40 +500,5 @@ private fun readLocalIpcTokenFromDb(dbFile: java.io.File): String? {
         null
     } finally {
         managed.close()
-    }
-}
-
-private fun sendLinuxDesktopNotification(
-    title: String,
-    message: String,
-    type: StorefrontNotificationType,
-) {
-    val osName = System.getProperty("os.name", "").lowercase()
-    if (!osName.contains("linux")) return
-    val urgency = when (type) {
-        StorefrontNotificationType.ERROR -> "critical"
-        StorefrontNotificationType.WARNING -> "normal"
-        StorefrontNotificationType.INFO -> "normal"
-    }
-    try {
-        ProcessBuilder(
-            listOf(
-                "notify-send",
-                "--app-name=Omnix BackOffice",
-                "--urgency=$urgency",
-                "--",
-                title.ifBlank { "Omnix BackOffice" },
-                message,
-            ),
-        )
-            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-            .redirectError(ProcessBuilder.Redirect.DISCARD)
-            .start()
-    } catch (e: Exception) {
-        BackofficeLogger.warn(
-            "DesktopMain",
-            "Linux notify-send notification failed: ${e.message ?: e::class.simpleName}",
-            e,
-        )
     }
 }

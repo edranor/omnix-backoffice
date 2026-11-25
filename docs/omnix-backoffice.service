@@ -1,0 +1,38 @@
+# Sample systemd user service for Omnix BackOffice headless daemon on Linux.
+#
+# Install:
+#   mkdir -p ~/.config/systemd/user
+#   cp docs/omnix-backoffice.service ~/.config/systemd/user/omnix-backoffice.service
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now omnix-backoffice
+#
+# Optional — keep running even before logging into GNOME (e.g. after reboot):
+#   loginctl enable-linger "$USER"
+#
+# Logs:
+#   journalctl --user -u omnix-backoffice -f
+#
+# GUI:
+#   Launch Omnix BackOffice normally (no extra flags); it will automatically
+#   detect this headless service on 127.0.0.1:8090 and attach in thin-client mode.
+#   Closing the GUI window leaves this service running.
+
+[Unit]
+Description=Omnix BackOffice Background Service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Installed .deb binary path (adjust if running from a custom location or build):
+ExecStart="/opt/omnix-backoffice/bin/Omnix BackOffice" --headless
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+
+# Optional: expose on LAN / Tailscale with an explicit token
+# Environment=OMNIX_API_HOST=0.0.0.0
+# Environment=OMNIX_API_TOKEN=change-me-to-a-strong-token
+
+[Install]
+WantedBy=default.target
