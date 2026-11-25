@@ -18,6 +18,7 @@
 package org.edranor.omnix.backoffice
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Inbox
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.Sell
@@ -49,6 +51,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -64,6 +69,7 @@ import org.edranor.omnix.backoffice.theme.GradientStart
 import org.edranor.omnix.backoffice.theme.OmnixColors
 import org.edranor.omnix.backoffice.theme.OmnixNavy
 import org.edranor.omnix.backoffice.ui.cms.StorefrontCmsScreen
+import org.edranor.omnix.backoffice.ui.components.AboutBackofficeDialog
 import org.edranor.omnix.backoffice.ui.components.HealthIndicatorBar
 import org.edranor.omnix.backoffice.ui.customers.CustomersScreen
 import org.edranor.omnix.backoffice.ui.customers.CustomersViewModel
@@ -89,17 +95,20 @@ internal fun AppNavigationRail(
         selectedTextColor = OmnixNavy,
         indicatorColor = GradientStart,
     )
+    var showAboutDialog by remember { mutableStateOf(false) }
     NavigationRail(
         modifier = Modifier.fillMaxHeight().width(Dimens.navRailWidth),
         containerColor = MaterialTheme.colorScheme.surface,
         header = {
             Box(
-                modifier = Modifier.padding(top = 16.dp, bottom = 12.dp),
+                modifier = Modifier
+                    .padding(top = 16.dp, bottom = 12.dp)
+                    .clickable { showAboutDialog = true },
                 contentAlignment = Alignment.Center,
             ) {
                 Image(
                     painter = painterResource(Res.drawable.omnix_logo),
-                    contentDescription = "Omnix Logo",
+                    contentDescription = "About Omnix BackOffice",
                     modifier = Modifier.size(38.dp),
                 )
             }
@@ -202,7 +211,19 @@ internal fun AppNavigationRail(
             colors = navColors,
         )
 
+        NavigationRailItem(
+            selected = false,
+            onClick = { showAboutDialog = true },
+            icon = { Icon(Icons.Outlined.Info, contentDescription = "About") },
+            label = { Text("About", fontSize = 10.sp) },
+            colors = navColors,
+        )
+
         Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+    }
+
+    if (showAboutDialog) {
+        AboutBackofficeDialog(onDismiss = { showAboutDialog = false })
     }
 }
 
