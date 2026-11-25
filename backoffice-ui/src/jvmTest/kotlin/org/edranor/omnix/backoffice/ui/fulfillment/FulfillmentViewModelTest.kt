@@ -375,6 +375,59 @@ class FulfillmentViewModelTest {
     }
 
     @Test
+    fun testCreateManualMultiItemFairOrderPaidAndDispatched() = runTest(testDispatcher) {
+        advanceUntilIdle()
+
+        repository.saveListing(
+            inventoryItemId = "item_fair_2",
+            storefrontListingId = "lst_fair_2",
+            sku = "COIN-10099",
+            listingStatus = "ACTIVE",
+            askingPrice = 45.0,
+            payloadJson = "{}",
+        )
+
+        viewModel.openManualOrderDialog()
+        advanceUntilIdle()
+        assertTrue(viewModel.uiState.value.showManualOrderDialog)
+        assertTrue(viewModel.uiState.value.manualOrderCandidates.any { it.inventoryItemId == "item_1" })
+        assertTrue(viewModel.uiState.value.manualOrderCandidates.any { it.inventoryItemId == "item_fair_2" })
+
+        viewModel.createManualOrder(
+            CreateManualOrderRequest(
+                items = listOf(
+                    ManualOrderLineRequest("item_1", "COIN-10001", "1887 Double Florin", 110.0, "GBP"),
+                    ManualOrderLineRequest("item_fair_2", "COIN-10099", "1902 Shilling", 40.0, "GBP"),
+                ),
+                buyerName = "London Fair Buyer",
+                paymentMethod = "OTHER",
+                postageAmount = 0.0,
+                markPaidImmediately = true,
+                markDispatchedImmediately = true,
+                notes = "London Coin Fair",
+            ),
+        )
+        advanceUntilIdle()
+
+        assertTrue(!viewModel.uiState.value.showManualOrderDialog)
+        val reservations = repository.getAllReservations()
+        assertEquals(2, reservations.size)
+        assertTrue(reservations.all { it.status == "PAID_SOLD" })
+        assertTrue(reservations.all { it.payment_reference?.startsWith("MAN-") == true })
+        assertTrue(reservations.all { !it.dispatched_at.isNullOrBlank() })
+        assertEquals("SOLD", repository.getListing("item_1")?.listing_status)
+        assertEquals("SOLD", repository.getListing("item_fair_2")?.listing_status)
+        assertTrue(fakeWarehouse.soldItems.containsAll(listOf("item_1", "item_fair_2")))
+
+        // Grouped into a single multi-item basket order
+        val group = viewModel.uiState.value.reservationGroups.first()
+        assertTrue(group.isBasketOrder)
+        assertEquals(2, group.itemCount)
+        assertEquals(150.0, group.itemsSubtotal, 0.001)
+        assertTrue(group.isDispatched)
+    }
+
+    @Test
     fun testInquiryFilteringAndEnquiryFeedbackMessages() = runTest(testDispatcher) {
         advanceUntilIdle()
 

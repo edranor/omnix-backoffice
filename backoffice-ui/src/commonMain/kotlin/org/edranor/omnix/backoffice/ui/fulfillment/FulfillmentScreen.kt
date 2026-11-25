@@ -162,6 +162,15 @@ fun FulfillmentScreen(
     if (state.showHoldDialog) {
         FulfillmentHoldDialogHost(state = state, viewModel = viewModel)
     }
+
+    if (state.showManualOrderDialog) {
+        ManualOrderDialog(
+            candidates = state.manualOrderCandidates,
+            shippingRateOptions = state.shippingRateOptions,
+            onConfirm = { viewModel.createManualOrder(it) },
+            onDismiss = { viewModel.closeManualOrderDialog() },
+        )
+    }
 }
 
 @Composable

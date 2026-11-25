@@ -44,6 +44,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
@@ -130,6 +131,17 @@ internal fun ReservationsTab(
                     placeholder = "Search order ref, buyer, or SKU...",
                     modifier = Modifier.width(260.dp),
                 )
+
+                Button(
+                    onClick = { viewModel.openManualOrderDialog() },
+                    colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                    shape = RoundedCornerShape(6.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("New Manual Order", fontSize = 11.sp)
+                }
 
                 OutlinedButton(
                     onClick = { viewModel.printBatchPickingList() },

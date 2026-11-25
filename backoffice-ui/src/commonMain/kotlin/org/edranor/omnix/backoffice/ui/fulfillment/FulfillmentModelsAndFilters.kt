@@ -223,6 +223,35 @@ internal fun applyReservationFilter(
     }
 }
 
+data class ManualOrderItemCandidate(
+    val inventoryItemId: String,
+    val sku: String,
+    val title: String,
+    val askingPrice: Double,
+    val currency: String = "GBP",
+)
+
+data class ManualOrderLineRequest(
+    val inventoryItemId: String,
+    val sku: String,
+    val itemTitle: String,
+    val agreedPrice: Double,
+    val currency: String = "GBP",
+)
+
+data class CreateManualOrderRequest(
+    val items: List<ManualOrderLineRequest>,
+    val buyerName: String,
+    val buyerEmail: String? = null,
+    val buyerPostalAddress: String? = null,
+    val paymentMethod: String = "OTHER",
+    val postageAmount: Double = 0.0,
+    val markPaidImmediately: Boolean = true,
+    val markDispatchedImmediately: Boolean = false,
+    val holdDurationDays: Int = 14,
+    val notes: String? = null,
+)
+
 data class FulfillmentUiState(
     val selectedTab: Int = 0, // 0 = Inquiries Inbox, 1 = Orders & Holds
     val inquiries: List<BackofficeInquiry> = emptyList(),
@@ -244,6 +273,8 @@ data class FulfillmentUiState(
     val showHoldDialog: Boolean = false,
     val holdDialogInquiry: BackofficeInquiry? = null,
     val holdDialogItemSummary: WarehouseItemSummary? = null,
+    val showManualOrderDialog: Boolean = false,
+    val manualOrderCandidates: List<ManualOrderItemCandidate> = emptyList(),
 ) {
     val unreadInquiriesCount: Int
         get() = inquiries.count { isInquiryActionableUnread(it, reservations) }

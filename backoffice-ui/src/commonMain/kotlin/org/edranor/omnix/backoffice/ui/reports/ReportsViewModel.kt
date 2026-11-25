@@ -327,7 +327,8 @@ class ReportsViewModel(
                 }
 
                 val resolvedChannel = when {
-                    ord.paymentMethod.uppercase() in listOf("CHEQUE", "POSTAL_ORDER", "BACS", "CASH") -> "OFFLINE"
+                    ord.paymentMethod.uppercase() in listOf("CHEQUE", "POSTAL_ORDER", "BACS", "CASH", "OTHER") ||
+                        ord.orderNumber.startsWith("MAN-", ignoreCase = true) -> "OFFLINE"
                     else -> "DIRECT"
                 }
 

@@ -397,6 +397,56 @@ class FulfillmentViewModel(
         }
     }
 
+    fun openManualOrderDialog() {
+        scope.launch {
+            val candidatesById = LinkedHashMap<String, ManualOrderItemCandidate>()
+            val activeListings = engine.getAllListings().filter {
+                BackofficeListingStatus.fromRaw(it.listingStatus) == BackofficeListingStatus.ACTIVE
+            }
+            for (listing in activeListings) {
+                val title = listing.listingTitleOverride?.takeIf { it.isNotBlank() }
+                    ?: listing.toDerivedDescription(json)?.takeIf { it.isNotBlank() }
+                    ?: listing.sku
+                candidatesById[listing.inventoryItemId] = ManualOrderItemCandidate(
+                    inventoryItemId = listing.inventoryItemId,
+                    sku = listing.sku,
+                    title = title,
+                    askingPrice = listing.askingPrice ?: 0.0,
+                    currency = listing.currency.ifBlank { "GBP" },
+                )
+            }
+            if (engine.isWarehouseAvailable()) {
+                val warehouseItems = engine.getWarehouseItemsForSale()
+                for (wh in warehouseItems) {
+                    val whStatus = WarehouseItemStatus.fromRaw(wh.status)
+                    if (whStatus == WarehouseItemStatus.RESERVED || whStatus == WarehouseItemStatus.SOLD) continue
+                    if (candidatesById.containsKey(wh.inventoryItemId)) continue
+                    candidatesById[wh.inventoryItemId] = ManualOrderItemCandidate(
+                        inventoryItemId = wh.inventoryItemId,
+                        sku = wh.sku?.takeIf { it.isNotBlank() } ?: "UNLISTED",
+                        title = wh.toDerivedDescription().ifBlank { wh.title },
+                        askingPrice = wh.askingPrice ?: 0.0,
+                        currency = "GBP",
+                    )
+                }
+            }
+            val sortedCandidates = candidatesById.values.sortedBy { it.sku.uppercase() }
+            _uiState.update {
+                it.copy(
+                    showManualOrderDialog = true,
+                    manualOrderCandidates = sortedCandidates,
+                )
+            }
+        }
+    }
+
+    fun closeManualOrderDialog() {
+        _uiState.update { it.copy(showManualOrderDialog = false) }
+    }
+
+    fun createManualOrder(request: CreateManualOrderRequest) =
+        reservationCoordinator.createManualOrder(request, onCloseDialog = ::closeManualOrderDialog)
+
     fun createReservation(request: CreateReservationRequest) =
         reservationCoordinator.createReservation(request)
 
