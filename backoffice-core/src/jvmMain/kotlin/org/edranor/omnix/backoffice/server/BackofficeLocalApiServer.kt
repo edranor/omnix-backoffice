@@ -228,8 +228,13 @@ class BackofficeLocalApiServer(
         }
 
         post("/api/v1/local/show-window") {
-            onShowWindowRequest?.invoke()
-            call.respond(HttpStatusCode.OK, mapOf("status" to "ok", "action" to "window_focused"))
+            val handler = onShowWindowRequest
+            if (handler != null) {
+                handler.invoke()
+                call.respond(HttpStatusCode.OK, mapOf("status" to "ok", "action" to "window_focused"))
+            } else {
+                call.respond(HttpStatusCode.OK, mapOf("status" to "ok", "action" to "headless_no_window"))
+            }
         }
     }
 

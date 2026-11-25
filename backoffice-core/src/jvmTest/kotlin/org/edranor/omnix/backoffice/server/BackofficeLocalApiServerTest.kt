@@ -344,6 +344,21 @@ class BackofficeLocalApiServerTest {
     }
 
     @Test
+    fun testShowWindowDistinguishesHeadlessAndGuiInstances() = runTest {
+        server.onShowWindowRequest = null
+        val headlessResp = client.post("http://127.0.0.1:$testPort/api/v1/local/show-window")
+        assertEquals(HttpStatusCode.OK, headlessResp.status)
+        assertTrue(headlessResp.bodyAsText().contains("headless_no_window"))
+
+        var focused = false
+        server.onShowWindowRequest = { focused = true }
+        val guiResp = client.post("http://127.0.0.1:$testPort/api/v1/local/show-window")
+        assertEquals(HttpStatusCode.OK, guiResp.status)
+        assertTrue(guiResp.bodyAsText().contains("window_focused"))
+        assertTrue(focused)
+    }
+
+    @Test
     fun testPostListingLogsItemPublishedSyncEvent() = runTest {
         val payload = ListingPayload(
             inventoryItemId = "inv_audit_pub_1",

@@ -95,9 +95,22 @@ fun main(args: Array<String>) {
         return
     }
 
-    if (notifyExistingDaemonInstance(config.apiHost, config.apiPort)) {
-        println("Omnix BackOffice daemon is already running. Signal sent to display window.")
-        exitProcess(0)
+    when (probeExistingDaemonInstance(config.apiHost, config.apiPort)) {
+        ExistingDaemonProbe.GUI_FOCUSED -> {
+            println("Omnix BackOffice daemon is already running. Signal sent to display window.")
+            exitProcess(0)
+        }
+        ExistingDaemonProbe.HEADLESS_RUNNING -> {
+            val connectHost = if (config.apiHost == "0.0.0.0" || config.apiHost == "::") "127.0.0.1" else config.apiHost
+            val localDaemonUrl = "http://$connectHost:${config.apiPort}"
+            val resolvedToken = config.remoteToken?.takeIf { it.isNotBlank() }
+                ?: config.apiToken?.takeIf { it.isNotBlank() }
+                ?: readLocalIpcTokenFromDb(config.dbFile).orEmpty()
+            println("Detected headless Omnix BackOffice daemon at $localDaemonUrl. Attaching GUI in thin-client mode.")
+            launchRemoteDesktopClient(remoteUrl = localDaemonUrl, remoteToken = resolvedToken)
+            return
+        }
+        ExistingDaemonProbe.NOT_RUNNING -> Unit
     }
 
     val host = BackofficeServiceHost.start(config)
@@ -427,19 +440,52 @@ private fun persistWindowBoundsSnapshot(repository: BackofficeRepository, bounds
     }
 }
 
-private fun notifyExistingDaemonInstance(host: String, port: Int): Boolean {
+private enum class ExistingDaemonProbe {
+    NOT_RUNNING,
+    GUI_FOCUSED,
+    HEADLESS_RUNNING,
+}
+
+private fun probeExistingDaemonInstance(host: String, port: Int): ExistingDaemonProbe {
+    val connectHost = if (host == "0.0.0.0" || host == "::") "127.0.0.1" else host
     return try {
-        val url = URI("http://$host:$port/api/v1/local/show-window").toURL()
+        val url = URI("http://$connectHost:$port/api/v1/local/show-window").toURL()
         val connection = url.openConnection() as HttpURLConnection
         connection.requestMethod = "POST"
         connection.connectTimeout = 1000
         connection.readTimeout = 1000
         val code = connection.responseCode
+        val body = if (code == 200) {
+            runCatching { connection.inputStream.bufferedReader().use { it.readText() } }.getOrDefault("")
+        } else {
+            ""
+        }
         connection.disconnect()
-        code == 200
+        when {
+            code != 200 -> ExistingDaemonProbe.NOT_RUNNING
+            body.contains("headless_no_window", ignoreCase = true) -> ExistingDaemonProbe.HEADLESS_RUNNING
+            else -> ExistingDaemonProbe.GUI_FOCUSED
+        }
     } catch (e: Exception) {
-        BackofficeLogger.warn("DesktopMain", "Existing daemon wakeup check failed: ${e.message ?: e::class.simpleName}", e)
-        false
+        BackofficeLogger.debug("DesktopMain", "Existing daemon probe did not find a running instance: ${e.message ?: e::class.simpleName}")
+        ExistingDaemonProbe.NOT_RUNNING
+    }
+}
+
+private fun readLocalIpcTokenFromDb(dbFile: java.io.File): String? {
+    if (!dbFile.exists() || !dbFile.isFile) return null
+    return try {
+        java.sql.DriverManager.getConnection("jdbc:sqlite:${dbFile.absolutePath}").use { conn ->
+            conn.prepareStatement("SELECT value FROM backoffice_settings WHERE key = ?").use { stmt ->
+                stmt.setString(1, BackofficeSettingKeys.LOCAL_IPC_TOKEN)
+                stmt.executeQuery().use { rs ->
+                    if (rs.next()) rs.getString(1)?.trim()?.takeIf { it.isNotEmpty() } else null
+                }
+            }
+        }
+    } catch (e: Exception) {
+        BackofficeLogger.warn("DesktopMain", "Could not read local IPC token from ${dbFile.name}: ${e.message ?: e::class.simpleName}", e)
+        null
     }
 }
 
