@@ -292,10 +292,25 @@ class DashboardViewModelTest {
         viewModel.refresh()
         advanceUntilIdle()
 
-        val state = viewModel.uiState.value
+        // Default archive window is 90 days -> old 2020 sale excluded
+        var state = viewModel.uiState.value
+        assertEquals("90", state.recentSalesWindow)
+        assertEquals("Recent Sales (90d)", state.recentSalesCardTitle)
         assertEquals(1, state.recentSalesOrdersCount)
         assertEquals(1, state.recentSalesItemsCount)
         assertEquals(95.0, state.recentSalesRevenue, 0.001)
+
+        // Switching Sold & Archive window to ALL includes the 2020 sale and updates card title
+        repository.setSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.LISTINGS_ARCHIVE_WINDOW, "ALL")
+        viewModel.refresh()
+        advanceUntilIdle()
+
+        state = viewModel.uiState.value
+        assertEquals("ALL", state.recentSalesWindow)
+        assertEquals("Total Sales (All)", state.recentSalesCardTitle)
+        assertEquals(2, state.recentSalesOrdersCount)
+        assertEquals(2, state.recentSalesItemsCount)
+        assertEquals(595.0, state.recentSalesRevenue, 0.001)
     }
 
     @Test

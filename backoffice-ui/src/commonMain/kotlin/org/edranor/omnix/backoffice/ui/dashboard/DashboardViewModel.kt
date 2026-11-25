@@ -70,6 +70,7 @@ data class DashboardUiState(
     val recentSalesOrdersCount: Int = 0,
     val recentSalesItemsCount: Int = 0,
     val recentSalesRevenue: Double = 0.0,
+    val recentSalesWindow: String = "90",
     val recentEvents: List<BackofficeSyncEvent> = emptyList(),
     val itemDescriptions: Map<String, String> = emptyMap(),
     val backupHealth: BackupHealthSummary? = null,
@@ -77,6 +78,16 @@ data class DashboardUiState(
     val isOnboardingChecklistDismissed: Boolean = false,
     val statusMessage: String? = null,
 ) {
+    val recentSalesCardTitle: String
+        get() = when (recentSalesWindow.trim().uppercase()) {
+            "30" -> "Recent Sales (30d)"
+            "60" -> "Recent Sales (60d)"
+            "90" -> "Recent Sales (90d)"
+            "365" -> "Recent Sales (1y)"
+            "ALL" -> "Total Sales (All)"
+            else -> "Recent Sales (${recentSalesWindow}d)"
+        }
+
     val isOffPcBackupReady: Boolean
         get() = backupHealth?.offPcStatus == "GREEN"
 
@@ -270,27 +281,38 @@ class DashboardViewModel(
                 val needsDispatch = orderGroups.count { it.typedStatus == ReservationStatus.PAID_SOLD && !it.isDispatched }
                 val activeOrdersCount = pendingHolds + needsDispatch
 
-                // Events & Sales (Last 30 days)
-                val cutoff30d = org.edranor.omnix.backoffice.platform.PlatformTime.minusDaysToLocalDateTimeIso(30L)
+                // Events & Sales (synced with Sold & Archive window preference)
+                val configuredSalesWindow = engine.getSetting(BackofficeSettingKeys.LISTINGS_ARCHIVE_WINDOW)
+                    ?.trim('\'', '"', ' ')
+                    ?.uppercase()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "90"
+                val salesCutoff = if (configuredSalesWindow == "ALL") {
+                    null
+                } else {
+                    val days = configuredSalesWindow.toLongOrNull() ?: 90L
+                    org.edranor.omnix.backoffice.platform.PlatformTime.minusDaysToLocalDateTimeIso(days)
+                }
                 val recentSoldListings = soldListings.filter { listing ->
+                    if (salesCutoff == null) return@filter true
                     val raw = listing.lastSyncedAt?.takeIf { it.isNotBlank() }
                         ?: listing.updatedAt.takeIf { it.isNotBlank() }
                         ?: listing.createdAt
-                    raw.isBlank() || raw.replace(" ", "T") >= cutoff30d
+                    raw.isBlank() || raw.replace(" ", "T") >= salesCutoff
                 }
                 val recentPaidOrderGroups = orderGroups.filter { grp ->
                     if (grp.typedStatus != ReservationStatus.PAID_SOLD) return@filter false
+                    if (salesCutoff == null) return@filter true
                     val raw = grp.primaryReservation.completedAt?.takeIf { it.isNotBlank() }
                         ?: grp.reservedAt
-                    raw.isBlank() || raw.replace(" ", "T") >= cutoff30d
+                    raw.isBlank() || raw.replace(" ", "T") >= salesCutoff
                 }
                 val localSoldOrdersCount = recentPaidOrderGroups.size
-                val soldOrdersCount = if (localSoldOrdersCount > 0) {
-                    localSoldOrdersCount
-                } else {
-                    sfHealth?.metrics?.shopFloor?.soldOrdersLast30Days?.takeIf { it > 0 }
-                        ?: sfHealth?.metrics?.shopFloor?.soldLast30Days ?: 0
-                }
+                val pulseFallbackOrders30d = sfHealth?.metrics?.shopFloor?.soldOrdersLast30Days?.takeIf { it > 0 }
+                    ?: sfHealth?.metrics?.shopFloor?.soldLast30Days ?: 0
+                val usedPulse30dFallback = localSoldOrdersCount == 0 && recentSoldListings.isEmpty() && pulseFallbackOrders30d > 0
+                val soldOrdersCount = if (localSoldOrdersCount > 0) localSoldOrdersCount else pulseFallbackOrders30d
+                val effectiveSalesWindow = if (usedPulse30dFallback) "30" else configuredSalesWindow
                 val soldItemsCount = maxOf(recentSoldListings.size, recentPaidOrderGroups.sumOf { it.itemCount })
                 val soldListingsRevenue = recentSoldListings.sumOf { listing ->
                     val p = listing.askingPrice
@@ -349,6 +371,7 @@ class DashboardViewModel(
                         recentSalesOrdersCount = soldOrdersCount,
                         recentSalesItemsCount = soldItemsCount,
                         recentSalesRevenue = soldRevenue,
+                        recentSalesWindow = effectiveSalesWindow,
                         recentEvents = sanitizedEvents,
                         itemDescriptions = descriptions,
                     )
