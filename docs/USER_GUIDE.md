@@ -92,7 +92,7 @@ Track performance and prepare tax figures:
 
 ### Settings
 Six focused tabs to configure BackOffice:
-- **Connectivity:** Storefront URL/token, Pulse pairing, background sync daemon, autostart, and Local IPC token.
+- **Connectivity:** Storefront URL/token, Pulse pairing, background sync daemon, autostart, Local IPC token, and **Notifications & Email Alerts** (toggle desktop popups and optional SMTP email alerts for orders, enquiries, and backup/sync warnings).
 - **Data & Backups:**
   - *Omnix Database* — Choose your database file/folder and run **Sync Check** or **Reconcile Catalog** to spot any drift between Omnix and Storefront.
   - *Backups & Vault* — Local snapshots, scheduled off-PC backups, encryption, and Storefront Vault restore.

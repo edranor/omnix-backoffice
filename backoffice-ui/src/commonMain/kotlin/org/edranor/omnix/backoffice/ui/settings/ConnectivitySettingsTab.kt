@@ -148,6 +148,13 @@ internal fun ConnectivitySettingsTab(
                         onToggleDaemon = { viewModel.toggleDaemon(it, onChanged = onResetComplete) },
                         onToggleAutostart = { viewModel.toggleAutostart(it) },
                     )
+                    SectionDividerSpacer()
+                    NotificationsAndAlertsSection(
+                        state = state,
+                        onSave = { desktop, email, recipient, scope ->
+                            viewModel.saveNotificationSettings(desktop, email, recipient, scope)
+                        },
+                    )
                 }
             }
 

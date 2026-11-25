@@ -252,6 +252,12 @@ class SettingsViewModel(
         val allowZeroPrice = engine.getBooleanSetting(BackofficeSettingKeys.ALLOW_ZERO_PRICE_ITEMS, false)
         val minBundleVal = engine.getMinimumBundleValue()
         val daemonPaused = engine.isDaemonPaused()
+        val desktopNotifsEnabled = engine.getBooleanSetting(BackofficeSettingKeys.NOTIFICATIONS_DESKTOP_ENABLED, true)
+        val emailAlertsEnabled = engine.getBooleanSetting(BackofficeSettingKeys.NOTIFICATIONS_EMAIL_ENABLED, false)
+        val emailAlertsRecipient = engine.getSetting(BackofficeSettingKeys.NOTIFICATIONS_EMAIL_RECIPIENT).orEmpty()
+        val emailAlertsScope = engine.getSetting(BackofficeSettingKeys.NOTIFICATIONS_EMAIL_SCOPE)
+            ?.trim()?.uppercase()?.takeIf { it == "ALL" || it == "WARNINGS_ONLY" }
+            ?: "ALL"
         val showSold = engine.getBooleanSetting(BackofficeSettingKeys.LISTINGS_SHOW_SOLD_TAB, false)
         val archiveWindow = engine.getStringSetting(BackofficeSettingKeys.LISTINGS_ARCHIVE_WINDOW, "90")
         val cachedPlugins = runCatchingNonFatal("SettingsViewModel", "Load cached plugins snapshot", emptyList()) {
@@ -274,6 +280,10 @@ class SettingsViewModel(
                 autostartCommand = command,
                 isWarehouseConnected = isWhAvailable,
                 connectedDatabases = dbNames,
+                desktopNotificationsEnabled = desktopNotifsEnabled,
+                emailAlertsEnabled = emailAlertsEnabled,
+                emailAlertsRecipient = emailAlertsRecipient,
+                emailAlertsScope = emailAlertsScope,
             )
         }
         _policiesState.update {
@@ -500,6 +510,38 @@ class SettingsViewModel(
         connectivityCoordinator.validateAndSetDbPath(newPath, onChanged)
 
     fun toggleAutostart(enabled: Boolean) = connectivityCoordinator.toggleAutostart(enabled)
+
+    fun saveNotificationSettings(
+        desktopEnabled: Boolean,
+        emailEnabled: Boolean,
+        emailRecipient: String,
+        emailScope: String,
+    ) {
+        scope.launch {
+            val cleanRecipient = emailRecipient.trim()
+            val cleanScope = if (emailScope.equals("WARNINGS_ONLY", ignoreCase = true)) "WARNINGS_ONLY" else "ALL"
+            engine.saveSettingsBatch(
+                mapOf(
+                    BackofficeSettingKeys.NOTIFICATIONS_DESKTOP_ENABLED to desktopEnabled.toString(),
+                    BackofficeSettingKeys.NOTIFICATIONS_EMAIL_ENABLED to emailEnabled.toString(),
+                    BackofficeSettingKeys.NOTIFICATIONS_EMAIL_RECIPIENT to cleanRecipient,
+                    BackofficeSettingKeys.NOTIFICATIONS_EMAIL_SCOPE to cleanScope,
+                ),
+            )
+            _connectivityState.update {
+                it.copy(
+                    desktopNotificationsEnabled = desktopEnabled,
+                    emailAlertsEnabled = emailEnabled,
+                    emailAlertsRecipient = cleanRecipient,
+                    emailAlertsScope = cleanScope,
+                )
+            }
+            _feedbackState.value = SettingsFeedbackState(
+                feedbackMessage = "Notification preferences saved.",
+                isError = false,
+            )
+        }
+    }
 
     fun toggleDaemon(running: Boolean, onChanged: (() -> Unit)? = null) =
         connectivityCoordinator.toggleDaemon(running, onChanged)

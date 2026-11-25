@@ -10,14 +10,16 @@ If you want a **headless always-on background service** (auto-restart on crash, 
 
 ## Notification Support Summary
 
-| Deployment Mode | Desktop Toast Popups | Omnix Pulse (Mobile) & GUI Badges |
-| :--- | :--- | :--- |
-| Desktop `--daemon` (Windows / macOS / KDE / XFCE) | Yes (native system tray) | Yes |
-| Desktop `--daemon` (Linux GNOME) | Yes (`notify-send`) | Yes |
-| Linux `systemd --user` (logged-in workstation) | Yes (`notify-send` via user D-Bus) | Yes |
-| Linux system-wide `systemd` (`/etc/systemd/system`) | No (no desktop D-Bus session) | Yes |
-| macOS `launchd` headless (`LaunchAgent` / `LaunchDaemon`) | No (headless, no GUI/tray) | Yes |
-| Windows Service (Session 0) / headless Task Scheduler | No (Session 0 isolation) | Yes |
+Both **Desktop Notifications** and **Email Alerts (SMTP)** are configurable in **Settings → Connectivity → Daemon & Local API** and apply across all deployment modes (desktop GUI, `--daemon`, and headless services). Email alerts reuse the SMTP server configured in **Storefront → Email** and automatically rate-limit repeated warnings (24h cooldown).
+
+| Deployment Mode | Desktop Toast Popups | Email Alerts (Optional) | Omnix Pulse & GUI Badges |
+| :--- | :--- | :--- | :--- |
+| Desktop `--daemon` (Windows / macOS / KDE / XFCE) | Yes (native system tray, toggleable) | Yes (SMTP) | Yes |
+| Desktop `--daemon` (Linux GNOME) | Yes (`notify-send`, toggleable) | Yes (SMTP) | Yes |
+| Linux `systemd --user` (logged-in workstation) | Yes (`notify-send` via user D-Bus, toggleable) | Yes (SMTP) | Yes |
+| Linux system-wide `systemd` (`/etc/systemd/system`) | No (no desktop D-Bus session) | Yes (SMTP) | Yes |
+| macOS `launchd` headless (`LaunchAgent` / `LaunchDaemon`) | No (headless, no GUI/tray) | Yes (SMTP) | Yes |
+| Windows Service (Session 0) / headless Task Scheduler | No (Session 0 isolation) | Yes (SMTP) | Yes |
 
 ---
 

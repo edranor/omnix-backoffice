@@ -157,8 +157,8 @@ private fun ApplicationScope.DesktopApplicationShell(
 
     val trayState = rememberTrayState()
 
-    DisposableEffect(orchestrator, trayAvailable) {
-        orchestrator.onNotification = { notif ->
+    DisposableEffect(host.notificationDispatcher, trayAvailable) {
+        host.notificationDispatcher.desktopHandler = { notif ->
             if (trayAvailable) {
                 val composeType = when (notif.type) {
                     StorefrontNotificationType.ERROR -> Notification.Type.Error
@@ -177,7 +177,9 @@ private fun ApplicationScope.DesktopApplicationShell(
             }
         }
         onDispose {
-            orchestrator.onNotification = null
+            host.notificationDispatcher.desktopHandler = { notif ->
+                LinuxDesktopNotifier.send(notif.title, notif.message, notif.type)
+            }
         }
     }
 
@@ -221,7 +223,7 @@ private fun ApplicationScope.DesktopApplicationShell(
                         persistWindowBoundsSnapshot(repository, snapshot)
                     }
                     isWindowVisible = false
-                    if (!trayAvailable && !hasNotifiedBackgroundHide) {
+                    if (!trayAvailable && !hasNotifiedBackgroundHide && repository.getBooleanSetting(BackofficeSettingKeys.NOTIFICATIONS_DESKTOP_ENABLED, true)) {
                         hasNotifiedBackgroundHide = true
                         LinuxDesktopNotifier.send(
                             title = "Omnix BackOffice",

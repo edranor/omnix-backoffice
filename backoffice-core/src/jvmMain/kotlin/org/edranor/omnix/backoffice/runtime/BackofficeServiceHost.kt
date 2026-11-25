@@ -24,8 +24,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.edranor.omnix.backoffice.database.BackofficeDatabaseFactory
 import org.edranor.omnix.backoffice.database.ManagedBackofficeDatabase
+import org.edranor.omnix.backoffice.platform.BackofficeNotificationDispatcher
 import org.edranor.omnix.backoffice.platform.BackupStorageTopology
-import org.edranor.omnix.backoffice.platform.LinuxDesktopNotifier
 import org.edranor.omnix.backoffice.platform.SqliteDatabaseBackupManager
 import org.edranor.omnix.backoffice.server.BackofficeLocalApiServer
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
@@ -55,6 +55,7 @@ class BackofficeServiceHost private constructor(
     val backupManager: SqliteDatabaseBackupManager?,
     val apiClient: StorefrontApiClient,
     val orchestrator: StorefrontSyncOrchestrator,
+    val notificationDispatcher: BackofficeNotificationDispatcher,
     val engine: LocalBackofficeEngine,
     val localServer: BackofficeLocalApiServer,
     val localServerStarted: Boolean,
@@ -144,10 +145,12 @@ class BackofficeServiceHost private constructor(
                 warehouseGateway = warehouseGateway,
                 backupController = backupManager,
             )
-            if (config.headless) {
-                orchestrator.onNotification = { notif ->
-                    LinuxDesktopNotifier.send(notif.title, notif.message, notif.type)
-                }
+            val notificationDispatcher = BackofficeNotificationDispatcher(
+                repository = repository,
+                scope = backgroundScope,
+            )
+            orchestrator.onNotification = { notif ->
+                notificationDispatcher.dispatch(notif)
             }
             val engine = LocalBackofficeEngine(
                 repository = repository,
@@ -223,6 +226,7 @@ class BackofficeServiceHost private constructor(
                 backupManager = backupManager,
                 apiClient = apiClient,
                 orchestrator = orchestrator,
+                notificationDispatcher = notificationDispatcher,
                 engine = engine,
                 localServer = localServer,
                 localServerStarted = localServerStartResult.isSuccess,

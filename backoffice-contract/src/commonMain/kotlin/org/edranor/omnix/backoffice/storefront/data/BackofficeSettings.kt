@@ -147,6 +147,12 @@ object BackofficeSettingKeys {
 
     // First-Run Onboarding
     const val ONBOARDING_CHECKLIST_DISMISSED = "onboarding_checklist_dismissed"
+
+    // Notifications & Email Alerts
+    const val NOTIFICATIONS_DESKTOP_ENABLED = "notifications_desktop_enabled"
+    const val NOTIFICATIONS_EMAIL_ENABLED = "notifications_email_enabled"
+    const val NOTIFICATIONS_EMAIL_RECIPIENT = "notifications_email_recipient"
+    const val NOTIFICATIONS_EMAIL_SCOPE = "notifications_email_scope"
 }
 
 /**

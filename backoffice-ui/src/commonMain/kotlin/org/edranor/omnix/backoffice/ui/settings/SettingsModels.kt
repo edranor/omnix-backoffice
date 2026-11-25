@@ -99,6 +99,10 @@ data class ConnectivitySettingsState(
     val connectionStatus: String = "IDLE", // IDLE, TESTING, ONLINE, ERROR
     val connectionError: String? = null,
     val isResettingStorefront: Boolean = false,
+    val desktopNotificationsEnabled: Boolean = true,
+    val emailAlertsEnabled: Boolean = false,
+    val emailAlertsRecipient: String = "",
+    val emailAlertsScope: String = "ALL",
 )
 
 data class PoliciesAndPluginsState(
