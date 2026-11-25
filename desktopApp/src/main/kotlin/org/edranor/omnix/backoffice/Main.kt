@@ -26,7 +26,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.ColorPainter
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.ApplicationScope
@@ -170,12 +173,12 @@ private fun ApplicationScope.DesktopApplicationShell(
         }
     }
 
-    val trayIcon = remember { ColorPainter(OmnixColors.Navy) }
+    val appIcon = remember { loadAppIconPainter() }
 
     if (trayAvailable) {
         Tray(
             state = trayState,
-            icon = trayIcon,
+            icon = appIcon,
             tooltip = "Omnix BackOffice Service",
             onAction = { isWindowVisible = true },
             menu = {
@@ -193,6 +196,7 @@ private fun ApplicationScope.DesktopApplicationShell(
 
     Window(
         visible = isWindowVisible,
+        icon = appIcon,
         onCloseRequest = {
             val snapshot = captureWindowBoundsSnapshot(windowState)
             when (DaemonLifecyclePolicy.resolveWindowCloseAction(repository, trayAvailable = trayAvailable)) {
@@ -259,7 +263,9 @@ private fun launchRemoteDesktopClient(remoteUrl: String, remoteToken: String) {
                 remoteEngine.close()
             }
         }
+        val appIcon = remember { loadAppIconPainter() }
         Window(
+            icon = appIcon,
             onCloseRequest = {
                 remoteEngine.close()
                 exitApplication()
@@ -279,6 +285,24 @@ private fun launchRemoteDesktopClient(remoteUrl: String, remoteToken: String) {
                 isWindowVisible = true,
             )
         }
+    }
+}
+
+private fun loadAppIconPainter(): Painter {
+    return try {
+        val stream = DesktopUiAdapters::class.java.classLoader.getResourceAsStream("icons/omnix-backoffice.png")
+        if (stream != null) {
+            stream.use { input ->
+                val buffered = javax.imageio.ImageIO.read(input)
+                if (buffered != null) {
+                    return BitmapPainter(buffered.toComposeImageBitmap())
+                }
+            }
+        }
+        ColorPainter(OmnixColors.Navy)
+    } catch (e: Exception) {
+        BackofficeLogger.warn("Main", "Failed to load desktop app icon: ${e.message ?: e::class.simpleName}", e)
+        ColorPainter(OmnixColors.Navy)
     }
 }
 
