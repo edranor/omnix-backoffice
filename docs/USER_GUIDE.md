@@ -67,8 +67,18 @@ Handle buyer activity in one place:
   - Mark holds as **Paid** when payment arrives, extend a hold by 7 days, or release an unpaid hold.
   - **Overdue Holds:** Holds past their expiry date are highlighted as **OVERDUE**, with a one-click **Release Expired Holds** banner to restore unclaimed items back to Active.
   - Enter tracking details and mark orders as **Dispatched** (or **Undo Dispatch** if needed).
-  - **Refund / Cancel Paid Order:** Expand any paid or dispatched order and click **Refund / Cancel** to record a return or cancellation, exclude it from Sales & VAT reports, and choose whether to relist the item(s) as Active or mark them Ended.
+  - **Refund / Cancel Paid Order:** Expand any paid or dispatched order and click **Refund / Cancel** to record a return or cancellation, exclude it from Sales & VAT reports, and choose whether to relist the item(s) as Active or mark them Ended (see **Making Refunds** below).
   - Print **Picking Lists**, **Packing Slips**, **Invoices**, and **Shipping Labels** straight from the order.
+
+### Making Refunds
+By design, **Omnix BackOffice and Omnix Storefront do not initiate PayPal refunds via API**. Keeping actual money movement in PayPal ensures that even if a Storefront API key were ever compromised, no funds can be moved out of your PayPal account, and every refund stays protected by PayPal's 2FA, dispute/chargeback checks, and fee adjustments.
+
+**Recommended refund workflow:**
+1. **Locate the payment reference** on the order in **Fulfillment → Orders & Holds** (for PayPal orders, this is stored as `paypal_<captureId>`).
+2. **Issue the refund externally:**
+   - **PayPal:** Open the transaction in your PayPal Business dashboard (directly via `https://www.paypal.com/activity/payment/<captureId>`, or by searching the Order Number / Capture ID) and issue the full or partial refund.
+   - **Bank Transfer / Invoice:** Send the refund directly from your bank account.
+3. **Record the refund in BackOffice:** Expand the paid or dispatched order and click **Refund / Cancel** to exclude it from Sales & VAT Margin Scheme reports, record any notes, and choose whether to return the item(s) to **Active** stock or mark them **Ended**.
 
 ### Customers
 Your buyer directory, synced with Storefront:
