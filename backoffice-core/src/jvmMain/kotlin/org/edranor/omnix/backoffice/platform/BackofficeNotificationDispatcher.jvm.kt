@@ -63,7 +63,7 @@ class BackofficeNotificationDispatcher(
             }
         }
 
-        if (shouldSendEmailAlert(notification)) {
+        if (isEmailAlertEligible(notification)) {
             val smtpConfig = SmtpAlertMailer.resolveSmtpConfig(repository) ?: return
             val recipient = repository.getSetting(BackofficeSettingKeys.NOTIFICATIONS_EMAIL_RECIPIENT)
                 ?.trim()
@@ -71,6 +71,16 @@ class BackofficeNotificationDispatcher(
                 ?: SmtpAlertMailer.extractEnvelopeAddress(smtpConfig.from)
                 ?: SmtpAlertMailer.extractEnvelopeAddress(smtpConfig.user)
                 ?: return
+
+            val dedupeKey = warningCooldownKey(notification)
+            val nowMs = nowMsProvider()
+            if (dedupeKey != null) {
+                val previousMs = lastWarningEmailSentMs[dedupeKey]
+                if (previousMs != null && (nowMs - previousMs) < warningEmailCooldownMs) {
+                    return
+                }
+                lastWarningEmailSentMs[dedupeKey] = nowMs
+            }
 
             val storeName = repository.getSetting(BackofficeSettingKeys.STOREFRONT_NAME)
                 ?.trim()
@@ -90,6 +100,9 @@ class BackofficeNotificationDispatcher(
             scope.launch {
                 val result = emailSender(smtpConfig, recipient, subject, body)
                 if (result.isFailure) {
+                    if (dedupeKey != null) {
+                        lastWarningEmailSentMs.remove(dedupeKey, nowMs)
+                    }
                     BackofficeLogger.warn(
                         "NotificationDispatcher",
                         "Failed to send alert email to $recipient: ${result.exceptionOrNull()?.message}",
@@ -99,7 +112,14 @@ class BackofficeNotificationDispatcher(
         }
     }
 
-    internal fun shouldSendEmailAlert(notification: StorefrontNotification): Boolean {
+    private fun warningCooldownKey(notification: StorefrontNotification): String? =
+        if (notification.type == StorefrontNotificationType.WARNING || notification.type == StorefrontNotificationType.ERROR) {
+            "${notification.type.name}:${notification.title.trim().lowercase()}"
+        } else {
+            null
+        }
+
+    internal fun isEmailAlertEligible(notification: StorefrontNotification): Boolean {
         val emailEnabled = repository.getBooleanSetting(BackofficeSettingKeys.NOTIFICATIONS_EMAIL_ENABLED, false)
         if (!emailEnabled) return false
 
@@ -109,16 +129,6 @@ class BackofficeNotificationDispatcher(
             ?: SCOPE_ALL
         if (scopeSetting == SCOPE_WARNINGS_ONLY && notification.type == StorefrontNotificationType.INFO) {
             return false
-        }
-
-        if (notification.type == StorefrontNotificationType.WARNING || notification.type == StorefrontNotificationType.ERROR) {
-            val dedupeKey = "${notification.type.name}:${notification.title.trim().lowercase()}"
-            val nowMs = nowMsProvider()
-            val previousMs = lastWarningEmailSentMs[dedupeKey]
-            if (previousMs != null && (nowMs - previousMs) < warningEmailCooldownMs) {
-                return false
-            }
-            lastWarningEmailSentMs[dedupeKey] = nowMs
         }
         return true
     }

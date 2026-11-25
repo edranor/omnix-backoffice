@@ -133,6 +133,40 @@ class BackofficeNotificationDispatcherTest {
     }
 
     @Test
+    fun failedSmtpSendDoesNotBurnWarningCooldown() = runTest {
+        repository.setSetting(BackofficeSettingKeys.NOTIFICATIONS_EMAIL_ENABLED, "true")
+        var attemptCount = 0
+        var shouldFail = true
+        val dispatcher = BackofficeNotificationDispatcher(
+            repository = repository,
+            scope = this,
+            warningEmailCooldownMs = 60_000L,
+            nowMsProvider = { 1_000_000L },
+            emailSender = { _, _, _, _ ->
+                attemptCount++
+                if (shouldFail) Result.failure(IllegalStateException("Transient SMTP error")) else Result.success(Unit)
+            },
+        )
+        dispatcher.desktopHandler = {}
+
+        // First attempt fails -> cooldown rolled back
+        dispatcher.dispatch(StorefrontNotification("Backup Warning", "Drive unplugged", StorefrontNotificationType.WARNING))
+        advanceUntilIdle()
+        assertEquals(1, attemptCount)
+
+        // Second attempt immediately after succeeds because cooldown was not burned
+        shouldFail = false
+        dispatcher.dispatch(StorefrontNotification("Backup Warning", "Drive unplugged", StorefrontNotificationType.WARNING))
+        advanceUntilIdle()
+        assertEquals(2, attemptCount)
+
+        // Third attempt within cooldown is now suppressed
+        dispatcher.dispatch(StorefrontNotification("Backup Warning", "Drive unplugged", StorefrontNotificationType.WARNING))
+        advanceUntilIdle()
+        assertEquals(2, attemptCount)
+    }
+
+    @Test
     fun extractEnvelopeAddressParsesDisplayNameAndPlainEmail() {
         assertEquals("shop@example.com", SmtpAlertMailer.extractEnvelopeAddress("\"Omnix Shop\" <shop@example.com>"))
         assertEquals("owner@example.org", SmtpAlertMailer.extractEnvelopeAddress("  owner@example.org  "))

@@ -109,7 +109,7 @@ internal fun NotificationsAndAlertsSection(
             checked = desktopEnabled,
             onCheckedChange = {
                 desktopEnabled = it
-                onSave(it, emailEnabled, emailRecipient, emailScope)
+                onSave(it, state.emailAlertsEnabled, state.emailAlertsRecipient, state.emailAlertsScope)
             },
             colors = SwitchDefaults.colors(checkedThumbColor = OmnixNavy),
         )

@@ -27,7 +27,11 @@ import java.io.OutputStreamWriter
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.charset.StandardCharsets
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Base64
+import java.util.UUID
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 
@@ -97,11 +101,7 @@ object SmtpAlertMailer {
         rawSocket.soTimeout = TIMEOUT_MS
 
         var activeSocket: Socket = if (useImplicitTls) {
-            val sslFactory = SSLSocketFactory.getDefault() as SSLSocketFactory
-            (sslFactory.createSocket(rawSocket, host, port, true) as SSLSocket).apply {
-                soTimeout = TIMEOUT_MS
-                startHandshake()
-            }
+            wrapTlsSocket(rawSocket, host, port)
         } else {
             rawSocket
         }
@@ -115,11 +115,7 @@ object SmtpAlertMailer {
 
             if (!useImplicitTls && ehloLines.any { it.contains("STARTTLS", ignoreCase = true) }) {
                 sendCommand(writer, reader, "STARTTLS", 220)
-                val sslFactory = SSLSocketFactory.getDefault() as SSLSocketFactory
-                activeSocket = (sslFactory.createSocket(activeSocket, host, port, true) as SSLSocket).apply {
-                    soTimeout = TIMEOUT_MS
-                    startHandshake()
-                }
+                activeSocket = wrapTlsSocket(activeSocket, host, port)
                 reader = BufferedReader(InputStreamReader(activeSocket.getInputStream(), StandardCharsets.UTF_8))
                 writer = BufferedWriter(OutputStreamWriter(activeSocket.getOutputStream(), StandardCharsets.UTF_8))
                 ehloLines = sendCommand(writer, reader, "EHLO omnix-backoffice.local", 250)
@@ -144,7 +140,12 @@ object SmtpAlertMailer {
             sendCommand(writer, reader, "DATA", 354)
 
             val cleanSubject = subject.replace("\r", " ").replace("\n", " ").trim()
+            val dateHeader = ZonedDateTime.now(ZoneOffset.UTC).format(DateTimeFormatter.RFC_1123_DATE_TIME)
+            val senderDomain = fromEnvelope.substringAfter('@', "omnix-backoffice.local")
+            val messageId = "<${UUID.randomUUID()}@$senderDomain>"
             val payload = buildString {
+                append("Date: ").append(dateHeader).append("\r\n")
+                append("Message-ID: ").append(messageId).append("\r\n")
                 append("From: ").append(fromHeader.replace("\r", "").replace("\n", "")).append("\r\n")
                 append("To: ").append(toEnvelope).append("\r\n")
                 append("Subject: ").append(cleanSubject).append("\r\n")
@@ -164,6 +165,17 @@ object SmtpAlertMailer {
             runCatching { sendCommand(writer, reader, "QUIT", 221) }
         } finally {
             runCatching { activeSocket.close() }
+        }
+    }
+
+    private fun wrapTlsSocket(underlying: Socket, host: String, port: Int): SSLSocket {
+        val sslFactory = SSLSocketFactory.getDefault() as SSLSocketFactory
+        return (sslFactory.createSocket(underlying, host, port, true) as SSLSocket).apply {
+            soTimeout = TIMEOUT_MS
+            sslParameters = sslParameters.apply {
+                endpointIdentificationAlgorithm = "HTTPS"
+            }
+            startHandshake()
         }
     }
 
