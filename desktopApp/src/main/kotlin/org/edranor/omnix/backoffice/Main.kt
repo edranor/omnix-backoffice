@@ -263,10 +263,14 @@ private fun attachToLocalHeadlessDaemon(config: BackofficeRuntimeConfig) {
         ?: config.apiToken?.takeIf { it.isNotBlank() }
         ?: readLocalIpcTokenFromDb(config.dbFile).orEmpty()
     println("Detected headless Omnix BackOffice daemon at $localDaemonUrl. Attaching GUI in thin-client mode.")
-    launchRemoteDesktopClient(remoteUrl = localDaemonUrl, remoteToken = resolvedToken)
+    launchRemoteDesktopClient(remoteUrl = localDaemonUrl, remoteToken = resolvedToken, isLocalDaemon = true)
 }
 
-private fun launchRemoteDesktopClient(remoteUrl: String, remoteToken: String) {
+private fun launchRemoteDesktopClient(
+    remoteUrl: String,
+    remoteToken: String,
+    isLocalDaemon: Boolean = false,
+) {
     if (remoteToken.isBlank()) {
         val msg = "Starting in remote thin-client mode ($remoteUrl) without --remote-token / OMNIX_REMOTE_TOKEN; " +
             "authenticated daemon RPC calls will fail with HTTP 401."
@@ -305,7 +309,7 @@ private fun launchRemoteDesktopClient(remoteUrl: String, remoteToken: String) {
                 exitApplication()
             },
             state = windowState,
-            title = "Omnix BackOffice (Remote — $displayUrl)",
+            title = if (isLocalDaemon) "Omnix BackOffice (Local Service)" else "Omnix BackOffice (Remote — $displayUrl)",
         ) {
             LaunchedEffect(Unit) {
                 window.minimumSize = Dimension(1080, 700)
@@ -314,6 +318,7 @@ private fun launchRemoteDesktopClient(remoteUrl: String, remoteToken: String) {
                 dependencies = AppDependencies(
                     engine = remoteEngine,
                     documentPrinter = adapters.documentPrinter,
+                    autostartController = if (isLocalDaemon) adapters.autostartManager else null,
                     filePicker = adapters.filePicker,
                 ),
                 isWindowVisible = true,
