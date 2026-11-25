@@ -62,6 +62,7 @@ data class AppDependencies(
     val autostartController: BackgroundServiceController? = null,
     val filePicker: PlatformFilePicker? = null,
     val backupController: DatabaseBackupController? = null,
+    val onQuitApplication: (() -> Unit)? = null,
 )
 
 internal data class AppViewModels(
@@ -106,6 +107,7 @@ fun App(
                     currentDestination = currentDestination,
                     viewModels = viewModels,
                     onSelectDestination = { activeSession.setDestination(it) },
+                    onQuitApplication = dependencies.onQuitApplication,
                 )
 
                 Box(modifier = Modifier.fillMaxSize().weight(1f)) {

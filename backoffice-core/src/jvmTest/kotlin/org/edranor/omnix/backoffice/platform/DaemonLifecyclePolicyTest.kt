@@ -131,4 +131,27 @@ class DaemonLifecyclePolicyTest {
             ),
         )
     }
+
+    @Test
+    fun daemonModeKeepsRunningInBackgroundEvenWithoutTray() {
+        assertEquals(
+            WindowCloseAction.MINIMIZE_TO_TRAY,
+            DaemonLifecyclePolicy.resolveWindowCloseAction(
+                repository = repository,
+                trayAvailable = false,
+                keepAliveInBackground = true,
+            ),
+        )
+
+        // Pausing the daemon still exits cleanly even when launched with --daemon
+        repository.setSetting("sync_daemon_paused", "true")
+        assertEquals(
+            WindowCloseAction.EXIT_APPLICATION,
+            DaemonLifecyclePolicy.resolveWindowCloseAction(
+                repository = repository,
+                trayAvailable = false,
+                keepAliveInBackground = true,
+            ),
+        )
+    }
 }

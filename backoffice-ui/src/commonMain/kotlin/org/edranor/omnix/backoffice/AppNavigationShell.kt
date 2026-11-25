@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.People
+import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Badge
@@ -89,6 +90,7 @@ internal fun AppNavigationRail(
     currentDestination: AppNavigationDestination,
     viewModels: AppViewModels,
     onSelectDestination: (AppNavigationDestination) -> Unit,
+    onQuitApplication: (() -> Unit)? = null,
 ) {
     val navColors = NavigationRailItemDefaults.colors(
         selectedIconColor = OmnixNavy,
@@ -218,6 +220,16 @@ internal fun AppNavigationRail(
             label = { Text("About", fontSize = 10.sp) },
             colors = navColors,
         )
+
+        if (onQuitApplication != null) {
+            NavigationRailItem(
+                selected = false,
+                onClick = onQuitApplication,
+                icon = { Icon(Icons.Outlined.PowerSettingsNew, contentDescription = "Quit BackOffice") },
+                label = { Text("Quit", fontSize = 10.sp) },
+                colors = navColors,
+            )
+        }
 
         Spacer(modifier = Modifier.height(Dimens.spacingMedium))
     }

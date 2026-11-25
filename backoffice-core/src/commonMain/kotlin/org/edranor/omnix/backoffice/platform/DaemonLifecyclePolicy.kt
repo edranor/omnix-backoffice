@@ -28,8 +28,9 @@ object DaemonLifecyclePolicy {
     fun resolveWindowCloseAction(
         isDaemonServiceActive: Boolean,
         trayAvailable: Boolean = true,
+        keepAliveInBackground: Boolean = false,
     ): WindowCloseAction {
-        return if (isDaemonServiceActive && trayAvailable) {
+        return if (isDaemonServiceActive && (trayAvailable || keepAliveInBackground)) {
             WindowCloseAction.MINIMIZE_TO_TRAY
         } else {
             WindowCloseAction.EXIT_APPLICATION
@@ -39,10 +40,12 @@ object DaemonLifecyclePolicy {
     fun resolveWindowCloseAction(
         repository: BackofficeRepository,
         trayAvailable: Boolean = true,
+        keepAliveInBackground: Boolean = false,
     ): WindowCloseAction {
         return resolveWindowCloseAction(
             isDaemonServiceActive = repository.isDaemonServiceActive(),
             trayAvailable = trayAvailable,
+            keepAliveInBackground = keepAliveInBackground,
         )
     }
 

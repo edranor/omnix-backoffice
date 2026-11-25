@@ -174,6 +174,13 @@ private fun ApplicationScope.DesktopApplicationShell(
     }
 
     val appIcon = remember { loadAppIconPainter() }
+    var hasNotifiedBackgroundHide by remember { mutableStateOf(false) }
+    val quitApplication: () -> Unit = {
+        val snapshot = captureWindowBoundsSnapshot(windowState)
+        persistWindowBoundsSnapshot(repository, snapshot)
+        host.close()
+        exitApplication()
+    }
 
     if (trayAvailable) {
         Tray(
@@ -184,12 +191,7 @@ private fun ApplicationScope.DesktopApplicationShell(
             menu = {
                 Item("Open Omnix BackOffice", onClick = { isWindowVisible = true })
                 Separator()
-                Item("Exit", onClick = {
-                    val snapshot = captureWindowBoundsSnapshot(windowState)
-                    persistWindowBoundsSnapshot(repository, snapshot)
-                    host.close()
-                    exitApplication()
-                })
+                Item("Exit", onClick = quitApplication)
             },
         )
     }
@@ -199,12 +201,26 @@ private fun ApplicationScope.DesktopApplicationShell(
         icon = appIcon,
         onCloseRequest = {
             val snapshot = captureWindowBoundsSnapshot(windowState)
-            when (DaemonLifecyclePolicy.resolveWindowCloseAction(repository, trayAvailable = trayAvailable)) {
+            when (
+                DaemonLifecyclePolicy.resolveWindowCloseAction(
+                    repository = repository,
+                    trayAvailable = trayAvailable,
+                    keepAliveInBackground = startMinimized,
+                )
+            ) {
                 WindowCloseAction.MINIMIZE_TO_TRAY -> {
                     host.backgroundScope.launch {
                         persistWindowBoundsSnapshot(repository, snapshot)
                     }
                     isWindowVisible = false
+                    if (!trayAvailable && !hasNotifiedBackgroundHide) {
+                        hasNotifiedBackgroundHide = true
+                        sendLinuxDesktopNotification(
+                            title = "Omnix BackOffice",
+                            message = "Still running in the background. Relaunch the app to reopen the window, or click Quit in the sidebar to stop.",
+                            type = StorefrontNotificationType.INFO,
+                        )
+                    }
                 }
                 WindowCloseAction.EXIT_APPLICATION -> {
                     persistWindowBoundsSnapshot(repository, snapshot)
@@ -226,6 +242,7 @@ private fun ApplicationScope.DesktopApplicationShell(
                 autostartController = adapters.autostartManager,
                 filePicker = adapters.filePicker,
                 backupController = host.backupManager,
+                onQuitApplication = if (startMinimized || trayAvailable) quitApplication else null,
             ),
             isWindowVisible = isWindowVisible,
         )
