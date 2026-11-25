@@ -101,13 +101,7 @@ fun main(args: Array<String>) {
             exitProcess(0)
         }
         ExistingDaemonProbe.HEADLESS_RUNNING -> {
-            val connectHost = if (config.apiHost == "0.0.0.0" || config.apiHost == "::") "127.0.0.1" else config.apiHost
-            val localDaemonUrl = "http://$connectHost:${config.apiPort}"
-            val resolvedToken = config.remoteToken?.takeIf { it.isNotBlank() }
-                ?: config.apiToken?.takeIf { it.isNotBlank() }
-                ?: readLocalIpcTokenFromDb(config.dbFile).orEmpty()
-            println("Detected headless Omnix BackOffice daemon at $localDaemonUrl. Attaching GUI in thin-client mode.")
-            launchRemoteDesktopClient(remoteUrl = localDaemonUrl, remoteToken = resolvedToken)
+            attachToLocalHeadlessDaemon(config)
             return
         }
         ExistingDaemonProbe.NOT_RUNNING -> Unit
@@ -260,6 +254,16 @@ private fun ApplicationScope.DesktopApplicationShell(
             isWindowVisible = isWindowVisible,
         )
     }
+}
+
+private fun attachToLocalHeadlessDaemon(config: BackofficeRuntimeConfig) {
+    val connectHost = if (config.apiHost == "0.0.0.0" || config.apiHost == "::") "127.0.0.1" else config.apiHost
+    val localDaemonUrl = "http://$connectHost:${config.apiPort}"
+    val resolvedToken = config.remoteToken?.takeIf { it.isNotBlank() }
+        ?: config.apiToken?.takeIf { it.isNotBlank() }
+        ?: readLocalIpcTokenFromDb(config.dbFile).orEmpty()
+    println("Detected headless Omnix BackOffice daemon at $localDaemonUrl. Attaching GUI in thin-client mode.")
+    launchRemoteDesktopClient(remoteUrl = localDaemonUrl, remoteToken = resolvedToken)
 }
 
 private fun launchRemoteDesktopClient(remoteUrl: String, remoteToken: String) {
@@ -474,18 +478,22 @@ private fun probeExistingDaemonInstance(host: String, port: Int): ExistingDaemon
 
 private fun readLocalIpcTokenFromDb(dbFile: java.io.File): String? {
     if (!dbFile.exists() || !dbFile.isFile) return null
-    return try {
-        java.sql.DriverManager.getConnection("jdbc:sqlite:${dbFile.absolutePath}").use { conn ->
-            conn.prepareStatement("SELECT value FROM backoffice_settings WHERE key = ?").use { stmt ->
-                stmt.setString(1, BackofficeSettingKeys.LOCAL_IPC_TOKEN)
-                stmt.executeQuery().use { rs ->
-                    if (rs.next()) rs.getString(1)?.trim()?.takeIf { it.isNotEmpty() } else null
-                }
-            }
-        }
+    val managed = try {
+        org.edranor.omnix.backoffice.database.BackofficeDatabaseFactory.createManagedDatabase(dbFile)
     } catch (e: Exception) {
-        BackofficeLogger.warn("DesktopMain", "Could not read local IPC token from ${dbFile.name}: ${e.message ?: e::class.simpleName}", e)
+        BackofficeLogger.warn("DesktopMain", "Could not open ${dbFile.name} to read local IPC token: ${e.message ?: e::class.simpleName}", e)
+        return null
+    }
+    return try {
+        BackofficeRepository(managed.database)
+            .getSetting(BackofficeSettingKeys.LOCAL_IPC_TOKEN)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+    } catch (e: Exception) {
+        BackofficeLogger.warn("DesktopMain", "Could not read/decrypt local IPC token from ${dbFile.name}: ${e.message ?: e::class.simpleName}", e)
         null
+    } finally {
+        managed.close()
     }
 }
 
