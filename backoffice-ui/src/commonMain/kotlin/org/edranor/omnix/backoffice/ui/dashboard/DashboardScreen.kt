@@ -199,12 +199,24 @@ fun DashboardScreen(
             onNavigateToRecentSales = onNavigateToRecentSales,
         )
 
-        state.backupHealth?.takeIf { it.offPcStatus != "GREEN" }?.let { bh ->
+        if (state.showOnboardingChecklist) {
             Spacer(modifier = Modifier.height(Dimens.spacingMedium))
-            OffPcBackupWarningBanner(
-                statusDetail = bh.offPcStatusDetail,
+            FirstRunSetupChecklistCard(
+                isWarehouseConnected = state.isWarehouseConnected,
+                isStorefrontConnected = state.isStorefrontConnected,
+                isOffPcBackupReady = state.isOffPcBackupReady,
+                completedCount = state.completedSetupStepsCount,
                 onNavigateToSettings = onNavigateToSettings,
+                onDismiss = { viewModel.dismissOnboardingChecklist() },
             )
+        } else {
+            state.backupHealth?.takeIf { it.offPcStatus != "GREEN" }?.let { bh ->
+                Spacer(modifier = Modifier.height(Dimens.spacingMedium))
+                OffPcBackupWarningBanner(
+                    statusDetail = bh.offPcStatusDetail,
+                    onNavigateToSettings = onNavigateToSettings,
+                )
+            }
         }
 
         val pulseMetrics = state.storefrontHealth?.metrics

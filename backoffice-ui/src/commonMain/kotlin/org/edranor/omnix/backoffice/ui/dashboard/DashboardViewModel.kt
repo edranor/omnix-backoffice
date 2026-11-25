@@ -73,8 +73,20 @@ data class DashboardUiState(
     val recentEvents: List<BackofficeSyncEvent> = emptyList(),
     val itemDescriptions: Map<String, String> = emptyMap(),
     val backupHealth: BackupHealthSummary? = null,
+    val isOnboardingChecklistDismissed: Boolean = false,
     val statusMessage: String? = null,
-)
+) {
+    val isOffPcBackupReady: Boolean
+        get() = backupHealth?.offPcStatus == "GREEN"
+
+    val completedSetupStepsCount: Int
+        get() = (if (isWarehouseConnected) 1 else 0) +
+            (if (isStorefrontConnected) 1 else 0) +
+            (if (isOffPcBackupReady) 1 else 0)
+
+    val showOnboardingChecklist: Boolean
+        get() = !isOnboardingChecklistDismissed && completedSetupStepsCount < 3
+}
 
 class DashboardViewModel(
     private val engine: BackofficeEngine,
@@ -300,6 +312,7 @@ class DashboardViewModel(
                 }
 
                 val bHealth = computeBackupHealthSafe()
+                val onboardingDismissed = engine.getBooleanSetting(BackofficeSettingKeys.ONBOARDING_CHECKLIST_DISMISSED, false)
                 _uiState.update { current ->
                     current.copy(
                         isLoading = false,
@@ -309,6 +322,7 @@ class DashboardViewModel(
                         isStorefrontConnected = sfOnline,
                         storefrontHealth = sfHealth,
                         backupHealth = bHealth ?: current.backupHealth,
+                        isOnboardingChecklistDismissed = onboardingDismissed,
                         exceptionsCount = exceptionsInWarehouse,
                         activeCount = activeCount,
                         activeTotalValue = activeVal,
@@ -347,6 +361,15 @@ class DashboardViewModel(
                         statusMessage = "Refresh error: ${e.message}",
                     )
                 }
+            }
+        }
+    }
+
+    fun dismissOnboardingChecklist() {
+        _uiState.update { it.copy(isOnboardingChecklistDismissed = true) }
+        scope.launch(ioDispatcher) {
+            runCatchingNonFatal("DashboardViewModel", "Failed to save onboarding dismissal", Unit) {
+                engine.setSetting(BackofficeSettingKeys.ONBOARDING_CHECKLIST_DISMISSED, "true")
             }
         }
     }

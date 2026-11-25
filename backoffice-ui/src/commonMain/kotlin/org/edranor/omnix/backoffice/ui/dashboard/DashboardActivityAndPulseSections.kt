@@ -29,16 +29,24 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -397,5 +405,134 @@ private fun PulseChip(
             fontWeight = FontWeight.Bold,
             color = valueColor,
         )
+    }
+}
+
+@Composable
+internal fun FirstRunSetupChecklistCard(
+    isWarehouseConnected: Boolean,
+    isStorefrontConnected: Boolean,
+    isOffPcBackupReady: Boolean,
+    completedCount: Int,
+    onNavigateToSettings: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = Dimens.cardElevation),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column {
+                    Text(
+                        text = "Getting Started — $completedCount of 3 Complete",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = OmnixNavy,
+                    )
+                    Text(
+                        text = "Complete these setup steps in Settings to start publishing and protecting your shop.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                TextButton(onClick = onDismiss) {
+                    Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Dismiss", fontSize = 11.sp)
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                SetupChecklistStepTile(
+                    stepNumber = "1",
+                    title = "Connect Omnix Database",
+                    subtitle = if (isWarehouseConnected) "Warehouse connected" else "Settings → Data & Backups",
+                    completed = isWarehouseConnected,
+                    onClick = onNavigateToSettings,
+                    modifier = Modifier.weight(1f),
+                )
+                SetupChecklistStepTile(
+                    stepNumber = "2",
+                    title = "Connect Storefront",
+                    subtitle = if (isStorefrontConnected) "Storefront online" else "Settings → Connectivity",
+                    completed = isStorefrontConnected,
+                    onClick = onNavigateToSettings,
+                    modifier = Modifier.weight(1f),
+                )
+                SetupChecklistStepTile(
+                    stepNumber = "3",
+                    title = "Set Up Off-PC Backup",
+                    subtitle = if (isOffPcBackupReady) "Encrypted backup active" else "Settings → Data & Backups",
+                    completed = isOffPcBackupReady,
+                    onClick = onNavigateToSettings,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SetupChecklistStepTile(
+    stepNumber: String,
+    title: String,
+    subtitle: String,
+    completed: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val bgColor = if (completed) {
+        OmnixColors.Success.copy(alpha = 0.08f)
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+    }
+    val borderColor = if (completed) {
+        OmnixColors.Success.copy(alpha = 0.35f)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant
+    }
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(bgColor)
+            .border(1.dp, borderColor, RoundedCornerShape(8.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(
+            imageVector = if (completed) Icons.Outlined.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+            contentDescription = null,
+            tint = if (completed) OmnixColors.Success else OmnixNavy,
+            modifier = Modifier.size(18.dp),
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "$stepNumber. $title",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (completed) OmnixColors.Success else OmnixNavy,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = subtitle,
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }

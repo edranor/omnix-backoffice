@@ -144,6 +144,9 @@ object BackofficeSettingKeys {
     const val WINDOW_WIDTH_DP = "window_width_dp"
     const val WINDOW_HEIGHT_DP = "window_height_dp"
     const val WINDOW_PLACEMENT = "window_placement"
+
+    // First-Run Onboarding
+    const val ONBOARDING_CHECKLIST_DISMISSED = "onboarding_checklist_dismissed"
 }
 
 /**

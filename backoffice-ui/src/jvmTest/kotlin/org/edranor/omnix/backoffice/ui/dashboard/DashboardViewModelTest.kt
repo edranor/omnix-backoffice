@@ -132,6 +132,28 @@ class DashboardViewModelTest {
     }
 
     @Test
+    fun testOnboardingChecklistTracksProgressAndPersistsDismissal() = runTest(testDispatcher) {
+        advanceUntilIdle()
+
+        val initial = viewModel.uiState.value
+        assertTrue(initial.isWarehouseConnected)
+        assertTrue(initial.showOnboardingChecklist)
+        assertEquals(1, initial.completedSetupStepsCount)
+
+        viewModel.dismissOnboardingChecklist()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.isOnboardingChecklistDismissed)
+        assertTrue(!viewModel.uiState.value.showOnboardingChecklist)
+        assertEquals("true", repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.ONBOARDING_CHECKLIST_DISMISSED))
+
+        // Refreshing preserves dismissed state
+        viewModel.refresh()
+        advanceUntilIdle()
+        assertTrue(!viewModel.uiState.value.showOnboardingChecklist)
+    }
+
+    @Test
     fun testRelistedItemUpdatesRecentSalesCountAndRevenueOnDashboard() = runTest(testDispatcher) {
         advanceUntilIdle()
 
