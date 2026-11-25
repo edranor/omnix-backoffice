@@ -242,7 +242,7 @@ class DashboardViewModelTest {
     }
 
     @Test
-    fun testRecentSalesExcludesOrdersOlderThan30Days() = runTest(testDispatcher) {
+    fun testRecentSalesRespectsArchiveWindowSetting() = runTest(testDispatcher) {
         val recentDate = org.edranor.omnix.backoffice.platform.PlatformTime.currentIsoTimestamp()
         repository.saveReservation(
             org.edranor.omnix.backoffice.storefront.data.SaveReservationParams(

@@ -240,7 +240,6 @@ class DashboardViewModel(
                 val activeListings = allListings.filter { it.listingStatus == BackofficeListingStatus.ACTIVE.name }
                 val activeCount = activeListings.size
                 val soldListings = allListings.filter { it.listingStatus == BackofficeListingStatus.SOLD.name }
-                val soldCount = soldListings.size
                 val events = engine.getRecentSyncEvents(30L)
                 val eventItemIds = events.mapNotNull { it.inventoryItemId?.takeIf { id -> id.isNotBlank() } }.distinct()
 
@@ -311,7 +310,7 @@ class DashboardViewModel(
                 val pulseFallbackOrders30d = sfHealth?.metrics?.shopFloor?.soldOrdersLast30Days?.takeIf { it > 0 }
                     ?: sfHealth?.metrics?.shopFloor?.soldLast30Days ?: 0
                 val usedPulse30dFallback = localSoldOrdersCount == 0 && recentSoldListings.isEmpty() && pulseFallbackOrders30d > 0
-                val soldOrdersCount = if (localSoldOrdersCount > 0) localSoldOrdersCount else pulseFallbackOrders30d
+                val soldOrdersCount = if (usedPulse30dFallback) pulseFallbackOrders30d else localSoldOrdersCount
                 val effectiveSalesWindow = if (usedPulse30dFallback) "30" else configuredSalesWindow
                 val soldItemsCount = maxOf(recentSoldListings.size, recentPaidOrderGroups.sumOf { it.itemCount })
                 val soldListingsRevenue = recentSoldListings.sumOf { listing ->
