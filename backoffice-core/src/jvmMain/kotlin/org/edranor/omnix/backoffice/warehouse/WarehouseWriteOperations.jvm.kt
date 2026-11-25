@@ -226,19 +226,39 @@ internal class WarehouseWriteOperations(
     suspend fun markItemStatus(
         inventoryItemId: String,
         status: String,
-    ): Boolean = withContext(Dispatchers.IO) {
+    ): Boolean = markItemsStatusBatch(listOf(inventoryItemId), status) > 0
+
+    suspend fun markItemsStatusBatch(
+        inventoryItemIds: Collection<String>,
+        status: String,
+    ): Int = withContext(Dispatchers.IO) {
+        val distinctIds = inventoryItemIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (distinctIds.isEmpty()) return@withContext 0
+        var updated = 0
         for (file in locator.resolveDatabaseFiles()) {
-            val handled = locator.withConnection(file) { c ->
-                if (!locator.itemExists(c, inventoryItemId)) return@withConnection false
-                c.prepareStatement("UPDATE inventory_item SET status = ? WHERE id = ?").use { stmt ->
-                    stmt.setString(1, status)
-                    stmt.setString(2, inventoryItemId)
-                    stmt.executeUpdate() > 0
+            locator.withConnection(file) { c ->
+                if (!locator.getSchemaCapabilities(file, c).hasInventoryItemTable) return@withConnection
+                val prevAuto = c.autoCommit
+                try {
+                    c.autoCommit = false
+                    c.prepareStatement("UPDATE inventory_item SET status = ? WHERE id = ?").use { stmt ->
+                        for (id in distinctIds) {
+                            stmt.setString(1, status); stmt.setString(2, id); stmt.addBatch()
+                        }
+                        updated += stmt.executeBatch().count { it > 0 || it == java.sql.Statement.SUCCESS_NO_INFO }
+                    }
+                    c.commit()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    BackofficeLogger.warn("SqliteWarehouseGateway", "Batch status update to $status failed: ${e.message}", e)
+                    runCatchingNonFatal("SqliteWarehouseGateway", "Rollback batch status update", Unit) { c.rollback() }
+                } finally {
+                    runCatchingNonFatal("SqliteWarehouseGateway", "Restore autoCommit", Unit) { c.autoCommit = prevAuto }
                 }
-            } ?: false
-            if (handled) return@withContext true
+            }
         }
-        false
+        updated
     }
 
     suspend fun addProvenanceNote(

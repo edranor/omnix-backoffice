@@ -78,6 +78,12 @@ data class SaveInquiryParams(
     val receivedAt: String,
 )
 
+data class SkuReservationRequest(
+    val inventoryItemId: String,
+    val categoryPrefix: String,
+    val existingSkuForThisItem: String? = null,
+)
+
 /**
  * Facade over local BackOffice SQLite persistence, delegating settings, customer/order mirrors,
  * and CMS config/asset storage to focused internal store classes.
@@ -172,48 +178,102 @@ class BackofficeRepository(
         inventoryItemId: String,
         categoryPrefix: String,
         existingSkuForThisItem: String? = null,
-    ): String {
-        var resolved = ""
+    ): String = reserveOrResolveSkusBatch(
+        listOf(
+            SkuReservationRequest(
+                inventoryItemId = inventoryItemId,
+                categoryPrefix = categoryPrefix,
+                existingSkuForThisItem = existingSkuForThisItem,
+            ),
+        ),
+    ).getValue(inventoryItemId)
+
+    /**
+     * Batch variant of [reserveOrResolveSku] that resolves/reserves SKUs for an entire chunk
+     * inside a single write-locked SQLite transaction, querying `getMaxSkuNumber` at most once
+     * per category prefix.
+     */
+    fun reserveOrResolveSkusBatch(
+        requests: List<SkuReservationRequest>,
+    ): Map<String, String> {
+        if (requests.isEmpty()) return emptyMap()
+        val resolvedByItemId = LinkedHashMap<String, String>(requests.size)
         transaction {
-            val persistedSku = queries.getListingByInventoryItemId(inventoryItemId)
-                .executeAsOneOrNull()
-                ?.sku
-                ?.takeIf { it.isNotBlank() }
-            if (persistedSku != null) {
-                resolved = persistedSku
-                return@transaction
+            val highestByPrefix = HashMap<String, Long?>()
+            val dirtyPrefixes = HashSet<String>()
+            val assignedSkuOwners = HashMap<String, String>()
+
+            fun highestForPrefix(prefix: String): Long? {
+                if (highestByPrefix.containsKey(prefix)) return highestByPrefix[prefix]
+                val seqKey = "sku_seq_$prefix"
+                val maxReserved = queries.getSetting(seqKey).executeAsOneOrNull()?.toLongOrNull()
+                val maxInListings = queries.getMaxSkuNumber(prefix).executeAsOneOrNull()?.MAX
+                val highest = listOfNotNull(maxInListings, maxReserved).maxOrNull()
+                highestByPrefix[prefix] = highest
+                return highest
             }
 
-            val seqKey = "sku_seq_$categoryPrefix"
-            val maxReserved = queries.getSetting(seqKey).executeAsOneOrNull()?.toLongOrNull()
+            for (req in requests) {
+                val itemId = req.inventoryItemId
+                val existingResolved = resolvedByItemId[itemId]
+                if (existingResolved != null) continue
 
-            if (!existingSkuForThisItem.isNullOrBlank()) {
-                val candidate = existingSkuForThisItem.trim()
-                val owner = queries.getListingBySku(candidate).executeAsOneOrNull()
-                if (owner == null || owner.inventory_item_id == inventoryItemId) {
-                    val candidateSeq = if (candidate.startsWith("$categoryPrefix-")) {
-                        SkuGenerator.extractSequenceNumber(candidate)
+                val persistedSku = queries.getListingByInventoryItemId(itemId)
+                    .executeAsOneOrNull()
+                    ?.sku
+                    ?.takeIf { it.isNotBlank() }
+                if (persistedSku != null) {
+                    resolvedByItemId[itemId] = persistedSku
+                    assignedSkuOwners[persistedSku.uppercase()] = itemId
+                    continue
+                }
+
+                val prefix = req.categoryPrefix
+                val candidate = req.existingSkuForThisItem?.trim()?.takeIf { it.isNotBlank() }
+                if (candidate != null) {
+                    val inBatchOwner = assignedSkuOwners[candidate.uppercase()]
+                    val dbOwner = if (inBatchOwner == null) {
+                        queries.getListingBySku(candidate).executeAsOneOrNull()?.inventory_item_id
                     } else {
                         null
                     }
-                    if (candidateSeq != null && (maxReserved == null || candidateSeq > maxReserved)) {
-                        queries.setSetting(seqKey, candidateSeq.toString())
+                    val owner = inBatchOwner ?: dbOwner
+                    if (owner == null || owner == itemId) {
+                        val candidateSeq = if (candidate.startsWith("$prefix-")) {
+                            SkuGenerator.extractSequenceNumber(candidate)
+                        } else {
+                            null
+                        }
+                        if (candidateSeq != null) {
+                            val currentHighest = highestForPrefix(prefix)
+                            if (currentHighest == null || candidateSeq > currentHighest) {
+                                highestByPrefix[prefix] = candidateSeq
+                                dirtyPrefixes.add(prefix)
+                            }
+                        }
+                        resolvedByItemId[itemId] = candidate
+                        assignedSkuOwners[candidate.uppercase()] = itemId
+                        continue
                     }
-                    resolved = candidate
-                    return@transaction
                 }
+
+                val nextSku = SkuGenerator.computeNextSku(prefix, highestForPrefix(prefix))
+                val nextSeq = SkuGenerator.extractSequenceNumber(nextSku)
+                if (nextSeq != null) {
+                    highestByPrefix[prefix] = nextSeq
+                    dirtyPrefixes.add(prefix)
+                }
+                resolvedByItemId[itemId] = nextSku
+                assignedSkuOwners[nextSku.uppercase()] = itemId
             }
 
-            val maxInListings = queries.getMaxSkuNumber(categoryPrefix).executeAsOneOrNull()?.MAX
-            val highestKnown = listOfNotNull(maxInListings, maxReserved).maxOrNull()
-            val nextSku = SkuGenerator.computeNextSku(categoryPrefix, highestKnown)
-            val nextSeq = SkuGenerator.extractSequenceNumber(nextSku)
-            if (nextSeq != null) {
-                queries.setSetting(seqKey, nextSeq.toString())
+            for (prefix in dirtyPrefixes) {
+                val highest = highestByPrefix[prefix] ?: continue
+                val seqKey = "sku_seq_$prefix"
+                queries.setSetting(seqKey, highest.toString())
             }
-            resolved = nextSku
         }
-        return resolved
+        return resolvedByItemId
     }
 
     fun saveListing(params: SaveListingParams) {

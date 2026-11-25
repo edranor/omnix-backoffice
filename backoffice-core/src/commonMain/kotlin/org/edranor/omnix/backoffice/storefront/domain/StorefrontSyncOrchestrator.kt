@@ -232,12 +232,25 @@ class StorefrontSyncOrchestrator(
             phase = "Checking local warehouse inventory...",
             detail = "Scanning for staged & revised items",
         )
-        val autoPublished = catalogSyncService.publishStagedWarehouseItems(cleanUrl, token, warehouseItems).getOrDefault(0)
+        val newlyPublishedItemIds = mutableSetOf<String>()
+        val autoPublished = catalogSyncService.publishStagedWarehouseItems(
+            baseUrl = cleanUrl,
+            token = token,
+            preloadedWarehouseItems = warehouseItems,
+            publishedItemIdsOut = newlyPublishedItemIds,
+        ).getOrDefault(0)
         val drained = eventProcessor.drainHoldingQueue(cleanUrl, token).getOrDefault(0)
-        val revisions = catalogSyncService.propagateWarehouseRevisions(cleanUrl, token, warehouseItems).getOrDefault(0)
-        runCatchingNonFatal("StorefrontSyncOrchestrator", "Failed to refresh customer/order mirrors at end of sync cycle", Unit) {
-            masterMirrorService.refreshCustomers(cleanUrl, token)
-            masterMirrorService.refreshOrders(cleanUrl, token)
+        val revisions = catalogSyncService.propagateWarehouseRevisions(
+            baseUrl = cleanUrl,
+            token = token,
+            preloadedWarehouseItems = warehouseItems,
+            skipItemIds = newlyPublishedItemIds,
+        ).getOrDefault(0)
+        if (polled > 0 || reconciled > 0 || autoPublished > 0 || drained > 0 || revisions > 0) {
+            runCatchingNonFatal("StorefrontSyncOrchestrator", "Failed to refresh customer/order mirrors at end of sync cycle", Unit) {
+                masterMirrorService.refreshCustomers(cleanUrl, token)
+                masterMirrorService.refreshOrders(cleanUrl, token)
+            }
         }
 
         val nowTime = BackofficeRepository.currentIsoTimestamp().substringAfter('T').take(8)

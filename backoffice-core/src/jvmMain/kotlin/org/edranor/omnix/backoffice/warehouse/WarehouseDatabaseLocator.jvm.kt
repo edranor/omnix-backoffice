@@ -439,6 +439,8 @@ internal class WarehouseDatabaseLocator(
             if (walInitializedFiles.add(file.absolutePath)) {
                 stmt.execute("PRAGMA journal_mode = WAL;")
             }
+            stmt.execute("PRAGMA synchronous = NORMAL;")
+            stmt.execute("PRAGMA temp_store = MEMORY;")
             stmt.execute("PRAGMA busy_timeout = 5000;")
             stmt.execute("PRAGMA foreign_keys = ON;")
         }

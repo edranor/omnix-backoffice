@@ -689,20 +689,24 @@ class StorefrontCatalogSyncService(
         baseUrl: String,
         token: String,
         preloadedWarehouseItems: List<WarehouseItemSummary>? = null,
+        skipItemIds: Set<String> = emptySet(),
     ): Result<Int> = warehousePushService.propagateWarehouseRevisions(
         baseUrl = baseUrl,
         token = token,
         preloadedWarehouseItems = preloadedWarehouseItems,
+        skipItemIds = skipItemIds,
     )
 
     suspend fun publishStagedWarehouseItems(
         baseUrl: String,
         token: String,
         preloadedWarehouseItems: List<WarehouseItemSummary>? = null,
+        publishedItemIdsOut: MutableSet<String>? = null,
     ): Result<Int> = warehousePushService.publishStagedWarehouseItems(
         baseUrl = baseUrl,
         token = token,
         preloadedWarehouseItems = preloadedWarehouseItems,
+        publishedItemIdsOut = publishedItemIdsOut,
     )
 
     internal fun isConnectivityFailure(errorMessage: String): Boolean =

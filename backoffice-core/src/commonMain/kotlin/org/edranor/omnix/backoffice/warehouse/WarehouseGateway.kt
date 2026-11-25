@@ -77,6 +77,17 @@ interface WarehouseGateway {
         status: String,
     ): Boolean = false
 
+    suspend fun markItemsStatusBatch(
+        inventoryItemIds: Collection<String>,
+        status: String,
+    ): Int {
+        var updated = 0
+        for (id in inventoryItemIds.distinct()) {
+            if (markItemStatus(id, status)) updated++
+        }
+        return updated
+    }
+
     suspend fun addProvenanceNote(
         inventoryItemId: String,
         note: String,

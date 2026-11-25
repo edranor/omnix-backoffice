@@ -382,9 +382,13 @@ open class StorefrontSyncOrchestratorTestBase {
         val soldRecipients = mutableMapOf<String, String?>()
         val reservedItems = mutableSetOf<String>()
         val provenanceNotes = mutableListOf<String>()
+        var getItemByIdCallCount = 0
 
         override suspend fun isAvailable(): Boolean = true
-        override suspend fun getItemById(inventoryItemId: String): WarehouseItemSummary? = items[inventoryItemId]
+        override suspend fun getItemById(inventoryItemId: String): WarehouseItemSummary? {
+            getItemByIdCallCount++
+            return items[inventoryItemId]
+        }
         override suspend fun getItemsForSale(): List<WarehouseItemSummary> = items.values.toList()
         override suspend fun getImagesForItem(inventoryItemId: String): List<WarehouseImageInfo> = emptyList()
         override suspend fun getImageBytes(hash: String): ByteArray? = imageBytes[hash]

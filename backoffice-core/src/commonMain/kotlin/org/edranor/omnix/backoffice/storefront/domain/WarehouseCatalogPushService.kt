@@ -24,6 +24,7 @@ import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.platform.PlatformCollections
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.SaveListingParams
+import org.edranor.omnix.backoffice.storefront.data.SkuReservationRequest
 import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
@@ -45,11 +46,13 @@ internal class WarehouseCatalogPushService(
         baseUrl: String,
         token: String,
         preloadedWarehouseItems: List<WarehouseItemSummary>? = null,
+        skipItemIds: Set<String> = emptySet(),
     ): Result<Int> {
         if (!warehouseGateway.isAvailable()) return Result.success(0)
 
         val activeListings = repository.getAllListings().filter {
-            it.listing_status in listOf(BackofficeListingStatus.ACTIVE.name, BackofficeListingStatus.RESERVED.name)
+            it.listing_status in listOf(BackofficeListingStatus.ACTIVE.name, BackofficeListingStatus.RESERVED.name) &&
+                it.inventory_item_id !in skipItemIds
         }
         if (activeListings.isEmpty()) return Result.success(0)
 
@@ -267,10 +270,12 @@ internal class WarehouseCatalogPushService(
         baseUrl: String,
         token: String,
         preloadedWarehouseItems: List<WarehouseItemSummary>? = null,
+        publishedItemIdsOut: MutableSet<String>? = null,
     ): Result<Int> {
         if (!warehouseGateway.isAvailable()) return Result.success(0)
 
-        val existingBoIds = repository.getAllListings()
+        val existingListingsById = repository.getAllListings().associateBy { it.inventory_item_id }
+        val existingBoIds = existingListingsById.values
             .filter {
                 it.listing_status in listOf(
                     BackofficeListingStatus.ACTIVE.name,
@@ -304,15 +309,9 @@ internal class WarehouseCatalogPushService(
                 return Result.success(publishedCount)
             }
 
-            val prepared = mutableListOf<Pair<Int, PreparedStagedItem>>()
-            for ((index, item) in chunk) {
-                if (isStopped() || currentCoroutineContext()[Job]?.isActive == false) {
-                    return Result.success(publishedCount)
-                }
-                val prep = prepareStagedWarehouseItem(item)
-                if (prep != null) {
-                    prepared.add((index + 1) to prep)
-                }
+            val prepared = prepareStagedChunk(chunk, existingListingsById)
+            if (isStopped() || currentCoroutineContext()[Job]?.isActive == false) {
+                return Result.success(publishedCount)
             }
             if (prepared.isEmpty()) continue
 
@@ -322,6 +321,7 @@ internal class WarehouseCatalogPushService(
                     token = token,
                     prepared = prepared,
                     totalCandidates = totalCandidates,
+                    publishedItemIdsOut = publishedItemIdsOut,
                 )
                 if (batchOutcome.handled) {
                     publishedCount += batchOutcome.publishedCount
@@ -335,6 +335,7 @@ internal class WarehouseCatalogPushService(
                 token = token,
                 prepared = prepared,
                 totalCandidates = totalCandidates,
+                publishedItemIdsOut = publishedItemIdsOut,
             )
             publishedCount += individualCount
             if (aborted) break
@@ -350,45 +351,66 @@ internal class WarehouseCatalogPushService(
         val existingListing: org.edranor.omnix.backoffice.database.Storefront_listing?,
     )
 
-    private suspend fun prepareStagedWarehouseItem(item: WarehouseItemSummary): PreparedStagedItem? {
-        val effectiveAskingPrice = item.askingPrice ?: item.purchasePrice
-        val validationFailure = lifecycleCoordinator.inputValidator.validateListingInput(
-            inventoryItemId = item.inventoryItemId,
-            askingPrice = effectiveAskingPrice,
-            hasImages = item.images.isNotEmpty(),
-            warehouseItemForMetadataCheck = item,
-            requireCatalogMetadata = true,
-            currentItemStatus = item.status,
-            skipDuplicateInvalidMarking = true,
-            validationNotePrefix = "Auto-publish validation failed",
-        )
-        if (validationFailure != null) return null
-        if (item.status == WarehouseItemStatus.FOR_SALE_INVALID.name) return null
-
-        val existingListing = repository.getListing(item.inventoryItemId)
-        val assignedSku = lifecycleCoordinator.resolveOrAssignSku(
-            inventoryItemId = item.inventoryItemId,
-            categoryCode = item.categoryCode,
-            categoryName = item.categoryName,
-            existingListing = existingListing,
-            candidateSku = item.sku ?: pendingSkuByItemId[item.inventoryItemId],
-        )
-        pendingSkuByItemId[item.inventoryItemId] = assignedSku
-        val resolvedChannel = ChannelPolicy.resolveForItem(item).effectiveChannel
-        val payload = StorefrontPayloadBuilder.buildListingPayload(
-            item = item,
-            options = StorefrontPayloadBuilder.ListingPayloadOptions(
-                sku = assignedSku,
-                targetChannel = resolvedChannel,
+    private suspend fun prepareStagedChunk(
+        chunk: List<IndexedValue<WarehouseItemSummary>>,
+        existingListingsById: Map<String, org.edranor.omnix.backoffice.database.Storefront_listing>,
+    ): List<Pair<Int, PreparedStagedItem>> {
+        val validItems = mutableListOf<Triple<Int, WarehouseItemSummary, Double?>>()
+        for ((index, item) in chunk) {
+            if (isStopped() || currentCoroutineContext()[Job]?.isActive == false) {
+                return emptyList()
+            }
+            val effectiveAskingPrice = item.askingPrice ?: item.purchasePrice
+            val validationFailure = lifecycleCoordinator.inputValidator.validateListingInput(
+                inventoryItemId = item.inventoryItemId,
                 askingPrice = effectiveAskingPrice,
-            ),
-        )
-        return PreparedStagedItem(
-            item = item,
-            assignedSku = assignedSku,
-            payload = payload,
-            existingListing = existingListing,
-        )
+                hasImages = item.images.isNotEmpty(),
+                warehouseItemForMetadataCheck = item,
+                requireCatalogMetadata = true,
+                currentItemStatus = item.status,
+                skipDuplicateInvalidMarking = true,
+                validationNotePrefix = "Auto-publish validation failed",
+            )
+            if (validationFailure != null) continue
+            if (item.status == WarehouseItemStatus.FOR_SALE_INVALID.name) continue
+            validItems.add(Triple(index + 1, item, effectiveAskingPrice))
+        }
+        if (validItems.isEmpty()) return emptyList()
+
+        val skuRequests = validItems.map { (_, item, _) ->
+            val existingListing = existingListingsById[item.inventoryItemId]
+            val prefix = SkuGenerator.resolveCategoryPrefix(
+                categoryCode = item.categoryCode,
+                categoryName = item.categoryName,
+            )
+            SkuReservationRequest(
+                inventoryItemId = item.inventoryItemId,
+                categoryPrefix = prefix,
+                existingSkuForThisItem = existingListing?.sku ?: item.sku ?: pendingSkuByItemId[item.inventoryItemId],
+            )
+        }
+        val assignedSkusByItemId = repository.reserveOrResolveSkusBatch(skuRequests)
+
+        return validItems.mapNotNull { (itemNum, item, effectiveAskingPrice) ->
+            val existingListing = existingListingsById[item.inventoryItemId]
+            val assignedSku = assignedSkusByItemId[item.inventoryItemId] ?: return@mapNotNull null
+            pendingSkuByItemId[item.inventoryItemId] = assignedSku
+            val resolvedChannel = ChannelPolicy.resolveForItem(item).effectiveChannel
+            val payload = StorefrontPayloadBuilder.buildListingPayload(
+                item = item,
+                options = StorefrontPayloadBuilder.ListingPayloadOptions(
+                    sku = assignedSku,
+                    targetChannel = resolvedChannel,
+                    askingPrice = effectiveAskingPrice,
+                ),
+            )
+            itemNum to PreparedStagedItem(
+                item = item,
+                assignedSku = assignedSku,
+                payload = payload,
+                existingListing = existingListing,
+            )
+        }
     }
 
     private data class StagedBatchOutcome(
@@ -402,6 +424,7 @@ internal class WarehouseCatalogPushService(
         token: String,
         prepared: List<Pair<Int, PreparedStagedItem>>,
         totalCandidates: Int,
+        publishedItemIdsOut: MutableSet<String>? = null,
     ): StagedBatchOutcome {
         val chunkEndNum = prepared.last().first
         val chunkHashes = prepared.flatMap { it.second.payload.item.imageHashes.map { img -> img.hash } }
@@ -468,7 +491,6 @@ internal class WarehouseCatalogPushService(
         val timestamp = BackofficeRepository.currentIsoTimestamp()
         val activeStatus = BackofficeListingStatus.ACTIVE.name
         val trackingBatch = mutableListOf<WarehouseTrackingUpdate>()
-        val eventEntries = mutableListOf<Triple<String, String, String>>()
         val publishedItemIds = mutableListOf<String>()
 
         repository.transaction {
@@ -505,6 +527,16 @@ internal class WarehouseCatalogPushService(
                         lastSyncedAt = timestamp,
                     ),
                 )
+                val itemLabel = prep.item.toDisplayLabel(fallbackSku = prep.assignedSku)
+                repository.logSyncEvent(
+                    eventId = "evt_autopub_${prep.item.inventoryItemId}",
+                    timestamp = timestamp,
+                    eventType = "ITEM_PUBLISHED",
+                    inventoryItemId = prep.item.inventoryItemId,
+                    channel = ChannelPolicy.DIRECT_CHANNEL,
+                    summary = "Auto-published item $itemLabel with SKU ${prep.assignedSku}.",
+                    rawPayloadJson = payloadJson,
+                )
                 trackingBatch.add(
                     WarehouseTrackingUpdate(
                         inventoryItemId = prep.item.inventoryItemId,
@@ -515,31 +547,17 @@ internal class WarehouseCatalogPushService(
                         showcaseUrl = showcaseUrl,
                     ),
                 )
-                eventEntries.add(Triple(prep.item.inventoryItemId, prep.assignedSku, payloadJson))
                 publishedItemIds.add(prep.item.inventoryItemId)
             }
-        }
-
-        for ((itemId, assignedSku, payloadJson) in eventEntries) {
-            val itemLabel = resolveHumanItemLabel(itemId, payloadJson, assignedSku)
-            repository.logSyncEvent(
-                eventId = "evt_autopub_$itemId",
-                timestamp = timestamp,
-                eventType = "ITEM_PUBLISHED",
-                inventoryItemId = itemId,
-                channel = ChannelPolicy.DIRECT_CHANNEL,
-                summary = "Auto-published item $itemLabel with SKU $assignedSku.",
-                rawPayloadJson = payloadJson,
-            )
         }
 
         if (trackingBatch.isNotEmpty()) {
             runCatchingNonFatal("StorefrontCatalogSync", "Failed to batch-update warehouse tracking (${trackingBatch.size} items)", Unit) {
                 warehouseGateway.updateStorefrontTrackingBatch(trackingBatch)
             }
-            for (itemId in publishedItemIds) {
-                runCatchingNonFatal("StorefrontCatalogSync", "Failed to mark $itemId FOR_SALE after batch publish", Unit) {
-                    warehouseGateway.markItemStatus(itemId, WarehouseItemStatus.FOR_SALE.name)
+            if (publishedItemIds.isNotEmpty()) {
+                runCatchingNonFatal("StorefrontCatalogSync", "Failed to batch-mark ${publishedItemIds.size} item(s) FOR_SALE after batch publish", Unit) {
+                    warehouseGateway.markItemsStatusBatch(publishedItemIds, WarehouseItemStatus.FOR_SALE.name)
                 }
             }
         }
@@ -560,6 +578,7 @@ internal class WarehouseCatalogPushService(
         for (itemId in publishedItemIds) {
             pendingSkuByItemId.remove(itemId)
         }
+        publishedItemIdsOut?.addAll(publishedItemIds)
         if (publishedItemIds.isNotEmpty()) {
             onBatchPublished()
         }
@@ -572,6 +591,7 @@ internal class WarehouseCatalogPushService(
         token: String,
         prepared: List<Pair<Int, PreparedStagedItem>>,
         totalCandidates: Int,
+        publishedItemIdsOut: MutableSet<String>? = null,
     ): Pair<Int, Boolean> {
         var publishedCount = 0
         for ((itemNum, prep) in prepared) {
@@ -630,6 +650,7 @@ internal class WarehouseCatalogPushService(
             when (outcome) {
                 is ListingPublishOutcome.Published -> {
                     pendingSkuByItemId.remove(item.inventoryItemId)
+                    publishedItemIdsOut?.add(item.inventoryItemId)
                     publishedCount++
                 }
                 is ListingPublishOutcome.ValidationFailed -> continue

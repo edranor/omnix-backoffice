@@ -464,4 +464,38 @@ class WarehouseValidationAndWriteTest : SqliteWarehouseGatewayTestBase() {
             "All 12 warehouse write/lookup methods must reuse cached schema capabilities",
         )
     }
+
+    @Test
+    fun testMarkItemsStatusBatchUpdatesExistingItemsAndIgnoresUnknownIds() = runTest {
+        DriverManager.getConnection("jdbc:sqlite:${tempDbFile.absolutePath}").use { c ->
+            c.createStatement().use { stmt ->
+                stmt.execute("UPDATE inventory_item SET status = 'FOR_SALE_INVALID' WHERE id = 'inv_sov_1'")
+                stmt.execute(
+                    """
+                    INSERT INTO inventory_item (id, reference_item_id, condition_id, status)
+                    VALUES ('inv_sov_2', 'ref_sov_1', 'cond_1', 'FOR_SALE_VALIDATION')
+                    """.trimIndent(),
+                )
+            }
+        }
+
+        val updated = gateway.markItemsStatusBatch(
+            listOf("inv_sov_1", "inv_sov_2", "inv_nonexistent", "inv_sov_1"),
+            "FOR_SALE",
+        )
+        assertEquals(2, updated)
+
+        DriverManager.getConnection("jdbc:sqlite:${tempDbFile.absolutePath}").use { c ->
+            c.prepareStatement("SELECT id, status FROM inventory_item WHERE id IN ('inv_sov_1', 'inv_sov_2')").use { stmt ->
+                val statuses = mutableMapOf<String, String>()
+                stmt.executeQuery().use { rs ->
+                    while (rs.next()) {
+                        statuses[rs.getString(1)] = rs.getString(2)
+                    }
+                }
+                assertEquals("FOR_SALE", statuses["inv_sov_1"])
+                assertEquals("FOR_SALE", statuses["inv_sov_2"])
+            }
+        }
+    }
 }

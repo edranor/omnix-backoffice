@@ -19,6 +19,7 @@ package org.edranor.omnix.backoffice.storefront
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import org.edranor.omnix.backoffice.storefront.data.SkuReservationRequest
 import org.edranor.omnix.backoffice.storefront.data.saveListing
 import org.edranor.omnix.backoffice.storefront.domain.ListingImageHash
 import org.edranor.omnix.backoffice.storefront.domain.ListingItemDetails
@@ -670,5 +671,53 @@ class StorefrontCatalogSyncTest : StorefrontSyncOrchestratorTestBase() {
         assertTrue(orchestrator.syncGeneration.value > genBefore)
         assertEquals("COIN-10001", repository.getListing("inv_seq_1")?.sku)
         assertEquals("COIN-10002", repository.getListing("inv_seq_2")?.sku)
+    }
+
+    @Test
+    fun testReserveOrResolveSkusBatchHandlesMixedPrefixesAndCollisions() {
+        val reserved = repository.reserveOrResolveSkusBatch(
+            listOf(
+                SkuReservationRequest(inventoryItemId = "inv_c1", categoryPrefix = "COIN"),
+                SkuReservationRequest(inventoryItemId = "inv_c2", categoryPrefix = "COIN", existingSkuForThisItem = "COIN-10001"),
+                SkuReservationRequest(inventoryItemId = "inv_c3", categoryPrefix = "COIN", existingSkuForThisItem = "COIN-10010"),
+                SkuReservationRequest(inventoryItemId = "inv_c4", categoryPrefix = "COIN"),
+                SkuReservationRequest(inventoryItemId = "inv_n1", categoryPrefix = "NOTE"),
+            ),
+        )
+        assertEquals("COIN-10001", reserved["inv_c1"])
+        assertEquals("COIN-10002", reserved["inv_c2"])
+        assertEquals("COIN-10010", reserved["inv_c3"])
+        assertEquals("COIN-10011", reserved["inv_c4"])
+        assertEquals("NOTE-10001", reserved["inv_n1"])
+        assertEquals("10011", repository.getSetting("sku_seq_COIN"))
+        assertEquals("10001", repository.getSetting("sku_seq_NOTE"))
+    }
+
+    @Test
+    fun testBatchPublishLogsDisplayLabelsWithoutPerItemWarehouseLookups() = runTest {
+        val baseUrl = "http://127.0.0.1:$port"
+        val token = "test_token"
+        enableBatchPublishEndpoint = true
+
+        for (i in 1..4) {
+            fakeWarehouse.items["inv_fast_$i"] = WarehouseItemSummary(
+                inventoryItemId = "inv_fast_$i",
+                title = "190$i Crown",
+                categoryCode = "COIN",
+                status = "FOR_SALE",
+                askingPrice = 80.0 + i,
+                images = listOf(WarehouseImageInfo(hash = "hash_fast_$i", isPrimary = true)),
+            )
+        }
+
+        val published = orchestrator.catalogSyncService.publishStagedWarehouseItems(baseUrl, token).getOrThrow()
+        assertEquals(4, published)
+        assertEquals(0, fakeWarehouse.getItemByIdCallCount)
+        for (i in 1..4) {
+            assertEquals("FOR_SALE", fakeWarehouse.itemStatuses["inv_fast_$i"])
+            val evt = repository.getRecentSyncEvents(20).find { it.event_id == "evt_autopub_inv_fast_$i" }
+            assertNotNull(evt)
+            assertTrue(evt.summary.contains("190$i Crown"), "Expected display label in sync event: ${evt.summary}")
+        }
     }
 }

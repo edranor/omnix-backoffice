@@ -22,6 +22,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.database.Storefront_listing
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
@@ -103,15 +105,16 @@ class ListingLifecycleCoordinator(
         if (bytesByHash.isEmpty()) return
 
         coroutineScope {
-            for (uploadGroup in missing.chunked(6)) {
-                uploadGroup.mapNotNull { missingHash ->
-                    val bytes = bytesByHash[missingHash] ?: return@mapNotNull null
-                    async {
+            val uploadSemaphore = Semaphore(IMAGE_UPLOAD_CONCURRENCY)
+            missing.mapNotNull { missingHash ->
+                val bytes = bytesByHash[missingHash] ?: return@mapNotNull null
+                async {
+                    uploadSemaphore.withPermit {
                         val upRes = apiClient.uploadImage(baseUrl, token, missingHash, bytes)
                         upRes.exceptionOrNull()?.let { if (it is CancellationException) throw it }
                     }
-                }.awaitAll()
-            }
+                }
+            }.awaitAll()
         }
     }
 
@@ -597,6 +600,8 @@ class ListingLifecycleCoordinator(
     }
 
     companion object {
+        private const val IMAGE_UPLOAD_CONCURRENCY = 6
+
         internal fun randomHexId(length: Int): String =
             ListingLifecycleSupport.randomHexId(length)
 

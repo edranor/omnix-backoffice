@@ -372,6 +372,9 @@ class SqliteWarehouseGateway(
     override suspend fun markItemStatus(inventoryItemId: String, status: String): Boolean =
         writeOps.markItemStatus(inventoryItemId, status)
 
+    override suspend fun markItemsStatusBatch(inventoryItemIds: Collection<String>, status: String): Int =
+        writeOps.markItemsStatusBatch(inventoryItemIds, status)
+
     override suspend fun addProvenanceNote(
         inventoryItemId: String,
         note: String,
