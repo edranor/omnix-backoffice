@@ -174,6 +174,7 @@ systemctl --user daemon-reload && systemctl --user enable --now omnix-backoffice
 
 # Optional system-wide Linux server template (NAS / VPS; see docs/omnix-backoffice-system.service)
 sudo cp docs/omnix-backoffice-system.service /etc/systemd/system/omnix-backoffice.service
+# For Linux (systemd), macOS (launchd), and Windows (Task Scheduler / WinSW) service guides, see docs/BACKGROUND_SERVICES.md
 
 # Run desktop UI as a thin remote client connected to a headless daemon (LAN/NAS/Tailscale/Cloud)
 OMNIX_REMOTE_URL=http://<daemon-host>:8090 OMNIX_REMOTE_TOKEN=<secret-token> ./gradlew :desktopApp:run
