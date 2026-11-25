@@ -17,25 +17,17 @@
 
 package org.edranor.omnix.backoffice
 
-data class AppCreditEntry(
-    val name: String,
-    val role: String,
-)
-
 object BackofficeAppInfo {
     const val APP_NAME = "Omnix BackOffice"
-    const val VERSION = "1.0.0"
-    const val AUTHOR = "Robert Scott"
-    const val COPYRIGHT = "Copyright © 2026 Robert Scott"
-    const val LICENSE = "GNU General Public License v3.0 (GPL-3.0-or-later)"
-    const val TAGLINE = "Commercial Operations, Fulfillment, Accounting & Storefront CMS Desk for the Omnix Ecosystem"
+    const val APP_VERSION = "1.0.0"
+    const val SCHEMA_VERSION = 1
 
-    val CREDITS: List<AppCreditEntry> = listOf(
-        AppCreditEntry("Kotlin & Compose Multiplatform", "Desktop UI & cross-platform core"),
-        AppCreditEntry("SQLDelight & Xerial SQLite", "Local commercial database & Omnix warehouse bridge"),
-        AppCreditEntry("Ktor Client & Server", "Storefront sync, SSE notifications, Local IPC & Remote Engine RPC"),
-        AppCreditEntry("Apache PDFBox", "A4 Packing Slips, Invoices, Picking Lists, Labels & Recovery PDFs"),
-        AppCreditEntry("ZXing", "Omnix Pulse QR code pairing"),
-        AppCreditEntry("Material Design 3", "Iconography & design system"),
+    val THIRD_PARTY_CREDITS: List<String> = listOf(
+        "Apache PDFBox (The Apache Software Foundation)",
+        "Compose Multiplatform (JetBrains)",
+        "Ktor (JetBrains)",
+        "OkHttp (Square)",
+        "SQLDelight (Cash App)",
+        "ZXing (The ZXing Authors)",
     )
 }
