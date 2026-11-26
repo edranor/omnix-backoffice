@@ -619,4 +619,117 @@ class BackofficeAppSessionTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `desktopRemote capabilities gate autostart while preserving local printers and local Omnix Desktop`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val engine = FakeBackofficeEngine()
+        var autostartSetCalls = 0
+        val fakeAutostart = object : org.edranor.omnix.backoffice.platform.BackgroundServiceController {
+            override val isAutostartSupported: Boolean = true
+            override fun isAutostartEnabled(): Boolean = true
+            override fun setAutostartEnabled(enabled: Boolean): Boolean {
+                autostartSetCalls++
+                return true
+            }
+            override fun getAutostartCommand(): String = "/usr/bin/omnix-backoffice"
+        }
+        val fakePrinter = object : org.edranor.omnix.backoffice.platform.DocumentPrinter {
+            override suspend fun printOrderSlipHtml(html: String): Boolean = true
+            override suspend fun generateOrderSlipPdf(
+                orderData: org.edranor.omnix.backoffice.storefront.domain.OrderSlipData,
+                outputPath: String?,
+            ): Boolean = true
+            override suspend fun getAvailablePrinters(): List<String> = listOf("Brother_QL_800", "HP_LaserJet")
+        }
+
+        val caps = org.edranor.omnix.backoffice.platform.ClientCapabilities.desktopRemote()
+        val session = BackofficeAppSession.fromDependencies(
+            dependencies = org.edranor.omnix.backoffice.AppDependencies(
+                engine = engine,
+                autostartController = fakeAutostart,
+                documentPrinter = fakePrinter,
+                capabilities = caps,
+            ),
+            initialWindowVisible = false,
+            ioDispatcher = dispatcher,
+        )
+        try {
+            advanceUntilIdle()
+            val settingsVm = requireNotNull(session.settings)
+            assertEquals(caps, session.capabilities)
+            assertTrue(settingsVm.connectivityState.value.isRemoteEngine)
+            assertEquals(false, settingsVm.connectivityState.value.isAutostartSupported)
+            assertEquals(false, settingsVm.connectivityState.value.isAutostartEnabled)
+
+            // Attempting to toggle autostart against a remote engine must not invoke local autostartController.
+            settingsVm.toggleAutostart(true)
+            assertEquals(0, autostartSetCalls)
+            assertTrue(settingsVm.feedbackState.value.isError)
+            assertTrue(settingsVm.feedbackState.value.feedbackMessage.orEmpty().contains("remote BackOffice host"))
+
+            // Local printers remain available on a PC thin client connected to a NAS daemon.
+            assertTrue(settingsVm.printersAndTemplatesState.value.supportsLocalPrinters)
+            assertEquals(false, settingsVm.printersAndTemplatesState.value.supportsAirPrint)
+            assertEquals(listOf("Brother_QL_800", "HP_LaserJet"), settingsVm.printersAndTemplatesState.value.availablePrinters)
+
+            val options = org.edranor.omnix.backoffice.ui.settings.buildAvailablePrinterOptions(
+                detectedPrinters = settingsVm.printersAndTemplatesState.value.availablePrinters,
+                capabilities = caps,
+            )
+            assertEquals(listOf("SYSTEM_DEFAULT", "PDF_VIEWER", "Brother_QL_800", "HP_LaserJet"), options)
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `iPadRemote capabilities expose AirPrint and suppress local OS printers and autostart`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val engine = FakeBackofficeEngine()
+        var printerQueryCalls = 0
+        val fakePrinter = object : org.edranor.omnix.backoffice.platform.DocumentPrinter {
+            override suspend fun printOrderSlipHtml(html: String): Boolean = true
+            override suspend fun generateOrderSlipPdf(
+                orderData: org.edranor.omnix.backoffice.storefront.domain.OrderSlipData,
+                outputPath: String?,
+            ): Boolean = true
+            override suspend fun getAvailablePrinters(): List<String> {
+                printerQueryCalls++
+                return listOf("ShouldNotAppear")
+            }
+        }
+
+        val caps = org.edranor.omnix.backoffice.platform.ClientCapabilities.iPadRemote()
+        val session = BackofficeAppSession.fromDependencies(
+            dependencies = org.edranor.omnix.backoffice.AppDependencies(
+                engine = engine,
+                documentPrinter = fakePrinter,
+                capabilities = caps,
+            ),
+            initialWindowVisible = false,
+            ioDispatcher = dispatcher,
+        )
+        try {
+            advanceUntilIdle()
+            val settingsVm = requireNotNull(session.settings)
+            assertEquals(0, printerQueryCalls)
+            assertTrue(settingsVm.connectivityState.value.isRemoteEngine)
+            assertEquals(false, settingsVm.connectivityState.value.isAutostartSupported)
+            assertEquals(false, settingsVm.printersAndTemplatesState.value.supportsLocalPrinters)
+            assertTrue(settingsVm.printersAndTemplatesState.value.supportsAirPrint)
+            assertEquals(emptyList(), settingsVm.printersAndTemplatesState.value.availablePrinters)
+
+            val options = org.edranor.omnix.backoffice.ui.settings.buildAvailablePrinterOptions(
+                detectedPrinters = listOf("ShouldNotAppear"),
+                capabilities = caps,
+            )
+            assertEquals(listOf("SYSTEM_DEFAULT", "AIRPRINT", "PDF_VIEWER"), options)
+            assertEquals("AirPrint (iOS / iPadOS)", org.edranor.omnix.backoffice.ui.settings.formatPrinterOptionLabel("AIRPRINT"))
+        } finally {
+            session.close()
+        }
+    }
 }

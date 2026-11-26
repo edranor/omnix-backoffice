@@ -34,6 +34,7 @@ import org.edranor.omnix.backoffice.AppDependencies
 import org.edranor.omnix.backoffice.AppNavigationDestination
 import org.edranor.omnix.backoffice.AppViewModels
 import org.edranor.omnix.backoffice.platform.BackofficeCloseable
+import org.edranor.omnix.backoffice.platform.ClientCapabilities
 import org.edranor.omnix.backoffice.platform.PlatformDispatchers
 import org.edranor.omnix.backoffice.storefront.domain.SyncStatusPort
 import org.edranor.omnix.backoffice.ui.cms.StorefrontCmsViewModel
@@ -58,6 +59,7 @@ class BackofficeAppSession(
     val reports: ReportsViewModel?,
     val cms: StorefrontCmsViewModel?,
     val settings: SettingsViewModel?,
+    val capabilities: ClientCapabilities = ClientCapabilities(),
     initialDestination: AppNavigationDestination = AppNavigationDestination.DASHBOARD,
     initialWindowVisible: Boolean = true,
     private val pollingIntervalMs: Long = DEFAULT_POLLING_INTERVAL_MS,
@@ -161,6 +163,7 @@ class BackofficeAppSession(
             val autostartController = dependencies.autostartController
             val backupController = dependencies.backupController
             val engine = dependencies.engine
+            val capabilities = dependencies.capabilities
 
             val dashboardViewModel = if (engine != null) {
                 DashboardViewModel(engine = engine, ioDispatcher = ioDispatcher)
@@ -173,7 +176,7 @@ class BackofficeAppSession(
             val fulfillmentViewModel = if (engine != null) {
                 FulfillmentViewModel(
                     engine = engine,
-                    documentPrinter = documentPrinter,
+                    documentPrinter = if (capabilities.supportsAnyLocalPrintTarget) documentPrinter else null,
                     ioDispatcher = ioDispatcher,
                 )
             } else null
@@ -185,7 +188,7 @@ class BackofficeAppSession(
             val reportsViewModel = if (engine != null) {
                 ReportsViewModel(
                     engine = engine,
-                    documentPrinter = documentPrinter,
+                    documentPrinter = if (capabilities.supportsAnyLocalPrintTarget) documentPrinter else null,
                     ioDispatcher = ioDispatcher,
                 )
             } else null
@@ -197,10 +200,11 @@ class BackofficeAppSession(
             val settingsViewModel = if (engine != null) {
                 SettingsViewModel(
                     engine = engine,
-                    autostartController = autostartController,
-                    documentPrinter = documentPrinter,
+                    autostartController = if (capabilities.supportsDaemonHostAutostart) autostartController else null,
+                    documentPrinter = if (capabilities.supportsAnyLocalPrintTarget) documentPrinter else null,
                     ioDispatcher = ioDispatcher,
-                    backupController = backupController,
+                    backupController = if (capabilities.supportsDaemonHostPathPicking) backupController else null,
+                    capabilities = capabilities,
                 )
             } else null
 
@@ -213,6 +217,7 @@ class BackofficeAppSession(
                 reports = reportsViewModel,
                 cms = cmsViewModel,
                 settings = settingsViewModel,
+                capabilities = capabilities,
                 initialWindowVisible = initialWindowVisible,
                 pollingIntervalMs = pollingIntervalMs,
                 ioDispatcher = ioDispatcher,

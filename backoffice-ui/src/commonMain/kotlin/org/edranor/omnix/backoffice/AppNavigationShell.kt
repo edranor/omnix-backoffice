@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import omnix_backoffice.backoffice_ui.generated.resources.Res
 import omnix_backoffice.backoffice_ui.generated.resources.omnix_logo
+import org.edranor.omnix.backoffice.platform.ClientCapabilities
 import org.edranor.omnix.backoffice.platform.PlatformFilePicker
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeListingStatus
 import org.edranor.omnix.backoffice.theme.Dimens
@@ -244,6 +245,7 @@ internal fun AppWorkspaceContent(
     currentDestination: AppNavigationDestination,
     viewModels: AppViewModels,
     filePicker: PlatformFilePicker?,
+    capabilities: ClientCapabilities = ClientCapabilities(),
     onSelectDestination: (AppNavigationDestination) -> Unit,
 ) {
     when (currentDestination) {
@@ -335,7 +337,11 @@ internal fun AppWorkspaceContent(
         AppNavigationDestination.REPORTS -> {
             val reportsVm = viewModels.reports
             if (reportsVm != null) {
-                ReportsScreen(viewModel = reportsVm, filePicker = filePicker)
+                ReportsScreen(
+                    viewModel = reportsVm,
+                    filePicker = filePicker,
+                    capabilities = capabilities,
+                )
             } else {
                 PlaceholderWorkspaceScreen(
                     title = "Sales & Profit Reports",
@@ -363,6 +369,7 @@ internal fun AppWorkspaceContent(
                 AuditAndSettingsScreen(
                     viewModel = settingsVm,
                     filePicker = filePicker,
+                    capabilities = capabilities,
                     onDatabaseRestored = {
                         viewModels.dashboard?.refresh()
                         viewModels.fulfillment?.loadData()

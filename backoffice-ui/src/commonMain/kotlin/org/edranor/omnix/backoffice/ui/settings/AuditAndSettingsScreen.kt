@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.edranor.omnix.backoffice.platform.ClientCapabilities
 import org.edranor.omnix.backoffice.platform.PlatformFilePicker
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixNavy
@@ -69,6 +70,7 @@ import org.edranor.omnix.backoffice.theme.OmnixNavy
 fun AuditAndSettingsScreen(
     viewModel: SettingsViewModel,
     filePicker: PlatformFilePicker? = null,
+    capabilities: ClientCapabilities = viewModel.capabilities,
     onDatabaseRestored: () -> Unit = {},
 ) {
     val feedbackState by viewModel.feedbackState.collectAsState()
@@ -236,12 +238,13 @@ fun AuditAndSettingsScreen(
             1 -> BackupsAndDataTab(
                 viewModel = viewModel,
                 filePicker = filePicker,
+                capabilities = capabilities,
                 onResetComplete = onDatabaseRestored,
                 onDatabaseRestored = onDatabaseRestored,
             )
             2 -> SalesChannelsTab(viewModel)
             3 -> PublishingPoliciesTab(viewModel)
-            4 -> PrintersHardwareTab(viewModel)
+            4 -> PrintersHardwareTab(viewModel = viewModel, capabilities = capabilities)
             else -> TemplatesLayoutTab(viewModel)
         }
     }

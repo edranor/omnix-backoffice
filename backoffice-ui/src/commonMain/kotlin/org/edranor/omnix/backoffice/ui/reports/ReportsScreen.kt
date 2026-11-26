@@ -80,6 +80,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.edranor.omnix.backoffice.platform.ClientCapabilities
 import org.edranor.omnix.backoffice.platform.PlatformFilePicker
 import org.edranor.omnix.backoffice.platform.copyTextToClipboard
 import org.edranor.omnix.backoffice.theme.Dimens
@@ -92,6 +93,7 @@ import org.edranor.omnix.backoffice.ui.components.KpiCard
 fun ReportsScreen(
     viewModel: ReportsViewModel? = null,
     filePicker: PlatformFilePicker? = null,
+    capabilities: ClientCapabilities = ClientCapabilities(supportsDirectFileSave = filePicker != null),
 ) {
     val state by viewModel?.uiState?.collectAsState() ?: remember { mutableStateOf(ReportsUiState()) }
     val sym = state.currencySymbol
@@ -107,7 +109,7 @@ fun ReportsScreen(
             hasRows = state.filteredLineItems.isNotEmpty(),
             onRefresh = { viewModel?.refreshReports() },
             onPrint = { viewModel?.printReportSummary() },
-            onExportCsv = { triggerCsvExport(viewModel, filePicker) },
+            onExportCsv = { triggerCsvExport(viewModel, filePicker, capabilities) },
         )
         if (!state.feedbackMessage.isNullOrBlank()) {
             ReportsFeedbackBanner(
@@ -139,9 +141,10 @@ fun ReportsScreen(
 private fun triggerCsvExport(
     viewModel: ReportsViewModel?,
     filePicker: PlatformFilePicker?,
+    capabilities: ClientCapabilities,
 ) {
     if (viewModel == null) return
-    if (filePicker != null) {
+    if (capabilities.supportsDirectFileSave && filePicker != null) {
         val chosenPath = filePicker.pickSaveFile(
             title = "Export Sales Report CSV",
             suggestedFileName = viewModel.suggestedCsvFileName(),

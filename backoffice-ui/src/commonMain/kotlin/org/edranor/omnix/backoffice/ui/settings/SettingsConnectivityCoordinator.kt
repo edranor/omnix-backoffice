@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.edranor.omnix.backoffice.platform.BackgroundServiceController
+import org.edranor.omnix.backoffice.platform.ClientCapabilities
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
 import org.edranor.omnix.backoffice.platform.generateBackupRecoveryPassphrase
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
@@ -22,6 +23,7 @@ internal class SettingsConnectivityCoordinator(
     private val engine: BackofficeEngine,
     private val autostartController: BackgroundServiceController?,
     private val backupController: DatabaseBackupController?,
+    private val capabilities: ClientCapabilities,
     private val scope: CoroutineScope,
     private val state: MutableStateFlow<ConnectivitySettingsState>,
     private val policiesState: MutableStateFlow<PoliciesAndPluginsState>,
@@ -84,6 +86,13 @@ internal class SettingsConnectivityCoordinator(
     }
 
     fun toggleAutostart(enabled: Boolean) {
+        if (!capabilities.supportsDaemonHostAutostart) {
+            feedbackState.value = SettingsFeedbackState(
+                feedbackMessage = "OS autostart is managed on the remote BackOffice host.",
+                isError = true,
+            )
+            return
+        }
         val success = autostartController?.setAutostartEnabled(enabled) ?: false
         if (success) {
             state.update { it.copy(isAutostartEnabled = enabled) }

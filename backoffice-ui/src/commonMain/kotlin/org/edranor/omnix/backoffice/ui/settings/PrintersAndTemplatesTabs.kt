@@ -53,11 +53,38 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.edranor.omnix.backoffice.platform.ClientCapabilities
 import org.edranor.omnix.backoffice.theme.OmnixNavy
+
+internal fun buildAvailablePrinterOptions(
+    detectedPrinters: List<String>,
+    capabilities: ClientCapabilities,
+): List<String> {
+    val defaults = buildList {
+        add("SYSTEM_DEFAULT")
+        if (capabilities.supportsAirPrint) {
+            add("AIRPRINT")
+        }
+        add("PDF_VIEWER")
+    }
+    if (!capabilities.supportsLocalPrinters) {
+        return defaults
+    }
+    val detected = detectedPrinters.filter { it.isNotBlank() }
+    return defaults + detected.filterNot { it in defaults }
+}
+
+internal fun formatPrinterOptionLabel(option: String): String = when (option) {
+    "SYSTEM_DEFAULT" -> "System Default Printer"
+    "AIRPRINT" -> "AirPrint (iOS / iPadOS)"
+    "PDF_VIEWER" -> "None / External PDF Viewer (Evince / Acrobat)"
+    else -> option
+}
 
 @Composable
 internal fun PrintersHardwareTab(
     viewModel: SettingsViewModel,
+    capabilities: ClientCapabilities = viewModel.capabilities,
 ) {
     val state by viewModel.printersAndTemplatesState.collectAsState()
     var docPrinter by remember(state.documentPrinter) { mutableStateOf(state.documentPrinter) }
@@ -65,10 +92,8 @@ internal fun PrintersHardwareTab(
     var invPrinter by remember(state.printerInvoice) { mutableStateOf(state.printerInvoice) }
     var outputMode by remember(state.printOutputMode) { mutableStateOf(state.printOutputMode) }
 
-    val printerOptions = remember(state.availablePrinters) {
-        val detected = state.availablePrinters.filter { it.isNotBlank() }
-        val defaults = listOf("SYSTEM_DEFAULT", "PDF_VIEWER")
-        defaults + detected.filterNot { it in defaults }
+    val printerOptions = remember(state.availablePrinters, capabilities) {
+        buildAvailablePrinterOptions(state.availablePrinters, capabilities)
     }
 
     Card(
@@ -242,11 +267,7 @@ internal fun PrinterDropdownSelector(
 ) {
     var expanded by remember { mutableStateOf(false) }
 
-    val displayLabel = when (selected) {
-        "SYSTEM_DEFAULT" -> "System Default Printer"
-        "PDF_VIEWER" -> "None / External PDF Viewer (Evince / Acrobat)"
-        else -> selected
-    }
+    val displayLabel = formatPrinterOptionLabel(selected)
 
     Box {
         OutlinedButton(
@@ -274,11 +295,7 @@ internal fun PrinterDropdownSelector(
             onDismissRequest = { expanded = false },
         ) {
             options.forEach { option ->
-                val optLabel = when (option) {
-                    "SYSTEM_DEFAULT" -> "System Default Printer"
-                    "PDF_VIEWER" -> "None / External PDF Viewer (Evince / Acrobat)"
-                    else -> option
-                }
+                val optLabel = formatPrinterOptionLabel(option)
                 DropdownMenuItem(
                     text = {
                         Text(

@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.edranor.omnix.backoffice.platform.BackgroundServiceController
+import org.edranor.omnix.backoffice.platform.ClientCapabilities
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
 import org.edranor.omnix.backoffice.platform.PlatformDispatchers
@@ -45,6 +46,13 @@ class SettingsViewModel(
     private val ioDispatcher: CoroutineDispatcher = PlatformDispatchers.io,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
     private val backupController: DatabaseBackupController? = null,
+    val capabilities: ClientCapabilities = ClientCapabilities(
+        isRemoteEngine = false,
+        supportsLocalPrinters = documentPrinter != null,
+        supportsAirPrint = false,
+        supportsLocalOmnixDesktop = true,
+        supportsDirectFileSave = true,
+    ),
 ) : org.edranor.omnix.backoffice.platform.BackofficeCloseable {
 
     private val _feedbackState = MutableStateFlow(SettingsFeedbackState())
@@ -132,6 +140,7 @@ class SettingsViewModel(
         engine = engine,
         autostartController = autostartController,
         backupController = backupController,
+        capabilities = capabilities,
         scope = scope,
         state = _connectivityState,
         policiesState = _policiesState,
@@ -248,9 +257,9 @@ class SettingsViewModel(
         val isWhAvailable = engine.isWarehouseAvailable()
         val dbNames = if (isWhAvailable) engine.getWarehouseDatabaseNames() else emptyList()
 
-        val autostartSupported = autostartController?.isAutostartSupported ?: false
-        val autostartEnabled = autostartController?.isAutostartEnabled() ?: false
-        val command = autostartController?.getAutostartCommand()
+        val autostartSupported = capabilities.supportsDaemonHostAutostart && (autostartController?.isAutostartSupported == true)
+        val autostartEnabled = if (autostartSupported) autostartController.isAutostartEnabled() else false
+        val command = if (autostartSupported) autostartController.getAutostartCommand() else null
         val allowZeroPrice = engine.getBooleanSetting(BackofficeSettingKeys.ALLOW_ZERO_PRICE_ITEMS, false)
         val minBundleVal = engine.getMinimumBundleValue()
         val daemonPaused = engine.isDaemonPaused()
@@ -268,6 +277,7 @@ class SettingsViewModel(
 
         _connectivityState.update {
             it.copy(
+                isRemoteEngine = capabilities.isRemoteEngine,
                 keyManagementMessage = null,
                 isKeyManagementError = false,
                 storefrontUrl = url,
@@ -302,7 +312,11 @@ class SettingsViewModel(
     }
 
     private suspend fun loadPrintersTemplatesAndArchiveSettings() {
-        val detectedPrinters = documentPrinter?.getAvailablePrinters() ?: emptyList()
+        val detectedPrinters = if (capabilities.supportsLocalPrinters) {
+            documentPrinter?.getAvailablePrinters() ?: emptyList()
+        } else {
+            emptyList()
+        }
         val savedDocPrinter = engine.getSetting(BackofficeSettingKeys.PRINTER_DOCUMENT) ?: "SYSTEM_DEFAULT"
         val savedLabelPrinter = engine.getSetting(BackofficeSettingKeys.PRINTER_LABEL) ?: "SYSTEM_DEFAULT"
         val savedOutputMode = engine.getSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE) ?: "VIEWER"
@@ -349,6 +363,8 @@ class SettingsViewModel(
         _printersAndTemplatesState.update {
             it.copy(
                 availablePrinters = detectedPrinters,
+                supportsLocalPrinters = capabilities.supportsLocalPrinters,
+                supportsAirPrint = capabilities.supportsAirPrint,
                 documentPrinter = savedDocPrinter,
                 labelPrinter = savedLabelPrinter,
                 printerInvoice = savedInvoicePrinter,

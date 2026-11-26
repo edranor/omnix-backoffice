@@ -39,6 +39,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.edranor.omnix.backoffice.platform.BackupStorageTopology
+import org.edranor.omnix.backoffice.platform.ClientCapabilities
 import org.edranor.omnix.backoffice.platform.PlatformFilePicker
 import org.edranor.omnix.backoffice.theme.OmnixNavy
 
@@ -47,6 +48,7 @@ internal fun BackupEncryptionSetupDialog(
     state: BackupAndVaultState,
     viewModel: SettingsViewModel,
     filePicker: PlatformFilePicker?,
+    capabilities: ClientCapabilities = viewModel.capabilities,
 ) {
     var passphraseText by remember(state.showEncryptionSetupPrompt, state.suggestedRecoveryPassphrase) {
         mutableStateOf(state.suggestedRecoveryPassphrase)
@@ -163,13 +165,18 @@ internal fun BackupEncryptionSetupDialog(
                         encryptLocalSnapshots = encryptLocalChecked,
                         onConfigured = {
                             if (shouldPrint) {
-                                val pdfDest = filePicker?.pickSaveFile(
-                                    title = "Save Emergency Recovery Sheet (PDF)",
-                                    suggestedFileName = "omnix-emergency-recovery-sheet.pdf",
-                                    allowedExtensions = listOf("pdf"),
-                                    initialPath = state.autoBackupDirPath.ifBlank { null },
-                                )
-                                if (filePicker == null || !pdfDest.isNullOrBlank()) {
+                                val canPickSavePath = capabilities.supportsDirectFileSave && filePicker != null
+                                val pdfDest = if (canPickSavePath) {
+                                    filePicker.pickSaveFile(
+                                        title = "Save Emergency Recovery Sheet (PDF)",
+                                        suggestedFileName = "omnix-emergency-recovery-sheet.pdf",
+                                        allowedExtensions = listOf("pdf"),
+                                        initialPath = state.autoBackupDirPath.ifBlank { null },
+                                    )
+                                } else {
+                                    null
+                                }
+                                if (!canPickSavePath || !pdfDest.isNullOrBlank()) {
                                     viewModel.generateEmergencyRecoverySheet(
                                         outputPath = pdfDest,
                                         passphraseToPrint = chosenPhrase,

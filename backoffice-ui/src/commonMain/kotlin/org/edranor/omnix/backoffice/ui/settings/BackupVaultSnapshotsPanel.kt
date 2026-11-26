@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.edranor.omnix.backoffice.platform.ClientCapabilities
 import org.edranor.omnix.backoffice.platform.PlatformFilePicker
 import org.edranor.omnix.backoffice.theme.OmnixColors
 import org.edranor.omnix.backoffice.theme.OmnixNavy
@@ -148,8 +149,10 @@ internal fun BackupActionsAndRecentSnapshots(
     state: BackupAndVaultState,
     viewModel: SettingsViewModel,
     filePicker: PlatformFilePicker?,
+    capabilities: ClientCapabilities = viewModel.capabilities,
     onOpenRebuildDialog: () -> Unit,
 ) {
+    val canSaveDirectBackup = capabilities.supportsDirectFileSave && capabilities.supportsDaemonHostPathPicking && filePicker != null
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -174,7 +177,7 @@ internal fun BackupActionsAndRecentSnapshots(
                     )
                 }
             },
-            enabled = !state.isBackingUpDatabase && !state.isRestoringDatabase,
+            enabled = canSaveDirectBackup && !state.isBackingUpDatabase && !state.isRestoringDatabase,
             colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
         ) {
             if (state.isBackingUpDatabase) {
@@ -205,7 +208,7 @@ internal fun BackupActionsAndRecentSnapshots(
                     )
                 }
             },
-            enabled = !state.isBackingUpDatabase && !state.isRestoringDatabase,
+            enabled = canSaveDirectBackup && !state.isBackingUpDatabase && !state.isRestoringDatabase,
             colors = ButtonDefaults.buttonColors(containerColor = OmnixColors.SuccessDark),
         ) {
             Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(16.dp))

@@ -76,6 +76,7 @@ data class SettingsFeedbackState(
 )
 
 data class ConnectivitySettingsState(
+    val isRemoteEngine: Boolean = false,
     val isDaemonRunning: Boolean = true,
     val isAutostartSupported: Boolean = false,
     val isAutostartEnabled: Boolean = false,
@@ -119,6 +120,8 @@ data class PoliciesAndPluginsState(
 
 data class PrintersAndTemplatesState(
     val availablePrinters: List<String> = emptyList(),
+    val supportsLocalPrinters: Boolean = false,
+    val supportsAirPrint: Boolean = false,
     val documentPrinter: String = "SYSTEM_DEFAULT",
     val labelPrinter: String = "SYSTEM_DEFAULT",
     val printerInvoice: String = "SYSTEM_DEFAULT",

@@ -49,6 +49,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.edranor.omnix.backoffice.platform.AutostartManager
+import org.edranor.omnix.backoffice.platform.ClientCapabilities
 import org.edranor.omnix.backoffice.platform.DaemonLifecyclePolicy
 import org.edranor.omnix.backoffice.platform.JvmPlatformFilePicker
 import org.edranor.omnix.backoffice.platform.LinuxDesktopNotifier
@@ -62,6 +63,7 @@ import org.edranor.omnix.backoffice.storefront.domain.RemoteBackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontNotificationType
 import org.edranor.omnix.backoffice.theme.OmnixColors
 import org.edranor.omnix.backoffice.util.BackofficeLogger
+import org.edranor.omnix.backoffice.warehouse.readLocalOmnixDesktopApiPort
 import java.awt.Dimension
 import java.awt.GraphicsEnvironment
 import java.awt.SystemTray
@@ -253,6 +255,7 @@ private fun ApplicationScope.DesktopApplicationShell(
                 filePicker = adapters.filePicker,
                 backupController = host.backupManager,
                 onQuitApplication = if (startMinimized || trayAvailable) quitApplication else null,
+                capabilities = ClientCapabilities.desktopLocal(),
             ),
             isWindowVisible = isWindowVisible,
         )
@@ -291,7 +294,17 @@ private fun launchRemoteDesktopClient(
         BackofficeLogger.debug("Main", "Could not parse remoteUrl URI: ${e.message ?: e::class.simpleName}")
         remoteUrl
     }
-    val remoteEngine = RemoteBackofficeEngine(baseUrl = remoteUrl, token = remoteToken)
+    val capabilities = if (isLocalDaemon) {
+        ClientCapabilities.desktopLocal()
+    } else {
+        ClientCapabilities.desktopRemote()
+    }
+    val remoteEngine = RemoteBackofficeEngine(
+        baseUrl = remoteUrl,
+        token = remoteToken,
+        preferLocalOmnixDesktop = capabilities.supportsLocalOmnixDesktop,
+        localOmnixDesktopPortProvider = ::readLocalOmnixDesktopApiPort,
+    )
     val adapters = DesktopUiAdapters()
     application {
         val windowState = rememberWindowState(
@@ -321,8 +334,9 @@ private fun launchRemoteDesktopClient(
                 dependencies = AppDependencies(
                     engine = remoteEngine,
                     documentPrinter = adapters.documentPrinter,
-                    autostartController = if (isLocalDaemon) adapters.autostartManager else null,
+                    autostartController = if (capabilities.supportsDaemonHostAutostart) adapters.autostartManager else null,
                     filePicker = adapters.filePicker,
+                    capabilities = capabilities,
                 ),
                 isWindowVisible = true,
             )

@@ -41,6 +41,16 @@ internal data class OmnixOpenItemRequest(
 )
 
 /**
+ * Thrown (wrapped in [Result.failure]) when no Omnix Desktop Embedded API Server is reachable
+ * on the local loopback address (`127.0.0.1:<port>`), as opposed to Omnix Desktop responding
+ * with a domain/HTTP error (e.g. 404 item not found).
+ */
+class OmnixDesktopUnreachableException(
+    message: String,
+    cause: Throwable? = null,
+) : IllegalStateException(message, cause)
+
+/**
  * Pure KMP HTTP client for communicating with the local Omnix Desktop Embedded API Server
  * (`POST http://127.0.0.1:<port>/api/open-item`), matching the browser extension bridge contract.
  */
@@ -144,7 +154,7 @@ class OmnixDesktopApiClient(
                 "Could not reach Omnix Desktop at $url: ${e.message ?: e::class.simpleName}",
             )
             Result.failure(
-                IllegalStateException(
+                OmnixDesktopUnreachableException(
                     "Cannot reach Omnix Desktop on $LOOPBACK_HOST:$targetPort. " +
                         "Make sure Omnix Desktop is running with Local API Server enabled.",
                     e,

@@ -55,9 +55,12 @@ import org.edranor.omnix.backoffice.platform.BackupEncryptionConfig
 import org.edranor.omnix.backoffice.platform.BackupHealthSummary
 import org.edranor.omnix.backoffice.platform.PlatformDispatchers
 import org.edranor.omnix.backoffice.platform.PlatformTime
+import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import org.edranor.omnix.backoffice.storefront.data.SaveReservationParams
 import org.edranor.omnix.backoffice.util.BackofficeJson
 import org.edranor.omnix.backoffice.util.BackofficeLogger
+import org.edranor.omnix.backoffice.warehouse.OmnixDesktopApiClient
+import org.edranor.omnix.backoffice.warehouse.OmnixDesktopUnreachableException
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 import org.edranor.omnix.backoffice.warehouse.WarehouseValidationFix
 import kotlin.io.encoding.Base64
@@ -78,7 +81,14 @@ class RemoteBackofficeEngine(
     private val statePollIntervalMs: Long = 2_000L,
     ioDispatcher: CoroutineDispatcher = PlatformDispatchers.io,
     startStatePolling: Boolean = true,
+    private val preferLocalOmnixDesktop: Boolean = false,
+    private val localOmnixDesktopPortProvider: (() -> Int?)? = null,
+    private val localOmnixDesktopApiClient: OmnixDesktopApiClient? = null,
 ) : BackofficeEngine, BackofficeCloseable {
+
+    private val ownedLocalOmnixDesktopClient: Lazy<OmnixDesktopApiClient> = lazy {
+        OmnixDesktopApiClient(json = json)
+    }
 
     companion object {
         fun createDefaultHttpClient(): HttpClient = HttpClient {
@@ -147,6 +157,9 @@ class RemoteBackofficeEngine(
         scope.cancel()
         if (ownsHttpClient) {
             httpClient.close()
+        }
+        if (ownedLocalOmnixDesktopClient.isInitialized()) {
+            ownedLocalOmnixDesktopClient.value.close()
         }
     }
 
@@ -395,6 +408,58 @@ class RemoteBackofficeEngine(
         rpc("publishWarehouseItem", buildJsonObject { put("request", json.encodeToJsonElement(request.toWire())) })
 
     override suspend fun openItemInOmnix(
+        inventoryItemId: String?,
+        referenceItemId: String?,
+        sku: String?,
+        edit: Boolean,
+    ): Result<OpenInOmnixResult> {
+        if (!preferLocalOmnixDesktop) {
+            return openItemInOmnixViaDaemonRpc(inventoryItemId, referenceItemId, sku, edit)
+        }
+
+        val configuredPort = try {
+            getSetting(BackofficeSettingKeys.OMNIX_DESKTOP_API_PORT)
+                ?.trim()
+                ?.toIntOrNull()
+                ?.takeIf { it in 1024..65535 }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            BackofficeLogger.debug(
+                "RemoteBackofficeEngine",
+                "Could not read omnix_desktop_api_port from daemon; using local fallback: ${e.message ?: e::class.simpleName}",
+            )
+            null
+        }
+        val resolvedPort = configuredPort
+            ?: localOmnixDesktopPortProvider?.invoke()?.takeIf { it in 1024..65535 }
+            ?: OmnixDesktopApiClient.DEFAULT_PORT
+
+        val localClient = localOmnixDesktopApiClient ?: ownedLocalOmnixDesktopClient.value
+        val localResult = localClient.openItem(
+            port = resolvedPort,
+            inventoryItemId = inventoryItemId,
+            referenceItemId = referenceItemId,
+            sku = sku,
+            edit = edit,
+        )
+        if (localResult.isSuccess || localResult.exceptionOrNull() !is OmnixDesktopUnreachableException) {
+            return localResult
+        }
+
+        val daemonResult = openItemInOmnixViaDaemonRpc(inventoryItemId, referenceItemId, sku, edit)
+        if (daemonResult.isSuccess) {
+            return daemonResult
+        }
+        val daemonMessage = daemonResult.exceptionOrNull()?.message.orEmpty()
+        return if (daemonMessage.contains("Cannot reach Omnix Desktop", ignoreCase = true)) {
+            localResult
+        } else {
+            daemonResult
+        }
+    }
+
+    private suspend fun openItemInOmnixViaDaemonRpc(
         inventoryItemId: String?,
         referenceItemId: String?,
         sku: String?,

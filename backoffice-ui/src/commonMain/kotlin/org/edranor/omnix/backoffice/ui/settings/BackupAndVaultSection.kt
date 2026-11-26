@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.edranor.omnix.backoffice.platform.ClientCapabilities
 import org.edranor.omnix.backoffice.platform.PlatformFilePicker
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixNavy
@@ -63,6 +64,7 @@ import org.edranor.omnix.backoffice.theme.OmnixNavy
 internal fun BackupAndVaultSection(
     viewModel: SettingsViewModel,
     filePicker: PlatformFilePicker?,
+    capabilities: ClientCapabilities = viewModel.capabilities,
     urlText: String,
     tokenText: String,
     autoBackupEnabled: Boolean,
@@ -117,7 +119,12 @@ internal fun BackupAndVaultSection(
 
     Spacer(modifier = Modifier.height(Dimens.spacingMedium))
 
-    BackupEncryptionCard(state = state, viewModel = viewModel, filePicker = filePicker)
+    BackupEncryptionCard(
+        state = state,
+        viewModel = viewModel,
+        filePicker = filePicker,
+        capabilities = capabilities,
+    )
 
     Spacer(modifier = Modifier.height(Dimens.spacingMedium))
 
@@ -125,6 +132,7 @@ internal fun BackupAndVaultSection(
         state = state,
         viewModel = viewModel,
         filePicker = filePicker,
+        capabilities = capabilities,
         autoBackupEnabled = autoBackupEnabled,
         onAutoBackupEnabledChange = onAutoBackupEnabledChange,
         autoBackupDirText = autoBackupDirText,
@@ -149,11 +157,17 @@ internal fun BackupAndVaultSection(
         state = state,
         viewModel = viewModel,
         filePicker = filePicker,
+        capabilities = capabilities,
         onOpenRebuildDialog = { showRebuildStorefrontDialog = true },
     )
 
     if (state.showEncryptionSetupPrompt) {
-        BackupEncryptionSetupDialog(state = state, viewModel = viewModel, filePicker = filePicker)
+        BackupEncryptionSetupDialog(
+            state = state,
+            viewModel = viewModel,
+            filePicker = filePicker,
+            capabilities = capabilities,
+        )
     }
 
     state.pendingUnencryptedExportWarning?.let { warning ->
@@ -306,6 +320,7 @@ private fun BackupEncryptionCard(
     state: BackupAndVaultState,
     viewModel: SettingsViewModel,
     filePicker: PlatformFilePicker?,
+    capabilities: ClientCapabilities,
 ) {
     Column(
         modifier = Modifier
@@ -363,13 +378,18 @@ private fun BackupEncryptionCard(
 
                 OutlinedButton(
                     onClick = {
-                        val pdfPath = filePicker?.pickSaveFile(
-                            title = "Save Emergency Recovery Sheet (PDF)",
-                            suggestedFileName = "omnix-emergency-recovery-sheet.pdf",
-                            allowedExtensions = listOf("pdf"),
-                            initialPath = state.autoBackupDirPath.ifBlank { null },
-                        )
-                        if (filePicker == null || !pdfPath.isNullOrBlank()) {
+                        val canPickSavePath = capabilities.supportsDirectFileSave && filePicker != null
+                        val pdfPath = if (canPickSavePath) {
+                            filePicker.pickSaveFile(
+                                title = "Save Emergency Recovery Sheet (PDF)",
+                                suggestedFileName = "omnix-emergency-recovery-sheet.pdf",
+                                allowedExtensions = listOf("pdf"),
+                                initialPath = state.autoBackupDirPath.ifBlank { null },
+                            )
+                        } else {
+                            null
+                        }
+                        if (!canPickSavePath || !pdfPath.isNullOrBlank()) {
                             viewModel.generateEmergencyRecoverySheet(
                                 outputPath = pdfPath,
                                 passphraseToPrint = null,
@@ -409,6 +429,7 @@ private fun AutoBackupConfigurationCard(
     state: BackupAndVaultState,
     viewModel: SettingsViewModel,
     filePicker: PlatformFilePicker?,
+    capabilities: ClientCapabilities,
     autoBackupEnabled: Boolean,
     onAutoBackupEnabledChange: (Boolean) -> Unit,
     autoBackupDirText: String,
@@ -478,7 +499,7 @@ private fun AutoBackupConfigurationCard(
                 singleLine = true,
             )
 
-            if (filePicker != null) {
+            if (filePicker != null && capabilities.supportsDaemonHostPathPicking) {
                 OutlinedButton(
                     onClick = {
                         val initial = autoBackupDirText.trim()

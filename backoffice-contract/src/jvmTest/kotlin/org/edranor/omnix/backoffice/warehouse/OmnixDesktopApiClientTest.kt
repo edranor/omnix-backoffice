@@ -100,6 +100,10 @@ class OmnixDesktopApiClientTest {
             val res = client.openItem(port = server.address.port, inventoryItemId = "missing-1")
             assertTrue(res.isFailure)
             assertTrue(
+                res.exceptionOrNull() !is OmnixDesktopUnreachableException,
+                "404 from a reachable Omnix Desktop must not be classified as unreachable",
+            )
+            assertTrue(
                 res.exceptionOrNull()?.message?.contains("Item not found in the active Omnix database") == true,
                 "Unexpected error: ${res.exceptionOrNull()?.message}",
             )
@@ -116,6 +120,10 @@ class OmnixDesktopApiClientTest {
         try {
             val res = client.openItem(port = closedPort, inventoryItemId = "inv-1")
             assertTrue(res.isFailure)
+            assertTrue(
+                res.exceptionOrNull() is OmnixDesktopUnreachableException,
+                "Expected OmnixDesktopUnreachableException, got ${res.exceptionOrNull()?.javaClass?.name}",
+            )
             val msg = res.exceptionOrNull()?.message.orEmpty()
             assertTrue(msg.contains("Cannot reach Omnix Desktop"), "Unexpected error: $msg")
             assertTrue(msg.contains("$closedPort"), "Expected port in error: $msg")

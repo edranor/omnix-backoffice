@@ -32,10 +32,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import org.edranor.omnix.backoffice.platform.BackgroundServiceController
+import org.edranor.omnix.backoffice.platform.ClientCapabilities
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
 import org.edranor.omnix.backoffice.platform.PlatformFilePicker
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
+import org.edranor.omnix.backoffice.storefront.domain.RemoteBackofficeEngine
 import org.edranor.omnix.backoffice.theme.OmnixBackofficeTheme
 import org.edranor.omnix.backoffice.ui.BackofficeAppSession
 import org.edranor.omnix.backoffice.ui.cms.StorefrontCmsViewModel
@@ -56,6 +58,22 @@ enum class AppNavigationDestination {
     SETTINGS,
 }
 
+fun inferClientCapabilities(
+    engine: BackofficeEngine? = null,
+    documentPrinter: DocumentPrinter? = null,
+    autostartController: BackgroundServiceController? = null,
+    filePicker: PlatformFilePicker? = null,
+): ClientCapabilities {
+    val isRemote = engine is RemoteBackofficeEngine && autostartController == null
+    return ClientCapabilities(
+        isRemoteEngine = isRemote,
+        supportsLocalPrinters = documentPrinter != null,
+        supportsAirPrint = false,
+        supportsLocalOmnixDesktop = engine != null && !isRemote,
+        supportsDirectFileSave = filePicker != null,
+    )
+}
+
 data class AppDependencies(
     val engine: BackofficeEngine? = null,
     val documentPrinter: DocumentPrinter? = null,
@@ -63,6 +81,12 @@ data class AppDependencies(
     val filePicker: PlatformFilePicker? = null,
     val backupController: DatabaseBackupController? = null,
     val onQuitApplication: (() -> Unit)? = null,
+    val capabilities: ClientCapabilities = inferClientCapabilities(
+        engine = engine,
+        documentPrinter = documentPrinter,
+        autostartController = autostartController,
+        filePicker = filePicker,
+    ),
 )
 
 internal data class AppViewModels(
@@ -115,6 +139,7 @@ fun App(
                         currentDestination = currentDestination,
                         viewModels = viewModels,
                         filePicker = dependencies.filePicker,
+                        capabilities = activeSession.capabilities,
                         onSelectDestination = { activeSession.setDestination(it) },
                     )
                 }

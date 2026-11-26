@@ -70,6 +70,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.edranor.omnix.backoffice.platform.ClientCapabilities
 import org.edranor.omnix.backoffice.platform.PlatformFilePicker
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixNavy
@@ -259,10 +260,13 @@ private fun DaemonAndAutostartSection(
             Text(text = "Start at Operating System Login", fontWeight = FontWeight.Bold, fontSize = 14.sp)
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = if (state.isAutostartSupported) {
-                    "Installs desktop/registry launcher entry for seamless background startup."
-                } else {
-                    "Autostart is not supported on this platform/configuration."
+                text = when {
+                    state.isAutostartSupported ->
+                        "Installs desktop/registry launcher entry for seamless background startup."
+                    state.isRemoteEngine ->
+                        "Autostart is managed on the remote BackOffice host."
+                    else ->
+                        "Autostart is not supported on this platform/configuration."
                 },
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -285,6 +289,7 @@ internal fun WarehouseDatabaseSection(
     state: ConnectivitySettingsState,
     dbPathText: String,
     filePicker: PlatformFilePicker?,
+    capabilities: ClientCapabilities = ClientCapabilities(isRemoteEngine = state.isRemoteEngine),
     onDbPathChange: (String) -> Unit,
     onDbPathPicked: (String) -> Unit = onDbPathChange,
 ) {
@@ -310,7 +315,7 @@ internal fun WarehouseDatabaseSection(
             singleLine = true,
         )
 
-        if (filePicker != null) {
+        if (filePicker != null && capabilities.supportsDaemonHostPathPicking) {
             Spacer(modifier = Modifier.width(Dimens.spacingSmall))
             OutlinedButton(
                 onClick = { filePicker.pickDatabaseFile("Select Omnix Database", dbPathText)?.let(onDbPathPicked) },

@@ -19,6 +19,9 @@ package org.edranor.omnix.backoffice.server
 
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpSend
+import io.ktor.client.plugins.plugin
 import kotlinx.coroutines.test.runTest
 import org.edranor.omnix.backoffice.platform.BackupEncryptionConfig
 import org.edranor.omnix.backoffice.runtime.BackofficeRuntimeConfig
@@ -487,6 +490,187 @@ class RemoteBackofficeEngineIntegrationTest {
             remoteEngine.close()
             host.close()
             mockOmnix.stop(0)
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `RemoteBackofficeEngine with preferLocalOmnixDesktop calls local PC Omnix directly when daemon is on NAS`() = runTest {
+        val tempDir = Files.createTempDirectory("omnix-remote-local-bridge-test").toFile()
+        val daemonPort = ServerSocket(0).use { it.localPort }
+        val apiToken = "omnix_daemon_local_bridge_token"
+        val mockLocalOmnix = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        var localCapturedBody: String? = null
+        mockLocalOmnix.createContext("/api/open-item") { exchange ->
+            localCapturedBody = exchange.requestBody.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val resp = """{"success":true,"inventoryItemId":"inv-88","title":"1902 Crown","message":"Opened locally on PC"}"""
+            val bytes = resp.toByteArray(Charsets.UTF_8)
+            exchange.responseHeaders.set("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        mockLocalOmnix.start()
+
+        val host = BackofficeServiceHost.start(
+            BackofficeRuntimeConfig(
+                dbFile = File(tempDir, "backoffice.db"),
+                apiHost = "127.0.0.1",
+                apiPort = daemonPort,
+                apiToken = apiToken,
+                headless = true,
+                enableStartupAutoBackup = false,
+                enableSyncLoop = false,
+                registerShutdownHook = false,
+                failOnApiPortConflict = true,
+            ),
+        )
+        val remoteEngine = RemoteBackofficeEngine(
+            baseUrl = "http://127.0.0.1:$daemonPort",
+            token = apiToken,
+            startStatePolling = false,
+            preferLocalOmnixDesktop = true,
+            localOmnixDesktopPortProvider = { mockLocalOmnix.address.port },
+        )
+        try {
+            val result = remoteEngine.openItemInOmnix(
+                inventoryItemId = "coins::inv-88",
+                referenceItemId = "ref-88",
+                sku = "COIN-10088",
+                edit = true,
+            )
+            assertTrue(result.isSuccess, "Expected local Omnix Desktop call to succeed, got ${result.exceptionOrNull()}")
+            assertEquals("1902 Crown", result.getOrThrow().title)
+            assertEquals("Opened locally on PC", result.getOrThrow().message)
+            assertTrue(localCapturedBody.orEmpty().contains(""""inventoryItemId":"inv-88""""))
+            assertTrue(localCapturedBody.orEmpty().contains(""""sku":"COIN-10088""""))
+        } finally {
+            remoteEngine.close()
+            host.close()
+            mockLocalOmnix.stop(0)
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `RemoteBackofficeEngine falls back to daemon RPC when local Omnix Desktop is unreachable`() = runTest {
+        val tempDir = Files.createTempDirectory("omnix-remote-fallback-bridge-test").toFile()
+        val daemonPort = ServerSocket(0).use { it.localPort }
+        val apiToken = "omnix_daemon_fallback_token"
+        val mockDaemonOmnix = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        var daemonOmnixHits = 0
+        mockDaemonOmnix.createContext("/api/open-item") { exchange ->
+            daemonOmnixHits++
+            exchange.requestBody.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val resp = """{"success":true,"inventoryItemId":"inv-99","title":"1889 Florin","message":"Opened via daemon"}"""
+            val bytes = resp.toByteArray(Charsets.UTF_8)
+            exchange.responseHeaders.set("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        mockDaemonOmnix.start()
+
+        val host = BackofficeServiceHost.start(
+            BackofficeRuntimeConfig(
+                dbFile = File(tempDir, "backoffice.db"),
+                apiHost = "127.0.0.1",
+                apiPort = daemonPort,
+                apiToken = apiToken,
+                headless = true,
+                enableStartupAutoBackup = false,
+                enableSyncLoop = false,
+                registerShutdownHook = false,
+                failOnApiPortConflict = true,
+            ),
+        )
+        val offlineLocalHttpClient = HttpClient().apply {
+            plugin(HttpSend).intercept { _ ->
+                throw java.net.ConnectException("Simulated local Omnix Desktop not running")
+            }
+        }
+        val offlineLocalOmnixClient = org.edranor.omnix.backoffice.warehouse.OmnixDesktopApiClient(
+            injectedHttpClient = offlineLocalHttpClient,
+            ownsHttpClient = true,
+        )
+        val remoteEngine = RemoteBackofficeEngine(
+            baseUrl = "http://127.0.0.1:$daemonPort",
+            token = apiToken,
+            startStatePolling = false,
+            preferLocalOmnixDesktop = true,
+            localOmnixDesktopApiClient = offlineLocalOmnixClient,
+        )
+        try {
+            remoteEngine.setSetting(BackofficeSettingKeys.OMNIX_DESKTOP_API_PORT, mockDaemonOmnix.address.port.toString())
+            val result = remoteEngine.openItemInOmnix(
+                inventoryItemId = "coins::inv-99",
+                referenceItemId = null,
+                sku = "COIN-10099",
+                edit = true,
+            )
+            assertTrue(result.isSuccess, "Expected fallback to daemon RPC to succeed, got ${result.exceptionOrNull()}")
+            assertEquals("1889 Florin", result.getOrThrow().title)
+            assertEquals("Opened via daemon", result.getOrThrow().message)
+            assertEquals(1, daemonOmnixHits)
+        } finally {
+            offlineLocalOmnixClient.close()
+            remoteEngine.close()
+            host.close()
+            mockDaemonOmnix.stop(0)
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `RemoteBackofficeEngine does not mask local Omnix Desktop 404 with daemon fallback`() = runTest {
+        val tempDir = Files.createTempDirectory("omnix-remote-local-404-test").toFile()
+        val daemonPort = ServerSocket(0).use { it.localPort }
+        val apiToken = "omnix_daemon_404_token"
+        val mockLocalOmnix = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        mockLocalOmnix.createContext("/api/open-item") { exchange ->
+            exchange.requestBody.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val resp = """{"success":false,"error":"Item not found on local PC Omnix"}"""
+            val bytes = resp.toByteArray(Charsets.UTF_8)
+            exchange.responseHeaders.set("Content-Type", "application/json")
+            exchange.sendResponseHeaders(404, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        mockLocalOmnix.start()
+
+        val host = BackofficeServiceHost.start(
+            BackofficeRuntimeConfig(
+                dbFile = File(tempDir, "backoffice.db"),
+                apiHost = "127.0.0.1",
+                apiPort = daemonPort,
+                apiToken = apiToken,
+                headless = true,
+                enableStartupAutoBackup = false,
+                enableSyncLoop = false,
+                registerShutdownHook = false,
+                failOnApiPortConflict = true,
+            ),
+        )
+        val remoteEngine = RemoteBackofficeEngine(
+            baseUrl = "http://127.0.0.1:$daemonPort",
+            token = apiToken,
+            startStatePolling = false,
+            preferLocalOmnixDesktop = true,
+            localOmnixDesktopPortProvider = { mockLocalOmnix.address.port },
+        )
+        try {
+            val result = remoteEngine.openItemInOmnix(
+                inventoryItemId = "missing-item",
+                referenceItemId = null,
+                sku = null,
+                edit = true,
+            )
+            assertTrue(result.isFailure, "Expected 404 failure from local Omnix Desktop")
+            assertTrue(
+                result.exceptionOrNull()?.message?.contains("Item not found on local PC Omnix") == true,
+                "Expected local 404 message, got ${result.exceptionOrNull()?.message}",
+            )
+        } finally {
+            remoteEngine.close()
+            host.close()
+            mockLocalOmnix.stop(0)
             tempDir.deleteRecursively()
         }
     }

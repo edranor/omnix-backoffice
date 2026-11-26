@@ -1,6 +1,7 @@
 package org.edranor.omnix.backoffice
 
 import org.edranor.omnix.backoffice.platform.BackgroundServiceController
+import org.edranor.omnix.backoffice.platform.ClientCapabilities
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
 import org.edranor.omnix.backoffice.platform.PlatformFilePicker
@@ -21,6 +22,7 @@ fun AppDependencies(
     autostartController: BackgroundServiceController? = null,
     filePicker: PlatformFilePicker? = null,
     backupController: DatabaseBackupController? = null,
+    capabilities: ClientCapabilities? = null,
 ): AppDependencies {
     val resolvedEngine = engine ?: if (repository != null && apiClient != null) {
         LocalBackofficeEngine(
@@ -39,5 +41,11 @@ fun AppDependencies(
         autostartController = autostartController,
         filePicker = filePicker,
         backupController = backupController,
+        capabilities = capabilities ?: inferClientCapabilities(
+            engine = resolvedEngine,
+            documentPrinter = documentPrinter,
+            autostartController = autostartController,
+            filePicker = filePicker,
+        ),
     )
 }

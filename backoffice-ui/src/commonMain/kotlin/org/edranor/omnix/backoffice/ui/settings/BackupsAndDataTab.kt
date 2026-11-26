@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.edranor.omnix.backoffice.platform.ClientCapabilities
 import org.edranor.omnix.backoffice.platform.PlatformFilePicker
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixColors
@@ -146,6 +147,7 @@ internal fun StickySettingsSaveBar(
 internal fun BackupsAndDataTab(
     viewModel: SettingsViewModel,
     filePicker: PlatformFilePicker? = null,
+    capabilities: ClientCapabilities = viewModel.capabilities,
     onResetComplete: (() -> Unit)? = null,
     onDatabaseRestored: (() -> Unit)? = null,
 ) {
@@ -191,6 +193,7 @@ internal fun BackupsAndDataTab(
                             state = connectivityState,
                             dbPathText = dbPathText,
                             filePicker = filePicker,
+                            capabilities = capabilities,
                             onDbPathChange = { dbPathText = it },
                             onDbPathPicked = {
                                 dbPathText = it
@@ -207,6 +210,7 @@ internal fun BackupsAndDataTab(
                     1 -> BackupAndVaultSection(
                         viewModel = viewModel,
                         filePicker = filePicker,
+                        capabilities = capabilities,
                         urlText = connectivityState.storefrontUrl,
                         tokenText = connectivityState.storefrontToken,
                         autoBackupEnabled = autoBackupEnabled,
@@ -223,6 +227,7 @@ internal fun BackupsAndDataTab(
                         OcfImportExportSection(
                             viewModel = viewModel,
                             filePicker = filePicker,
+                            capabilities = capabilities,
                             onResetComplete = onResetComplete,
                         )
 

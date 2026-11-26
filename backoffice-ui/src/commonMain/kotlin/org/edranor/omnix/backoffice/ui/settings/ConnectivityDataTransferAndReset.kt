@@ -66,6 +66,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.edranor.omnix.backoffice.platform.ClientCapabilities
 import org.edranor.omnix.backoffice.platform.PlatformFilePicker
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixNavy
@@ -77,6 +78,7 @@ import org.edranor.omnix.backoffice.util.generateQrCodeMatrix
 internal fun OcfImportExportSection(
     viewModel: SettingsViewModel,
     filePicker: PlatformFilePicker?,
+    capabilities: ClientCapabilities = viewModel.capabilities,
     onResetComplete: (() -> Unit)?,
 ) {
     val state by viewModel.driftAndArchiveState.collectAsState()
@@ -168,7 +170,7 @@ internal fun OcfImportExportSection(
             singleLine = true,
         )
 
-        if (filePicker != null) {
+        if (filePicker != null && capabilities.supportsDaemonHostPathPicking) {
             OutlinedButton(
                 onClick = {
                     val chosen = filePicker.pickDirectory(
