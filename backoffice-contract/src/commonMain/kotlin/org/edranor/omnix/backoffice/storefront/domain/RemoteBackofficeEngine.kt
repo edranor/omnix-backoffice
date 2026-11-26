@@ -53,6 +53,7 @@ import org.edranor.omnix.backoffice.export.ShopExportResult
 import org.edranor.omnix.backoffice.platform.BackofficeCloseable
 import org.edranor.omnix.backoffice.platform.BackupEncryptionConfig
 import org.edranor.omnix.backoffice.platform.BackupHealthSummary
+import org.edranor.omnix.backoffice.platform.BackupRecoverySheetData
 import org.edranor.omnix.backoffice.platform.PlatformDispatchers
 import org.edranor.omnix.backoffice.platform.PlatformTime
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
@@ -893,4 +894,78 @@ class RemoteBackofficeEngine(
 
     override suspend fun computeCurrentBackupHealth(): BackupHealthSummary? = rpcOrNull("computeCurrentBackupHealth")
     override suspend fun computeDetailedBackupHealth(): BackupHealthSummary = rpc("computeDetailedBackupHealth")
+
+    // --- PrintingPort ---
+    override suspend fun renderOrderSlipPdfBytes(orderData: OrderSlipData): Result<ByteArray> =
+        rpcResult<String>(
+            "renderOrderSlipPdfBytes",
+            buildJsonObject { put("orderData", json.encodeToJsonElement(orderData)) },
+        ).map { Base64.decode(it) }
+
+    override suspend fun renderShippingLabelPdfBytes(orderData: OrderSlipData): Result<ByteArray> =
+        rpcResult<String>(
+            "renderShippingLabelPdfBytes",
+            buildJsonObject { put("orderData", json.encodeToJsonElement(orderData)) },
+        ).map { Base64.decode(it) }
+
+    override suspend fun renderPickingListPdfBytes(orderData: OrderSlipData): Result<ByteArray> =
+        rpcResult<String>(
+            "renderPickingListPdfBytes",
+            buildJsonObject { put("orderData", json.encodeToJsonElement(orderData)) },
+        ).map { Base64.decode(it) }
+
+    override suspend fun renderBatchPickingListPdfBytes(orders: List<OrderSlipData>): Result<ByteArray> =
+        rpcResult<String>(
+            "renderBatchPickingListPdfBytes",
+            buildJsonObject { put("orders", json.encodeToJsonElement(orders)) },
+        ).map { Base64.decode(it) }
+
+    override suspend fun renderInvoicePdfBytes(orderData: OrderSlipData): Result<ByteArray> =
+        rpcResult<String>(
+            "renderInvoicePdfBytes",
+            buildJsonObject { put("orderData", json.encodeToJsonElement(orderData)) },
+        ).map { Base64.decode(it) }
+
+    override suspend fun renderRecoverySheetPdfBytes(data: BackupRecoverySheetData): Result<ByteArray> =
+        rpcResult<String>(
+            "renderRecoverySheetPdfBytes",
+            buildJsonObject { put("data", json.encodeToJsonElement(data)) },
+        ).map { Base64.decode(it) }
+
+    override suspend fun renderTestPagePdfBytes(
+        printerName: String?,
+        labelMode: Boolean,
+    ): Result<ByteArray> = rpcResult<String>(
+        "renderTestPagePdfBytes",
+        buildJsonObject {
+            if (printerName != null) put("printerName", printerName)
+            put("labelMode", labelMode)
+        },
+    ).map { Base64.decode(it) }
+
+    override suspend fun getDaemonPrinters(): List<String> = try {
+        rpc("getDaemonPrinters")
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        BackofficeLogger.warn(
+            "RemoteBackofficeEngine",
+            "Failed to query daemon host printers: ${e.message ?: e::class.simpleName}",
+            e,
+        )
+        emptyList()
+    }
+
+    override suspend fun printPdfOnDaemon(
+        pdfBytes: ByteArray,
+        printerName: String?,
+        jobName: String,
+    ): Result<Boolean> = rpcResult(
+        "printPdfOnDaemon",
+        buildJsonObject {
+            put("pdfBase64", Base64.encode(pdfBytes))
+            if (printerName != null) put("printerName", printerName)
+            put("jobName", jobName)
+        },
+    )
 }

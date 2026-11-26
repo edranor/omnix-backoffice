@@ -54,12 +54,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.edranor.omnix.backoffice.platform.ClientCapabilities
+import org.edranor.omnix.backoffice.platform.PrintTarget
 import org.edranor.omnix.backoffice.theme.OmnixNavy
+
+internal fun shouldShowPrintTargetSelector(
+    capabilities: ClientCapabilities,
+    daemonPrinters: List<String>,
+): Boolean = capabilities.isRemoteEngine && daemonPrinters.any { it.isNotBlank() }
 
 internal fun buildAvailablePrinterOptions(
     detectedPrinters: List<String>,
     capabilities: ClientCapabilities,
+    printTarget: PrintTarget = PrintTarget.LOCAL,
+    daemonPrinters: List<String> = emptyList(),
 ): List<String> {
+    if (printTarget == PrintTarget.DAEMON_HOST && shouldShowPrintTargetSelector(capabilities, daemonPrinters)) {
+        val hostPrinters = daemonPrinters.filter { it.isNotBlank() && it != "SYSTEM_DEFAULT" }.distinct()
+        return listOf("SYSTEM_DEFAULT") + hostPrinters
+    }
     val defaults = buildList {
         add("SYSTEM_DEFAULT")
         if (capabilities.supportsAirPrint) {
@@ -91,9 +103,20 @@ internal fun PrintersHardwareTab(
     var lblPrinter by remember(state.labelPrinter) { mutableStateOf(state.labelPrinter) }
     var invPrinter by remember(state.printerInvoice) { mutableStateOf(state.printerInvoice) }
     var outputMode by remember(state.printOutputMode) { mutableStateOf(state.printOutputMode) }
+    var printTarget by remember(state.printTarget) { mutableStateOf(state.printTarget) }
 
-    val printerOptions = remember(state.availablePrinters, capabilities) {
-        buildAvailablePrinterOptions(state.availablePrinters, capabilities)
+    val showPrintTargetSelector = remember(capabilities, state.daemonPrinters) {
+        shouldShowPrintTargetSelector(capabilities, state.daemonPrinters)
+    }
+    val effectivePrintTarget = if (showPrintTargetSelector) printTarget else PrintTarget.LOCAL
+
+    val printerOptions = remember(state.availablePrinters, state.daemonPrinters, capabilities, effectivePrintTarget) {
+        buildAvailablePrinterOptions(
+            detectedPrinters = state.availablePrinters,
+            capabilities = capabilities,
+            printTarget = effectivePrintTarget,
+            daemonPrinters = state.daemonPrinters,
+        )
     }
 
     Card(
@@ -117,48 +140,40 @@ internal fun PrintersHardwareTab(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            PrintOutputDestinationCard(outputMode = outputMode, onSelectOutputMode = { outputMode = it })
+            if (showPrintTargetSelector) {
+                PrintTargetSelectionCard(
+                    selectedTarget = effectivePrintTarget,
+                    capabilities = capabilities,
+                    daemonPrinterCount = state.daemonPrinters.size,
+                    onSelectTarget = { newTarget ->
+                        printTarget = newTarget
+                        if (newTarget == PrintTarget.DAEMON_HOST) {
+                            if (docPrinter == "PDF_VIEWER" || docPrinter == "AIRPRINT") docPrinter = "SYSTEM_DEFAULT"
+                            if (lblPrinter == "PDF_VIEWER" || lblPrinter == "AIRPRINT") lblPrinter = "SYSTEM_DEFAULT"
+                            if (invPrinter == "PDF_VIEWER" || invPrinter == "AIRPRINT") invPrinter = "SYSTEM_DEFAULT"
+                        }
+                    },
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+            }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            if (effectivePrintTarget == PrintTarget.LOCAL) {
+                PrintOutputDestinationCard(outputMode = outputMode, onSelectOutputMode = { outputMode = it })
+                Spacer(modifier = Modifier.height(16.dp))
+            }
 
-            PrinterAssignmentCard(
-                title = "Document & Delivery Note Printer (A4)",
-                description = "Used for Order Packing Slips, Remittance Advice, Dispatch Notes, and Stock Audit Reports.",
-                testButtonLabel = "Test Document Print",
-                testButtonIcon = Icons.Outlined.Print,
+            PrinterAssignmentsSection(
                 isTestingPrinter = state.isTestingPrinter,
-                selectedPrinter = docPrinter,
+                docPrinter = docPrinter,
+                invPrinter = invPrinter,
+                lblPrinter = lblPrinter,
                 printerOptions = printerOptions,
-                onTestPrint = { viewModel.testPrint(docPrinter, isLabel = false) },
-                onSelectedPrinter = { docPrinter = it },
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            PrinterAssignmentCard(
-                title = "Customer Invoice Printer (A4)",
-                description = "Dedicated A4 printer for formal Commercial Invoices with payment remittance details.",
-                testButtonLabel = "Test Invoice Print",
-                testButtonIcon = Icons.AutoMirrored.Outlined.ReceiptLong,
-                isTestingPrinter = state.isTestingPrinter,
-                selectedPrinter = invPrinter,
-                printerOptions = printerOptions,
-                onTestPrint = { viewModel.testPrintInvoice() },
-                onSelectedPrinter = { invPrinter = it },
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            PrinterAssignmentCard(
-                title = "Thermal Label Printer (Shipping & Item Labels)",
-                description = "Used for 4x6\" Postal Mailing Labels, 2x2 Coin / Item Flip Tags, and Storage Bin Barcodes.",
-                testButtonLabel = "Test Label Print",
-                testButtonIcon = Icons.Outlined.Print,
-                isTestingPrinter = state.isTestingPrinter,
-                selectedPrinter = lblPrinter,
-                printerOptions = printerOptions,
-                onTestPrint = { viewModel.testPrint(lblPrinter, isLabel = true) },
-                onSelectedPrinter = { lblPrinter = it },
+                onDocPrinterSelected = { docPrinter = it },
+                onInvPrinterSelected = { invPrinter = it },
+                onLblPrinterSelected = { lblPrinter = it },
+                onTestDocPrint = { viewModel.testPrint(docPrinter, isLabel = false, printTargetOverride = effectivePrintTarget) },
+                onTestInvPrint = { viewModel.testPrintInvoice(printTargetOverride = effectivePrintTarget) },
+                onTestLblPrint = { viewModel.testPrint(lblPrinter, isLabel = true, printTargetOverride = effectivePrintTarget) },
             )
 
             Spacer(modifier = Modifier.height(24.dp))
@@ -171,6 +186,7 @@ internal fun PrintersHardwareTab(
                             labelPrinter = lblPrinter,
                             invoicePrinter = invPrinter,
                             outputMode = outputMode,
+                            printTarget = effectivePrintTarget,
                         )
                     },
                     shape = RoundedCornerShape(6.dp),
@@ -179,6 +195,125 @@ internal fun PrintersHardwareTab(
                     Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Save Printer Settings")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PrinterAssignmentsSection(
+    isTestingPrinter: Boolean,
+    docPrinter: String,
+    invPrinter: String,
+    lblPrinter: String,
+    printerOptions: List<String>,
+    onDocPrinterSelected: (String) -> Unit,
+    onInvPrinterSelected: (String) -> Unit,
+    onLblPrinterSelected: (String) -> Unit,
+    onTestDocPrint: () -> Unit,
+    onTestInvPrint: () -> Unit,
+    onTestLblPrint: () -> Unit,
+) {
+    PrinterAssignmentCard(
+        title = "Document & Delivery Note Printer (A4)",
+        description = "Used for Order Packing Slips, Remittance Advice, Dispatch Notes, and Stock Audit Reports.",
+        testButtonLabel = "Test Document Print",
+        testButtonIcon = Icons.Outlined.Print,
+        isTestingPrinter = isTestingPrinter,
+        selectedPrinter = docPrinter,
+        printerOptions = printerOptions,
+        onTestPrint = onTestDocPrint,
+        onSelectedPrinter = onDocPrinterSelected,
+    )
+
+    Spacer(modifier = Modifier.height(16.dp))
+
+    PrinterAssignmentCard(
+        title = "Customer Invoice Printer (A4)",
+        description = "Dedicated A4 printer for formal Commercial Invoices with payment remittance details.",
+        testButtonLabel = "Test Invoice Print",
+        testButtonIcon = Icons.AutoMirrored.Outlined.ReceiptLong,
+        isTestingPrinter = isTestingPrinter,
+        selectedPrinter = invPrinter,
+        printerOptions = printerOptions,
+        onTestPrint = onTestInvPrint,
+        onSelectedPrinter = onInvPrinterSelected,
+    )
+
+    Spacer(modifier = Modifier.height(16.dp))
+
+    PrinterAssignmentCard(
+        title = "Thermal Label Printer (Shipping & Item Labels)",
+        description = "Used for 4x6\" Postal Mailing Labels, 2x2 Coin / Item Flip Tags, and Storage Bin Barcodes.",
+        testButtonLabel = "Test Label Print",
+        testButtonIcon = Icons.Outlined.Print,
+        isTestingPrinter = isTestingPrinter,
+        selectedPrinter = lblPrinter,
+        printerOptions = printerOptions,
+        onTestPrint = onTestLblPrint,
+        onSelectedPrinter = onLblPrinterSelected,
+    )
+}
+
+@Composable
+private fun PrintTargetSelectionCard(
+    selectedTarget: PrintTarget,
+    capabilities: ClientCapabilities,
+    daemonPrinterCount: Int,
+    onSelectTarget: (PrintTarget) -> Unit,
+) {
+    val localSubtitle = if (capabilities.supportsAirPrint && !capabilities.supportsLocalPrinters) {
+        "AirPrint / Share Sheet on this device"
+    } else {
+        "Local OS printers (CUPS / Spooler) or PDF viewer on this device"
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+        shape = RoundedCornerShape(8.dp),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text("Print Target (Remote Service Mode)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = OmnixNavy)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                "Choose whether documents print on this device or spool directly to a printer attached to the BackOffice Host Service ($daemonPrinterCount host printer(s) available).",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().clickable { onSelectTarget(PrintTarget.LOCAL) },
+                ) {
+                    RadioButton(
+                        selected = selectedTarget == PrintTarget.LOCAL,
+                        onClick = { onSelectTarget(PrintTarget.LOCAL) },
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Column {
+                        Text("Local / This Device", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text(localSubtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().clickable { onSelectTarget(PrintTarget.DAEMON_HOST) },
+                ) {
+                    RadioButton(
+                        selected = selectedTarget == PrintTarget.DAEMON_HOST,
+                        onClick = { onSelectTarget(PrintTarget.DAEMON_HOST) },
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Column {
+                        Text("BackOffice Host Service", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            "Spool directly to printers attached to the machine running the BackOffice daemon",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }

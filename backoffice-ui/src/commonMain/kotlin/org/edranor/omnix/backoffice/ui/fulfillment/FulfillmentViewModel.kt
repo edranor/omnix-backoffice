@@ -42,6 +42,7 @@ import org.edranor.omnix.backoffice.storefront.domain.BackofficeInquiry
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeReservation
 import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
 import org.edranor.omnix.backoffice.platform.BackofficeCloseable
+import org.edranor.omnix.backoffice.platform.ClientCapabilities
 import org.edranor.omnix.backoffice.platform.PlatformDispatchers
 import org.edranor.omnix.backoffice.platform.PlatformTime
 import org.edranor.omnix.backoffice.util.BackofficeJson
@@ -53,6 +54,13 @@ class FulfillmentViewModel(
     private val documentPrinter: DocumentPrinter? = null,
     private val ioDispatcher: CoroutineDispatcher = PlatformDispatchers.io,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
+    val capabilities: ClientCapabilities = ClientCapabilities(
+        isRemoteEngine = false,
+        supportsLocalPrinters = documentPrinter != null,
+        supportsAirPrint = false,
+        supportsLocalOmnixDesktop = true,
+        supportsDirectFileSave = true,
+    ),
 ) : BackofficeCloseable {
 
     override fun close() {
@@ -74,6 +82,7 @@ class FulfillmentViewModel(
     internal val documentCoordinator = FulfillmentDocumentCoordinator(
         engine = engine,
         documentPrinter = documentPrinter,
+        capabilities = capabilities,
         json = json,
         scope = scope,
         uiState = _uiState,

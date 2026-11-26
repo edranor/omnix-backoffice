@@ -11,20 +11,24 @@ import org.edranor.omnix.backoffice.platform.BackupFileInfo
 import org.edranor.omnix.backoffice.platform.BackupHealthSummary
 import org.edranor.omnix.backoffice.platform.BackupRecoverySheetData
 import org.edranor.omnix.backoffice.platform.BackupStorageTopology
+import org.edranor.omnix.backoffice.platform.ClientCapabilities
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
+import org.edranor.omnix.backoffice.platform.PrintTarget
 import org.edranor.omnix.backoffice.platform.createBackupEncryptionConfig
 import org.edranor.omnix.backoffice.platform.generateBackupRecoveryPassphrase
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.expandUserHomePath
 import org.edranor.omnix.backoffice.platform.PlatformFiles
 import org.edranor.omnix.backoffice.platform.PlatformTime
+import org.edranor.omnix.backoffice.ui.printing.DocumentPrintRouter
 import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 
 internal class SettingsBackupVaultCoordinator(
     private val engine: BackofficeEngine,
     private val documentPrinter: DocumentPrinter?,
     private val backupController: DatabaseBackupController?,
+    private val capabilities: ClientCapabilities = ClientCapabilities(),
     private val scope: CoroutineScope,
     private val state: MutableStateFlow<BackupAndVaultState>,
     private val connectivityState: StateFlow<ConnectivitySettingsState>,
@@ -33,6 +37,11 @@ internal class SettingsBackupVaultCoordinator(
     private val executeLoadSettings: suspend (Boolean) -> Unit,
     private val onEnableStorefrontVaultRequested: suspend () -> Unit,
 ) {
+    private val printRouter = DocumentPrintRouter(
+        engine = engine,
+        documentPrinter = documentPrinter,
+        capabilities = capabilities,
+    )
     private val restoreCoordinator = SettingsBackupRestoreCoordinator(
         engine = engine,
         backupController = backupController,
@@ -202,13 +211,6 @@ internal class SettingsBackupVaultCoordinator(
         outputPath: String? = null,
         passphraseToPrint: String? = null,
     ) {
-        val printer = documentPrinter ?: run {
-            feedbackState.value = SettingsFeedbackState(
-                feedbackMessage = "PDF printer is unavailable in this environment.",
-                isError = true,
-            )
-            return
-        }
         scope.launch {
             val cfg = engine.loadBackupEncryptionConfig() ?: run {
                 feedbackState.value = SettingsFeedbackState(
@@ -225,22 +227,25 @@ internal class SettingsBackupVaultCoordinator(
                 createdDate = PlatformTime.currentLocalDateIso(),
                 recoveryPassphrase = passphraseToPrint?.trim()?.takeIf { it.isNotEmpty() },
             )
-            val ok = printer.generateEmergencyRecoverySheetPdf(
+            val outcome = printRouter.printRecoverySheet(
                 data = sheetData,
                 outputPath = outputPath,
+                printerName = printersAndTemplatesState.value.documentPrinter,
+                directPrint = false,
             )
             state.update { it.copy(isGeneratingRecoverySheet = false) }
             feedbackState.value = SettingsFeedbackState(
-                feedbackMessage = if (ok) {
-                    if (!outputPath.isNullOrBlank()) {
+                feedbackMessage = when {
+                    outcome.printerUnavailable -> "PDF printer is unavailable in this environment."
+                    outcome.ok && !outputPath.isNullOrBlank() ->
                         "Emergency Recovery Sheet saved to $outputPath (Key ID ${cfg.keyFingerprint})."
-                    } else {
+                    outcome.ok && outcome.target == PrintTarget.DAEMON_HOST ->
+                        "Emergency Recovery Sheet spooled on BackOffice Host Service (Key ID ${cfg.keyFingerprint})."
+                    outcome.ok ->
                         "Emergency Recovery Sheet generated (Key ID ${cfg.keyFingerprint})."
-                    }
-                } else {
-                    "Failed to generate Emergency Recovery Sheet PDF."
+                    else -> "Failed to generate Emergency Recovery Sheet PDF."
                 },
-                isError = !ok,
+                isError = !outcome.ok,
             )
         }
     }

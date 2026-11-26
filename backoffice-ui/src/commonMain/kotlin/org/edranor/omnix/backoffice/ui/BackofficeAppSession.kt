@@ -178,6 +178,7 @@ class BackofficeAppSession(
                     engine = engine,
                     documentPrinter = if (capabilities.supportsAnyLocalPrintTarget) documentPrinter else null,
                     ioDispatcher = ioDispatcher,
+                    capabilities = capabilities,
                 )
             } else null
 

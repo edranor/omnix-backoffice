@@ -21,6 +21,7 @@ import org.edranor.omnix.backoffice.platform.BackupFileInfo
 import org.edranor.omnix.backoffice.platform.BackupHealthSummary
 import org.edranor.omnix.backoffice.platform.BackupStorageTopology
 import org.edranor.omnix.backoffice.platform.BackupValidationResult
+import org.edranor.omnix.backoffice.platform.PrintTarget
 import org.edranor.omnix.backoffice.storefront.domain.PluginStateDto
 import org.edranor.omnix.backoffice.storefront.domain.VaultSnapshotStatusDto
 
@@ -120,6 +121,8 @@ data class PoliciesAndPluginsState(
 
 data class PrintersAndTemplatesState(
     val availablePrinters: List<String> = emptyList(),
+    val daemonPrinters: List<String> = emptyList(),
+    val printTarget: PrintTarget = PrintTarget.LOCAL,
     val supportsLocalPrinters: Boolean = false,
     val supportsAirPrint: Boolean = false,
     val documentPrinter: String = "SYSTEM_DEFAULT",

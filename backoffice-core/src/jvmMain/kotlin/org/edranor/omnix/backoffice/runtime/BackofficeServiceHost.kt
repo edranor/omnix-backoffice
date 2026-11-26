@@ -26,6 +26,8 @@ import org.edranor.omnix.backoffice.database.BackofficeDatabaseFactory
 import org.edranor.omnix.backoffice.database.ManagedBackofficeDatabase
 import org.edranor.omnix.backoffice.platform.BackofficeNotificationDispatcher
 import org.edranor.omnix.backoffice.platform.BackupStorageTopology
+import org.edranor.omnix.backoffice.platform.DocumentPrinter
+import org.edranor.omnix.backoffice.platform.PdfOrderSlipPrinter
 import org.edranor.omnix.backoffice.platform.SqliteDatabaseBackupManager
 import org.edranor.omnix.backoffice.server.BackofficeLocalApiServer
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
@@ -121,7 +123,10 @@ class BackofficeServiceHost private constructor(
                 }
             }
         }
-        fun start(config: BackofficeRuntimeConfig): BackofficeServiceHost {
+        fun start(
+            config: BackofficeRuntimeConfig,
+            documentPrinter: DocumentPrinter = PdfOrderSlipPrinter(),
+        ): BackofficeServiceHost {
             BackofficeLogger.installDefaultConsoleSinkIfUnset()
             val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -159,6 +164,7 @@ class BackofficeServiceHost private constructor(
                 apiClient = apiClient,
                 orchestrator = orchestrator,
                 backupController = backupManager,
+                documentPrinter = documentPrinter,
             )
 
             val localServer = BackofficeLocalApiServer(

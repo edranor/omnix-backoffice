@@ -83,6 +83,7 @@ object BackofficeSettingKeys {
     const val PRINTER_LABEL = "printer_label"
     const val PRINTER_INVOICE = "printer_invoice"
     const val PRINT_OUTPUT_MODE = "print_output_mode"
+    const val PRINT_TARGET = "print_target"
 
     // Shipping Label & Packing Slip Templates
     const val SHIPPING_LABEL_RETURN_ENABLED = "shipping_label_return_enabled"

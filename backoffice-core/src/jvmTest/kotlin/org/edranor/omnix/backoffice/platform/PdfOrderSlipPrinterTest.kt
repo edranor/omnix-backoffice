@@ -544,4 +544,119 @@ class PdfOrderSlipPrinterTest {
         assertTrue(sanitized.contains("Müller"), "Expected Latin-1 Müller preserved, got: $sanitized")
         assertTrue(!sanitized.contains("?"), "Transliteration must not produce '?' placeholders: $sanitized")
     }
+
+    @Test
+    fun testRenderAllDocumentTypesToPdfBytesAndPrintPdfBytes() = runBlocking {
+        val sampleOrder = OrderSlipData(
+            storeName = "Omnix Numismatics",
+            storeTagline = "Curated Collectibles",
+            sellerPostalAddress = "10 Downing St\nLondon",
+            reservationId = "res_bytes_001",
+            date = "2026-11-26",
+            sku = "COIN-BYTES-1",
+            specimenTitle = "1902 Edward VII Crown",
+            agreedPrice = 95.0,
+            postageAmount = 4.5,
+            currency = "GBP",
+            buyerName = "Ada Lovelace",
+            buyerPostalAddress = "12 St James Sq\nLondon\nSW1Y 4LB",
+            holdExpiresAt = "2026-12-03",
+            orderRef = "ORD-2026-BYTES",
+            invoiceNumber = "INV-ORD-2026-BYTES",
+            lineItems = listOf(
+                OrderSlipLineItem(
+                    sku = "COIN-BYTES-1",
+                    title = "1902 Edward VII Crown",
+                    price = 95.0,
+                    storageLocation = "Tray A-1",
+                ),
+            ),
+        )
+
+        val slipBytes = requireNotNull(printer.renderOrderSlipPdfBytes(sampleOrder))
+        Loader.loadPDF(slipBytes).use { doc ->
+            assertEquals(1, doc.numberOfPages)
+            assertTrue(PDFTextStripper().getText(doc).contains("ORD-2026-BYTES"))
+        }
+
+        val invoiceBytes = requireNotNull(printer.renderInvoicePdfBytes(sampleOrder))
+        Loader.loadPDF(invoiceBytes).use { doc ->
+            assertEquals(1, doc.numberOfPages)
+            val text = PDFTextStripper().getText(doc)
+            assertTrue(text.contains("INVOICE", ignoreCase = true))
+            assertTrue(text.contains("INV-ORD-2026-BYTES"))
+        }
+
+        val pickBytes = requireNotNull(printer.renderPickingListPdfBytes(sampleOrder))
+        Loader.loadPDF(pickBytes).use { doc ->
+            assertEquals(1, doc.numberOfPages)
+            assertTrue(PDFTextStripper().getText(doc).contains("Tray A-1"))
+        }
+
+        val batchBytes = requireNotNull(printer.renderBatchPickingListPdfBytes(listOf(sampleOrder)))
+        Loader.loadPDF(batchBytes).use { doc ->
+            assertEquals(1, doc.numberOfPages)
+            assertTrue(PDFTextStripper().getText(doc).contains("COIN-BYTES-1"))
+        }
+        assertEquals(null, printer.renderBatchPickingListPdfBytes(emptyList()))
+
+        val labelBytes = requireNotNull(printer.renderShippingLabelPdfBytes(sampleOrder))
+        Loader.loadPDF(labelBytes).use { doc ->
+            assertEquals(1, doc.numberOfPages)
+            val box = doc.getPage(0).mediaBox
+            assertEquals(288f, box.width, 0.5f)
+            assertEquals(432f, box.height, 0.5f)
+            assertTrue(PDFTextStripper().getText(doc).contains("Ada Lovelace"))
+        }
+
+        val recoveryBytes = requireNotNull(
+            printer.renderRecoverySheetPdfBytes(
+                BackupRecoverySheetData(
+                    storeName = "Omnix Numismatics",
+                    storefrontUrl = "https://shop.example.test",
+                    keyFingerprint = "KEY-9988",
+                    createdDate = "2026-11-26",
+                    recoveryPassphrase = "alpha-beta-gamma-delta",
+                ),
+            ),
+        )
+        Loader.loadPDF(recoveryBytes).use { doc ->
+            assertEquals(1, doc.numberOfPages)
+            val text = PDFTextStripper().getText(doc)
+            assertTrue(text.contains("KEY-9988"))
+            assertTrue(text.contains("alpha-beta-gamma-delta"))
+        }
+
+        val testPageBytes = requireNotNull(printer.renderTestPagePdfBytes("Brother_QL_800", labelMode = true))
+        Loader.loadPDF(testPageBytes).use { doc ->
+            assertEquals(1, doc.numberOfPages)
+            assertTrue(PDFTextStripper().getText(doc).contains("Brother_QL_800"))
+        }
+
+        val savedOk = printer.printPdfBytes(
+            pdfBytes = slipBytes,
+            printerName = null,
+            directPrint = false,
+            outputPath = tempFile.absolutePath,
+            jobName = "slip_bytes_test",
+        )
+        assertTrue(savedOk)
+        assertTrue(tempFile.readBytes().contentEquals(slipBytes))
+    }
+
+    @Test
+    fun testSpoolPdfBytesRejectsEmptyPayloadVirtualTargetsAndMissingPrinterWithoutViewerFallback() = runBlocking {
+        assertEquals(false, printer.printPdfBytes(ByteArray(0)))
+        assertEquals(false, printer.spoolPdfBytes(ByteArray(0), printerName = "SYSTEM_DEFAULT"))
+
+        val validPdf = requireNotNull(printer.renderTestPagePdfBytes("Test", labelMode = false))
+        assertEquals(false, printer.spoolPdfBytes(validPdf, printerName = "PDF_VIEWER"))
+        assertTrue(printer.lastErrorMessage.orEmpty().contains("client-only", ignoreCase = true))
+
+        assertEquals(false, printer.spoolPdfBytes(validPdf, printerName = "AIRPRINT"))
+        assertTrue(printer.lastErrorMessage.orEmpty().contains("client-only", ignoreCase = true))
+
+        assertEquals(false, printer.spoolPdfBytes(validPdf, printerName = "NonExistent_Omnix_Printer_XYZ_999"))
+        assertTrue(printer.lastErrorMessage.orEmpty().contains("not found", ignoreCase = true))
+    }
 }

@@ -23,6 +23,7 @@ import org.edranor.omnix.backoffice.export.ShopExportOptions
 import org.edranor.omnix.backoffice.export.ShopExportResult
 import org.edranor.omnix.backoffice.platform.BackupEncryptionConfig
 import org.edranor.omnix.backoffice.platform.BackupHealthSummary
+import org.edranor.omnix.backoffice.platform.BackupRecoverySheetData
 import org.edranor.omnix.backoffice.storefront.data.SaveReservationParams
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 import org.edranor.omnix.backoffice.warehouse.WarehouseValidationFix
@@ -390,12 +391,48 @@ interface SettingsAndBackupPort {
     suspend fun computeDetailedBackupHealth(): BackupHealthSummary
 }
 
+interface PrintingPort {
+    suspend fun renderOrderSlipPdfBytes(orderData: OrderSlipData): Result<ByteArray> =
+        Result.failure(UnsupportedOperationException("PDF rendering is not configured on this engine."))
+
+    suspend fun renderShippingLabelPdfBytes(orderData: OrderSlipData): Result<ByteArray> =
+        Result.failure(UnsupportedOperationException("PDF rendering is not configured on this engine."))
+
+    suspend fun renderPickingListPdfBytes(orderData: OrderSlipData): Result<ByteArray> =
+        Result.failure(UnsupportedOperationException("PDF rendering is not configured on this engine."))
+
+    suspend fun renderBatchPickingListPdfBytes(orders: List<OrderSlipData>): Result<ByteArray> =
+        Result.failure(UnsupportedOperationException("PDF rendering is not configured on this engine."))
+
+    suspend fun renderInvoicePdfBytes(orderData: OrderSlipData): Result<ByteArray> =
+        Result.failure(UnsupportedOperationException("PDF rendering is not configured on this engine."))
+
+    suspend fun renderRecoverySheetPdfBytes(data: BackupRecoverySheetData): Result<ByteArray> =
+        Result.failure(UnsupportedOperationException("PDF rendering is not configured on this engine."))
+
+    suspend fun renderTestPagePdfBytes(
+        printerName: String? = null,
+        labelMode: Boolean = false,
+    ): Result<ByteArray> =
+        Result.failure(UnsupportedOperationException("PDF rendering is not configured on this engine."))
+
+    suspend fun getDaemonPrinters(): List<String> = emptyList()
+
+    suspend fun printPdfOnDaemon(
+        pdfBytes: ByteArray,
+        printerName: String? = null,
+        jobName: String = "omnix_document",
+    ): Result<Boolean> =
+        Result.failure(UnsupportedOperationException("Daemon host print spooling is not configured on this engine."))
+}
+
 interface BackofficeEngine :
     SyncStatusPort,
     ListingCatalogPort,
     FulfillmentPort,
     CustomerOrderPort,
-    SettingsAndBackupPort
+    SettingsAndBackupPort,
+    PrintingPort
 
 suspend fun BackofficeEngine.updateStorefrontConfigSnapshot(
     transform: (StorefrontConfigPayload) -> StorefrontConfigPayload,

@@ -797,4 +797,135 @@ class RemoteBackofficeEngineIntegrationTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `RemoteBackofficeEngine round-trips PDF byte rendering and daemon host spooling over live RPC`() = runTest {
+        val tempDir = Files.createTempDirectory("omnix-remote-printing-rpc-test").toFile()
+        val daemonPort = ServerSocket(0).use { it.localPort }
+        val apiToken = "omnix_daemon_print_rpc_token"
+        val realRenderer = org.edranor.omnix.backoffice.platform.PdfOrderSlipPrinter()
+        val spooledJobs = mutableListOf<Triple<String?, String, Int>>()
+        var lastSpooledBytes: ByteArray? = null
+        val hostPrinter = object : org.edranor.omnix.backoffice.platform.DocumentPrinter by realRenderer {
+            override suspend fun getAvailablePrinters(): List<String> = listOf("Brother_QL_800", "HP_LaserJet_M404")
+            override suspend fun spoolPdfBytes(pdfBytes: ByteArray, printerName: String?, jobName: String): Boolean {
+                spooledJobs += Triple(printerName, jobName, pdfBytes.size)
+                lastSpooledBytes = pdfBytes
+                return true
+            }
+        }
+
+        val host = BackofficeServiceHost.start(
+            config = BackofficeRuntimeConfig(
+                dbFile = File(tempDir, "backoffice.db"),
+                apiHost = "127.0.0.1",
+                apiPort = daemonPort,
+                apiToken = apiToken,
+                headless = true,
+                enableStartupAutoBackup = false,
+                enableSyncLoop = false,
+                registerShutdownHook = false,
+                failOnApiPortConflict = true,
+            ),
+            documentPrinter = hostPrinter,
+        )
+        val remoteEngine = RemoteBackofficeEngine(
+            baseUrl = "http://127.0.0.1:$daemonPort",
+            token = apiToken,
+            startStatePolling = false,
+        )
+        try {
+            assertEquals(listOf("Brother_QL_800", "HP_LaserJet_M404"), remoteEngine.getDaemonPrinters())
+
+            val order = org.edranor.omnix.backoffice.storefront.domain.OrderSlipData(
+                storeName = "RPC Coin House",
+                reservationId = "res_rpc_01",
+                date = "2026-11-26",
+                sku = "RPC-SKU-1",
+                specimenTitle = "1935 George V Crown",
+                agreedPrice = 60.0,
+                postageAmount = 3.5,
+                currency = "GBP",
+                buyerName = "Grace Hopper",
+                buyerPostalAddress = "1 Compiler Way\nLondon\nEC1A 1BB",
+                holdExpiresAt = "2026-12-05",
+                orderRef = "ORD-RPC-01",
+                invoiceNumber = "INV-RPC-01",
+                lineItems = listOf(
+                    org.edranor.omnix.backoffice.storefront.domain.OrderSlipLineItem(
+                        sku = "RPC-SKU-1",
+                        title = "1935 George V Crown",
+                        price = 60.0,
+                        storageLocation = "Drawer B-4",
+                    ),
+                ),
+            )
+
+            val slipBytes = remoteEngine.renderOrderSlipPdfBytes(order).getOrThrow()
+            org.apache.pdfbox.Loader.loadPDF(slipBytes).use { doc ->
+                assertEquals(1, doc.numberOfPages)
+                assertTrue(org.apache.pdfbox.text.PDFTextStripper().getText(doc).contains("ORD-RPC-01"))
+            }
+
+            val labelBytes = remoteEngine.renderShippingLabelPdfBytes(order).getOrThrow()
+            org.apache.pdfbox.Loader.loadPDF(labelBytes).use { doc ->
+                assertEquals(1, doc.numberOfPages)
+                assertTrue(org.apache.pdfbox.text.PDFTextStripper().getText(doc).contains("Grace Hopper"))
+            }
+
+            val pickBytes = remoteEngine.renderPickingListPdfBytes(order).getOrThrow()
+            org.apache.pdfbox.Loader.loadPDF(pickBytes).use { doc ->
+                assertEquals(1, doc.numberOfPages)
+                assertTrue(org.apache.pdfbox.text.PDFTextStripper().getText(doc).contains("Drawer B-4"))
+            }
+
+            val batchPickBytes = remoteEngine.renderBatchPickingListPdfBytes(listOf(order)).getOrThrow()
+            org.apache.pdfbox.Loader.loadPDF(batchPickBytes).use { doc ->
+                assertEquals(1, doc.numberOfPages)
+            }
+            assertTrue(remoteEngine.renderBatchPickingListPdfBytes(emptyList()).isFailure)
+
+            val invoiceBytes = remoteEngine.renderInvoicePdfBytes(order).getOrThrow()
+            org.apache.pdfbox.Loader.loadPDF(invoiceBytes).use { doc ->
+                assertEquals(1, doc.numberOfPages)
+                assertTrue(org.apache.pdfbox.text.PDFTextStripper().getText(doc).contains("INV-RPC-01"))
+            }
+
+            val recoveryBytes = remoteEngine.renderRecoverySheetPdfBytes(
+                org.edranor.omnix.backoffice.platform.BackupRecoverySheetData(
+                    storeName = "RPC Coin House",
+                    storefrontUrl = "https://rpc.example.test",
+                    keyFingerprint = "RPC-KEY-42",
+                    createdDate = "2026-11-26",
+                    recoveryPassphrase = "solar-lunar-stellar-comet",
+                ),
+            ).getOrThrow()
+            org.apache.pdfbox.Loader.loadPDF(recoveryBytes).use { doc ->
+                assertEquals(1, doc.numberOfPages)
+                val text = org.apache.pdfbox.text.PDFTextStripper().getText(doc)
+                assertTrue(text.contains("RPC-KEY-42"))
+                assertTrue(text.contains("solar-lunar-stellar-comet"))
+            }
+
+            val testPageBytes = remoteEngine.renderTestPagePdfBytes("Brother_QL_800", labelMode = true).getOrThrow()
+            assertTrue(testPageBytes.isNotEmpty())
+
+            val spooled = remoteEngine.printPdfOnDaemon(
+                pdfBytes = labelBytes,
+                printerName = "Brother_QL_800",
+                jobName = "omnix_shipping_label_ORD-RPC-01",
+            ).getOrThrow()
+            assertTrue(spooled)
+            assertEquals(1, spooledJobs.size)
+            assertEquals("Brother_QL_800", spooledJobs.single().first)
+            assertEquals("omnix_shipping_label_ORD-RPC-01", spooledJobs.single().second)
+            assertContentEquals(labelBytes, lastSpooledBytes)
+
+            assertTrue(remoteEngine.printPdfOnDaemon(ByteArray(0), "Brother_QL_800").isFailure)
+        } finally {
+            remoteEngine.close()
+            host.close()
+            tempDir.deleteRecursively()
+        }
+    }
 }

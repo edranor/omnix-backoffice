@@ -50,6 +50,7 @@ data class BackupHealthSummary(
     val isExternalTargetDisconnected: Boolean = false,
 )
 
+@Serializable
 data class BackupRecoverySheetData(
     val storeName: String,
     val storefrontUrl: String,

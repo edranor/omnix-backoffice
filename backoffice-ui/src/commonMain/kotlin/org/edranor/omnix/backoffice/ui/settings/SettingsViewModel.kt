@@ -34,6 +34,7 @@ import org.edranor.omnix.backoffice.platform.ClientCapabilities
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
 import org.edranor.omnix.backoffice.platform.PlatformDispatchers
+import org.edranor.omnix.backoffice.platform.PrintTarget
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import org.edranor.omnix.backoffice.storefront.data.MerchantDefaults
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
@@ -83,6 +84,7 @@ class SettingsViewModel(
     internal val templatesAndPrintCoordinator = SettingsTemplatesAndPrintCoordinator(
         engine = engine,
         documentPrinter = documentPrinter,
+        capabilities = capabilities,
         scope = scope,
         state = _printersAndTemplatesState,
         connectivityState = connectivityState,
@@ -127,6 +129,7 @@ class SettingsViewModel(
         engine = engine,
         documentPrinter = documentPrinter,
         backupController = backupController,
+        capabilities = capabilities,
         scope = scope,
         state = _backupVaultState,
         connectivityState = connectivityState,
@@ -317,6 +320,18 @@ class SettingsViewModel(
         } else {
             emptyList()
         }
+        val daemonPrinters = if (capabilities.isRemoteEngine) {
+            runCatchingNonFatal("SettingsViewModel", "Query daemon host printers", emptyList()) {
+                engine.getDaemonPrinters()
+            }.filter { it.isNotBlank() }.distinct()
+        } else {
+            emptyList()
+        }
+        val savedPrintTarget = PrintTarget.resolveEffective(
+            savedSetting = engine.getSetting(BackofficeSettingKeys.PRINT_TARGET),
+            isRemoteEngine = capabilities.isRemoteEngine,
+            daemonPrinters = daemonPrinters,
+        )
         val savedDocPrinter = engine.getSetting(BackofficeSettingKeys.PRINTER_DOCUMENT) ?: "SYSTEM_DEFAULT"
         val savedLabelPrinter = engine.getSetting(BackofficeSettingKeys.PRINTER_LABEL) ?: "SYSTEM_DEFAULT"
         val savedOutputMode = engine.getSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE) ?: "VIEWER"
@@ -363,6 +378,8 @@ class SettingsViewModel(
         _printersAndTemplatesState.update {
             it.copy(
                 availablePrinters = detectedPrinters,
+                daemonPrinters = daemonPrinters,
+                printTarget = savedPrintTarget,
                 supportsLocalPrinters = capabilities.supportsLocalPrinters,
                 supportsAirPrint = capabilities.supportsAirPrint,
                 documentPrinter = savedDocPrinter,
@@ -494,15 +511,20 @@ class SettingsViewModel(
         labelPrinter: String,
         invoicePrinter: String = "SYSTEM_DEFAULT",
         outputMode: String,
-    ) = templatesAndPrintCoordinator.savePrinterSettings(documentPrinter, labelPrinter, invoicePrinter, outputMode)
+        printTarget: PrintTarget = _printersAndTemplatesState.value.printTarget,
+    ) = templatesAndPrintCoordinator.savePrinterSettings(documentPrinter, labelPrinter, invoicePrinter, outputMode, printTarget)
 
     fun saveInvoiceSettings(params: SaveInvoiceSettingsParams) =
         templatesAndPrintCoordinator.saveInvoiceSettings(params)
 
-    fun testPrintInvoice() = templatesAndPrintCoordinator.testPrintInvoice()
+    fun testPrintInvoice(printTargetOverride: PrintTarget? = null) =
+        templatesAndPrintCoordinator.testPrintInvoice(printTargetOverride)
 
-    fun testPrint(printerName: String, isLabel: Boolean) =
-        templatesAndPrintCoordinator.testPrint(printerName, isLabel)
+    fun testPrint(
+        printerName: String,
+        isLabel: Boolean,
+        printTargetOverride: PrintTarget? = null,
+    ) = templatesAndPrintCoordinator.testPrint(printerName, isLabel, printTargetOverride)
 
     fun saveTemplateSettings(
         params: SaveTemplateSettingsParams,

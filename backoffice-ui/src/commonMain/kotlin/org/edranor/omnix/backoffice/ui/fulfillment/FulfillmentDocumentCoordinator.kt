@@ -7,7 +7,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import org.edranor.omnix.backoffice.platform.ClientCapabilities
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
+import org.edranor.omnix.backoffice.platform.PrintTarget
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeInquiry
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeReservation
@@ -15,16 +17,29 @@ import org.edranor.omnix.backoffice.storefront.domain.OrderSlipData
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipLineItem
 import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontOrderRequest
 import org.edranor.omnix.backoffice.storefront.domain.toDerivedDescription
+import org.edranor.omnix.backoffice.ui.printing.DocumentPrintRouter
 
 internal class FulfillmentDocumentCoordinator(
     private val engine: BackofficeEngine,
     private val documentPrinter: DocumentPrinter?,
+    private val capabilities: ClientCapabilities = ClientCapabilities(
+        isRemoteEngine = false,
+        supportsLocalPrinters = documentPrinter != null,
+        supportsAirPrint = false,
+        supportsLocalOmnixDesktop = true,
+        supportsDirectFileSave = true,
+    ),
     private val json: Json,
     private val scope: CoroutineScope,
     private val uiState: MutableStateFlow<FulfillmentUiState>,
     private val getRelatedOrderReservations: suspend (BackofficeReservation) -> List<BackofficeReservation>,
     private val loadData: () -> Unit,
 ) {
+    private val printRouter = DocumentPrintRouter(
+        engine = engine,
+        documentPrinter = documentPrinter,
+        capabilities = capabilities,
+    )
     private suspend fun batchLoadWarehouseItems(
         reservations: List<BackofficeReservation>,
     ): Map<String, org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary> {
@@ -69,23 +84,20 @@ internal class FulfillmentDocumentCoordinator(
                 deliveryMethod = deliveryMethod,
             )
 
-            if (documentPrinter != null) {
-                val docPrinterSetting = engine.getSetting(BackofficeSettingKeys.PRINTER_DOCUMENT)
-                val isDirect = engine.getSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE)?.uppercase() == "DIRECT"
-                val ok = documentPrinter.printDocumentPdf(orderData, docPrinterSetting, isDirect)
-                if (ok) {
-                    val msg = if (isDirect && !docPrinterSetting.isNullOrBlank() && docPrinterSetting != "PDF_VIEWER") {
-                        "Order slip sent to printer '$docPrinterSetting'."
-                    } else {
-                        "Order slip PDF generated & opened successfully."
-                    }
-                    uiState.update { it.copy(feedbackMessage = msg) }
-                } else {
-                    uiState.update { it.copy(feedbackMessage = "Could not print or open order slip PDF.") }
-                }
-            } else {
-                uiState.update { it.copy(feedbackMessage = "Document printer not configured on this platform.") }
+            val docPrinterSetting = engine.getSetting(BackofficeSettingKeys.PRINTER_DOCUMENT)
+            val isDirect = engine.getSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE)?.uppercase() == "DIRECT"
+            val outcome = printRouter.printOrderSlip(orderData, docPrinterSetting, isDirect)
+            val msg = when {
+                outcome.printerUnavailable -> "Document printer not configured on this platform."
+                outcome.ok && outcome.target == PrintTarget.DAEMON_HOST ->
+                    "Order slip spooled on BackOffice Host Service."
+                outcome.ok && isDirect && !docPrinterSetting.isNullOrBlank() && docPrinterSetting != "PDF_VIEWER" ->
+                    "Order slip sent to printer '$docPrinterSetting'."
+                outcome.ok ->
+                    "Order slip PDF generated & opened successfully."
+                else -> "Could not print or open order slip PDF."
             }
+            uiState.update { it.copy(feedbackMessage = msg) }
         }
     }
 
@@ -157,14 +169,10 @@ internal class FulfillmentDocumentCoordinator(
 
             var printedOk = true
             if (openPdf) {
-                if (documentPrinter != null) {
-                    val invoicePrinterSetting = engine.getSetting(BackofficeSettingKeys.PRINTER_INVOICE).takeIf { !it.isNullOrBlank() && it != "SYSTEM_DEFAULT" }
-                        ?: engine.getSetting(BackofficeSettingKeys.PRINTER_DOCUMENT)
-                    val isDirect = engine.getSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE)?.uppercase() == "DIRECT"
-                    printedOk = documentPrinter.printInvoicePdf(invoiceOrderData, invoicePrinterSetting, isDirect)
-                } else {
-                    printedOk = false
-                }
+                val invoicePrinterSetting = engine.getSetting(BackofficeSettingKeys.PRINTER_INVOICE).takeIf { !it.isNullOrBlank() && it != "SYSTEM_DEFAULT" }
+                    ?: engine.getSetting(BackofficeSettingKeys.PRINTER_DOCUMENT)
+                val isDirect = engine.getSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE)?.uppercase() == "DIRECT"
+                printedOk = printRouter.printInvoice(invoiceOrderData, invoicePrinterSetting, isDirect).ok
             }
 
             var emailNotified = false
@@ -257,23 +265,20 @@ internal class FulfillmentDocumentCoordinator(
                 deliveryMethod = deliveryMethod,
             )
 
-            if (documentPrinter != null) {
-                val docPrinterSetting = engine.getSetting(BackofficeSettingKeys.PRINTER_DOCUMENT)
-                val isDirect = engine.getSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE)?.uppercase() == "DIRECT"
-                val ok = documentPrinter.printPickingListPdf(orderData, docPrinterSetting, isDirect)
-                if (ok) {
-                    val msg = if (isDirect && !docPrinterSetting.isNullOrBlank() && docPrinterSetting != "PDF_VIEWER") {
-                        "Picking list for '$orderRef' sent to printer '$docPrinterSetting'."
-                    } else {
-                        "Picking list PDF generated & opened for order '$orderRef'."
-                    }
-                    uiState.update { it.copy(feedbackMessage = msg) }
-                } else {
-                    uiState.update { it.copy(feedbackMessage = "Could not print or open picking list PDF.") }
-                }
-            } else {
-                uiState.update { it.copy(feedbackMessage = "Document printer not configured on this platform.") }
+            val docPrinterSetting = engine.getSetting(BackofficeSettingKeys.PRINTER_DOCUMENT)
+            val isDirect = engine.getSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE)?.uppercase() == "DIRECT"
+            val outcome = printRouter.printPickingList(orderData, docPrinterSetting, isDirect)
+            val msg = when {
+                outcome.printerUnavailable -> "Document printer not configured on this platform."
+                outcome.ok && outcome.target == PrintTarget.DAEMON_HOST ->
+                    "Picking list for '$orderRef' spooled on BackOffice Host Service."
+                outcome.ok && isDirect && !docPrinterSetting.isNullOrBlank() && docPrinterSetting != "PDF_VIEWER" ->
+                    "Picking list for '$orderRef' sent to printer '$docPrinterSetting'."
+                outcome.ok ->
+                    "Picking list PDF generated & opened for order '$orderRef'."
+                else -> "Could not print or open picking list PDF."
             }
+            uiState.update { it.copy(feedbackMessage = msg) }
         }
     }
 
@@ -316,23 +321,20 @@ internal class FulfillmentDocumentCoordinator(
             }
 
             val totalItems = ordersData.sumOf { it.effectiveLineItems.size }
-            if (documentPrinter != null) {
-                val docPrinterSetting = engine.getSetting(BackofficeSettingKeys.PRINTER_DOCUMENT)
-                val isDirect = engine.getSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE)?.uppercase() == "DIRECT"
-                val ok = documentPrinter.printBatchPickingListPdf(ordersData, docPrinterSetting, isDirect)
-                if (ok) {
-                    val msg = if (isDirect && !docPrinterSetting.isNullOrBlank() && docPrinterSetting != "PDF_VIEWER") {
-                        "Batch picking list for ${ordersData.size} orders ($totalItems items) sent to printer '$docPrinterSetting'."
-                    } else {
-                        "Batch picking list PDF generated & opened for ${ordersData.size} orders ($totalItems items)."
-                    }
-                    uiState.update { it.copy(feedbackMessage = msg) }
-                } else {
-                    uiState.update { it.copy(feedbackMessage = "Could not print or open batch picking list PDF.") }
-                }
-            } else {
-                uiState.update { it.copy(feedbackMessage = "Document printer not configured on this platform.") }
+            val docPrinterSetting = engine.getSetting(BackofficeSettingKeys.PRINTER_DOCUMENT)
+            val isDirect = engine.getSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE)?.uppercase() == "DIRECT"
+            val outcome = printRouter.printBatchPickingList(ordersData, docPrinterSetting, isDirect)
+            val msg = when {
+                outcome.printerUnavailable -> "Document printer not configured on this platform."
+                outcome.ok && outcome.target == PrintTarget.DAEMON_HOST ->
+                    "Batch picking list for ${ordersData.size} orders ($totalItems items) spooled on BackOffice Host Service."
+                outcome.ok && isDirect && !docPrinterSetting.isNullOrBlank() && docPrinterSetting != "PDF_VIEWER" ->
+                    "Batch picking list for ${ordersData.size} orders ($totalItems items) sent to printer '$docPrinterSetting'."
+                outcome.ok ->
+                    "Batch picking list PDF generated & opened for ${ordersData.size} orders ($totalItems items)."
+                else -> "Could not print or open batch picking list PDF."
             }
+            uiState.update { it.copy(feedbackMessage = msg) }
         }
     }
 
@@ -366,23 +368,20 @@ internal class FulfillmentDocumentCoordinator(
                 deliveryMethod = deliveryMethod,
             )
 
-            if (documentPrinter != null) {
-                val labelPrinterSetting = engine.getSetting(BackofficeSettingKeys.PRINTER_LABEL)
-                val isDirect = engine.getSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE)?.uppercase() == "DIRECT"
-                val ok = documentPrinter.printShippingLabel(orderData, labelPrinterSetting, isDirect)
-                if (ok) {
-                    val msg = if (isDirect && !labelPrinterSetting.isNullOrBlank() && labelPrinterSetting != "PDF_VIEWER") {
-                        "Shipping label sent to printer '$labelPrinterSetting'."
-                    } else {
-                        "Shipping label PDF generated & opened successfully."
-                    }
-                    uiState.update { it.copy(feedbackMessage = msg) }
-                } else {
-                    uiState.update { it.copy(feedbackMessage = "Could not print or open shipping label PDF.") }
-                }
-            } else {
-                uiState.update { it.copy(feedbackMessage = "Label printer not configured on this platform.") }
+            val labelPrinterSetting = engine.getSetting(BackofficeSettingKeys.PRINTER_LABEL)
+            val isDirect = engine.getSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE)?.uppercase() == "DIRECT"
+            val outcome = printRouter.printShippingLabel(orderData, labelPrinterSetting, isDirect)
+            val msg = when {
+                outcome.printerUnavailable -> "Label printer not configured on this platform."
+                outcome.ok && outcome.target == PrintTarget.DAEMON_HOST ->
+                    "Shipping label spooled on BackOffice Host Service."
+                outcome.ok && isDirect && !labelPrinterSetting.isNullOrBlank() && labelPrinterSetting != "PDF_VIEWER" ->
+                    "Shipping label sent to printer '$labelPrinterSetting'."
+                outcome.ok ->
+                    "Shipping label PDF generated & opened successfully."
+                else -> "Could not print or open shipping label PDF."
             }
+            uiState.update { it.copy(feedbackMessage = msg) }
         }
     }
 

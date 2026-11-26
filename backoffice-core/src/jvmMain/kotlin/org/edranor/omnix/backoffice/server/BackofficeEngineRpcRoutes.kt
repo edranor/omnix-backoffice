@@ -156,6 +156,8 @@ private suspend fun dispatchEngineRpc(
     if (r2 !== UnhandledRpc) return r2 as JsonElement
     val r3 = dispatchSettingsAndBackupRpc(engine, json, method, p)
     if (r3 !== UnhandledRpc) return r3 as JsonElement
+    val r4 = dispatchPrintingRpc(engine, json, method, p)
+    if (r4 !== UnhandledRpc) return r4 as JsonElement
     throw UnknownEngineRpcMethodException(method)
 }
 
@@ -430,5 +432,44 @@ private suspend fun dispatchSettingsAndBackupRpc(
     "recordExternalEncryptedBackupEpochMs" -> { engine.recordExternalEncryptedBackupEpochMs(p.reqLong("epochMs")); JsonNull }
     "computeCurrentBackupHealth" -> engine.computeCurrentBackupHealth()?.let { json.encodeToJsonElement(it) } ?: JsonNull
     "computeDetailedBackupHealth" -> json.encodeToJsonElement(engine.computeDetailedBackupHealth())
+    else -> UnhandledRpc
+}
+
+@OptIn(ExperimentalEncodingApi::class)
+private suspend fun dispatchPrintingRpc(
+    engine: BackofficeEngine,
+    json: Json,
+    method: String,
+    p: JsonObject,
+): Any = when (method) {
+    "renderOrderSlipPdfBytes" -> JsonPrimitive(
+        Base64.encode(engine.renderOrderSlipPdfBytes(p.reqObj(json, "orderData")).getOrThrow()),
+    )
+    "renderShippingLabelPdfBytes" -> JsonPrimitive(
+        Base64.encode(engine.renderShippingLabelPdfBytes(p.reqObj(json, "orderData")).getOrThrow()),
+    )
+    "renderPickingListPdfBytes" -> JsonPrimitive(
+        Base64.encode(engine.renderPickingListPdfBytes(p.reqObj(json, "orderData")).getOrThrow()),
+    )
+    "renderBatchPickingListPdfBytes" -> JsonPrimitive(
+        Base64.encode(engine.renderBatchPickingListPdfBytes(p.reqObj(json, "orders")).getOrThrow()),
+    )
+    "renderInvoicePdfBytes" -> JsonPrimitive(
+        Base64.encode(engine.renderInvoicePdfBytes(p.reqObj(json, "orderData")).getOrThrow()),
+    )
+    "renderRecoverySheetPdfBytes" -> JsonPrimitive(
+        Base64.encode(engine.renderRecoverySheetPdfBytes(p.reqObj(json, "data")).getOrThrow()),
+    )
+    "renderTestPagePdfBytes" -> JsonPrimitive(
+        Base64.encode(engine.renderTestPagePdfBytes(p.optStr("printerName"), p.optBool("labelMode")).getOrThrow()),
+    )
+    "getDaemonPrinters" -> json.encodeToJsonElement(engine.getDaemonPrinters())
+    "printPdfOnDaemon" -> JsonPrimitive(
+        engine.printPdfOnDaemon(
+            pdfBytes = Base64.decode(p.reqStr("pdfBase64")),
+            printerName = p.optStr("printerName"),
+            jobName = p.optStr("jobName") ?: "omnix_document",
+        ).getOrThrow(),
+    )
     else -> UnhandledRpc
 }

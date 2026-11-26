@@ -27,7 +27,9 @@ import org.edranor.omnix.backoffice.export.ShopExportResult
 import org.edranor.omnix.backoffice.platform.BackofficeCloseable
 import org.edranor.omnix.backoffice.platform.BackupEncryptionConfig
 import org.edranor.omnix.backoffice.platform.BackupHealthSummary
+import org.edranor.omnix.backoffice.platform.BackupRecoverySheetData
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
+import org.edranor.omnix.backoffice.platform.DocumentPrinter
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.SaveReservationParams
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
@@ -50,6 +52,7 @@ class LocalBackofficeEngine(
     private val backupController: DatabaseBackupController? = null,
     private val json: Json = BackofficeJson.Default,
     private val omnixDesktopApiClient: OmnixDesktopApiClient = OmnixDesktopApiClient(),
+    private val documentPrinter: DocumentPrinter? = null,
 ) : BackofficeEngine, BackofficeCloseable {
 
     override fun close() {
@@ -657,4 +660,75 @@ class LocalBackofficeEngine(
 
     override suspend fun computeDetailedBackupHealth(): BackupHealthSummary =
         computeCurrentBackupHealth(repository, backupController)
+
+    // --- PrintingPort ---
+    private inline fun renderWithBackend(
+        operation: String,
+        render: (DocumentPrinter) -> ByteArray?,
+    ): Result<ByteArray> {
+        val backend = documentPrinter
+            ?: return Result.failure(IllegalStateException("PDF renderer is not configured on this BackOffice host."))
+        return try {
+            val bytes = render(backend)
+            if (bytes != null && bytes.isNotEmpty()) {
+                Result.success(bytes)
+            } else {
+                Result.failure(IllegalStateException("$operation produced an empty PDF payload."))
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun renderOrderSlipPdfBytes(orderData: OrderSlipData): Result<ByteArray> =
+        renderWithBackend("renderOrderSlipPdfBytes") { it.renderOrderSlipPdfBytes(orderData) }
+
+    override suspend fun renderShippingLabelPdfBytes(orderData: OrderSlipData): Result<ByteArray> =
+        renderWithBackend("renderShippingLabelPdfBytes") { it.renderShippingLabelPdfBytes(orderData) }
+
+    override suspend fun renderPickingListPdfBytes(orderData: OrderSlipData): Result<ByteArray> =
+        renderWithBackend("renderPickingListPdfBytes") { it.renderPickingListPdfBytes(orderData) }
+
+    override suspend fun renderBatchPickingListPdfBytes(orders: List<OrderSlipData>): Result<ByteArray> {
+        if (orders.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Cannot render batch picking list for an empty order list."))
+        }
+        return renderWithBackend("renderBatchPickingListPdfBytes") { it.renderBatchPickingListPdfBytes(orders) }
+    }
+
+    override suspend fun renderInvoicePdfBytes(orderData: OrderSlipData): Result<ByteArray> =
+        renderWithBackend("renderInvoicePdfBytes") { it.renderInvoicePdfBytes(orderData) }
+
+    override suspend fun renderRecoverySheetPdfBytes(data: BackupRecoverySheetData): Result<ByteArray> =
+        renderWithBackend("renderRecoverySheetPdfBytes") { it.renderRecoverySheetPdfBytes(data) }
+
+    override suspend fun renderTestPagePdfBytes(
+        printerName: String?,
+        labelMode: Boolean,
+    ): Result<ByteArray> =
+        renderWithBackend("renderTestPagePdfBytes") { it.renderTestPagePdfBytes(printerName, labelMode) }
+
+    override suspend fun getDaemonPrinters(): List<String> =
+        documentPrinter?.getAvailablePrinters()?.filter { it.isNotBlank() }?.distinct() ?: emptyList()
+
+    override suspend fun printPdfOnDaemon(
+        pdfBytes: ByteArray,
+        printerName: String?,
+        jobName: String,
+    ): Result<Boolean> {
+        if (pdfBytes.isEmpty()) {
+            return Result.failure(IllegalArgumentException("PDF payload is empty."))
+        }
+        val backend = documentPrinter
+            ?: return Result.failure(IllegalStateException("Host print spooling is not configured on this BackOffice host."))
+        return try {
+            Result.success(backend.spoolPdfBytes(pdfBytes, printerName, jobName))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 }

@@ -6,7 +6,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.edranor.omnix.backoffice.platform.ClientCapabilities
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
+import org.edranor.omnix.backoffice.platform.PrintTarget
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import org.edranor.omnix.backoffice.storefront.data.MerchantDefaults
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
@@ -14,32 +16,48 @@ import org.edranor.omnix.backoffice.storefront.domain.EmailTemplatesConfig
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipData
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipLineItem
 import org.edranor.omnix.backoffice.storefront.domain.updateStorefrontConfigSnapshot
+import org.edranor.omnix.backoffice.ui.printing.DocumentPrintRouter
 
 internal class SettingsTemplatesAndPrintCoordinator(
     private val engine: BackofficeEngine,
     private val documentPrinter: DocumentPrinter?,
+    private val capabilities: ClientCapabilities,
     private val scope: CoroutineScope,
     private val state: MutableStateFlow<PrintersAndTemplatesState>,
     private val connectivityState: StateFlow<ConnectivitySettingsState>,
     private val feedbackState: MutableStateFlow<SettingsFeedbackState>,
 ) {
+    private val printRouter = DocumentPrintRouter(
+        engine = engine,
+        documentPrinter = documentPrinter,
+        capabilities = capabilities,
+    )
+
     fun savePrinterSettings(
         documentPrinter: String,
         labelPrinter: String,
         invoicePrinter: String = "SYSTEM_DEFAULT",
         outputMode: String,
+        printTarget: PrintTarget = state.value.printTarget,
     ) {
         scope.launch {
+            val effectiveTarget = PrintTarget.resolveEffective(
+                savedSetting = printTarget.settingValue,
+                isRemoteEngine = capabilities.isRemoteEngine,
+                daemonPrinters = state.value.daemonPrinters,
+            )
             engine.setSetting(BackofficeSettingKeys.PRINTER_DOCUMENT, documentPrinter)
             engine.setSetting(BackofficeSettingKeys.PRINTER_LABEL, labelPrinter)
             engine.setSetting(BackofficeSettingKeys.PRINTER_INVOICE, invoicePrinter)
             engine.setSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE, outputMode)
+            engine.setSetting(BackofficeSettingKeys.PRINT_TARGET, effectiveTarget.settingValue)
             state.update {
                 it.copy(
                     documentPrinter = documentPrinter,
                     labelPrinter = labelPrinter,
                     printerInvoice = invoicePrinter,
                     printOutputMode = outputMode,
+                    printTarget = effectiveTarget,
                 )
             }
             feedbackState.value = SettingsFeedbackState(
@@ -82,7 +100,7 @@ internal class SettingsTemplatesAndPrintCoordinator(
         }
     }
 
-    fun testPrintInvoice() {
+    fun testPrintInvoice(printTargetOverride: PrintTarget? = null) {
         scope.launch {
             val current = state.value
             val sampleItems = listOf(
@@ -131,26 +149,48 @@ internal class SettingsTemplatesAndPrintCoordinator(
             val printerSetting = current.printerInvoice.takeIf { it != "SYSTEM_DEFAULT" }
                 ?: current.documentPrinter
             val isDirect = current.printOutputMode == "DIRECT"
-            val ok = documentPrinter?.printInvoicePdf(sampleData, printerSetting, isDirect) ?: false
+            val outcome = printRouter.printInvoice(
+                orderData = sampleData,
+                printerName = printerSetting,
+                directPrint = isDirect,
+                printTargetOverride = printTargetOverride,
+            )
             feedbackState.value = SettingsFeedbackState(
-                feedbackMessage = if (ok) "Sample commercial invoice generated & opened." else "Could not generate sample invoice PDF.",
-                isError = !ok,
+                feedbackMessage = if (outcome.ok) {
+                    if (outcome.target == PrintTarget.DAEMON_HOST) {
+                        "Sample commercial invoice spooled on BackOffice Host Service."
+                    } else {
+                        "Sample commercial invoice generated & opened."
+                    }
+                } else {
+                    "Could not generate sample invoice PDF."
+                },
+                isError = !outcome.ok,
             )
         }
     }
 
-    fun testPrint(printerName: String, isLabel: Boolean) {
+    fun testPrint(
+        printerName: String,
+        isLabel: Boolean,
+        printTargetOverride: PrintTarget? = null,
+    ) {
         scope.launch {
             state.update { it.copy(isTestingPrinter = true) }
-            val ok = documentPrinter?.printTestPage(printerName = printerName, labelMode = isLabel) ?: false
+            val outcome = printRouter.printTestPage(
+                printerName = printerName,
+                labelMode = isLabel,
+                printTargetOverride = printTargetOverride,
+            )
             state.update { it.copy(isTestingPrinter = false) }
             feedbackState.value = SettingsFeedbackState(
-                feedbackMessage = if (ok) {
-                    "Test ${if (isLabel) "label" else "document"} pattern successfully generated for '$printerName'."
+                feedbackMessage = if (outcome.ok) {
+                    val hostSuffix = if (outcome.target == PrintTarget.DAEMON_HOST) " on BackOffice Host Service" else ""
+                    "Test ${if (isLabel) "label" else "document"} pattern successfully generated for '$printerName'$hostSuffix."
                 } else {
                     "Could not generate or send test print to '$printerName'."
                 },
-                isError = !ok,
+                isError = !outcome.ok,
             )
         }
     }
@@ -330,7 +370,7 @@ internal class SettingsTemplatesAndPrintCoordinator(
             )
             val printerSetting = current.documentPrinter
             val isDirect = current.printOutputMode.uppercase() == "DIRECT"
-            documentPrinter?.printDocumentPdf(sampleData, printerSetting, isDirect)
+            printRouter.printOrderSlip(sampleData, printerSetting, isDirect)
         }
     }
 
@@ -370,7 +410,7 @@ internal class SettingsTemplatesAndPrintCoordinator(
             )
             val printerSetting = current.labelPrinter
             val isDirect = current.printOutputMode.uppercase() == "DIRECT"
-            documentPrinter?.printShippingLabel(sampleData, printerSetting, isDirect)
+            printRouter.printShippingLabel(sampleData, printerSetting, isDirect)
         }
     }
 }

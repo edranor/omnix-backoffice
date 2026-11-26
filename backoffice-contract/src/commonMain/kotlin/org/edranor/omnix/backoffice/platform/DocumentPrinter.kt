@@ -19,12 +19,74 @@ package org.edranor.omnix.backoffice.platform
 
 import org.edranor.omnix.backoffice.storefront.domain.OrderSlipData
 
+enum class PrintTarget(val settingValue: String) {
+    /** Print on this client device (local OS/CUPS/viewer on Desktop, AirPrint/Share Sheet on iPad). */
+    LOCAL("LOCAL"),
+
+    /** Spool directly on the remote BackOffice host service machine (only available when daemon has printers). */
+    DAEMON_HOST("DAEMON_HOST"),
+    ;
+
+    companion object {
+        fun fromSettingValue(raw: String?): PrintTarget = when (raw?.trim()?.uppercase()) {
+            "DAEMON_HOST", "HOST", "DAEMON" -> DAEMON_HOST
+            else -> LOCAL
+        }
+
+        fun resolveEffective(
+            savedSetting: String?,
+            isRemoteEngine: Boolean,
+            daemonPrinters: List<String>,
+        ): PrintTarget {
+            if (!isRemoteEngine) return LOCAL
+            if (daemonPrinters.none { it.isNotBlank() }) return LOCAL
+            return fromSettingValue(savedSetting)
+        }
+    }
+}
+
 interface DocumentPrinter {
     suspend fun printOrderSlipHtml(html: String): Boolean
 
     suspend fun generateOrderSlipPdf(orderData: OrderSlipData, outputPath: String? = null): Boolean
 
     suspend fun getAvailablePrinters(): List<String> = emptyList()
+
+    suspend fun renderOrderSlipPdfBytes(orderData: OrderSlipData): ByteArray? = null
+
+    suspend fun renderShippingLabelPdfBytes(orderData: OrderSlipData): ByteArray? = null
+
+    suspend fun renderPickingListPdfBytes(orderData: OrderSlipData): ByteArray? = null
+
+    suspend fun renderBatchPickingListPdfBytes(orders: List<OrderSlipData>): ByteArray? = null
+
+    suspend fun renderInvoicePdfBytes(orderData: OrderSlipData): ByteArray? =
+        renderOrderSlipPdfBytes(orderData.copy(isInvoice = true))
+
+    suspend fun renderRecoverySheetPdfBytes(data: BackupRecoverySheetData): ByteArray? = null
+
+    suspend fun renderTestPagePdfBytes(printerName: String? = null, labelMode: Boolean = false): ByteArray? = null
+
+    /**
+     * Dispatches pre-rendered PDF bytes on this client device (direct OS print, viewer, AirPrint, or save to [outputPath]).
+     */
+    suspend fun printPdfBytes(
+        pdfBytes: ByteArray,
+        printerName: String? = null,
+        directPrint: Boolean = false,
+        outputPath: String? = null,
+        jobName: String = "omnix_document",
+    ): Boolean = false
+
+    /**
+     * Spools pre-rendered PDF bytes directly to a physical OS print queue without falling back to an interactive viewer.
+     * Used by headless daemon host spooling (`printPdfOnDaemon`).
+     */
+    suspend fun spoolPdfBytes(
+        pdfBytes: ByteArray,
+        printerName: String? = null,
+        jobName: String = "omnix_document",
+    ): Boolean = false
 
     suspend fun printDocumentPdf(orderData: OrderSlipData, printerName: String? = null, directPrint: Boolean = false): Boolean =
         generateOrderSlipPdf(orderData)

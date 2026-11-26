@@ -86,7 +86,10 @@ class BackofficeAppSessionTest {
         var getAllInquiriesCalls = 0
         var listingsData: List<BackofficeListing> = emptyList()
         var recentEventsData: List<BackofficeSyncEvent> = emptyList()
+        var daemonPrintersData: List<String> = emptyList()
         val settings = mutableMapOf<String, String>()
+
+        override suspend fun getDaemonPrinters(): List<String> = daemonPrintersData
 
         override suspend fun runSyncCycle(baseUrl: String, token: String, reconcileCatalog: Boolean): Result<SyncCycleResult> =
             Result.success(SyncCycleResult())
@@ -758,6 +761,53 @@ class BackofficeAppSessionTest {
         } finally {
             pcRemoteEngine.close()
             iPadRemoteEngine.close()
+        }
+    }
+
+    @Test
+    fun `SettingsViewModel loads daemon printers and persists PrintTarget only when remote daemon exposes printers`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val engine = FakeBackofficeEngine().apply {
+            daemonPrintersData = listOf("Brother_QL_800", "HP_LaserJet")
+        }
+        val caps = org.edranor.omnix.backoffice.platform.ClientCapabilities.iPadRemote()
+        val session = BackofficeAppSession.fromDependencies(
+            dependencies = org.edranor.omnix.backoffice.AppDependencies(
+                engine = engine,
+                capabilities = caps,
+            ),
+            initialWindowVisible = false,
+            ioDispatcher = dispatcher,
+        )
+        try {
+            advanceUntilIdle()
+            val settingsVm = requireNotNull(session.settings)
+            assertEquals(listOf("Brother_QL_800", "HP_LaserJet"), settingsVm.printersAndTemplatesState.value.daemonPrinters)
+            assertEquals(
+                org.edranor.omnix.backoffice.platform.PrintTarget.LOCAL,
+                settingsVm.printersAndTemplatesState.value.printTarget,
+            )
+
+            settingsVm.savePrinterSettings(
+                documentPrinter = "HP_LaserJet",
+                labelPrinter = "Brother_QL_800",
+                invoicePrinter = "HP_LaserJet",
+                outputMode = "DIRECT",
+                printTarget = org.edranor.omnix.backoffice.platform.PrintTarget.DAEMON_HOST,
+            )
+            advanceUntilIdle()
+
+            assertEquals(
+                org.edranor.omnix.backoffice.platform.PrintTarget.DAEMON_HOST,
+                settingsVm.printersAndTemplatesState.value.printTarget,
+            )
+            assertEquals(
+                "DAEMON_HOST",
+                engine.settings[org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.PRINT_TARGET],
+            )
+        } finally {
+            session.close()
         }
     }
 }
