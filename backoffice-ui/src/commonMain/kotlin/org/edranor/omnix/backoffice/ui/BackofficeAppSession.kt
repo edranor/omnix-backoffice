@@ -183,7 +183,11 @@ class BackofficeAppSession(
             } else null
 
             val customersViewModel = if (engine != null) {
-                CustomersViewModel(engine = engine, ioDispatcher = ioDispatcher)
+                CustomersViewModel(
+                    engine = engine,
+                    ioDispatcher = ioDispatcher,
+                    capabilities = capabilities,
+                )
             } else null
 
             val reportsViewModel = if (engine != null) {

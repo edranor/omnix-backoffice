@@ -35,6 +35,7 @@ import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto
 import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontCustomerRequest
 import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 import org.edranor.omnix.backoffice.platform.BackofficeCloseable
+import org.edranor.omnix.backoffice.platform.ClientCapabilities
 import org.edranor.omnix.backoffice.platform.PlatformDispatchers
 import org.edranor.omnix.backoffice.platform.PlatformFiles
 
@@ -60,6 +61,7 @@ class CustomersViewModel(
     private val engine: BackofficeEngine,
     private val ioDispatcher: CoroutineDispatcher = PlatformDispatchers.io,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
+    val capabilities: ClientCapabilities = ClientCapabilities.desktopLocal(),
 ) : BackofficeCloseable {
 
     override fun close() {
@@ -71,11 +73,13 @@ class CustomersViewModel(
     init {
         scope.launch {
             runCatchingNonFatal("CustomersViewModel", "Warm up cached customers and orders", Unit) {
-                val savedImportPath = engine.getSetting(BackofficeSettingKeys.OCF_IMPORT_PATH)?.takeIf { it.isNotBlank() }
-                    ?: engine.getSetting(BackofficeSettingKeys.DRUPAL_ARCHIVE_ORDERS_PATH)?.takeIf { it.isNotBlank() }
-                    ?: ""
-                if (savedImportPath.isNotEmpty()) {
-                    _uiState.update { it.copy(ocfImportPath = savedImportPath) }
+                if (!capabilities.isRemoteEngine) {
+                    val savedImportPath = engine.getSetting(BackofficeSettingKeys.OCF_IMPORT_PATH)?.takeIf { it.isNotBlank() }
+                        ?: engine.getSetting(BackofficeSettingKeys.DRUPAL_ARCHIVE_ORDERS_PATH)?.takeIf { it.isNotBlank() }
+                        ?: ""
+                    if (savedImportPath.isNotEmpty()) {
+                        _uiState.update { it.copy(ocfImportPath = savedImportPath) }
+                    }
                 }
                 val cached = engine.getAllStorefrontCustomers()
                 if (cached.isNotEmpty()) {
@@ -270,7 +274,9 @@ class CustomersViewModel(
                 val rawJson = PlatformFiles.readText(targetPath)
                 val mirrorSummary = engine.importOcfArchiveToLocalMirror(rawJson)
                 val parsed = mirrorSummary.parsed
-                engine.setSetting(BackofficeSettingKeys.OCF_IMPORT_PATH, absPath)
+                if (!capabilities.isRemoteEngine) {
+                    engine.setSetting(BackofficeSettingKeys.OCF_IMPORT_PATH, absPath)
+                }
 
                 val baseUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL)?.trim().orEmpty()
                 val token = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)?.trim().orEmpty()

@@ -670,7 +670,9 @@ class BackofficeAppSessionTest {
         try {
             advanceUntilIdle()
             val settingsVm = requireNotNull(session.settings)
+            val customersVm = requireNotNull(session.customers)
             assertEquals(caps, session.capabilities)
+            assertEquals(caps, customersVm.capabilities)
             assertTrue(settingsVm.connectivityState.value.isRemoteEngine)
             assertEquals(false, settingsVm.connectivityState.value.isAutostartSupported)
             assertEquals(false, settingsVm.connectivityState.value.isAutostartEnabled)

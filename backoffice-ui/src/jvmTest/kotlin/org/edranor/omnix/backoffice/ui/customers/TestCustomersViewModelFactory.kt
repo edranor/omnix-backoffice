@@ -3,6 +3,7 @@ package org.edranor.omnix.backoffice.ui.customers
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import org.edranor.omnix.backoffice.platform.ClientCapabilities
 import org.edranor.omnix.backoffice.platform.PlatformDispatchers
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
@@ -17,6 +18,7 @@ fun CustomersViewModel(
     ioDispatcher: CoroutineDispatcher = PlatformDispatchers.io,
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
     warehouseGateway: WarehouseGateway? = null,
+    capabilities: ClientCapabilities = ClientCapabilities.desktopLocal(),
 ): CustomersViewModel = CustomersViewModel(
     engine = LocalBackofficeEngine(
         repository = repository,
@@ -26,4 +28,5 @@ fun CustomersViewModel(
     ),
     ioDispatcher = ioDispatcher,
     scope = scope,
+    capabilities = capabilities,
 )
