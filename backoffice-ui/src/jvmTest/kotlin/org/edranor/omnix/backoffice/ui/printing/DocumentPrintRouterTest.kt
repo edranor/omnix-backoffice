@@ -270,8 +270,8 @@ class DocumentPrintRouterTest {
             localCalls += "shippingLabel:$printerName:$directPrint"
             return true
         }
-        override suspend fun printTestPage(printerName: String?, labelMode: Boolean): Boolean {
-            localCalls += "testPage:$printerName:$labelMode"
+        override suspend fun printTestPage(printerName: String?, labelMode: Boolean, directPrint: Boolean): Boolean {
+            localCalls += "testPage:$printerName:$labelMode:$directPrint"
             return true
         }
         override suspend fun generateEmergencyRecoverySheetPdf(data: BackupRecoverySheetData, outputPath: String?, printerName: String?, directPrint: Boolean): Boolean {

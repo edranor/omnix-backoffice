@@ -186,16 +186,12 @@ internal fun PrintersHardwareTab(
                 onDocPrinterSelected = { docPrinter = it },
                 onInvPrinterSelected = { invPrinter = it },
                 onLblPrinterSelected = { lblPrinter = it },
-                onTestDocPrint = { viewModel.testPrint(docPrinter, isLabel = false, printTargetOverride = effectivePrintTarget) },
+                onTestDocPrint = { viewModel.testPrint(docPrinter, isLabel = false, outputModeOverride = outputMode, printTargetOverride = effectivePrintTarget) },
                 onTestInvPrint = {
                     val selectedInvPrinter = invPrinter.takeIf { it != "SYSTEM_DEFAULT" } ?: docPrinter
-                    viewModel.testPrintInvoice(
-                        printerNameOverride = selectedInvPrinter,
-                        outputModeOverride = outputMode,
-                        printTargetOverride = effectivePrintTarget,
-                    )
+                    viewModel.testPrintInvoice(selectedInvPrinter, outputMode, effectivePrintTarget)
                 },
-                onTestLblPrint = { viewModel.testPrint(lblPrinter, isLabel = true, printTargetOverride = effectivePrintTarget) },
+                onTestLblPrint = { viewModel.testPrint(lblPrinter, isLabel = true, outputModeOverride = outputMode, printTargetOverride = effectivePrintTarget) },
             )
 
             Spacer(modifier = Modifier.height(24.dp))

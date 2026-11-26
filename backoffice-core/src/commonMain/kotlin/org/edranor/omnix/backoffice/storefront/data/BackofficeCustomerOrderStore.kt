@@ -147,6 +147,10 @@ internal class BackofficeCustomerOrderStore(
                     ListSerializer(StorefrontOrderItemDto.serializer()),
                     ord.items,
                 )
+                val canonicalShippingAddressJson = org.edranor.omnix.backoffice.storefront.domain.PostalAddress
+                    .fromJson(rawJson = ord.shippingAddressJson, json = json)
+                    ?.toCanonicalJson(json)
+                    ?: "{}"
                 queries.upsertStorefrontOrder(
                     id = ord.id,
                     order_number = ord.orderNumber,
@@ -164,7 +168,7 @@ internal class BackofficeCustomerOrderStore(
                     tax_label = ord.taxLabel,
                     total_amount = ord.totalAmount,
                     currency = ord.currency,
-                    shipping_address_json = ord.shippingAddressJson,
+                    shipping_address_json = canonicalShippingAddressJson,
                     customer_note = ord.customerNote,
                     invoice_sent_at = ord.invoiceSentAt,
                     paid_at = ord.paidAt,

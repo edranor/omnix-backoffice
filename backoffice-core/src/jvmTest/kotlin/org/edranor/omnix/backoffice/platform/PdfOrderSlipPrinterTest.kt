@@ -665,4 +665,33 @@ class PdfOrderSlipPrinterTest {
         assertTrue(printer.printPdfBytes(validPdf, printerName = "AIRPRINT", directPrint = true, outputPath = tempFile.absolutePath))
         assertTrue(tempFile.readBytes().contentEquals(validPdf))
     }
+
+    @Test
+    fun testShippingLabelPreservesTempPdfWhenDirectPrintFallsBackToViewer() = runBlocking {
+        val prevTempDirProp = System.getProperty("omnix.print.temp.dir")
+        val isolatedTempDir = java.nio.file.Files.createTempDirectory("omnix-label-fallback-test").toFile()
+        System.setProperty("omnix.print.temp.dir", isolatedTempDir.absolutePath)
+        val orderData = sampleOrderData(isPaid = true).copy(orderRef = "ORD-LABEL-KEEP")
+        try {
+            val ok = printer.printShippingLabel(
+                orderData = orderData,
+                printerName = "NonExistent_Label_Printer_999",
+                directPrint = true,
+                outputPath = null,
+            )
+            assertTrue(ok)
+            val created = isolatedTempDir.listFiles { f ->
+                f.name.startsWith("omnix_shipping_label_") && f.name.endsWith(".pdf")
+            }?.toList().orEmpty()
+            assertTrue(created.isNotEmpty(), "Expected temp shipping label PDF to remain intact for desktop viewer fallback")
+            assertTrue(created.first().length() > 0L)
+        } finally {
+            if (prevTempDirProp != null) {
+                System.setProperty("omnix.print.temp.dir", prevTempDirProp)
+            } else {
+                System.clearProperty("omnix.print.temp.dir")
+            }
+            isolatedTempDir.deleteRecursively()
+        }
+    }
 }

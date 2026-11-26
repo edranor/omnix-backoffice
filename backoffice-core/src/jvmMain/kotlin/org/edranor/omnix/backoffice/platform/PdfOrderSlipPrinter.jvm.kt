@@ -53,6 +53,18 @@ class PdfOrderSlipPrinter : DocumentPrinter {
         }
     }
 
+    private fun deleteTempFileQuietly(file: File) {
+        try {
+            file.delete()
+        } catch (e: Exception) {
+            org.edranor.omnix.backoffice.util.BackofficeLogger.warn(
+                "PdfOrderSlipPrinter",
+                "Failed to delete temp print file '${file.name}': ${e.message ?: e::class.simpleName}",
+                e,
+            )
+        }
+    }
+
     private fun dispatchOutput(
         file: File,
         isTempFile: Boolean,
@@ -63,21 +75,16 @@ class PdfOrderSlipPrinter : DocumentPrinter {
         val shouldDirectPrint = directPrint &&
             !normalizedPrinter.equals("PDF_VIEWER", ignoreCase = true) &&
             !normalizedPrinter.equals("AIRPRINT", ignoreCase = true)
-        return if (shouldDirectPrint) {
-            try {
-                printPdfFile(file, normalizedPrinter)
-            } finally {
+        if (shouldDirectPrint) {
+            if (tryDirectPrintPdfFile(file, normalizedPrinter)) {
                 if (isTempFile) {
-                    try {
-                        file.delete()
-                    } catch (e: Exception) {
-                        org.edranor.omnix.backoffice.util.BackofficeLogger.warn("PdfOrderSlipPrinter", "Failed to delete temp print file '${file.name}': ${e.message ?: e::class.simpleName}", e)
-                    }
+                    deleteTempFileQuietly(file)
                 }
+                return true
             }
-        } else {
-            openFileInDesktop(file)
+            // Keep the temp file intact when falling back to the asynchronous desktop PDF viewer.
         }
+        return openFileInDesktop(file)
     }
 
     override suspend fun getAvailablePrinters(): List<String> = withContext(Dispatchers.IO) {
@@ -314,18 +321,7 @@ class PdfOrderSlipPrinter : DocumentPrinter {
                 PdfInvoiceAndSlipRenderer.renderOrderSlipOrInvoice(doc, orderData)
                 doc.save(targetFile)
             }
-            if (directPrint) {
-                try {
-                    printPdfFile(targetFile, printerName)
-                } finally {
-                    if (isTemp) {
-                        try { targetFile.delete() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { org.edranor.omnix.backoffice.util.BackofficeLogger.warn("PdfOrderSlipPrinter", "Failed to delete temp PDF '${targetFile.name}': ${e.message ?: e::class.simpleName}", e) }
-                    }
-                }
-            } else {
-                openFileInDesktop(targetFile)
-            }
-            true
+            dispatchOutput(targetFile, isTemp, printerName, directPrint)
         }
     }
 
@@ -389,18 +385,7 @@ class PdfOrderSlipPrinter : DocumentPrinter {
                 renderShippingLabelDocument(doc, orderData)
                 doc.save(targetFile)
             }
-            if (directPrint) {
-                try {
-                    printPdfFile(targetFile, printerName)
-                } finally {
-                    if (isTemp) {
-                        try { targetFile.delete() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { org.edranor.omnix.backoffice.util.BackofficeLogger.warn("PdfOrderSlipPrinter", "Failed to delete temp PDF '${targetFile.name}': ${e.message ?: e::class.simpleName}", e) }
-                    }
-                }
-            } else {
-                openFileInDesktop(targetFile)
-            }
-            true
+            dispatchOutput(targetFile, isTemp, printerName, directPrint)
         }
     }
 
@@ -419,15 +404,18 @@ class PdfOrderSlipPrinter : DocumentPrinter {
         }
     }
 
-    override suspend fun printTestPage(printerName: String?, labelMode: Boolean): Boolean = withContext(Dispatchers.IO) {
+    override suspend fun printTestPage(
+        printerName: String?,
+        labelMode: Boolean,
+        directPrint: Boolean,
+    ): Boolean = withContext(Dispatchers.IO) {
         runPrintOperation("printTestPage") {
             val targetFile = PdfTempFileManager.createSecureTempFile("omnix_print_test_", ".pdf")
             PDDocument().use { doc ->
                 renderTestPageDocument(doc, printerName, labelMode)
                 doc.save(targetFile)
             }
-            dispatchOutput(targetFile, isTempFile = true, printerName = printerName, directPrint = true)
-            true
+            dispatchOutput(targetFile, isTempFile = true, printerName = printerName, directPrint = directPrint)
         }
     }
 
@@ -556,11 +544,10 @@ class PdfOrderSlipPrinter : DocumentPrinter {
         }
     }
 
-    private fun printPdfFile(file: File, printerName: String?): Boolean {
+    private fun tryDirectPrintPdfFile(file: File, printerName: String?): Boolean {
         return try {
             val job = PrinterJob.getPrinterJob()
             val service = resolvePrintService(printerName)
-
             if (service != null) {
                 job.printService = service
                 Loader.loadPDF(file).use { doc ->
@@ -569,11 +556,11 @@ class PdfOrderSlipPrinter : DocumentPrinter {
                 }
                 true
             } else {
-                openFileInDesktop(file)
+                false
             }
         } catch (e: Exception) {
             org.edranor.omnix.backoffice.util.BackofficeLogger.warn("PdfOrderSlipPrinter", "Direct print failed (${e.message ?: e::class.simpleName}), falling back to viewer.", e)
-            openFileInDesktop(file)
+            false
         }
     }
 

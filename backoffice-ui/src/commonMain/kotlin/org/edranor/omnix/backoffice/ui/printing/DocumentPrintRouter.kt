@@ -154,14 +154,15 @@ internal class DocumentPrintRouter(
     suspend fun printTestPage(
         printerName: String?,
         labelMode: Boolean,
+        directPrint: Boolean = true,
         printTargetOverride: PrintTarget? = null,
     ): PrintDispatchOutcome = dispatchDocument(
         printerName = printerName,
-        directPrint = true,
+        directPrint = directPrint,
         jobName = if (labelMode) "omnix_print_test_label" else "omnix_print_test_document",
         printTargetOverride = printTargetOverride,
         renderOnDaemon = { engine.renderTestPagePdfBytes(printerName = printerName, labelMode = labelMode) },
-        printLocally = { printer -> printer.printTestPage(printerName = printerName, labelMode = labelMode) },
+        printLocally = { printer -> printer.printTestPage(printerName = printerName, labelMode = labelMode, directPrint = directPrint) },
     )
 
     suspend fun printRecoverySheet(

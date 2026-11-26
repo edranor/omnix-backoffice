@@ -97,10 +97,17 @@ object OcfArchiveParser {
             .mapNotNull { (k, v) -> k.trim().lowercase().takeIf { it.isNotEmpty() }?.let { it to v } }
             .toMap()
         val itemLookups = buildItemSkuLookups(doc.items)
+        val ocfCustomerByEmail = doc.customers
+            .filter { it.email.isNotBlank() }
+            .associateBy { it.email.trim().lowercase() }
 
         val orderDtos = doc.orders.map { ord ->
+            val matchedCustomer = ord.customerEmail.trim().lowercase()
+                .takeIf { it.isNotEmpty() }
+                ?.let { ocfCustomerByEmail[it] }
             resolveOrderDto(
                 ord = ord,
+                matchedCustomer = matchedCustomer,
                 now = now,
                 whAvailable = whAvailable,
                 warehouseGateway = warehouseGateway,
@@ -160,6 +167,7 @@ object OcfArchiveParser {
 
     private suspend fun resolveOrderDto(
         ord: OcfOrder,
+        matchedCustomer: OcfCustomer?,
         now: String,
         whAvailable: Boolean,
         warehouseGateway: WarehouseGateway?,
@@ -200,12 +208,10 @@ object OcfArchiveParser {
         } else {
             computedSubtotal + ord.shippingAmount + ord.taxAmount
         }
-        val rawShippingJson = ord.shippingAddressJson
-        val resolvedShippingJson = when {
-            !rawShippingJson.isNullOrBlank() && rawShippingJson != "{}" -> rawShippingJson
-            ord.shippingAddress != null -> ord.shippingAddress.toString()
-            else -> "{}"
-        }
+        val resolvedShippingJson = (
+            PostalAddress.fromJson(element = ord.shippingAddress, rawJson = ord.shippingAddressJson)
+                ?: PostalAddress.fromOcfCustomer(matchedCustomer)
+            )?.toCanonicalJson() ?: "{}"
 
         return StorefrontOrderDto(
             id = ordId,

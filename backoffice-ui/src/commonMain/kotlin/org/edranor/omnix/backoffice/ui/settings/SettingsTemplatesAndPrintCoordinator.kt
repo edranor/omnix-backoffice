@@ -180,13 +180,16 @@ internal class SettingsTemplatesAndPrintCoordinator(
     fun testPrint(
         printerName: String,
         isLabel: Boolean,
+        outputModeOverride: String? = null,
         printTargetOverride: PrintTarget? = null,
     ) {
         scope.launch {
             state.update { it.copy(isTestingPrinter = true) }
+            val isDirect = (outputModeOverride ?: state.value.printOutputMode).equals("DIRECT", ignoreCase = true)
             val outcome = printRouter.printTestPage(
                 printerName = printerName,
                 labelMode = isLabel,
+                directPrint = isDirect,
                 printTargetOverride = printTargetOverride,
             )
             state.update { it.copy(isTestingPrinter = false) }

@@ -79,6 +79,12 @@ class UnifiedOrderAggregator(
             normalizeOrderReferenceKey(it.payment_reference)
         }.toMutableSet()
 
+        val mirroredCustomers = repository.getAllStorefrontCustomers()
+        val mirroredCustomerById = mirroredCustomers.associateBy { it.id }
+        val mirroredCustomerByEmail = mirroredCustomers
+            .filter { it.email.isNotBlank() }
+            .associateBy { it.email.trim().lowercase() }
+
         val result = localReservations.toMutableList()
         for (ord in mirroredOrders) {
             val normRef = normalizeOrderReferenceKey(ord.orderNumber) ?: continue
@@ -98,6 +104,12 @@ class UnifiedOrderAggregator(
             } else {
                 baseNotes
             }
+            val resolvedAddress = (
+                PostalAddress.fromJson(rawJson = ord.shippingAddressJson)
+                    ?: PostalAddress.fromCustomer(
+                        mirroredCustomerById[ord.customerId] ?: mirroredCustomerByEmail[ord.customerEmail.trim().lowercase()],
+                    )
+                )?.toMultilineString()
             val items = ord.items
             if (items.isNotEmpty()) {
                 items.forEachIndexed { idx, item ->
@@ -110,7 +122,7 @@ class UnifiedOrderAggregator(
                             item_title = item.title,
                             buyer_name = ord.customerName.ifBlank { ord.customerEmail },
                             buyer_email = ord.customerEmail,
-                            buyer_postal_address = null,
+                            buyer_postal_address = resolvedAddress,
                             payment_method = ord.paymentMethod.ifBlank { "INVOICE" },
                             agreed_price = item.price,
                             postage_amount = if (idx == 0) ord.shippingAmount else 0.0,
@@ -134,6 +146,9 @@ class UnifiedOrderAggregator(
 
         val archive = loadCachedArchiveDocument()
         if (archive != null) {
+            val archiveCustomerByEmail = archive.customers
+                .filter { it.email.isNotBlank() }
+                .associateBy { it.email.trim().lowercase() }
             for (ord in archive.orders) {
                 if (ord.customerEmail.isBlank()) continue
                 val orderRef = resolveOcfOrderReference(ord) ?: continue
@@ -146,6 +161,12 @@ class UnifiedOrderAggregator(
                     ?: ord.orderDate?.takeIf { it.isNotBlank() }
                     ?: ""
                 val archiveDispatchedAt = ord.dispatchedAt ?: ord.paidAt ?: orderDate
+                val normalizedEmail = ord.customerEmail.trim().lowercase()
+                val archiveAddress = (
+                    PostalAddress.fromJson(element = ord.shippingAddress, rawJson = ord.shippingAddressJson)
+                        ?: PostalAddress.fromOcfCustomer(archiveCustomerByEmail[normalizedEmail])
+                        ?: PostalAddress.fromCustomer(mirroredCustomerByEmail[normalizedEmail])
+                    )?.toMultilineString()
                 ord.items.forEachIndexed { idx, item ->
                     result.add(
                         Storefront_reservation(
@@ -156,7 +177,7 @@ class UnifiedOrderAggregator(
                             item_title = item.title,
                             buyer_name = ord.customerName.ifBlank { ord.customerEmail },
                             buyer_email = ord.customerEmail.trim(),
-                            buyer_postal_address = null,
+                            buyer_postal_address = archiveAddress,
                             payment_method = ord.paymentMethod.ifBlank { "ARCHIVE" },
                             agreed_price = item.resolvedPrice(),
                             postage_amount = if (idx == 0) ord.shippingAmount else 0.0,
@@ -288,9 +309,7 @@ class UnifiedOrderAggregator(
                 } else {
                     dispatchedAt ?: first.completed_at ?: first.reserved_at
                 }
-                val shippingAddrJson = first.buyer_postal_address?.takeIf { it.isNotBlank() }?.let {
-                    """{"raw":${JsonPrimitive(it)}}"""
-                } ?: "{}"
+                val shippingAddrJson = PostalAddress.fromRawText(first.buyer_postal_address)?.toCanonicalJson() ?: "{}"
 
                 byNormalizedRef[normKey] = StorefrontOrderDto(
                     id = ordId,

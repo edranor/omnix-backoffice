@@ -530,8 +530,14 @@ class SettingsViewModel(
     fun testPrint(
         printerName: String,
         isLabel: Boolean,
+        outputModeOverride: String? = null,
         printTargetOverride: PrintTarget? = null,
-    ) = templatesAndPrintCoordinator.testPrint(printerName, isLabel, printTargetOverride)
+    ) = templatesAndPrintCoordinator.testPrint(
+        printerName = printerName,
+        isLabel = isLabel,
+        outputModeOverride = outputModeOverride,
+        printTargetOverride = printTargetOverride,
+    )
 
     fun saveTemplateSettings(
         params: SaveTemplateSettingsParams,
