@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.PowerSettingsNew
@@ -92,6 +94,7 @@ internal fun AppNavigationRail(
     viewModels: AppViewModels,
     onSelectDestination: (AppNavigationDestination) -> Unit,
     onQuitApplication: (() -> Unit)? = null,
+    onDisconnect: (() -> Unit)? = null,
 ) {
     val navColors = NavigationRailItemDefaults.colors(
         selectedIconColor = OmnixNavy,
@@ -105,7 +108,8 @@ internal fun AppNavigationRail(
         header = {
             Box(
                 modifier = Modifier
-                    .padding(top = 16.dp, bottom = 12.dp)
+                    .padding(top = 12.dp, bottom = 8.dp)
+                    .sizeIn(minWidth = Dimens.minTouchTarget, minHeight = Dimens.minTouchTarget)
                     .clickable { showAboutDialog = true },
                 contentAlignment = Alignment.Center,
             ) {
@@ -221,6 +225,16 @@ internal fun AppNavigationRail(
             label = { Text("About", fontSize = 10.sp) },
             colors = navColors,
         )
+
+        if (onDisconnect != null) {
+            NavigationRailItem(
+                selected = false,
+                onClick = onDisconnect,
+                icon = { Icon(Icons.Outlined.LinkOff, contentDescription = "Disconnect from Daemon") },
+                label = { Text("Switch", fontSize = 10.sp) },
+                colors = navColors,
+            )
+        }
 
         if (onQuitApplication != null) {
             NavigationRailItem(

@@ -240,3 +240,31 @@ actual fun copyTextToClipboard(text: String) {
         )
     }
 }
+
+actual fun suggestLocalLanHost(): String? {
+    return try {
+        val interfaces = java.net.NetworkInterface.getNetworkInterfaces() ?: return null
+        var fallbackCandidate: String? = null
+        while (interfaces.hasMoreElements()) {
+            val iface = interfaces.nextElement()
+            if (!iface.isUp || iface.isLoopback || iface.isVirtual) continue
+            val addrs = iface.inetAddresses
+            while (addrs.hasMoreElements()) {
+                val addr = addrs.nextElement()
+                if (addr is java.net.Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
+                    val ip = addr.hostAddress ?: continue
+                    if (addr.isSiteLocalAddress) return ip
+                    if (fallbackCandidate == null) fallbackCandidate = ip
+                }
+            }
+        }
+        fallbackCandidate
+    } catch (e: Exception) {
+        BackofficeLogger.warn(
+            "PlatformNetwork",
+            "Failed to detect local LAN host: ${e.message ?: e::class.simpleName}",
+            e,
+        )
+        null
+    }
+}

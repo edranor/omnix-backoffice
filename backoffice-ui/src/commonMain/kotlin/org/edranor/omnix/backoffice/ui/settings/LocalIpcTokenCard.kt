@@ -23,12 +23,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.QrCode
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Icon
@@ -58,6 +60,7 @@ import org.edranor.omnix.backoffice.theme.OmnixNavy
 internal fun LocalIpcTokenCard(localIpcToken: String) {
     var showToken by remember { mutableStateOf(false) }
     var copied by remember(localIpcToken) { mutableStateOf(false) }
+    var showPairingModal by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -75,7 +78,7 @@ internal fun LocalIpcTokenCard(localIpcToken: String) {
             color = OmnixNavy,
         )
         Text(
-            text = "Paste this Bearer token into Omnix Desktop Settings (or --remote-token for a remote thin client) to authenticate against this BackOffice service on :8090.",
+            text = "Paste this Bearer token into Omnix Desktop Settings (or pair an iPad / remote desktop client via QR code) to authenticate against this BackOffice service on :8090.",
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -105,11 +108,27 @@ internal fun LocalIpcTokenCard(localIpcToken: String) {
                     copyTextToClipboard(localIpcToken)
                     copied = true
                 },
+                modifier = Modifier.heightIn(min = Dimens.buttonMinHeight),
             ) {
                 Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(if (copied) "Copied" else "Copy", fontSize = 12.sp)
             }
+            OutlinedButton(
+                onClick = { showPairingModal = true },
+                modifier = Modifier.heightIn(min = Dimens.buttonMinHeight),
+            ) {
+                Icon(Icons.Outlined.QrCode, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Pair Client (QR)", fontSize = 12.sp)
+            }
         }
+    }
+
+    if (showPairingModal) {
+        DaemonPairingModalDialog(
+            localIpcToken = localIpcToken,
+            onDismiss = { showPairingModal = false },
+        )
     }
 }

@@ -110,11 +110,11 @@ class DashboardViewModel(
     private val _uiState = MutableStateFlow(DashboardUiState())
     val uiState: StateFlow<DashboardUiState> = _uiState.asStateFlow()
     val syncProgress: StateFlow<SyncProgressState> = engine.syncProgress
-    @Volatile
+    @kotlin.concurrent.Volatile
     private var refreshJob: kotlinx.coroutines.Job? = null
-    @Volatile
+    @kotlin.concurrent.Volatile
     private var lastHealthCheckMs: Long = 0L
-    @Volatile
+    @kotlin.concurrent.Volatile
     private var lastBackupHealthCheckMs: Long = 0L
 
     init {

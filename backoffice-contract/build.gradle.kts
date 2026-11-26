@@ -41,6 +41,10 @@ val generateBuildVersion = tasks.register<GenerateBuildVersionTask>("generateBui
 
 kotlin {
     jvm()
+    iosArm64()
+    iosSimulatorArm64()
+    applyDefaultHierarchyTemplate()
+
     sourceSets {
         commonMain {
             kotlin.srcDir(generateBuildVersion)
@@ -61,6 +65,9 @@ kotlin {
         }
         jvmTest.dependencies {
             implementation(libs.kotlin.testJunit)
+        }
+        iosMain.dependencies {
+            implementation(libs.ktor.client.darwin)
         }
     }
 }

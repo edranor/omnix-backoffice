@@ -18,6 +18,10 @@
 package org.edranor.omnix.backoffice.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -28,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 
 /**
  * Shared visual tokens for modal dialog containers matching Omnix Desktop (`OmnixDialogDefaults`).
@@ -42,6 +47,12 @@ object OmnixDialogDefaults {
     /** Standard drop shadow elevation separating modal dialogs from the scrim. */
     val ShadowElevation: Dp = 8.dp
 
+    /**
+     * Dialog properties disabling narrow platform-default width caps so responsive
+     * [omnixDialogSize] bounds work consistently on desktop and iPad portrait/Split View.
+     */
+    val dialogProperties: DialogProperties = DialogProperties(usePlatformDefaultWidth = false)
+
     /** Standard neutral container color for modal dialogs. */
     @Composable
     fun containerColor(): Color = MaterialTheme.colorScheme.surface
@@ -50,6 +61,20 @@ object OmnixDialogDefaults {
     @Composable
     fun borderStroke(): BorderStroke = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 }
+
+/**
+ * Responsive dialog sizing modifier that caps width/height on desktop while shrinking gracefully
+ * on iPad portrait, Split View, and when the on-screen keyboard is presented.
+ */
+fun Modifier.omnixDialogSize(
+    maxWidth: Dp,
+    maxHeight: Dp = 780.dp,
+    widthFraction: Float = 0.94f,
+): Modifier = this
+    .fillMaxWidth(widthFraction)
+    .widthIn(max = maxWidth)
+    .heightIn(max = maxHeight)
+    .imePadding()
 
 /**
  * Canonical surface container for custom Omnix modal dialogs, providing consistent shape,

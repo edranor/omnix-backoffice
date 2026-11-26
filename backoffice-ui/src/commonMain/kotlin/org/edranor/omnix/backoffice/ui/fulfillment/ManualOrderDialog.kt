@@ -70,6 +70,9 @@ import org.edranor.omnix.backoffice.storefront.domain.ShippingRateOption
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixColors
 import org.edranor.omnix.backoffice.theme.OmnixNavy
+import org.edranor.omnix.backoffice.ui.components.OmnixDialogDefaults
+import org.edranor.omnix.backoffice.ui.components.OmnixDialogSurface
+import org.edranor.omnix.backoffice.ui.components.omnixDialogSize
 import org.edranor.omnix.backoffice.util.CurrencyFormatter
 
 private val MANUAL_PAYMENT_METHODS = listOf(
@@ -121,13 +124,11 @@ internal fun ManualOrderDialog(
     val postage = postageText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
     val total = subtotal + postage
 
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
-            modifier = Modifier.width(720.dp),
-        ) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = OmnixDialogDefaults.dialogProperties,
+    ) {
+        OmnixDialogSurface(modifier = Modifier.omnixDialogSize(maxWidth = 740.dp, maxHeight = 800.dp)) {
             Column(
                 modifier = Modifier
                     .padding(Dimens.paddingLarge)

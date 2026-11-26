@@ -7,6 +7,17 @@ plugins {
 
 kotlin {
     jvm()
+    listOf(
+        iosArm64(),
+        iosSimulatorArm64(),
+    ).forEach { iosTarget ->
+        iosTarget.binaries.framework {
+            baseName = "OmnixBackofficeUI"
+            isStatic = true
+        }
+    }
+    applyDefaultHierarchyTemplate()
+
     sourceSets {
         commonMain.dependencies {
             api(project(":backoffice-contract"))

@@ -62,6 +62,7 @@ import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import org.edranor.omnix.backoffice.storefront.domain.RemoteBackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontNotificationType
 import org.edranor.omnix.backoffice.theme.OmnixColors
+import org.edranor.omnix.backoffice.ui.connect.BackofficeRemoteClientShell
 import org.edranor.omnix.backoffice.util.BackofficeLogger
 import org.edranor.omnix.backoffice.warehouse.readLocalOmnixDesktopApiPort
 import java.awt.Dimension
@@ -79,9 +80,7 @@ private class DesktopUiAdapters(
 
 fun main(args: Array<String>) {
     val config = BackofficeRuntimeConfig.fromArgsAndEnv(args)
-    val runHeadless = config.headless || GraphicsEnvironment.isHeadless()
-
-    if (runHeadless) {
+    if (config.headless || GraphicsEnvironment.isHeadless()) {
         val host = try {
             BackofficeServiceHost.start(config.copy(headless = true, failOnApiPortConflict = true))
         } catch (e: IllegalStateException) {
@@ -91,13 +90,18 @@ fun main(args: Array<String>) {
         host.awaitShutdown()
         return
     }
-
+    if (config.openConnectScreen) {
+        launchInteractiveRemoteConnectClient(
+            initialUrl = config.remoteUrl.orEmpty(),
+            initialToken = config.remoteToken.orEmpty(),
+        )
+        return
+    }
     val remoteUrl = config.remoteUrl
     if (!remoteUrl.isNullOrBlank()) {
         launchRemoteDesktopClient(remoteUrl = remoteUrl, remoteToken = config.remoteToken.orEmpty())
         return
     }
-
     when (probeExistingDaemonInstance(config.apiHost, config.apiPort)) {
         ExistingDaemonProbe.GUI_FOCUSED -> {
             println("Omnix BackOffice daemon is already running. Signal sent to display window.")
@@ -109,12 +113,9 @@ fun main(args: Array<String>) {
         }
         ExistingDaemonProbe.NOT_RUNNING -> Unit
     }
-
     val host = BackofficeServiceHost.start(config)
     val adapters = DesktopUiAdapters()
-    application {
-        DesktopApplicationShell(host = host, adapters = adapters, startMinimized = config.minimized)
-    }
+    application { DesktopApplicationShell(host = host, adapters = adapters, startMinimized = config.minimized) }
 }
 
 @Composable
@@ -259,6 +260,39 @@ private fun ApplicationScope.DesktopApplicationShell(
             ),
             isWindowVisible = isWindowVisible,
         )
+    }
+}
+
+private fun launchInteractiveRemoteConnectClient(
+    initialUrl: String,
+    initialToken: String = "",
+) {
+    val adapters = DesktopUiAdapters()
+    application {
+        val windowState = rememberWindowState(
+            placement = WindowPlacement.Floating,
+            position = WindowPosition.Aligned(Alignment.Center),
+            size = DpSize(1280.dp, 820.dp),
+        )
+        val appIcon = remember { loadAppIconPainter() }
+        Window(
+            icon = appIcon,
+            onCloseRequest = { exitApplication() },
+            state = windowState,
+            title = "Omnix BackOffice (Connect to Remote Daemon)",
+        ) {
+            LaunchedEffect(Unit) {
+                window.minimumSize = Dimension(900, 680)
+            }
+            BackofficeRemoteClientShell(
+                capabilities = ClientCapabilities.desktopRemote(),
+                documentPrinter = adapters.documentPrinter,
+                filePicker = adapters.filePicker,
+                localOmnixDesktopPortProvider = ::readLocalOmnixDesktopApiPort,
+                initialConnectUrl = initialUrl,
+                initialConnectToken = initialToken,
+            )
+        }
     }
 }
 

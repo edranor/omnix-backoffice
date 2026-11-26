@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -86,6 +87,7 @@ data class AppDependencies(
     val filePicker: PlatformFilePicker? = null,
     val backupController: DatabaseBackupController? = null,
     val onQuitApplication: (() -> Unit)? = null,
+    val onDisconnect: (() -> Unit)? = null,
     val capabilities: ClientCapabilities = inferClientCapabilities(
         engine = engine,
         documentPrinter = documentPrinter,
@@ -130,13 +132,19 @@ fun App(
         val currentDestination by activeSession.currentDestination.collectAsState()
         val viewModels = activeSession.viewModels
 
-        Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .safeDrawingPadding(),
+        ) {
             Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 AppNavigationRail(
                     currentDestination = currentDestination,
                     viewModels = viewModels,
                     onSelectDestination = { activeSession.setDestination(it) },
                     onQuitApplication = dependencies.onQuitApplication,
+                    onDisconnect = dependencies.onDisconnect,
                 )
 
                 Box(modifier = Modifier.fillMaxSize().weight(1f)) {

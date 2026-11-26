@@ -76,7 +76,9 @@ import androidx.compose.ui.window.PopupProperties
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixColors
 import org.edranor.omnix.backoffice.theme.OmnixNavy
+import org.edranor.omnix.backoffice.ui.components.OmnixDialogDefaults
 import org.edranor.omnix.backoffice.ui.components.OmnixDialogSurface
+import org.edranor.omnix.backoffice.ui.components.omnixDialogSize
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 import org.edranor.omnix.backoffice.warehouse.WarehouseValidationFix
 import org.edranor.omnix.backoffice.warehouse.isCountryInError
@@ -260,12 +262,10 @@ fun ValidationFixDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = OmnixDialogDefaults.dialogProperties,
     ) {
         OmnixDialogSurface(
-            modifier = Modifier
-                .width(640.dp)
-                .heightIn(max = 700.dp),
+            modifier = Modifier.omnixDialogSize(maxWidth = 640.dp, maxHeight = 720.dp),
         ) {
             Column(
                 modifier = Modifier

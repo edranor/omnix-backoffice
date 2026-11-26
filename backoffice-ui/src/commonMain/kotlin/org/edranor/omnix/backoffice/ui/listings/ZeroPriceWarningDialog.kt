@@ -74,6 +74,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.PopupProperties
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixNavy
+import org.edranor.omnix.backoffice.ui.components.OmnixDialogDefaults
+import org.edranor.omnix.backoffice.ui.components.OmnixDialogSurface
+import org.edranor.omnix.backoffice.ui.components.omnixDialogSize
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 import org.edranor.omnix.backoffice.warehouse.WarehouseValidationFix
 import org.edranor.omnix.backoffice.warehouse.isCountryInError
@@ -97,15 +100,15 @@ fun ZeroPriceWarningDialog(
     val parsedPrice = priceInput.trim().toDoubleOrNull()
     val canProceed = (parsedPrice != null && parsedPrice > 0.0) || allowZeroPrice
 
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 8.dp,
-            modifier = Modifier.width(480.dp),
-        ) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = OmnixDialogDefaults.dialogProperties,
+    ) {
+        OmnixDialogSurface(modifier = Modifier.omnixDialogSize(maxWidth = 500.dp, maxHeight = 720.dp)) {
             Column(
-                modifier = Modifier.padding(Dimens.paddingLarge),
+                modifier = Modifier
+                    .padding(Dimens.paddingLarge)
+                    .verticalScroll(rememberScrollState()),
             ) {
                 // Warning Header
                 Row(verticalAlignment = Alignment.CenterVertically) {

@@ -31,7 +31,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.Button
@@ -60,6 +62,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixNavy
+import org.edranor.omnix.backoffice.ui.components.OmnixDialogDefaults
+import org.edranor.omnix.backoffice.ui.components.OmnixDialogSurface
+import org.edranor.omnix.backoffice.ui.components.omnixDialogSize
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 
 @Composable
@@ -81,15 +86,15 @@ fun BulkPublishDialog(
     }
     val canProceed = eligibleItems.isNotEmpty() && (!unpricedItems.isNotEmpty() || skipUnpriced || allowUnpricedPublish)
 
-    Dialog(onDismissRequest = { if (!isPublishing) onDismiss() }) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
-            modifier = Modifier.width(620.dp),
-        ) {
+    Dialog(
+        onDismissRequest = { if (!isPublishing) onDismiss() },
+        properties = OmnixDialogDefaults.dialogProperties,
+    ) {
+        OmnixDialogSurface(modifier = Modifier.omnixDialogSize(maxWidth = 640.dp, maxHeight = 760.dp)) {
             Column(
-                modifier = Modifier.padding(Dimens.paddingLarge),
+                modifier = Modifier
+                    .padding(Dimens.paddingLarge)
+                    .verticalScroll(rememberScrollState()),
             ) {
                 Text(
                     text = "Publish Items (${itemsToPublish.size} selected)",

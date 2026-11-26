@@ -40,4 +40,11 @@ object Dimens {
     val statusPillHeight = 28.dp
     val badgePaddingHorizontal = 8.dp
     val badgePaddingVertical = 4.dp
+
+    /** Minimum touch target dimension for iPad / touch-screen ergonomics (HIG 44pt / Material 48dp). */
+    val minTouchTarget = 48.dp
+    /** Comfortable minimum height for primary/secondary interactive buttons on touch and desktop. */
+    val buttonMinHeight = 44.dp
+    /** Minimum height for interactive filter chips / segmented toggles. */
+    val touchChipMinHeight = 40.dp
 }

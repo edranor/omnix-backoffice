@@ -32,6 +32,7 @@ data class BackofficeRuntimeConfig(
     val minimized: Boolean = false,
     val remoteUrl: String? = null,
     val remoteToken: String? = null,
+    val openConnectScreen: Boolean = false,
     val bootstrapWarehouseDbPath: String? = null,
     val bootstrapStorefrontUrl: String? = null,
     val bootstrapStorefrontToken: String? = null,
@@ -89,6 +90,8 @@ data class BackofficeRuntimeConfig(
             val remoteToken = (extractArgValue(args, "--remote-token") ?: env["OMNIX_REMOTE_TOKEN"])
                 ?.trim()
                 ?.takeIf { it.isNotEmpty() }
+            val openConnectScreen = args.any { it == "--connect" } ||
+                env["OMNIX_CONNECT"]?.trim()?.lowercase() in setOf("1", "true", "yes")
             val allowBrowserSameOrigin = args.any { it == "--allow-browser-same-origin" } ||
                 env["OMNIX_ALLOW_BROWSER_SAME_ORIGIN"]?.trim()?.lowercase() in setOf("1", "true", "yes")
 
@@ -101,6 +104,7 @@ data class BackofficeRuntimeConfig(
                 minimized = isMinimized,
                 remoteUrl = remoteUrl,
                 remoteToken = remoteToken,
+                openConnectScreen = openConnectScreen,
                 bootstrapWarehouseDbPath = env["OMNIX_WAREHOUSE_DB_PATH"]?.trim()?.takeIf { it.isNotEmpty() },
                 bootstrapStorefrontUrl = env["OMNIX_STOREFRONT_URL"]?.trim()?.takeIf { it.isNotEmpty() },
                 bootstrapStorefrontToken = env["OMNIX_STOREFRONT_TOKEN"]?.trim()?.takeIf { it.isNotEmpty() },

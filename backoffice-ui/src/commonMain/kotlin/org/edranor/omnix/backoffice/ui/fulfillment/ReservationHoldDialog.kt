@@ -57,6 +57,9 @@ import org.edranor.omnix.backoffice.storefront.domain.ShippingRateConfig
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateOption
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixNavy
+import org.edranor.omnix.backoffice.ui.components.OmnixDialogDefaults
+import org.edranor.omnix.backoffice.ui.components.OmnixDialogSurface
+import org.edranor.omnix.backoffice.ui.components.omnixDialogSize
 
 internal data class ValidatedReservationHoldForm(
     val agreedPrice: Double,
@@ -146,13 +149,11 @@ fun ReservationHoldDialog(
 
     val totalPayable = (agreedPriceText.toDoubleOrNull() ?: 0.0) + (postageText.toDoubleOrNull() ?: 0.0)
 
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
-            modifier = Modifier.width(640.dp),
-        ) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = OmnixDialogDefaults.dialogProperties,
+    ) {
+        OmnixDialogSurface(modifier = Modifier.omnixDialogSize(maxWidth = 660.dp, maxHeight = 780.dp)) {
             Column(
                 modifier = Modifier
                     .padding(Dimens.paddingLarge)

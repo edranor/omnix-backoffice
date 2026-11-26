@@ -90,3 +90,5 @@ expect object PlatformFiles {
 expect fun logToPlatformStderr(entry: BackofficeLogEntry)
 
 expect fun copyTextToClipboard(text: String)
+
+expect fun suggestLocalLanHost(): String?

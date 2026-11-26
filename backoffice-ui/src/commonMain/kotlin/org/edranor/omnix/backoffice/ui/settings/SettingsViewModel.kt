@@ -74,7 +74,7 @@ class SettingsViewModel(
     private val _backupVaultState = MutableStateFlow(BackupAndVaultState())
     val backupVaultState: StateFlow<BackupAndVaultState> = _backupVaultState.asStateFlow()
 
-    @Volatile
+    @kotlin.concurrent.Volatile
     private var lastBackupDiskScanMs: Long = 0L
 
     override fun close() {
