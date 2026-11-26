@@ -549,6 +549,21 @@ internal class WarehouseDatabaseLocator(
         }
     }
 
+    fun readOmnixDesktopApiPort(): Int? {
+        return try {
+            val prefs = java.util.prefs.Preferences.userRoot().node("omnix_settings")
+            try {
+                prefs.sync()
+            } catch (e: Exception) {
+                BackofficeLogger.warn("WarehouseLocator", "Preferences.sync() failed for omnix_settings: ${e.message ?: e::class.simpleName}", e)
+            }
+            prefs.get("api_server_port", null)?.trim()?.toIntOrNull()?.takeIf { it in 1024..65535 }
+        } catch (e: Exception) {
+            BackofficeLogger.warn("WarehouseLocator", "Failed to read api_server_port preference: ${e.message ?: e::class.simpleName}", e)
+            null
+        }
+    }
+
     fun isOmnixSellingIntegrationEnabled(): Boolean {
         sellingEnabledProvider?.let { return it() }
         val path = explicitDatabasePath

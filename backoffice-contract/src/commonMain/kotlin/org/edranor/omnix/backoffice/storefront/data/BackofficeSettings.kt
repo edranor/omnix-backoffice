@@ -35,6 +35,7 @@ object BackofficeSettingKeys {
     const val LAST_SYNCED_STOREFRONT_URL = "last_synced_storefront_url"
     const val SYNC_DAEMON_PAUSED = "sync_daemon_paused"
     const val WAREHOUSE_DB_PATH = "warehouse_db_path"
+    const val OMNIX_DESKTOP_API_PORT = "omnix_desktop_api_port"
 
     // Storefront Branding & CMS
     const val STOREFRONT_NAME = "storefront_name"

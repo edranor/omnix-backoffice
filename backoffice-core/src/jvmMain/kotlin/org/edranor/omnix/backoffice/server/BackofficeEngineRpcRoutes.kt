@@ -248,6 +248,14 @@ private suspend fun dispatchSyncAndListingRpc(
         val wire: WirePublishWarehouseItemRequest = p.reqObj(json, "request")
         json.encodeToJsonElement(engine.publishWarehouseItem(wire.toDomain()))
     }
+    "openItemInOmnix" -> json.encodeToJsonElement(
+        engine.openItemInOmnix(
+            inventoryItemId = p.optStr("inventoryItemId"),
+            referenceItemId = p.optStr("referenceItemId"),
+            sku = p.optStr("sku"),
+            edit = p.optBool("edit", true),
+        ).getOrThrow(),
+    )
     else -> UnhandledRpc
 }
 

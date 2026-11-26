@@ -191,6 +191,7 @@ internal fun InquiriesInboxTab(
                         onUpdateStatus = { status -> viewModel.updateInquiryStatus(selected.inquiryId, status) },
                         onConvertToReservation = { viewModel.openReservationDialogForInquiry(selected) },
                         onInspectItem = { state.selectedInquiryItem?.let(onInspectItem) },
+                        onEditInOmnix = { viewModel.openItemInOmnix(selected.inventoryItemId ?: state.selectedInquiryItem?.inventoryItemId, state.selectedInquiryItem?.referenceItemId, selected.sku ?: state.selectedInquiryItem?.sku) },
                         onViewHoldInTab = {
                             val searchKey = activeHold?.reservationId ?: selected.sku ?: selected.inventoryItemId ?: ""
                             viewModel.setReservationFilter("ALL")

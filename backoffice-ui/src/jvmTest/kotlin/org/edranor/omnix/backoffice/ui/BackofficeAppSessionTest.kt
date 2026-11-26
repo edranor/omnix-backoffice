@@ -158,6 +158,19 @@ class BackofficeAppSessionTest {
         override suspend fun clearWarehouseSystemNotes(inventoryItemId: String?): Int = 0
         override suspend fun applyWarehouseValidationFixes(fix: WarehouseValidationFix): Boolean = false
         override suspend fun markWarehouseItemStatus(inventoryItemId: String, status: String) {}
+        override suspend fun openItemInOmnix(
+            inventoryItemId: String?,
+            referenceItemId: String?,
+            sku: String?,
+            edit: Boolean,
+        ): Result<org.edranor.omnix.backoffice.storefront.domain.OpenInOmnixResult> =
+            Result.success(
+                org.edranor.omnix.backoffice.storefront.domain.OpenInOmnixResult(
+                    success = true,
+                    inventoryItemId = inventoryItemId,
+                    referenceItemId = referenceItemId,
+                ),
+            )
         override suspend fun updateWarehouseStorefrontTracking(
             inventoryItemId: String,
             storefrontListingId: String,

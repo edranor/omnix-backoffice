@@ -154,6 +154,11 @@ interface WarehouseGateway {
      * against current validation rules (replacing hidden read-side mutations).
      */
     suspend fun reconcileValidationStatuses(allowZeroPrice: Boolean = false): Int = 0
+
+    /**
+     * Reads `api_server_port` from the connected Omnix database's `app_settings` table if present.
+     */
+    suspend fun getOmnixDesktopApiPort(): Int? = null
 }
 
 data class WarehouseTrackingUpdate(

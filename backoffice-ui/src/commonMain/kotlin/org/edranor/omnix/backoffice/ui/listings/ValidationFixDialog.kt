@@ -37,6 +37,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Image
@@ -162,6 +163,7 @@ fun ValidationFixDialog(
     item: WarehouseItemSummary,
     availableCountries: List<String> = listOf("Various"),
     onLoadImageBytes: (suspend (String) -> ByteArray?)? = null,
+    onEditInOmnix: (() -> Unit)? = null,
     onSaveFixes: (fix: WarehouseValidationFix, publishAfterFix: Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -260,7 +262,7 @@ fun ValidationFixDialog(
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 8.dp,
             modifier = Modifier
-                .width(540.dp)
+                .width(600.dp)
                 .heightIn(max = 680.dp),
         ) {
             Column(
@@ -336,6 +338,7 @@ fun ValidationFixDialog(
                     hasAnyEdit = eval.hasAnyEdit,
                     canSaveAndPublish = eval.allErrorsResolved && item.images.isNotEmpty(),
                     warnZeroPricePublish = allowZeroPrice && !eval.validPriceFixed && isPriceError,
+                    onEditInOmnix = onEditInOmnix,
                     onDismiss = onDismiss,
                     onSaveFixes = { onSaveFixes(buildFixPayload(), false) },
                     onSaveAndPublish = { onSaveFixes(buildFixPayload(), true) },
@@ -662,6 +665,7 @@ private fun ValidationFixFooter(
     hasAnyEdit: Boolean,
     canSaveAndPublish: Boolean,
     warnZeroPricePublish: Boolean,
+    onEditInOmnix: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onSaveFixes: () -> Unit,
     onSaveAndPublish: () -> Unit,
@@ -671,8 +675,23 @@ private fun ValidationFixFooter(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        OutlinedButton(onClick = onDismiss, shape = RoundedCornerShape(8.dp)) {
-            Text("Cancel")
+        Row(horizontalArrangement = Arrangement.spacedBy(Dimens.spacingSmall)) {
+            OutlinedButton(onClick = onDismiss, shape = RoundedCornerShape(8.dp)) {
+                Text("Cancel")
+            }
+            if (onEditInOmnix != null) {
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        onEditInOmnix()
+                    },
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Edit in Omnix")
+                }
+            }
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(Dimens.spacingSmall)) {

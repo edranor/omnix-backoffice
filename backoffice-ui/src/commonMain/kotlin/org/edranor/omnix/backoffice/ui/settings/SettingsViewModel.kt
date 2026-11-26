@@ -609,6 +609,9 @@ class SettingsViewModel(
     fun resolveAuditIssue(issue: AuditIssue, action: String) =
         driftAndArchiveCoordinator.resolveAuditIssue(issue, action)
 
+    fun openItemInOmnix(inventoryItemId: String?, sku: String? = null) =
+        driftAndArchiveCoordinator.openItemInOmnix(inventoryItemId, sku)
+
     fun updateOcfImportPath(path: String) {
         _driftAndArchiveState.update { it.copy(ocfImportPath = path) }
     }

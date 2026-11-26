@@ -524,4 +524,26 @@ class FulfillmentViewModel(
     ): String {
         return documentCoordinator.buildEnquiryMailtoUrl(recipientEmail, senderName, sku, itemTitle)
     }
+
+    fun openItemInOmnix(
+        inventoryItemId: String? = null,
+        referenceItemId: String? = null,
+        sku: String? = null,
+    ) {
+        scope.launch(ioDispatcher) {
+            val res = engine.openItemInOmnix(
+                inventoryItemId = inventoryItemId,
+                referenceItemId = referenceItemId,
+                sku = sku,
+                edit = true,
+            )
+            val msg = if (res.isSuccess) {
+                val label = res.getOrThrow().title?.takeIf { it.isNotBlank() }?.let { "\"$it\"" } ?: "item"
+                "Opened $label in Omnix Desktop."
+            } else {
+                res.exceptionOrNull()?.message ?: "Failed to open item in Omnix Desktop."
+            }
+            _uiState.update { it.copy(feedbackMessage = msg) }
+        }
+    }
 }

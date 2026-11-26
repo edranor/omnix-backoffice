@@ -88,6 +88,7 @@ class BackofficeServiceHost private constructor(
                     "backgroundScope" to { backgroundScope.cancel() },
                     "orchestrator" to { orchestrator.close() },
                     "localServer" to { localServer.stop(gracePeriodMillis = 100L, timeoutMillis = 500L) },
+                    "engine" to { engine.close() },
                     "apiClient" to { apiClient.close() },
                     "warehouseGateway" to { warehouseGateway.close() },
                     "managedDb" to { managedDb.close() },

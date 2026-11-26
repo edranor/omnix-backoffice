@@ -139,6 +139,28 @@ internal class SettingsDriftAndArchiveCoordinator(
         }
     }
 
+    fun openItemInOmnix(inventoryItemId: String?, sku: String? = null) {
+        scope.launch {
+            val res = engine.openItemInOmnix(
+                inventoryItemId = inventoryItemId,
+                sku = sku,
+                edit = true,
+            )
+            if (res.isSuccess) {
+                val label = res.getOrThrow().title?.takeIf { it.isNotBlank() }?.let { "\"$it\"" } ?: "item"
+                feedbackState.value = SettingsFeedbackState(
+                    feedbackMessage = "Opened $label in Omnix Desktop.",
+                    isError = false,
+                )
+            } else {
+                feedbackState.value = SettingsFeedbackState(
+                    feedbackMessage = res.exceptionOrNull()?.message ?: "Failed to open item in Omnix Desktop.",
+                    isError = true,
+                )
+            }
+        }
+    }
+
     fun reconcileCatalog() {
         scope.launch {
             state.update { it.copy(isAuditing = true) }

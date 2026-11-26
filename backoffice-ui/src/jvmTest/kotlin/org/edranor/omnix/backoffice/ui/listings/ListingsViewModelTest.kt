@@ -763,6 +763,52 @@ class ListingsViewModelTest {
         }
     }
 
+    @Test
+    fun testOpenItemInOmnixUpdatesStatusOnSuccessAndFailure() = runTest(testDispatcher) {
+        val mockOmnix = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        mockOmnix.createContext("/api/open-item") { exchange ->
+            val body = exchange.requestBody.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val (code, resp) = if (body.contains("inv_found")) {
+                200 to """{"success":true,"inventoryItemId":"inv_found","title":"1901 Penny"}"""
+            } else {
+                404 to """{"success":false,"error":"Item not found in the active Omnix database"}"""
+            }
+            val bytes = resp.toByteArray(Charsets.UTF_8)
+            exchange.responseHeaders.set("Content-Type", "application/json")
+            exchange.sendResponseHeaders(code, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        mockOmnix.start()
+        try {
+            repository.setSetting(
+                org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.OMNIX_DESKTOP_API_PORT,
+                mockOmnix.address.port.toString(),
+            )
+            viewModel.openItemInOmnix(inventoryItemId = "inv_found", sku = "COIN-10001")
+            val successDeadline = System.currentTimeMillis() + 3_000L
+            while (viewModel.uiState.value.statusMessage == null && System.currentTimeMillis() < successDeadline) {
+                advanceUntilIdle()
+                Thread.sleep(15L)
+            }
+            advanceUntilIdle()
+            assertEquals("Opened \"1901 Penny\" in Omnix Desktop.", viewModel.uiState.value.statusMessage)
+            assertNull(viewModel.uiState.value.errorMessage)
+
+            viewModel.dismissStatusMessage()
+            viewModel.openItemInOmnix(inventoryItemId = "inv_missing")
+            val failureDeadline = System.currentTimeMillis() + 3_000L
+            while (viewModel.uiState.value.statusMessage == null && System.currentTimeMillis() < failureDeadline) {
+                advanceUntilIdle()
+                Thread.sleep(15L)
+            }
+            advanceUntilIdle()
+            assertEquals("Item not found in the active Omnix database", viewModel.uiState.value.statusMessage)
+            assertEquals("Item not found in the active Omnix database", viewModel.uiState.value.errorMessage)
+        } finally {
+            mockOmnix.stop(0)
+        }
+    }
+
     private class FakeWarehouseGateway : WarehouseGateway {
         val itemsForSale = mutableListOf<WarehouseItemSummary>()
         val trackedSkus = mutableMapOf<String, String>()

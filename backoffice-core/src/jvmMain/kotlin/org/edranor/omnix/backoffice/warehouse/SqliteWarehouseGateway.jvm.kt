@@ -488,4 +488,8 @@ class SqliteWarehouseGateway(
 
     override suspend fun applyValidationFixes(fix: WarehouseValidationFix): Boolean =
         writeOps.applyValidationFixes(fix)
+
+    override suspend fun getOmnixDesktopApiPort(): Int? = withContext(Dispatchers.IO) {
+        locator.readOmnixDesktopApiPort()
+    }
 }

@@ -394,6 +394,18 @@ class RemoteBackofficeEngine(
     override suspend fun publishWarehouseItem(request: PublishWarehouseItemRequest): ListingPublishOutcome =
         rpc("publishWarehouseItem", buildJsonObject { put("request", json.encodeToJsonElement(request.toWire())) })
 
+    override suspend fun openItemInOmnix(
+        inventoryItemId: String?,
+        referenceItemId: String?,
+        sku: String?,
+        edit: Boolean,
+    ): Result<OpenInOmnixResult> = rpcResult("openItemInOmnix", buildJsonObject {
+        if (inventoryItemId != null) put("inventoryItemId", inventoryItemId)
+        if (referenceItemId != null) put("referenceItemId", referenceItemId)
+        if (sku != null) put("sku", sku)
+        put("edit", edit)
+    })
+
     // --- FulfillmentPort ---
     override suspend fun getRecentSyncEvents(limit: Long): List<BackofficeSyncEvent> =
         rpc("getRecentSyncEvents", buildJsonObject { put("limit", limit) })

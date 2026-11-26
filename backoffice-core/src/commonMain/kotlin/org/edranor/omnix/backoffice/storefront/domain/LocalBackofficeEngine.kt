@@ -24,6 +24,7 @@ import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.export.ShopDataExporter
 import org.edranor.omnix.backoffice.export.ShopExportOptions
 import org.edranor.omnix.backoffice.export.ShopExportResult
+import org.edranor.omnix.backoffice.platform.BackofficeCloseable
 import org.edranor.omnix.backoffice.platform.BackupEncryptionConfig
 import org.edranor.omnix.backoffice.platform.BackupHealthSummary
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
@@ -32,6 +33,7 @@ import org.edranor.omnix.backoffice.storefront.data.SaveReservationParams
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.data.toDomain
 import org.edranor.omnix.backoffice.util.BackofficeJson
+import org.edranor.omnix.backoffice.warehouse.OmnixDesktopApiClient
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 import org.edranor.omnix.backoffice.warehouse.WarehouseValidationFix
@@ -47,7 +49,12 @@ class LocalBackofficeEngine(
     private val orchestrator: StorefrontSyncOrchestrator? = null,
     private val backupController: DatabaseBackupController? = null,
     private val json: Json = BackofficeJson.Default,
-) : BackofficeEngine {
+    private val omnixDesktopApiClient: OmnixDesktopApiClient = OmnixDesktopApiClient(),
+) : BackofficeEngine, BackofficeCloseable {
+
+    override fun close() {
+        omnixDesktopApiClient.close()
+    }
 
     private val lifecycleCoordinator: ListingLifecycleCoordinator? by lazy {
         warehouseGateway?.let { gateway ->
@@ -272,6 +279,29 @@ class LocalBackofficeEngine(
     override suspend fun publishWarehouseItem(request: PublishWarehouseItemRequest): ListingPublishOutcome =
         lifecycleCoordinator?.publishWarehouseItem(request)
             ?: ListingPublishOutcome.RemoteRejected("WarehouseGateway is not configured.", isConnectivityFailure = false)
+
+    override suspend fun openItemInOmnix(
+        inventoryItemId: String?,
+        referenceItemId: String?,
+        sku: String?,
+        edit: Boolean,
+    ): Result<OpenInOmnixResult> {
+        val configuredPort = repository
+            .getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.OMNIX_DESKTOP_API_PORT)
+            ?.trim()
+            ?.toIntOrNull()
+            ?.takeIf { it in 1024..65535 }
+        val resolvedPort = configuredPort
+            ?: warehouseGateway?.getOmnixDesktopApiPort()
+            ?: OmnixDesktopApiClient.DEFAULT_PORT
+        return omnixDesktopApiClient.openItem(
+            port = resolvedPort,
+            inventoryItemId = inventoryItemId,
+            referenceItemId = referenceItemId,
+            sku = sku,
+            edit = edit,
+        )
+    }
 
     override suspend fun getRecentSyncEvents(limit: Long): List<BackofficeSyncEvent> =
         repository.getRecentSyncEvents(limit).map { it.toDomain() }

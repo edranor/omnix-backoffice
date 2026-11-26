@@ -44,6 +44,7 @@ import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.HourglassBottom
 import androidx.compose.material.icons.outlined.HourglassTop
@@ -104,6 +105,7 @@ internal fun InquiryDetailPanel(
     onUpdateStatus: (String) -> Unit,
     onConvertToReservation: () -> Unit,
     onInspectItem: () -> Unit = {},
+    onEditInOmnix: (() -> Unit)? = null,
     onViewHoldInTab: () -> Unit = {},
     onReleaseHold: () -> Unit = {},
     onPrintPickingList: (() -> Unit)? = null,
@@ -135,6 +137,7 @@ internal fun InquiryDetailPanel(
             isReserved = isReserved,
             activeHold = activeHold,
             onInspectItem = onInspectItem,
+            onEditInOmnix = onEditInOmnix,
             onLoadImageBytes = onLoadImageBytes,
         )
 
@@ -196,6 +199,7 @@ private fun InquiryItemHeaderCard(
     isReserved: Boolean,
     activeHold: BackofficeReservation?,
     onInspectItem: () -> Unit,
+    onEditInOmnix: (() -> Unit)? = null,
     onLoadImageBytes: (suspend (String) -> ByteArray?)?,
 ) {
     val primaryHash = remember(itemSummary) {
@@ -312,6 +316,18 @@ private fun InquiryItemHeaderCard(
                                     Icon(Icons.Outlined.Info, contentDescription = "Inspect Item", modifier = Modifier.size(12.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("Inspect", fontSize = 10.sp)
+                                }
+                            }
+                            if (onEditInOmnix != null && !isGeneralEnquiry) {
+                                OutlinedButton(
+                                    onClick = onEditInOmnix,
+                                    shape = RoundedCornerShape(6.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.height(24.dp),
+                                ) {
+                                    Icon(Icons.Outlined.Edit, contentDescription = "Edit in Omnix", modifier = Modifier.size(12.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Edit in Omnix", fontSize = 10.sp)
                                 }
                             }
                         }

@@ -201,6 +201,19 @@ fun ListingsManagerScreen(
             onRelist = { listing -> itemToRelist = listing },
             onEndListing = { listing -> itemToDelist = listing },
             onNavigateToOrder = onNavigateToOrder,
+            onEditExceptionInOmnix = { item ->
+                viewModel.openItemInOmnix(
+                    inventoryItemId = item.inventoryItemId,
+                    referenceItemId = item.referenceItemId,
+                    sku = item.sku,
+                )
+            },
+            onEditListingInOmnix = { listing ->
+                viewModel.openItemInOmnix(
+                    inventoryItemId = listing.inventoryItemId,
+                    sku = listing.sku,
+                )
+            },
         )
     }
 

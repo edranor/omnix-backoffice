@@ -665,6 +665,23 @@ class ListingsViewModel(
         }
     }
 
+    fun openItemInOmnix(
+        inventoryItemId: String? = null,
+        referenceItemId: String? = null,
+        sku: String? = null,
+    ) {
+        scope.launch(ioDispatcher) {
+            val res = engine.openItemInOmnix(inventoryItemId, referenceItemId, sku, edit = true)
+            if (res.isSuccess) {
+                val label = res.getOrThrow().title?.takeIf { it.isNotBlank() }?.let { "\"$it\"" } ?: "item"
+                _uiState.update { it.copy(statusMessage = "Opened $label in Omnix Desktop.", errorMessage = null) }
+            } else {
+                val err = res.exceptionOrNull()?.message ?: "Failed to open item in Omnix Desktop."
+                _uiState.update { it.copy(statusMessage = err, errorMessage = err) }
+            }
+        }
+    }
+
     private suspend fun resolveListingDisplayRef(
         inventoryItemId: String,
         listing: BackofficeListing? = null,

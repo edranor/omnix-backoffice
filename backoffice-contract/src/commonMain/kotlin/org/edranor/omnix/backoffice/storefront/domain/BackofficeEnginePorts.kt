@@ -150,6 +150,13 @@ interface ListingCatalogPort {
     suspend fun isZeroPriceAllowed(): Boolean
 
     suspend fun publishWarehouseItem(request: PublishWarehouseItemRequest): ListingPublishOutcome
+
+    suspend fun openItemInOmnix(
+        inventoryItemId: String? = null,
+        referenceItemId: String? = null,
+        sku: String? = null,
+        edit: Boolean = true,
+    ): Result<OpenInOmnixResult>
 }
 
 interface FulfillmentPort {

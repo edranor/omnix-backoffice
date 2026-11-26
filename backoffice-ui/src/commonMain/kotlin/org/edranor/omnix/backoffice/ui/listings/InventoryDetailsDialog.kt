@@ -47,6 +47,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.Publish
@@ -96,6 +97,7 @@ fun InventoryDetailsDialog(
     item: WarehouseItemSummary,
     onClearSystemNotes: (() -> Unit)? = null,
     onPublish: ((WarehouseItemSummary) -> Unit)? = null,
+    onEditInOmnix: ((WarehouseItemSummary) -> Unit)? = null,
     onLoadImageBytes: (suspend (String) -> ByteArray?)? = null,
     onDismiss: () -> Unit,
 ) {
@@ -167,6 +169,7 @@ fun InventoryDetailsDialog(
                     item = item,
                     onClearSystemNotes = onClearSystemNotes,
                     onPublish = onPublish,
+                    onEditInOmnix = onEditInOmnix,
                     onDismiss = onDismiss,
                 )
             }
@@ -435,6 +438,7 @@ private fun InventoryDetailsFooter(
     item: WarehouseItemSummary,
     onClearSystemNotes: (() -> Unit)?,
     onPublish: ((WarehouseItemSummary) -> Unit)?,
+    onEditInOmnix: ((WarehouseItemSummary) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     Row(
@@ -459,23 +463,35 @@ private fun InventoryDetailsFooter(
             }
         }
 
-        if (onPublish != null) {
-            Button(
-                onClick = {
-                    onDismiss()
-                    onPublish(item)
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
-                shape = RoundedCornerShape(8.dp),
-            ) {
-                Icon(Icons.Outlined.Publish, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(Dimens.spacingSmall))
-                val label = if (item.hasFixableValidationIssues()) {
-                    "Fix Validation Issues"
-                } else {
-                    "Publish to Storefront"
+        Row(horizontalArrangement = Arrangement.spacedBy(Dimens.spacingSmall)) {
+            if (onEditInOmnix != null) {
+                OutlinedButton(
+                    onClick = { onEditInOmnix(item) },
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Edit in Omnix")
                 }
-                Text(label)
+            }
+            if (onPublish != null) {
+                Button(
+                    onClick = {
+                        onDismiss()
+                        onPublish(item)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Icon(Icons.Outlined.Publish, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(Dimens.spacingSmall))
+                    val label = if (item.hasFixableValidationIssues()) {
+                        "Fix Validation Issues"
+                    } else {
+                        "Publish to Storefront"
+                    }
+                    Text(label)
+                }
             }
         }
     }

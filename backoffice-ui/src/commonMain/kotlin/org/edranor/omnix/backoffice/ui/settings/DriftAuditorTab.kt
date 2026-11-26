@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -131,6 +132,11 @@ internal fun SyncCheckSection(
                     AuditIssueCard(
                         issue = issue,
                         onResolve = { action -> viewModel.resolveAuditIssue(issue, action) },
+                        onEditInOmnix = if (!issue.inventoryItemId.isNullOrBlank() || !issue.sku.isNullOrBlank()) {
+                            { viewModel.openItemInOmnix(issue.inventoryItemId, issue.sku) }
+                        } else {
+                            null
+                        },
                     )
                 }
             }
@@ -142,6 +148,7 @@ internal fun SyncCheckSection(
 internal fun AuditIssueCard(
     issue: AuditIssue,
     onResolve: (action: String) -> Unit,
+    onEditInOmnix: (() -> Unit)? = null,
 ) {
     val (badgeBg, badgeText, _) = when (issue.issueType) {
         AuditIssueType.ORPHAN_LISTING -> Triple(OmnixColors.ErrorContainer, OmnixColors.Error, OmnixColors.Error)
@@ -201,9 +208,16 @@ internal fun AuditIssueCard(
             // Resolution Action Buttons
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (onEditInOmnix != null) {
+                    OutlinedButton(onClick = onEditInOmnix) {
+                        Icon(Icons.Outlined.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Edit in Omnix")
+                    }
+                }
                 when (issue.issueType) {
                     AuditIssueType.PRICE_DRIFT -> {
                         Button(

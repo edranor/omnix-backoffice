@@ -46,6 +46,7 @@ import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.HourglassBottom
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
@@ -103,6 +104,7 @@ internal fun ExceptionsTable(
     onRetryPublish: (org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary) -> Unit,
     onDismissToOwned: (String) -> Unit,
     onInspect: (org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary) -> Unit,
+    onEditInOmnix: ((org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary) -> Unit)? = null,
 ) {
     if (items.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -164,125 +166,159 @@ internal fun ExceptionsTable(
         }
 
         items(items, key = { it.inventoryItemId }) { item ->
-            val isSelected = selectedIds.contains(item.inventoryItemId)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = Dimens.paddingMedium, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            ExceptionItemRow(
+                item = item,
+                isSelected = selectedIds.contains(item.inventoryItemId),
+                onToggleSelect = onToggleSelect,
+                onRetryPublish = onRetryPublish,
+                onDismissToOwned = onDismissToOwned,
+                onInspect = onInspect,
+                onEditInOmnix = onEditInOmnix,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        }
+    }
+}
+
+@Composable
+private fun ExceptionItemRow(
+    item: org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary,
+    isSelected: Boolean,
+    onToggleSelect: (String) -> Unit,
+    onRetryPublish: (org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary) -> Unit,
+    onDismissToOwned: (String) -> Unit,
+    onInspect: (org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary) -> Unit,
+    onEditInOmnix: ((org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary) -> Unit)? = null,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Dimens.paddingMedium, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(
+            checked = isSelected,
+            onCheckedChange = { onToggleSelect(item.inventoryItemId) },
+            modifier = Modifier.size(36.dp),
+        )
+
+        Row(
+            modifier = Modifier
+                .weight(3.4f)
+                .padding(end = 24.dp)
+                .clickable { onInspect(item) },
+            verticalAlignment = Alignment.Top,
+        ) {
+            val itemDescription = item.toDerivedDescription()
+
+            Text(
+                text = itemDescription,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Icon(
+                Icons.Outlined.Visibility,
+                contentDescription = "View Details",
+                tint = OmnixNavy.copy(alpha = 0.65f),
+                modifier = Modifier.padding(top = 2.dp).size(15.dp),
+            )
+        }
+
+        val issues = item.validationIssues()
+        val sellerNotes = item.sellerNotes?.takeIf { it.isNotBlank() }
+        val issueText = when {
+            issues.isNotEmpty() -> issues.joinToString(" • ")
+            sellerNotes != null -> sellerNotes
+            else -> "Validation Failed"
+        }
+        Row(
+            modifier = Modifier
+                .weight(2.4f)
+                .padding(end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Outlined.Warning,
+                contentDescription = null,
+                tint = OmnixColors.Warning,
+                modifier = Modifier.size(14.dp),
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = issueText,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = OmnixColors.Warning,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        val asking = item.askingPrice ?: item.purchasePrice
+        if (asking != null && asking > 0.0) {
+            Text(
+                text = "£${asking}",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(0.9f),
+            )
+        } else {
+            Text(
+                text = "£0.00",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = OmnixColors.Warning,
+                modifier = Modifier.weight(0.9f),
+            )
+        }
+
+        Row(
+            modifier = Modifier.weight(2.0f),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Button(
+                onClick = { onRetryPublish(item) },
+                colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                shape = RoundedCornerShape(6.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
             ) {
-                Checkbox(
-                    checked = isSelected,
-                    onCheckedChange = { onToggleSelect(item.inventoryItemId) },
-                    modifier = Modifier.size(36.dp),
-                )
-
-                Row(
-                    modifier = Modifier
-                        .weight(3.4f)
-                        .padding(end = 24.dp)
-                        .clickable { onInspect(item) },
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    val itemDescription = item.toDerivedDescription()
-
-                    Text(
-                        text = itemDescription,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Icon(
-                        Icons.Outlined.Visibility,
-                        contentDescription = "View Details",
-                        tint = OmnixNavy.copy(alpha = 0.65f),
-                        modifier = Modifier.padding(top = 2.dp).size(15.dp),
-                    )
+                val hasFixable = item.hasFixableValidationIssues()
+                val btnText = when {
+                    hasFixable && item.images.isEmpty() -> "Fix Issues"
+                    hasFixable -> "Fix & Retry"
+                    else -> "Retry Publish"
                 }
+                Text(btnText, fontSize = 11.sp)
+            }
 
-                val issues = item.validationIssues()
-                val sellerNotes = item.sellerNotes?.takeIf { it.isNotBlank() }
-                val issueText = when {
-                    issues.isNotEmpty() -> issues.joinToString(" • ")
-                    sellerNotes != null -> sellerNotes
-                    else -> "Validation Failed"
-                }
-                Row(
-                    modifier = Modifier
-                        .weight(2.4f)
-                        .padding(end = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            OutlinedButton(
+                onClick = { onDismissToOwned(item.inventoryItemId) },
+                shape = RoundedCornerShape(6.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
+            ) {
+                Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(13.dp), tint = OmnixColors.Error)
+                Spacer(modifier = Modifier.width(3.dp))
+                Text("Remove", fontSize = 11.sp, color = OmnixColors.Error)
+            }
+
+            if (onEditInOmnix != null) {
+                IconButton(
+                    onClick = { onEditInOmnix(item) },
+                    modifier = Modifier.size(30.dp),
                 ) {
                     Icon(
-                        Icons.Outlined.Warning,
-                        contentDescription = null,
-                        tint = OmnixColors.Warning,
-                        modifier = Modifier.size(14.dp),
+                        Icons.Outlined.Edit,
+                        contentDescription = "Edit in Omnix",
+                        tint = OmnixNavy,
+                        modifier = Modifier.size(16.dp),
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = issueText,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = OmnixColors.Warning,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                val asking = item.askingPrice ?: item.purchasePrice
-                if (asking != null && asking > 0.0) {
-                    Text(
-                        text = "£${asking}",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(0.9f),
-                    )
-                } else {
-                    Text(
-                        text = "£0.00",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = OmnixColors.Warning,
-                        modifier = Modifier.weight(0.9f),
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.weight(2.0f),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Button(
-                        onClick = { onRetryPublish(item) },
-                        colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
-                        shape = RoundedCornerShape(6.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
-                    ) {
-                        val hasFixable = item.hasFixableValidationIssues()
-                        val btnText = when {
-                            hasFixable && item.images.isEmpty() -> "Fix Issues"
-                            hasFixable -> "Fix & Retry"
-                            else -> "Retry Publish"
-                        }
-                        Text(btnText, fontSize = 11.sp)
-                    }
-
-                    OutlinedButton(
-                        onClick = { onDismissToOwned(item.inventoryItemId) },
-                        shape = RoundedCornerShape(6.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp),
-                    ) {
-                        Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(13.dp), tint = OmnixColors.Error)
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Text("Remove", fontSize = 11.sp, color = OmnixColors.Error)
-                    }
                 }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
         }
     }
 }
@@ -301,6 +337,7 @@ internal fun HistoricalTable(
     onRelist: (BackofficeListing) -> Unit = {},
     onEndListing: (BackofficeListing) -> Unit = {},
     onNavigateToOrder: (String) -> Unit = {},
+    onEditInOmnix: ((BackofficeListing) -> Unit)? = null,
 ) {
     if (listings.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -346,6 +383,7 @@ internal fun HistoricalTable(
                 onRelist = onRelist,
                 onEndListing = onEndListing,
                 onNavigateToOrder = onNavigateToOrder,
+                onEditInOmnix = onEditInOmnix,
             )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
         }
@@ -392,6 +430,7 @@ private fun HistoricalListingRow(
     onRelist: (BackofficeListing) -> Unit,
     onEndListing: (BackofficeListing) -> Unit,
     onNavigateToOrder: (String) -> Unit,
+    onEditInOmnix: ((BackofficeListing) -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
@@ -440,6 +479,7 @@ private fun HistoricalListingRow(
             onRelist = onRelist,
             onEndListing = onEndListing,
             onNavigateToOrder = onNavigateToOrder,
+            onEditInOmnix = onEditInOmnix,
             modifier = Modifier.weight(2.1f),
         )
     }
@@ -455,6 +495,7 @@ private fun HistoricalListingRowActions(
     onRelist: (BackofficeListing) -> Unit,
     onEndListing: (BackofficeListing) -> Unit,
     onNavigateToOrder: (String) -> Unit,
+    onEditInOmnix: ((BackofficeListing) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -545,6 +586,19 @@ private fun HistoricalListingRowActions(
                     Spacer(modifier = Modifier.width(3.dp))
                     Text("Relist", fontSize = 11.sp)
                 }
+            }
+        }
+        if (onEditInOmnix != null) {
+            IconButton(
+                onClick = { onEditInOmnix(listing) },
+                modifier = Modifier.size(30.dp),
+            ) {
+                Icon(
+                    Icons.Outlined.Edit,
+                    contentDescription = "Edit in Omnix",
+                    tint = OmnixNavy,
+                    modifier = Modifier.size(16.dp),
+                )
             }
         }
     }

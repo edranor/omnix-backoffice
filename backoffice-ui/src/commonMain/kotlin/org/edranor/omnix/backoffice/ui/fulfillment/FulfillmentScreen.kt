@@ -155,6 +155,7 @@ fun FulfillmentScreen(
         InventoryDetailsDialog(
             item = item,
             onPublish = null,
+            onEditInOmnix = { viewModel.openItemInOmnix(it.inventoryItemId, it.referenceItemId, it.sku) },
             onDismiss = { inspectingItem = null },
         )
     }

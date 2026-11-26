@@ -65,6 +65,8 @@ internal fun ListingsTabContentCard(
     onRelist: (BackofficeListing) -> Unit,
     onEndListing: (BackofficeListing) -> Unit,
     onNavigateToOrder: (orderRef: String) -> Unit,
+    onEditExceptionInOmnix: ((WarehouseItemSummary) -> Unit)? = null,
+    onEditListingInOmnix: ((BackofficeListing) -> Unit)? = null,
 ) {
     Card(
         modifier = modifier,
@@ -93,6 +95,7 @@ internal fun ListingsTabContentCard(
                     onRetryPublish = onRetryPublish,
                     onDismissToOwned = onDismissToOwned,
                     onInspect = onInspect,
+                    onEditInOmnix = onEditExceptionInOmnix,
                 )
             }
             ListingsTab.SOLD_ARCHIVE, ListingsTab.ACTIVE -> {
@@ -130,6 +133,7 @@ internal fun ListingsTabContentCard(
                     onRelist = onRelist,
                     onEndListing = onEndListing,
                     onNavigateToOrder = onNavigateToOrder,
+                    onEditInOmnix = onEditListingInOmnix,
                 )
             }
         }
@@ -179,6 +183,13 @@ internal fun ListingsManagerDialogs(
                     viewModel.retryPublish(toPub, newPrice = price)
                 }
             },
+            onEditInOmnix = { toEdit ->
+                viewModel.openItemInOmnix(
+                    inventoryItemId = toEdit.inventoryItemId,
+                    referenceItemId = toEdit.referenceItemId,
+                    sku = toEdit.sku,
+                )
+            },
             onDismiss = { onUpdateInspectingItem(null) },
         )
     }
@@ -188,6 +199,13 @@ internal fun ListingsManagerDialogs(
             item = item,
             availableCountries = state.availableCountries,
             onLoadImageBytes = { hash -> viewModel.getImageBytes(hash) },
+            onEditInOmnix = {
+                viewModel.openItemInOmnix(
+                    inventoryItemId = item.inventoryItemId,
+                    referenceItemId = item.referenceItemId,
+                    sku = item.sku,
+                )
+            },
             onSaveFixes = { fix, publishAfterFix ->
                 viewModel.applyValidationFixes(
                     item = item,

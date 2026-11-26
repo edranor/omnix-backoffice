@@ -435,4 +435,59 @@ class RemoteBackofficeEngineIntegrationTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `RemoteBackofficeEngine round-trips openItemInOmnix through daemon RPC`() = runTest {
+        val tempDir = Files.createTempDirectory("omnix-remote-open-item-test").toFile()
+        val daemonPort = ServerSocket(0).use { it.localPort }
+        val apiToken = "omnix_daemon_open_item_token"
+        val mockOmnix = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        var capturedBody: String? = null
+        mockOmnix.createContext("/api/open-item") { exchange ->
+            capturedBody = exchange.requestBody.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val resp = """{"success":true,"inventoryItemId":"inv-77","title":"1887 Sovereign","message":"Opened"}"""
+            val bytes = resp.toByteArray(Charsets.UTF_8)
+            exchange.responseHeaders.set("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        mockOmnix.start()
+
+        val host = BackofficeServiceHost.start(
+            BackofficeRuntimeConfig(
+                dbFile = File(tempDir, "backoffice.db"),
+                apiHost = "127.0.0.1",
+                apiPort = daemonPort,
+                apiToken = apiToken,
+                headless = true,
+                enableStartupAutoBackup = false,
+                enableSyncLoop = false,
+                registerShutdownHook = false,
+                failOnApiPortConflict = true,
+            ),
+        )
+        val remoteEngine = RemoteBackofficeEngine(
+            baseUrl = "http://127.0.0.1:$daemonPort",
+            token = apiToken,
+            startStatePolling = false,
+        )
+        try {
+            remoteEngine.setSetting(BackofficeSettingKeys.OMNIX_DESKTOP_API_PORT, mockOmnix.address.port.toString())
+            val result = remoteEngine.openItemInOmnix(
+                inventoryItemId = "coins::inv-77",
+                referenceItemId = "ref-77",
+                sku = "COIN-10077",
+                edit = true,
+            )
+            assertTrue(result.isSuccess, "Expected RPC openItemInOmnix success, got ${result.exceptionOrNull()}")
+            assertEquals("1887 Sovereign", result.getOrThrow().title)
+            assertTrue(capturedBody.orEmpty().contains(""""inventoryItemId":"inv-77""""))
+            assertTrue(capturedBody.orEmpty().contains(""""sku":"COIN-10077""""))
+        } finally {
+            remoteEngine.close()
+            host.close()
+            mockOmnix.stop(0)
+            tempDir.deleteRecursively()
+        }
+    }
 }

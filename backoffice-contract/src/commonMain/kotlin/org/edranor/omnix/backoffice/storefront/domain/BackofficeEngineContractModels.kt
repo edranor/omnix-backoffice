@@ -53,3 +53,13 @@ data class SyncProgressState(
     val fraction: Float?
         get() = if (totalItems > 0) (currentItem.toFloat() / totalItems.toFloat()).coerceIn(0f, 1f) else null
 }
+
+@Serializable
+data class OpenInOmnixResult(
+    val success: Boolean,
+    val inventoryItemId: String? = null,
+    val referenceItemId: String? = null,
+    val title: String? = null,
+    val message: String? = null,
+    val error: String? = null,
+)
