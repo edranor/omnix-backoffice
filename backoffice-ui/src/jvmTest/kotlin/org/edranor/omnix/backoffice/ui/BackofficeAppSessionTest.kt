@@ -732,4 +732,32 @@ class BackofficeAppSessionTest {
             session.close()
         }
     }
+
+    @Test
+    fun `inferClientCapabilities preserves preferLocalOmnixDesktop on RemoteBackofficeEngine without conflating remote with iPad`() {
+        val pcRemoteEngine = org.edranor.omnix.backoffice.storefront.domain.RemoteBackofficeEngine(
+            baseUrl = "http://192.168.1.50:8787",
+            token = "tok",
+            startStatePolling = false,
+            preferLocalOmnixDesktop = true,
+        )
+        val iPadRemoteEngine = org.edranor.omnix.backoffice.storefront.domain.RemoteBackofficeEngine(
+            baseUrl = "http://192.168.1.50:8787",
+            token = "tok",
+            startStatePolling = false,
+            preferLocalOmnixDesktop = false,
+        )
+        try {
+            val pcCaps = org.edranor.omnix.backoffice.inferClientCapabilities(engine = pcRemoteEngine)
+            assertTrue(pcCaps.isRemoteEngine)
+            assertTrue(pcCaps.supportsLocalOmnixDesktop)
+
+            val iPadCaps = org.edranor.omnix.backoffice.inferClientCapabilities(engine = iPadRemoteEngine)
+            assertTrue(iPadCaps.isRemoteEngine)
+            assertEquals(false, iPadCaps.supportsLocalOmnixDesktop)
+        } finally {
+            pcRemoteEngine.close()
+            iPadRemoteEngine.close()
+        }
+    }
 }

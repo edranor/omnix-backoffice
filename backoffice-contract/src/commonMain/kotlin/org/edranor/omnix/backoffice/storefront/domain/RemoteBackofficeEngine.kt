@@ -81,7 +81,7 @@ class RemoteBackofficeEngine(
     private val statePollIntervalMs: Long = 2_000L,
     ioDispatcher: CoroutineDispatcher = PlatformDispatchers.io,
     startStatePolling: Boolean = true,
-    private val preferLocalOmnixDesktop: Boolean = false,
+    val preferLocalOmnixDesktop: Boolean = false,
     private val localOmnixDesktopPortProvider: (() -> Int?)? = null,
     private val localOmnixDesktopApiClient: OmnixDesktopApiClient? = null,
 ) : BackofficeEngine, BackofficeCloseable {
@@ -417,6 +417,24 @@ class RemoteBackofficeEngine(
             return openItemInOmnixViaDaemonRpc(inventoryItemId, referenceItemId, sku, edit)
         }
 
+        val localClient = localOmnixDesktopApiClient ?: ownedLocalOmnixDesktopClient.value
+        val localPort = localOmnixDesktopPortProvider?.invoke()?.takeIf { it in 1024..65535 }
+        var primaryLocalResult: Result<OpenInOmnixResult>? = null
+
+        if (localPort != null) {
+            val localAttempt = localClient.openItem(
+                port = localPort,
+                inventoryItemId = inventoryItemId,
+                referenceItemId = referenceItemId,
+                sku = sku,
+                edit = edit,
+            )
+            if (localAttempt.isSuccess || localAttempt.exceptionOrNull() !is OmnixDesktopUnreachableException) {
+                return localAttempt
+            }
+            primaryLocalResult = localAttempt
+        }
+
         val configuredPort = try {
             getSetting(BackofficeSettingKeys.OMNIX_DESKTOP_API_PORT)
                 ?.trim()
@@ -431,20 +449,26 @@ class RemoteBackofficeEngine(
             )
             null
         }
-        val resolvedPort = configuredPort
-            ?: localOmnixDesktopPortProvider?.invoke()?.takeIf { it in 1024..65535 }
-            ?: OmnixDesktopApiClient.DEFAULT_PORT
+        val secondaryPort = when {
+            configuredPort != null && configuredPort != localPort -> configuredPort
+            localPort == null -> OmnixDesktopApiClient.DEFAULT_PORT
+            else -> null
+        }
 
-        val localClient = localOmnixDesktopApiClient ?: ownedLocalOmnixDesktopClient.value
-        val localResult = localClient.openItem(
-            port = resolvedPort,
-            inventoryItemId = inventoryItemId,
-            referenceItemId = referenceItemId,
-            sku = sku,
-            edit = edit,
-        )
-        if (localResult.isSuccess || localResult.exceptionOrNull() !is OmnixDesktopUnreachableException) {
-            return localResult
+        if (secondaryPort != null) {
+            val secondaryAttempt = localClient.openItem(
+                port = secondaryPort,
+                inventoryItemId = inventoryItemId,
+                referenceItemId = referenceItemId,
+                sku = sku,
+                edit = edit,
+            )
+            if (secondaryAttempt.isSuccess || secondaryAttempt.exceptionOrNull() !is OmnixDesktopUnreachableException) {
+                return secondaryAttempt
+            }
+            if (primaryLocalResult == null) {
+                primaryLocalResult = secondaryAttempt
+            }
         }
 
         val daemonResult = openItemInOmnixViaDaemonRpc(inventoryItemId, referenceItemId, sku, edit)
@@ -452,8 +476,8 @@ class RemoteBackofficeEngine(
             return daemonResult
         }
         val daemonMessage = daemonResult.exceptionOrNull()?.message.orEmpty()
-        return if (daemonMessage.contains("Cannot reach Omnix Desktop", ignoreCase = true)) {
-            localResult
+        return if (primaryLocalResult != null && daemonMessage.contains("Cannot reach Omnix Desktop", ignoreCase = true)) {
+            primaryLocalResult
         } else {
             daemonResult
         }

@@ -152,7 +152,9 @@ internal fun BackupActionsAndRecentSnapshots(
     capabilities: ClientCapabilities = viewModel.capabilities,
     onOpenRebuildDialog: () -> Unit,
 ) {
-    val canSaveDirectBackup = capabilities.supportsDirectFileSave && capabilities.supportsDaemonHostPathPicking && filePicker != null
+    val canManageDaemonBackups = capabilities.supportsDaemonHostPathPicking
+    val canSaveDirectBackup = capabilities.supportsDirectFileSave && canManageDaemonBackups && filePicker != null
+    val canRestoreFromPickedFile = canManageDaemonBackups && filePicker != null
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -218,7 +220,7 @@ internal fun BackupActionsAndRecentSnapshots(
 
         OutlinedButton(
             onClick = { viewModel.createQuickLocalSnapshot() },
-            enabled = !state.isBackingUpDatabase && !state.isRestoringDatabase,
+            enabled = canManageDaemonBackups && !state.isBackingUpDatabase && !state.isRestoringDatabase,
         ) {
             Icon(Icons.Outlined.Storage, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(6.dp))
@@ -235,7 +237,7 @@ internal fun BackupActionsAndRecentSnapshots(
                     viewModel.prepareRestoreBackup(src)
                 }
             },
-            enabled = !state.isBackingUpDatabase && !state.isRestoringDatabase && !state.isInspectingRestoreBackup,
+            enabled = canRestoreFromPickedFile && !state.isBackingUpDatabase && !state.isRestoringDatabase && !state.isInspectingRestoreBackup,
         ) {
             if (state.isRestoringDatabase || state.isInspectingRestoreBackup) {
                 CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)

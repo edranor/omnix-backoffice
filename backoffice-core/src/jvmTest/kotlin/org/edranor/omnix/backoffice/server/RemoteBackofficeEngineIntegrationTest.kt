@@ -674,4 +674,127 @@ class RemoteBackofficeEngineIntegrationTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `RemoteBackofficeEngine prioritizes local PC port over different daemon omnix_desktop_api_port setting`() = runTest {
+        val tempDir = Files.createTempDirectory("omnix-remote-mixed-port-test").toFile()
+        val daemonPort = ServerSocket(0).use { it.localPort }
+        val unusedDaemonConfiguredPort = ServerSocket(0).use { it.localPort }
+        val apiToken = "omnix_daemon_mixed_port_token"
+        val mockLocalOmnix = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        var localHits = 0
+        mockLocalOmnix.createContext("/api/open-item") { exchange ->
+            localHits++
+            exchange.requestBody.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val resp = """{"success":true,"inventoryItemId":"inv-77","title":"1911 Sovereign","message":"Opened on PC port"}"""
+            val bytes = resp.toByteArray(Charsets.UTF_8)
+            exchange.responseHeaders.set("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        mockLocalOmnix.start()
+
+        val host = BackofficeServiceHost.start(
+            BackofficeRuntimeConfig(
+                dbFile = File(tempDir, "backoffice.db"),
+                apiHost = "127.0.0.1",
+                apiPort = daemonPort,
+                apiToken = apiToken,
+                headless = true,
+                enableStartupAutoBackup = false,
+                enableSyncLoop = false,
+                registerShutdownHook = false,
+                failOnApiPortConflict = true,
+            ),
+        )
+        val remoteEngine = RemoteBackofficeEngine(
+            baseUrl = "http://127.0.0.1:$daemonPort",
+            token = apiToken,
+            startStatePolling = false,
+            preferLocalOmnixDesktop = true,
+            localOmnixDesktopPortProvider = { mockLocalOmnix.address.port },
+        )
+        try {
+            // Daemon DB has a different port configured for another host; PC's local port must win.
+            remoteEngine.setSetting(
+                BackofficeSettingKeys.OMNIX_DESKTOP_API_PORT,
+                unusedDaemonConfiguredPort.toString(),
+            )
+            val result = remoteEngine.openItemInOmnix(
+                inventoryItemId = "inv-77",
+                referenceItemId = null,
+                sku = "COIN-10077",
+                edit = true,
+            )
+            assertTrue(result.isSuccess, "Expected PC local port to win over daemon setting, got ${result.exceptionOrNull()}")
+            assertEquals("1911 Sovereign", result.getOrThrow().title)
+            assertEquals(1, localHits)
+        } finally {
+            remoteEngine.close()
+            host.close()
+            mockLocalOmnix.stop(0)
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `RemoteBackofficeEngine falls back to daemon configured port locally when local preference port is stale`() = runTest {
+        val tempDir = Files.createTempDirectory("omnix-remote-stale-local-port-test").toFile()
+        val daemonPort = ServerSocket(0).use { it.localPort }
+        val staleLocalPort = ServerSocket(0).use { it.localPort }
+        val apiToken = "omnix_daemon_stale_port_token"
+        val mockConfiguredOmnix = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        var configuredHits = 0
+        mockConfiguredOmnix.createContext("/api/open-item") { exchange ->
+            configuredHits++
+            exchange.requestBody.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val resp = """{"success":true,"inventoryItemId":"inv-55","title":"1935 Rocking Horse Crown","message":"Opened on configured port"}"""
+            val bytes = resp.toByteArray(Charsets.UTF_8)
+            exchange.responseHeaders.set("Content-Type", "application/json")
+            exchange.sendResponseHeaders(200, bytes.size.toLong())
+            exchange.responseBody.use { it.write(bytes) }
+        }
+        mockConfiguredOmnix.start()
+
+        val host = BackofficeServiceHost.start(
+            BackofficeRuntimeConfig(
+                dbFile = File(tempDir, "backoffice.db"),
+                apiHost = "127.0.0.1",
+                apiPort = daemonPort,
+                apiToken = apiToken,
+                headless = true,
+                enableStartupAutoBackup = false,
+                enableSyncLoop = false,
+                registerShutdownHook = false,
+                failOnApiPortConflict = true,
+            ),
+        )
+        val remoteEngine = RemoteBackofficeEngine(
+            baseUrl = "http://127.0.0.1:$daemonPort",
+            token = apiToken,
+            startStatePolling = false,
+            preferLocalOmnixDesktop = true,
+            localOmnixDesktopPortProvider = { staleLocalPort },
+        )
+        try {
+            remoteEngine.setSetting(
+                BackofficeSettingKeys.OMNIX_DESKTOP_API_PORT,
+                mockConfiguredOmnix.address.port.toString(),
+            )
+            val result = remoteEngine.openItemInOmnix(
+                inventoryItemId = "inv-55",
+                referenceItemId = null,
+                sku = "COIN-10055",
+                edit = true,
+            )
+            assertTrue(result.isSuccess, "Expected secondary configured port to succeed locally, got ${result.exceptionOrNull()}")
+            assertEquals("1935 Rocking Horse Crown", result.getOrThrow().title)
+            assertEquals(1, configuredHits)
+        } finally {
+            remoteEngine.close()
+            host.close()
+            mockConfiguredOmnix.stop(0)
+            tempDir.deleteRecursively()
+        }
+    }
 }

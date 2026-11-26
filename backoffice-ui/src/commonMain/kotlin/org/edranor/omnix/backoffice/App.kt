@@ -65,11 +65,16 @@ fun inferClientCapabilities(
     filePicker: PlatformFilePicker? = null,
 ): ClientCapabilities {
     val isRemote = engine is RemoteBackofficeEngine && autostartController == null
+    val supportsLocalOmnix = when (engine) {
+        null -> false
+        is RemoteBackofficeEngine -> engine.preferLocalOmnixDesktop
+        else -> true
+    }
     return ClientCapabilities(
         isRemoteEngine = isRemote,
         supportsLocalPrinters = documentPrinter != null,
         supportsAirPrint = false,
-        supportsLocalOmnixDesktop = engine != null && !isRemote,
+        supportsLocalOmnixDesktop = supportsLocalOmnix,
         supportsDirectFileSave = filePicker != null,
     )
 }
