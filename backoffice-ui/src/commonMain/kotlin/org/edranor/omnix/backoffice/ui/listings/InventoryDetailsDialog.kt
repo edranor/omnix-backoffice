@@ -86,6 +86,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixNavy
+import org.edranor.omnix.backoffice.ui.components.OmnixDialogSurface
 import org.edranor.omnix.backoffice.warehouse.WarehouseImageInfo
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 import org.edranor.omnix.backoffice.warehouse.hasFixableValidationIssues
@@ -132,14 +133,14 @@ fun InventoryDetailsDialog(
         )
     }
 
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 8.dp,
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        OmnixDialogSurface(
             modifier = Modifier
-                .width(680.dp)
-                .heightIn(max = 680.dp),
+                .width(760.dp)
+                .heightIn(max = 720.dp),
         ) {
             Column(
                 modifier = Modifier

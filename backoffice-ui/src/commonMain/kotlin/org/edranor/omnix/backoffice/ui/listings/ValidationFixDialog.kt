@@ -71,10 +71,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.PopupProperties
 import org.edranor.omnix.backoffice.theme.Dimens
 import org.edranor.omnix.backoffice.theme.OmnixColors
 import org.edranor.omnix.backoffice.theme.OmnixNavy
+import org.edranor.omnix.backoffice.ui.components.OmnixDialogSurface
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 import org.edranor.omnix.backoffice.warehouse.WarehouseValidationFix
 import org.edranor.omnix.backoffice.warehouse.isCountryInError
@@ -256,14 +258,14 @@ fun ValidationFixDialog(
             askingPrice = if (eval.validPriceFixed) eval.parsedPrice else null,
         )
 
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 8.dp,
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        OmnixDialogSurface(
             modifier = Modifier
-                .width(600.dp)
-                .heightIn(max = 680.dp),
+                .width(640.dp)
+                .heightIn(max = 700.dp),
         ) {
             Column(
                 modifier = Modifier
