@@ -517,8 +517,15 @@ class SettingsViewModel(
     fun saveInvoiceSettings(params: SaveInvoiceSettingsParams) =
         templatesAndPrintCoordinator.saveInvoiceSettings(params)
 
-    fun testPrintInvoice(printTargetOverride: PrintTarget? = null) =
-        templatesAndPrintCoordinator.testPrintInvoice(printTargetOverride)
+    fun testPrintInvoice(
+        printerNameOverride: String? = null,
+        outputModeOverride: String? = null,
+        printTargetOverride: PrintTarget? = null,
+    ) = templatesAndPrintCoordinator.testPrintInvoice(
+        printerNameOverride = printerNameOverride,
+        outputModeOverride = outputModeOverride,
+        printTargetOverride = printTargetOverride,
+    )
 
     fun testPrint(
         printerName: String,

@@ -93,6 +93,17 @@ internal fun formatPrinterOptionLabel(option: String): String = when (option) {
     else -> option
 }
 
+internal fun reconcilePrinterSelectionForTarget(
+    selected: String,
+    availableOptions: List<String>,
+): String = if (selected in availableOptions) {
+    selected
+} else {
+    "SYSTEM_DEFAULT".takeIf { it in availableOptions }
+        ?: availableOptions.firstOrNull()
+        ?: "SYSTEM_DEFAULT"
+}
+
 @Composable
 internal fun PrintersHardwareTab(
     viewModel: SettingsViewModel,
@@ -147,17 +158,21 @@ internal fun PrintersHardwareTab(
                     daemonPrinterCount = state.daemonPrinters.size,
                     onSelectTarget = { newTarget ->
                         printTarget = newTarget
-                        if (newTarget == PrintTarget.DAEMON_HOST) {
-                            if (docPrinter == "PDF_VIEWER" || docPrinter == "AIRPRINT") docPrinter = "SYSTEM_DEFAULT"
-                            if (lblPrinter == "PDF_VIEWER" || lblPrinter == "AIRPRINT") lblPrinter = "SYSTEM_DEFAULT"
-                            if (invPrinter == "PDF_VIEWER" || invPrinter == "AIRPRINT") invPrinter = "SYSTEM_DEFAULT"
-                        }
+                        val nextOptions = buildAvailablePrinterOptions(
+                            detectedPrinters = state.availablePrinters,
+                            capabilities = capabilities,
+                            printTarget = newTarget,
+                            daemonPrinters = state.daemonPrinters,
+                        )
+                        docPrinter = reconcilePrinterSelectionForTarget(docPrinter, nextOptions)
+                        lblPrinter = reconcilePrinterSelectionForTarget(lblPrinter, nextOptions)
+                        invPrinter = reconcilePrinterSelectionForTarget(invPrinter, nextOptions)
                     },
                 )
                 Spacer(modifier = Modifier.height(16.dp))
             }
 
-            if (effectivePrintTarget == PrintTarget.LOCAL) {
+            if (effectivePrintTarget == PrintTarget.LOCAL && capabilities.supportsLocalPrinters) {
                 PrintOutputDestinationCard(outputMode = outputMode, onSelectOutputMode = { outputMode = it })
                 Spacer(modifier = Modifier.height(16.dp))
             }
@@ -172,7 +187,14 @@ internal fun PrintersHardwareTab(
                 onInvPrinterSelected = { invPrinter = it },
                 onLblPrinterSelected = { lblPrinter = it },
                 onTestDocPrint = { viewModel.testPrint(docPrinter, isLabel = false, printTargetOverride = effectivePrintTarget) },
-                onTestInvPrint = { viewModel.testPrintInvoice(printTargetOverride = effectivePrintTarget) },
+                onTestInvPrint = {
+                    val selectedInvPrinter = invPrinter.takeIf { it != "SYSTEM_DEFAULT" } ?: docPrinter
+                    viewModel.testPrintInvoice(
+                        printerNameOverride = selectedInvPrinter,
+                        outputModeOverride = outputMode,
+                        printTargetOverride = effectivePrintTarget,
+                    )
+                },
                 onTestLblPrint = { viewModel.testPrint(lblPrinter, isLabel = true, printTargetOverride = effectivePrintTarget) },
             )
 

@@ -87,9 +87,18 @@ class BackofficeAppSessionTest {
         var listingsData: List<BackofficeListing> = emptyList()
         var recentEventsData: List<BackofficeSyncEvent> = emptyList()
         var daemonPrintersData: List<String> = emptyList()
+        val daemonSpooledPrinters = mutableListOf<String?>()
         val settings = mutableMapOf<String, String>()
 
         override suspend fun getDaemonPrinters(): List<String> = daemonPrintersData
+
+        override suspend fun renderInvoicePdfBytes(orderData: org.edranor.omnix.backoffice.storefront.domain.OrderSlipData): Result<ByteArray> =
+            Result.success("%PDF-1.4-invoice".encodeToByteArray())
+
+        override suspend fun printPdfOnDaemon(pdfBytes: ByteArray, printerName: String?, jobName: String): Result<Boolean> {
+            daemonSpooledPrinters += printerName
+            return Result.success(true)
+        }
 
         override suspend fun runSyncCycle(baseUrl: String, token: String, reconcileCatalog: Boolean): Result<SyncCycleResult> =
             Result.success(SyncCycleResult())
@@ -806,6 +815,43 @@ class BackofficeAppSessionTest {
                 "DAEMON_HOST",
                 engine.settings[org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.PRINT_TARGET],
             )
+        } finally {
+            session.close()
+        }
+    }
+
+    @Test
+    fun `SettingsViewModel testPrintInvoice honors unsaved printerNameOverride and DAEMON_HOST printTargetOverride`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val engine = FakeBackofficeEngine().apply {
+            daemonPrintersData = listOf("Brother_QL_800", "HP_LaserJet_Host")
+        }
+        val caps = org.edranor.omnix.backoffice.platform.ClientCapabilities.iPadRemote()
+        val session = BackofficeAppSession.fromDependencies(
+            dependencies = org.edranor.omnix.backoffice.AppDependencies(
+                engine = engine,
+                capabilities = caps,
+            ),
+            initialWindowVisible = false,
+            ioDispatcher = dispatcher,
+        )
+        try {
+            advanceUntilIdle()
+            val settingsVm = requireNotNull(session.settings)
+
+            // Saved printTarget is still LOCAL and saved printerInvoice is SYSTEM_DEFAULT,
+            // but the user selected DAEMON_HOST + HP_LaserJet_Host in the UI and clicked Test Invoice Print.
+            settingsVm.testPrintInvoice(
+                printerNameOverride = "HP_LaserJet_Host",
+                outputModeOverride = "DIRECT",
+                printTargetOverride = org.edranor.omnix.backoffice.platform.PrintTarget.DAEMON_HOST,
+            )
+            advanceUntilIdle()
+
+            assertEquals(listOf<String?>("HP_LaserJet_Host"), engine.daemonSpooledPrinters)
+            assertEquals(false, settingsVm.feedbackState.value.isError)
+            assertTrue(settingsVm.feedbackState.value.feedbackMessage.orEmpty().contains("BackOffice Host Service"))
         } finally {
             session.close()
         }

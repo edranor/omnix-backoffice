@@ -70,6 +70,7 @@ import org.edranor.omnix.backoffice.storefront.domain.UpdateStorefrontOrderReque
 import org.edranor.omnix.backoffice.storefront.domain.VaultSnapshotStatusDto
 import org.edranor.omnix.backoffice.storefront.domain.VaultUploadResponseDto
 import org.edranor.omnix.backoffice.ui.settings.buildAvailablePrinterOptions
+import org.edranor.omnix.backoffice.ui.settings.reconcilePrinterSelectionForTarget
 import org.edranor.omnix.backoffice.ui.settings.shouldShowPrintTargetSelector
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 import org.edranor.omnix.backoffice.warehouse.WarehouseValidationFix
@@ -421,5 +422,42 @@ class DocumentPrintRouterTest {
         val localOutcome = localNoPrinterRouter.printOrderSlip(sampleOrder, "SYSTEM_DEFAULT", directPrint = false)
         assertFalse(localOutcome.ok)
         assertTrue(localOutcome.printerUnavailable)
+    }
+
+    @Test
+    fun `switching Print Target reconciles incompatible local and host printer selections to SYSTEM_DEFAULT`() {
+        val desktopRemote = ClientCapabilities.desktopRemote()
+        val iPadRemote = ClientCapabilities.iPadRemote()
+        val localPrinters = listOf("Local_Epson_L3150", "Shared_Network_HP")
+        val daemonPrinters = listOf("Brother_QL_800", "Shared_Network_HP")
+
+        val hostOptions = buildAvailablePrinterOptions(
+            detectedPrinters = localPrinters,
+            capabilities = desktopRemote,
+            printTarget = PrintTarget.DAEMON_HOST,
+            daemonPrinters = daemonPrinters,
+        )
+        assertEquals("SYSTEM_DEFAULT", reconcilePrinterSelectionForTarget("Local_Epson_L3150", hostOptions))
+        assertEquals("SYSTEM_DEFAULT", reconcilePrinterSelectionForTarget("PDF_VIEWER", hostOptions))
+        assertEquals("SYSTEM_DEFAULT", reconcilePrinterSelectionForTarget("AIRPRINT", hostOptions))
+        assertEquals("Shared_Network_HP", reconcilePrinterSelectionForTarget("Shared_Network_HP", hostOptions))
+
+        val localDesktopOptions = buildAvailablePrinterOptions(
+            detectedPrinters = localPrinters,
+            capabilities = desktopRemote,
+            printTarget = PrintTarget.LOCAL,
+            daemonPrinters = daemonPrinters,
+        )
+        assertEquals("SYSTEM_DEFAULT", reconcilePrinterSelectionForTarget("Brother_QL_800", localDesktopOptions))
+        assertEquals("Shared_Network_HP", reconcilePrinterSelectionForTarget("Shared_Network_HP", localDesktopOptions))
+
+        val localIpadOptions = buildAvailablePrinterOptions(
+            detectedPrinters = emptyList(),
+            capabilities = iPadRemote,
+            printTarget = PrintTarget.LOCAL,
+            daemonPrinters = daemonPrinters,
+        )
+        assertEquals("SYSTEM_DEFAULT", reconcilePrinterSelectionForTarget("Brother_QL_800", localIpadOptions))
+        assertEquals("AIRPRINT", reconcilePrinterSelectionForTarget("AIRPRINT", localIpadOptions))
     }
 }

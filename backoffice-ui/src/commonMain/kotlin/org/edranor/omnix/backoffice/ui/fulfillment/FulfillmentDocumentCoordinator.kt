@@ -168,11 +168,14 @@ internal class FulfillmentDocumentCoordinator(
             )
 
             var printedOk = true
+            var spooledOnHost = false
             if (openPdf) {
                 val invoicePrinterSetting = engine.getSetting(BackofficeSettingKeys.PRINTER_INVOICE).takeIf { !it.isNullOrBlank() && it != "SYSTEM_DEFAULT" }
                     ?: engine.getSetting(BackofficeSettingKeys.PRINTER_DOCUMENT)
                 val isDirect = engine.getSetting(BackofficeSettingKeys.PRINT_OUTPUT_MODE)?.uppercase() == "DIRECT"
-                printedOk = printRouter.printInvoice(invoiceOrderData, invoicePrinterSetting, isDirect).ok
+                val invoiceOutcome = printRouter.printInvoice(invoiceOrderData, invoicePrinterSetting, isDirect)
+                printedOk = invoiceOutcome.ok
+                spooledOnHost = invoiceOutcome.target == PrintTarget.DAEMON_HOST
             }
 
             var emailNotified = false
@@ -225,10 +228,13 @@ internal class FulfillmentDocumentCoordinator(
                 emailWarning != null -> " (Storefront email notification warning: $emailWarning)"
                 else -> ""
             }
-            val statusMsg = if (printedOk) {
-                "Commercial invoice $invNumber generated$emailSuffix."
-            } else {
-                "Commercial invoice $invNumber recorded$emailSuffix (PDF preview failed)."
+            val statusMsg = when {
+                printedOk && spooledOnHost ->
+                    "Commercial invoice $invNumber spooled on BackOffice Host Service$emailSuffix."
+                printedOk ->
+                    "Commercial invoice $invNumber generated$emailSuffix."
+                else ->
+                    "Commercial invoice $invNumber recorded$emailSuffix (PDF preview failed)."
             }
             uiState.update { it.copy(feedbackMessage = statusMsg) }
         }

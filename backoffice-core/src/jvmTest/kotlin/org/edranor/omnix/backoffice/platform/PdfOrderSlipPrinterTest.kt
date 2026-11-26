@@ -658,5 +658,11 @@ class PdfOrderSlipPrinterTest {
 
         assertEquals(false, printer.spoolPdfBytes(validPdf, printerName = "NonExistent_Omnix_Printer_XYZ_999"))
         assertTrue(printer.lastErrorMessage.orEmpty().contains("not found", ignoreCase = true))
+
+        // printPdfBytes with virtual targets (PDF_VIEWER / AIRPRINT) avoids physical spooling even when directPrint = true
+        assertTrue(printer.printPdfBytes(validPdf, printerName = "PDF_VIEWER", directPrint = true, outputPath = tempFile.absolutePath))
+        assertTrue(tempFile.readBytes().contentEquals(validPdf))
+        assertTrue(printer.printPdfBytes(validPdf, printerName = "AIRPRINT", directPrint = true, outputPath = tempFile.absolutePath))
+        assertTrue(tempFile.readBytes().contentEquals(validPdf))
     }
 }

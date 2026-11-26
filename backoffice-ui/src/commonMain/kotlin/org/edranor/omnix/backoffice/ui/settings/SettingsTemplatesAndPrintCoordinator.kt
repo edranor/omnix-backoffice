@@ -100,8 +100,13 @@ internal class SettingsTemplatesAndPrintCoordinator(
         }
     }
 
-    fun testPrintInvoice(printTargetOverride: PrintTarget? = null) {
+    fun testPrintInvoice(
+        printerNameOverride: String? = null,
+        outputModeOverride: String? = null,
+        printTargetOverride: PrintTarget? = null,
+    ) {
         scope.launch {
+            state.update { it.copy(isTestingPrinter = true) }
             val current = state.value
             val sampleItems = listOf(
                 OrderSlipLineItem(sku = "SAMPLE-INV-1", title = "1887 Victoria Double Florin Roman I", price = 85.00),
@@ -146,15 +151,17 @@ internal class SettingsTemplatesAndPrintCoordinator(
                 bankDetails = bankDetails,
                 invoiceFooterNote = current.invoiceFooterNote,
             )
-            val printerSetting = current.printerInvoice.takeIf { it != "SYSTEM_DEFAULT" }
+            val printerSetting = printerNameOverride?.takeIf { it.isNotBlank() }
+                ?: current.printerInvoice.takeIf { it != "SYSTEM_DEFAULT" }
                 ?: current.documentPrinter
-            val isDirect = current.printOutputMode == "DIRECT"
+            val isDirect = (outputModeOverride ?: current.printOutputMode).equals("DIRECT", ignoreCase = true)
             val outcome = printRouter.printInvoice(
                 orderData = sampleData,
                 printerName = printerSetting,
                 directPrint = isDirect,
                 printTargetOverride = printTargetOverride,
             )
+            state.update { it.copy(isTestingPrinter = false) }
             feedbackState.value = SettingsFeedbackState(
                 feedbackMessage = if (outcome.ok) {
                     if (outcome.target == PrintTarget.DAEMON_HOST) {
@@ -370,7 +377,18 @@ internal class SettingsTemplatesAndPrintCoordinator(
             )
             val printerSetting = current.documentPrinter
             val isDirect = current.printOutputMode.uppercase() == "DIRECT"
-            printRouter.printOrderSlip(sampleData, printerSetting, isDirect)
+            val outcome = printRouter.printOrderSlip(sampleData, printerSetting, isDirect)
+            if (!outcome.ok) {
+                feedbackState.value = SettingsFeedbackState(
+                    feedbackMessage = "Could not generate or print sample packing slip.",
+                    isError = true,
+                )
+            } else if (outcome.target == PrintTarget.DAEMON_HOST) {
+                feedbackState.value = SettingsFeedbackState(
+                    feedbackMessage = "Sample packing slip spooled on BackOffice Host Service.",
+                    isError = false,
+                )
+            }
         }
     }
 
@@ -410,7 +428,18 @@ internal class SettingsTemplatesAndPrintCoordinator(
             )
             val printerSetting = current.labelPrinter
             val isDirect = current.printOutputMode.uppercase() == "DIRECT"
-            printRouter.printShippingLabel(sampleData, printerSetting, isDirect)
+            val outcome = printRouter.printShippingLabel(sampleData, printerSetting, isDirect)
+            if (!outcome.ok) {
+                feedbackState.value = SettingsFeedbackState(
+                    feedbackMessage = "Could not generate or print sample shipping label.",
+                    isError = true,
+                )
+            } else if (outcome.target == PrintTarget.DAEMON_HOST) {
+                feedbackState.value = SettingsFeedbackState(
+                    feedbackMessage = "Sample shipping label spooled on BackOffice Host Service.",
+                    isError = false,
+                )
+            }
         }
     }
 }

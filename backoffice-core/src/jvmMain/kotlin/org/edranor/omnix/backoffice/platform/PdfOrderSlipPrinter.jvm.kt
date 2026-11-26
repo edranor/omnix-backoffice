@@ -59,10 +59,13 @@ class PdfOrderSlipPrinter : DocumentPrinter {
         printerName: String?,
         directPrint: Boolean,
     ): Boolean {
-        val shouldDirectPrint = directPrint && !printerName.isNullOrBlank() && printerName != "PDF_VIEWER"
+        val normalizedPrinter = printerName?.trim()?.takeIf { it.isNotEmpty() }
+        val shouldDirectPrint = directPrint &&
+            !normalizedPrinter.equals("PDF_VIEWER", ignoreCase = true) &&
+            !normalizedPrinter.equals("AIRPRINT", ignoreCase = true)
         return if (shouldDirectPrint) {
             try {
-                printPdfFile(file, printerName)
+                printPdfFile(file, normalizedPrinter)
             } finally {
                 if (isTempFile) {
                     try {
