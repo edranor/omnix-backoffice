@@ -45,6 +45,7 @@ internal class SettingsBackupVaultCoordinator(
     private val restoreCoordinator = SettingsBackupRestoreCoordinator(
         engine = engine,
         backupController = backupController,
+        capabilities = capabilities,
         scope = scope,
         state = state,
         connectivityState = connectivityState,
@@ -58,7 +59,12 @@ internal class SettingsBackupVaultCoordinator(
 
     fun isLeavingDefaultBackupDir(cleanDir: String): Boolean {
         if (cleanDir.isBlank()) return false
-        val defaultPath = backupController?.defaultAutoBackupDirectoryPath?.takeIf { it.isNotBlank() } ?: return true
+        val defaultPath = backupController?.defaultAutoBackupDirectoryPath?.takeIf { it.isNotBlank() }
+            ?: state.value.defaultAutoBackupDirPath.takeIf { it.isNotBlank() }
+            ?: return true
+        if (capabilities.isRemoteEngine) {
+            return cleanDir.trim().trimEnd('/', '\\') != defaultPath.trim().trimEnd('/', '\\')
+        }
         return try {
             PlatformFiles.canonicalPath(expandUserHomePath(cleanDir)) != PlatformFiles.canonicalPath(defaultPath)
         } catch (e: Exception) {
@@ -74,7 +80,7 @@ internal class SettingsBackupVaultCoordinator(
         maxRetained: Int,
     ): String? {
         val cleanDir = customDirectory.trim()
-        if (cleanDir.isNotEmpty()) {
+        if (!capabilities.isRemoteEngine && cleanDir.isNotEmpty()) {
             val candidatePath = expandUserHomePath(cleanDir)
             if (PlatformFiles.exists(candidatePath) && !PlatformFiles.isDirectory(candidatePath)) {
                 return "Auto-backup destination must be a folder, not a file."
@@ -82,6 +88,16 @@ internal class SettingsBackupVaultCoordinator(
         }
         val cleanHours = intervalHours.coerceIn(1, 720)
         val cleanRetained = maxRetained.coerceIn(1, 365)
+        val dirRes = engine.setDaemonAutoBackupDirectory(cleanDir.ifBlank { null })
+        if (dirRes.isFailure) {
+            val err = dirRes.exceptionOrNull()
+            val msg = err?.message.orEmpty()
+            val isUnavailable = err is UnsupportedOperationException ||
+                msg.contains("Backup manager is not configured", ignoreCase = true)
+            if (!isUnavailable) {
+                return msg.ifBlank { "Invalid auto-backup folder." }
+            }
+        }
         engine.setSetting(BackofficeSettingKeys.AUTO_BACKUP_ENABLED, enabled.toString())
         engine.setSetting(BackofficeSettingKeys.AUTO_BACKUP_DIR, cleanDir)
         engine.setSetting(BackofficeSettingKeys.AUTO_BACKUP_INTERVAL_HOURS, cleanHours.toString())
@@ -177,8 +193,8 @@ internal class SettingsBackupVaultCoordinator(
                     }
                     null -> {
                         val health = computeCurrentBackupHealth()
-                        val backups = runCatchingNonFatal("BackupVault", "List local backups after encryption setup", emptyList()) {
-                            backupController?.listLocalBackups().orEmpty()
+                        val backups = runCatchingNonFatal("BackupVault", "List daemon backups after encryption setup", emptyList()) {
+                            engine.listDaemonBackups()
                         }
                         state.update {
                             it.copy(
@@ -334,7 +350,7 @@ internal class SettingsBackupVaultCoordinator(
         val cleanHours = intervalHours.coerceIn(1, 720)
         val cleanRetained = maxRetained.coerceIn(1, 365)
 
-        if (cleanDir.isNotEmpty()) {
+        if (!capabilities.isRemoteEngine && cleanDir.isNotEmpty()) {
             val candidatePath = expandUserHomePath(cleanDir)
             if (PlatformFiles.exists(candidatePath) && !PlatformFiles.isDirectory(candidatePath)) {
                 feedbackState.value = SettingsFeedbackState(
@@ -392,36 +408,30 @@ internal class SettingsBackupVaultCoordinator(
         var createdBackup: BackupFileInfo? = null
         var backupError: String? = null
         val includeWarehouse = engine.isBackupIncludeWarehouseEnabled()
-        if (enabled && runIfDue && backupController != null) {
-            val res = backupController.ensureScheduledAutoBackup(
+        if (enabled && runIfDue) {
+            val res = engine.ensureScheduledAutoBackup(
                 intervalHours = cleanHours,
                 maxRetained = cleanRetained,
                 includeWarehouseDatabases = includeWarehouse,
             )
             if (res.isSuccess) {
                 createdBackup = res.getOrThrow()
-                if (createdBackup != null && createdBackup.isEncrypted) {
-                    val topo = backupController.classifyDirectoryTopology(cleanDir.ifBlank { null })
-                    if (
-                        topo == BackupStorageTopology.CLOUD_SYNCED_FOLDER ||
-                        topo == BackupStorageTopology.SEPARATE_OR_REMOVABLE_VOLUME
-                    ) {
-                        val writtenParent = PlatformFiles.parentCanonicalPath(createdBackup.path)
-                        val defaultParent = backupController.defaultAutoBackupDirectoryPath
-                            .takeIf { it.isNotBlank() }?.let { PlatformFiles.canonicalPath(it) }
-                        if (writtenParent != null && writtenParent != defaultParent) {
-                            engine.recordExternalEncryptedBackupEpochMs(createdBackup.modifiedAtEpochMillis)
-                        }
-                    }
-                }
             } else {
                 backupError = res.exceptionOrNull()?.message
             }
         }
-        val backups = runCatchingNonFatal("BackupVault", "List local backups after auto-backup save", emptyList()) {
-            backupController?.listLocalBackups().orEmpty()
+        val backups = runCatchingNonFatal("BackupVault", "List daemon backups after auto-backup save", emptyList()) {
+            engine.listDaemonBackups()
         }
-        val resolvedDir = backupController?.autoBackupDirectoryPath ?: state.value.autoBackupDirPath
+        val daemonInfo = runCatchingNonFatal("BackupVault", "Fetch daemon backup config", null) {
+            engine.getDaemonBackupConfigInfo()
+        }
+        val resolvedDir = daemonInfo?.autoBackupDirectoryPath?.ifBlank { null }
+            ?: backupController?.autoBackupDirectoryPath
+            ?: state.value.autoBackupDirPath
+        val resolvedDefaultDir = daemonInfo?.defaultAutoBackupDirectoryPath?.ifBlank { null }
+            ?: backupController?.defaultAutoBackupDirectoryPath
+            ?: state.value.defaultAutoBackupDirPath
         val health = computeCurrentBackupHealth()
         val msg = when {
             backupError != null -> "Auto-backup settings saved, but backup failed: $backupError"
@@ -434,7 +444,7 @@ internal class SettingsBackupVaultCoordinator(
                 autoBackupEnabled = enabled,
                 customAutoBackupDir = cleanDir,
                 autoBackupDirPath = resolvedDir,
-                defaultAutoBackupDirPath = backupController?.defaultAutoBackupDirectoryPath ?: it.defaultAutoBackupDirPath,
+                defaultAutoBackupDirPath = resolvedDefaultDir,
                 autoBackupIntervalHours = cleanHours,
                 autoBackupMaxRetained = cleanRetained,
                 localBackups = backups,
@@ -453,13 +463,6 @@ internal class SettingsBackupVaultCoordinator(
         includeWarehouseDatabases: Boolean = false,
         forceUnencrypted: Boolean = false,
     ) {
-        if (backupController == null) {
-            feedbackState.value = SettingsFeedbackState(
-                feedbackMessage = "Local backup manager is unavailable in this environment.",
-                isError = true,
-            )
-            return
-        }
         scope.launch {
             executeExportDatabaseBackup(
                 destinationPath = destinationPath,
@@ -476,7 +479,6 @@ internal class SettingsBackupVaultCoordinator(
         includeWarehouseDatabases: Boolean,
         forceUnencrypted: Boolean,
     ) {
-        val controller = backupController ?: return
         val expandedPath = expandUserHomePath(destinationPath.trim())
         if (expandedPath.isBlank()) {
             feedbackState.value = SettingsFeedbackState(
@@ -486,8 +488,9 @@ internal class SettingsBackupVaultCoordinator(
             return
         }
 
-        if (!encrypt && !forceUnencrypted) {
-            val topo = controller.classifyExportPathTopology(expandedPath)
+        val localController = if (!capabilities.isRemoteEngine) backupController else null
+        if (!encrypt && !forceUnencrypted && localController != null) {
+            val topo = localController.classifyExportPathTopology(expandedPath)
             if (
                 topo == BackupStorageTopology.CLOUD_SYNCED_FOLDER ||
                 topo == BackupStorageTopology.SEPARATE_OR_REMOVABLE_VOLUME
@@ -506,7 +509,7 @@ internal class SettingsBackupVaultCoordinator(
         }
 
         val encCfg = engine.loadBackupEncryptionConfig()
-        controller.setEncryptionConfig(encCfg)
+        localController?.setEncryptionConfig(encCfg)
         if (encrypt && encCfg == null) {
             state.update {
                 it.copy(
@@ -540,22 +543,29 @@ internal class SettingsBackupVaultCoordinator(
             isError = false,
         )
 
-        val res = controller.createBackup(
-            destinationPath = expandedPath,
-            encrypt = encrypt,
-            includeWarehouseDatabases = includeWarehouseDatabases,
-        )
-        val backups = controller.listLocalBackups()
+        val res: Result<BackupFileInfo> = if (localController != null) {
+            localController.createBackup(expandedPath, encrypt, includeWarehouseDatabases)
+        } else {
+            engine.exportBackupBytes(encrypt, includeWarehouseDatabases).mapCatching { payload ->
+                PlatformFiles.writeBytes(expandedPath, payload.bytes)
+                payload.info.copy(
+                    path = PlatformFiles.absolutePath(expandedPath),
+                    sizeBytes = payload.bytes.size.toLong(),
+                )
+            }
+        }
+        val backups = runCatchingNonFatal("BackupVault", "List daemon backups after export", emptyList()) {
+            engine.listDaemonBackups()
+        }
         if (res.isSuccess) {
             val info = res.getOrThrow()
             if (info.isEncrypted) {
-                val topo = controller.classifyExportPathTopology(info.path)
-                if (
-                    topo == BackupStorageTopology.CLOUD_SYNCED_FOLDER ||
-                    topo == BackupStorageTopology.SEPARATE_OR_REMOVABLE_VOLUME
-                ) {
-                    engine.recordExternalEncryptedBackupEpochMs(info.modifiedAtEpochMillis)
-                }
+                val isExternal = localController == null ||
+                    localController.classifyExportPathTopology(info.path).let {
+                        it == BackupStorageTopology.CLOUD_SYNCED_FOLDER ||
+                            it == BackupStorageTopology.SEPARATE_OR_REMOVABLE_VOLUME
+                    }
+                if (isExternal) engine.recordExternalEncryptedBackupEpochMs(info.modifiedAtEpochMillis)
             }
             val health = computeCurrentBackupHealth()
             state.update {
@@ -616,7 +626,10 @@ internal class SettingsBackupVaultCoordinator(
 
     fun createQuickLocalSnapshot() = restoreCoordinator.createQuickLocalSnapshot()
 
-    fun prepareRestoreBackup(backupPath: String) = restoreCoordinator.prepareRestoreBackup(backupPath)
+    fun prepareRestoreBackup(
+        backupPath: String,
+        isDaemonHostedSnapshot: Boolean = false,
+    ) = restoreCoordinator.prepareRestoreBackup(backupPath, isDaemonHostedSnapshot)
 
     fun dismissPendingRestore() = restoreCoordinator.dismissPendingRestore()
 
@@ -625,12 +638,14 @@ internal class SettingsBackupVaultCoordinator(
         passphrase: String? = null,
         restoreWarehouseDatabases: Boolean = false,
         warehouseRestoreTargetDir: String? = null,
+        isDaemonHostedSnapshot: Boolean = false,
         onRestored: (() -> Unit)? = null,
     ) = restoreCoordinator.restoreDatabaseFromBackup(
         backupPath = backupPath,
         passphrase = passphrase,
         restoreWarehouseDatabases = restoreWarehouseDatabases,
         warehouseRestoreTargetDir = warehouseRestoreTargetDir,
+        isDaemonHostedSnapshot = isDaemonHostedSnapshot,
         onRestored = onRestored,
     )
 }

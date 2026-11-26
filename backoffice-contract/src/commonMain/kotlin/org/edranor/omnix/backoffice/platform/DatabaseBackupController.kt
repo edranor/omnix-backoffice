@@ -59,6 +59,7 @@ data class BackupRecoverySheetData(
     val recoveryPassphrase: String? = null,
 )
 
+@Serializable
 data class BackupFileInfo(
     val path: String,
     val fileName: String,
@@ -70,6 +71,7 @@ data class BackupFileInfo(
     val warehouseDbNames: List<String> = emptyList(),
 )
 
+@Serializable
 data class BackupValidationResult(
     val isValid: Boolean,
     val message: String,
@@ -85,6 +87,31 @@ data class BackupValidationResult(
     val restoredWarehouseFiles: List<String> = emptyList(),
     val recoveredEncryptionConfig: BackupEncryptionConfig? = null,
 )
+
+@Serializable
+data class DaemonBackupConfigInfo(
+    val databasePath: String = "",
+    val autoBackupDirectoryPath: String = "",
+    val defaultAutoBackupDirectoryPath: String = "",
+    val isBackupManagerAvailable: Boolean = false,
+)
+
+data class BackupExportPayload(
+    val info: BackupFileInfo,
+    val bytes: ByteArray,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is BackupExportPayload) return false
+        return info == other.info && bytes.contentEquals(other.bytes)
+    }
+
+    override fun hashCode(): Int {
+        var result = info.hashCode()
+        result = 31 * result + bytes.contentHashCode()
+        return result
+    }
+}
 
 interface DatabaseBackupController {
     val databasePath: String

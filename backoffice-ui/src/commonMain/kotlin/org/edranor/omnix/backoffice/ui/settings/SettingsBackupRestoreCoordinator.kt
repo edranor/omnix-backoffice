@@ -1,22 +1,28 @@
 package org.edranor.omnix.backoffice.ui.settings
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.edranor.omnix.backoffice.platform.ClientCapabilities
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
-import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
+import org.edranor.omnix.backoffice.platform.PlatformFiles
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 
 /**
- * Handles quick local safety snapshots, backup inspection, and live transactional
+ * Handles quick safety snapshots, backup inspection, and live transactional
  * database restore orchestration for [SettingsBackupVaultCoordinator].
+ *
+ * Works both on the daemon host and on remote thin clients via byte-based
+ * upload RPC (for client-picked files) or daemon-snapshot RPC (for daemon-listed snapshots).
  */
 internal class SettingsBackupRestoreCoordinator(
     private val engine: BackofficeEngine,
-    private val backupController: DatabaseBackupController?,
+    private val backupController: DatabaseBackupController? = null,
+    private val capabilities: ClientCapabilities = ClientCapabilities(),
     private val scope: CoroutineScope,
     private val state: MutableStateFlow<BackupAndVaultState>,
     private val connectivityState: StateFlow<ConnectivitySettingsState>,
@@ -24,21 +30,23 @@ internal class SettingsBackupRestoreCoordinator(
     private val executeLoadSettings: suspend (Boolean) -> Unit,
 ) {
     fun createQuickLocalSnapshot() {
-        val controller = backupController ?: run {
-            feedbackState.value = SettingsFeedbackState(
-                feedbackMessage = "Local backup manager is unavailable in this environment.",
-                isError = true,
-            )
-            return
-        }
         scope.launch {
             state.update { it.copy(isBackingUpDatabase = true) }
+            val dirHint = state.value.autoBackupDirPath.ifBlank {
+                backupController?.autoBackupDirectoryPath.orEmpty()
+            }
             feedbackState.value = SettingsFeedbackState(
-                feedbackMessage = "Creating local snapshot in ${controller.autoBackupDirectoryPath}...",
+                feedbackMessage = if (dirHint.isNotBlank()) {
+                    "Creating snapshot in $dirHint..."
+                } else {
+                    "Creating snapshot on BackOffice host..."
+                },
                 isError = false,
             )
-            val res = controller.createSafetySnapshot("backoffice-manual")
-            val backups = controller.listLocalBackups()
+            val res = engine.createSafetySnapshot("backoffice-manual")
+            val backups = runCatchingNonFatal("BackupVault", "List daemon backups after snapshot", emptyList()) {
+                engine.listDaemonBackups()
+            }
             val health = engine.computeDetailedBackupHealth()
             if (res.isSuccess) {
                 val info = res.getOrThrow()
@@ -69,17 +77,29 @@ internal class SettingsBackupRestoreCoordinator(
         }
     }
 
-    fun prepareRestoreBackup(backupPath: String) {
-        val controller = backupController ?: run {
-            feedbackState.value = SettingsFeedbackState(
-                feedbackMessage = "Local backup manager is unavailable in this environment.",
-                isError = true,
-            )
-            return
-        }
+    fun prepareRestoreBackup(
+        backupPath: String,
+        isDaemonHostedSnapshot: Boolean = false,
+    ) {
         scope.launch {
             state.update { it.copy(isInspectingRestoreBackup = true) }
-            val valRes = controller.validateBackupFile(backupPath)
+            val valRes = try {
+                if (isDaemonHostedSnapshot || (!capabilities.isRemoteEngine && backupController != null)) {
+                    engine.validateDaemonBackup(backupPath)
+                } else {
+                    if (!PlatformFiles.exists(backupPath) || !PlatformFiles.isFile(backupPath)) {
+                        Result.failure(IllegalArgumentException("Selected backup file not found: $backupPath"))
+                    } else {
+                        val fileName = backupPath.substringAfterLast('/').substringAfterLast('\\')
+                        val bytes = PlatformFiles.readBytes(backupPath)
+                        engine.validateBackupBytes(fileName = fileName, bytes = bytes)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
             if (valRes.isSuccess) {
                 val validation = valRes.getOrThrow()
                 if (validation.isValid) {
@@ -89,6 +109,7 @@ internal class SettingsBackupRestoreCoordinator(
                             pendingRestoreInspection = PendingRestoreInspection(
                                 backupPath = backupPath,
                                 validation = validation,
+                                isDaemonHostedSnapshot = isDaemonHostedSnapshot,
                             ),
                         )
                     }
@@ -118,44 +139,52 @@ internal class SettingsBackupRestoreCoordinator(
         passphrase: String? = null,
         restoreWarehouseDatabases: Boolean = false,
         warehouseRestoreTargetDir: String? = null,
+        isDaemonHostedSnapshot: Boolean = false,
         onRestored: (() -> Unit)? = null,
     ) {
-        val controller = backupController ?: run {
-            feedbackState.value = SettingsFeedbackState(
-                feedbackMessage = "Local backup manager is unavailable in this environment.",
-                isError = true,
-            )
-            return
-        }
         scope.launch {
             state.update { it.copy(isRestoringDatabase = true) }
             feedbackState.value = SettingsFeedbackState(
                 feedbackMessage = "Validating & restoring backoffice.db from backup (safety snapshot will be created first)...",
                 isError = false,
             )
-            val wasDaemonRunning = connectivityState.value.isDaemonRunning && !engine.isDaemonPaused()
-            engine.stopSyncLoopAndAwait()
-            val passphraseChars = passphrase?.takeIf { it.isNotEmpty() }?.toCharArray()
             val res = try {
-                controller.restoreFromBackup(
-                    backupPath = backupPath,
-                    passphrase = passphraseChars,
-                    restoreWarehouseDatabases = restoreWarehouseDatabases,
-                    warehouseRestoreTargetDir = warehouseRestoreTargetDir,
-                )
-            } finally {
-                passphraseChars?.fill('\u0000')
+                if (isDaemonHostedSnapshot || (!capabilities.isRemoteEngine && backupController != null)) {
+                    engine.restoreFromDaemonBackup(
+                        backupPath = backupPath,
+                        passphrase = passphrase,
+                        restoreWarehouseDatabases = restoreWarehouseDatabases,
+                        warehouseRestoreTargetDir = warehouseRestoreTargetDir,
+                    )
+                } else {
+                    if (!PlatformFiles.exists(backupPath) || !PlatformFiles.isFile(backupPath)) {
+                        Result.failure(IllegalArgumentException("Selected backup file not found: $backupPath"))
+                    } else {
+                        val fileName = backupPath.substringAfterLast('/').substringAfterLast('\\')
+                        val bytes = PlatformFiles.readBytes(backupPath)
+                        engine.restoreFromBackupBytes(
+                            fileName = fileName,
+                            bytes = bytes,
+                            passphrase = passphrase,
+                            restoreWarehouseDatabases = restoreWarehouseDatabases,
+                            warehouseRestoreTargetDir = warehouseRestoreTargetDir,
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
             }
             if (res.isSuccess) {
                 val stats = res.getOrThrow()
-                val recoveredCfg = stats.recoveredEncryptionConfig
-                if (recoveredCfg != null && engine.loadBackupEncryptionConfig() == null) {
-                    engine.saveBackupEncryptionConfig(recoveredCfg)
-                    controller.setEncryptionConfig(recoveredCfg)
-                }
                 val activeCfg = engine.loadBackupEncryptionConfig()
-                engine.reloadLocalMirrors()
-                val backups = controller.listLocalBackups()
+                if (activeCfg != null) {
+                    backupController?.setEncryptionConfig(activeCfg)
+                }
+                val backups = runCatchingNonFatal("BackupVault", "List daemon backups after restore", emptyList()) {
+                    engine.listDaemonBackups()
+                }
                 val health = engine.computeDetailedBackupHealth()
                 val custCount = runCatchingNonFatal("BackupVault", "Count restored customers", stats.customerCount) {
                     engine.countStorefrontCustomers()
@@ -191,16 +220,10 @@ internal class SettingsBackupRestoreCoordinator(
                     feedbackMessage = "Database restored! (${stats.listingCount} listings, $custCount customers, $ordCount orders, $assetCount CMS assets).$whNote Safety snapshot captured.",
                     isError = false,
                 )
-                if (wasDaemonRunning && !engine.isDaemonPaused()) {
-                    engine.startSyncLoop(intervalMs = (connectivityState.value.syncIntervalSeconds * 1000L))
-                }
                 onRestored?.invoke()
             } else {
-                if (wasDaemonRunning && !engine.isDaemonPaused()) {
-                    engine.startSyncLoop(intervalMs = (connectivityState.value.syncIntervalSeconds * 1000L))
-                }
-                val backups = runCatchingNonFatal("BackupVault", "List local backups after failed restore", emptyList()) {
-                    controller.listLocalBackups()
+                val backups = runCatchingNonFatal("BackupVault", "List daemon backups after failed restore", emptyList()) {
+                    engine.listDaemonBackups()
                 }
                 state.update {
                     it.copy(

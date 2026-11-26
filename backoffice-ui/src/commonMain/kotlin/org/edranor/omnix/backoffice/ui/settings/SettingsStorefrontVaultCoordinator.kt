@@ -1,23 +1,19 @@
 package org.edranor.omnix.backoffice.ui.settings
 
-import org.edranor.omnix.backoffice.util.getOrWarn
-
-import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
-import org.edranor.omnix.backoffice.platform.PlatformFiles
 import org.edranor.omnix.backoffice.platform.generateBackupRecoveryPassphrase
-import org.edranor.omnix.backoffice.platform.sha256Hex
+import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 
 internal class SettingsStorefrontVaultCoordinator(
     private val engine: BackofficeEngine,
-    private val backupController: DatabaseBackupController?,
+    private val backupController: DatabaseBackupController? = null,
     private val scope: CoroutineScope,
     private val state: MutableStateFlow<BackupAndVaultState>,
     private val connectivityState: StateFlow<ConnectivitySettingsState>,
@@ -65,13 +61,6 @@ internal class SettingsStorefrontVaultCoordinator(
     }
 
     fun uploadToStorefrontVaultNow() {
-        val controller = backupController ?: run {
-            feedbackState.value = SettingsFeedbackState(
-                feedbackMessage = "Local backup manager is unavailable in this environment.",
-                isError = true,
-            )
-            return
-        }
         scope.launch {
             val url = (engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL) ?: connectivityState.value.storefrontUrl).trim()
             val token = (engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) ?: connectivityState.value.storefrontToken).trim()
@@ -96,66 +85,35 @@ internal class SettingsStorefrontVaultCoordinator(
                 )
                 return@launch
             }
-            controller.setEncryptionConfig(encCfg)
 
             state.update { it.copy(isUploadingToVault = true) }
             feedbackState.value = SettingsFeedbackState(
-                feedbackMessage = "Encrypting backoffice.db locally (.omnixbak) and uploading to Storefront Vault...",
+                feedbackMessage = "Encrypting backoffice.db on BackOffice host (.omnixbak) and uploading to Storefront Vault...",
                 isError = false,
             )
 
-            val tempVaultPath = PlatformFiles.createTempFile("omnix-vault-manual-", ".omnixbak")
-            try {
-                val snapRes = controller.createBackup(
-                    destinationPath = tempVaultPath,
-                    encrypt = true,
-                    includeWarehouseDatabases = false,
-                )
-                if (snapRes.isFailure) {
-                    state.update { it.copy(isUploadingToVault = false) }
-                    feedbackState.value = SettingsFeedbackState(
-                        feedbackMessage = "Failed to encrypt backup for Vault: ${snapRes.exceptionOrNull()?.message}",
-                        isError = true,
-                    )
-                    return@launch
-                }
-                val bytes = PlatformFiles.readBytes(tempVaultPath)
-                val sha = sha256Hex(bytes)
-                val upRes = engine.uploadVaultBackup(
-                    baseUrl = url,
-                    token = token,
-                    encryptedBytes = bytes,
-                    sha256Hex = sha,
-                    keyFingerprint = encCfg.keyFingerprint,
-                )
-                if (upRes.isSuccess) {
-                    val nowMs = org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()
-                    engine.recordVaultLastUploadedEpochMs(nowMs)
-                    engine.recordExternalEncryptedBackupEpochMs(nowMs)
-                    val remoteStatus = engine.getRemoteVaultStatus(url, token)
-                        .getOrWarn("SettingsStorefrontVault", "Failed to refresh vault status after upload")
-                    val health = engine.computeDetailedBackupHealth()
-                    state.update {
-                        it.copy(
-                            isUploadingToVault = false,
-                            storefrontVaultLastUploadedEpochMs = nowMs,
-                            storefrontVaultRemoteStatus = remoteStatus ?: it.storefrontVaultRemoteStatus,
-                            backupHealth = health,
-                        )
-                    }
-                    feedbackState.value = SettingsFeedbackState(
-                        feedbackMessage = "Encrypted backup uploaded to Storefront Vault (${bytes.size / 1024} KB • Key ${encCfg.keyFingerprint}).",
-                        isError = false,
-                    )
-                } else {
-                    state.update { it.copy(isUploadingToVault = false) }
-                    feedbackState.value = SettingsFeedbackState(
-                        feedbackMessage = "Storefront Vault upload failed: ${upRes.exceptionOrNull()?.message}",
-                        isError = true,
+            val upRes = engine.uploadBackupToStorefrontVault(baseUrl = url, token = token)
+            if (upRes.isSuccess) {
+                val uploaded = upRes.getOrThrow()
+                val health = engine.computeDetailedBackupHealth()
+                state.update {
+                    it.copy(
+                        isUploadingToVault = false,
+                        storefrontVaultLastUploadedEpochMs = uploaded.uploadedAtEpochMs,
+                        storefrontVaultRemoteStatus = uploaded.remoteStatus ?: it.storefrontVaultRemoteStatus,
+                        backupHealth = health,
                     )
                 }
-            } finally {
-                PlatformFiles.deleteIfExists(tempVaultPath)
+                feedbackState.value = SettingsFeedbackState(
+                    feedbackMessage = "Encrypted backup uploaded to Storefront Vault (${uploaded.sizeBytes / 1024} KB • Key ${uploaded.keyFingerprint}).",
+                    isError = false,
+                )
+            } else {
+                state.update { it.copy(isUploadingToVault = false) }
+                feedbackState.value = SettingsFeedbackState(
+                    feedbackMessage = "Storefront Vault upload failed: ${upRes.exceptionOrNull()?.message}",
+                    isError = true,
+                )
             }
         }
     }
@@ -166,13 +124,6 @@ internal class SettingsStorefrontVaultCoordinator(
         passphrase: String,
         onRestored: (() -> Unit)? = null,
     ) {
-        val controller = backupController ?: run {
-            feedbackState.value = SettingsFeedbackState(
-                feedbackMessage = "Local backup manager is unavailable in this environment.",
-                isError = true,
-            )
-            return
-        }
         val cleanUrl = url.trim()
         val cleanToken = token.trim()
         if (cleanUrl.isBlank() || cleanToken.isBlank() || passphrase.isEmpty()) {
@@ -185,90 +136,61 @@ internal class SettingsStorefrontVaultCoordinator(
         scope.launch {
             state.update { it.copy(isRestoringFromVault = true) }
             feedbackState.value = SettingsFeedbackState(
-                feedbackMessage = "Downloading encrypted archive from Storefront Vault...",
+                feedbackMessage = "Downloading encrypted archive from Storefront Vault and restoring on BackOffice host...",
                 isError = false,
             )
-            val tempFilePath = PlatformFiles.createTempFile("omnix-vault-dl-", ".omnixbak")
-            val passphraseChars = passphrase.toCharArray()
-            try {
-                val dlRes = engine.downloadLatestVaultBackup(cleanUrl, cleanToken)
-                if (dlRes.isFailure) {
-                    state.update { it.copy(isRestoringFromVault = false) }
-                    feedbackState.value = SettingsFeedbackState(
-                        feedbackMessage = "Storefront Vault download failed: ${dlRes.exceptionOrNull()?.message}",
-                        isError = true,
-                    )
-                    return@launch
+            val restoreRes = engine.restoreFromStorefrontVault(
+                baseUrl = cleanUrl,
+                token = cleanToken,
+                passphrase = passphrase,
+            )
+            if (restoreRes.isSuccess) {
+                val stats = restoreRes.getOrThrow()
+                val activeCfg = engine.loadBackupEncryptionConfig()
+                if (activeCfg != null) {
+                    backupController?.setEncryptionConfig(activeCfg)
                 }
-                PlatformFiles.writeBytes(tempFilePath, dlRes.getOrThrow())
-                val wasDaemonRunning = connectivityState.value.isDaemonRunning && !engine.isDaemonPaused()
-                engine.stopSyncLoopAndAwait()
-                val restoreRes = controller.restoreFromBackup(
-                    backupPath = tempFilePath,
-                    passphrase = passphraseChars,
-                    restoreWarehouseDatabases = false,
-                    warehouseRestoreTargetDir = null,
+                val backups = runCatchingNonFatal("StorefrontVault", "List daemon backups after vault restore", emptyList()) {
+                    engine.listDaemonBackups()
+                }
+                val health = engine.computeDetailedBackupHealth()
+                val custCount = runCatchingNonFatal("StorefrontVault", "Count restored customers", stats.customerCount) {
+                    engine.countStorefrontCustomers()
+                }
+                val ordCount = runCatchingNonFatal("StorefrontVault", "Count restored orders", stats.orderCount) {
+                    engine.countStorefrontOrders()
+                }
+                val assetCount = runCatchingNonFatal("StorefrontVault", "Count restored CMS assets", stats.assetCount) {
+                    engine.countCmsAssets()
+                }
+                val hasCfg = runCatchingNonFatal("StorefrontVault", "Check restored config snapshot", false) {
+                    engine.getStorefrontConfigSnapshot() != null
+                }
+                executeLoadSettings(true)
+                state.update {
+                    it.copy(
+                        isRestoringFromVault = false,
+                        localBackups = backups,
+                        backupHealth = health,
+                        isBackupEncryptionConfigured = activeCfg != null,
+                        backupKeyFingerprint = activeCfg?.keyFingerprint,
+                        mirroredCustomerCount = custCount,
+                        mirroredOrderCount = ordCount,
+                        mirroredCmsAssetCount = assetCount,
+                        hasStorefrontConfigSnapshot = hasCfg,
+                    )
+                }
+                feedbackState.value = SettingsFeedbackState(
+                    feedbackMessage = "Restored from Storefront Vault! (${stats.listingCount} listings, $custCount customers, $ordCount orders, $assetCount CMS assets).",
+                    isError = false,
                 )
-                if (restoreRes.isSuccess) {
-                    val stats = restoreRes.getOrThrow()
-                    engine.setSetting(BackofficeSettingKeys.STOREFRONT_URL, cleanUrl)
-                    engine.setSetting(BackofficeSettingKeys.STOREFRONT_TOKEN, cleanToken)
-                    val recoveredCfg = stats.recoveredEncryptionConfig
-                    if (recoveredCfg != null && engine.loadBackupEncryptionConfig() == null) {
-                        engine.saveBackupEncryptionConfig(recoveredCfg)
-                        controller.setEncryptionConfig(recoveredCfg)
-                    }
-                    val activeCfg = engine.loadBackupEncryptionConfig()
-                    engine.reloadLocalMirrors()
-                    val backups = controller.listLocalBackups()
-                    val health = engine.computeDetailedBackupHealth()
-                    val custCount = runCatchingNonFatal("StorefrontVault", "Count restored customers", stats.customerCount) {
-                        engine.countStorefrontCustomers()
-                    }
-                    val ordCount = runCatchingNonFatal("StorefrontVault", "Count restored orders", stats.orderCount) {
-                        engine.countStorefrontOrders()
-                    }
-                    val assetCount = runCatchingNonFatal("StorefrontVault", "Count restored CMS assets", stats.assetCount) {
-                        engine.countCmsAssets()
-                    }
-                    val hasCfg = runCatchingNonFatal("StorefrontVault", "Check restored config snapshot", false) {
-                        engine.getStorefrontConfigSnapshot() != null
-                    }
-                    executeLoadSettings(true)
-                    state.update {
-                        it.copy(
-                            isRestoringFromVault = false,
-                            localBackups = backups,
-                            backupHealth = health,
-                            isBackupEncryptionConfigured = activeCfg != null,
-                            backupKeyFingerprint = activeCfg?.keyFingerprint,
-                            mirroredCustomerCount = custCount,
-                            mirroredOrderCount = ordCount,
-                            mirroredCmsAssetCount = assetCount,
-                            hasStorefrontConfigSnapshot = hasCfg,
-                        )
-                    }
-                    feedbackState.value = SettingsFeedbackState(
-                        feedbackMessage = "Restored from Storefront Vault! (${stats.listingCount} listings, $custCount customers, $ordCount orders, $assetCount CMS assets).",
-                        isError = false,
-                    )
-                    if (wasDaemonRunning && !engine.isDaemonPaused()) {
-                        engine.startSyncLoop(intervalMs = (connectivityState.value.syncIntervalSeconds * 1000L))
-                    }
-                    onRestored?.invoke()
-                } else {
-                    if (wasDaemonRunning && !engine.isDaemonPaused()) {
-                        engine.startSyncLoop(intervalMs = (connectivityState.value.syncIntervalSeconds * 1000L))
-                    }
-                    state.update { it.copy(isRestoringFromVault = false) }
-                    feedbackState.value = SettingsFeedbackState(
-                        feedbackMessage = "Storefront Vault restore failed: ${restoreRes.exceptionOrNull()?.message}",
-                        isError = true,
-                    )
-                }
-            } finally {
-                passphraseChars.fill('\u0000')
-                PlatformFiles.deleteIfExists(tempFilePath)
+                onRestored?.invoke()
+            } else {
+                state.update { it.copy(isRestoringFromVault = false) }
+                feedbackState.value = SettingsFeedbackState(
+                    feedbackMessage = "Storefront Vault restore failed: ${restoreRes.exceptionOrNull()?.message}",
+                    isError = true,
+                )
             }
         }
     }

@@ -93,6 +93,7 @@ class SettingsViewModel(
 
     internal val driftAndArchiveCoordinator = SettingsDriftAndArchiveCoordinator(
         engine = engine,
+        capabilities = capabilities,
         scope = scope,
         state = _driftAndArchiveState,
         connectivityState = connectivityState,
@@ -177,8 +178,8 @@ class SettingsViewModel(
             val nowMs = org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()
             val shouldScanDisk = includeHeavyDiskScan || (nowMs - lastBackupDiskScanMs >= BACKUP_DISK_SCAN_TTL_MS)
             val backups = if (shouldScanDisk) {
-                runCatchingNonFatal("SettingsViewModel", "List local backups", emptyList()) {
-                    backupController?.listLocalBackups().orEmpty()
+                runCatchingNonFatal("SettingsViewModel", "List daemon backups", emptyList()) {
+                    engine.listDaemonBackups()
                 }
             } else null
             val backupHealth = if (shouldScanDisk) {
@@ -445,8 +446,11 @@ class SettingsViewModel(
         runCatchingNonFatal("SettingsViewModel", "Apply auto-backup directory", Unit) {
             backupController?.setAutoBackupDirectory(customAutoBackupDir.ifBlank { null })
         }
-        val backups = runCatchingNonFatal("SettingsViewModel", "List local backups", emptyList()) {
-            backupController?.listLocalBackups().orEmpty()
+        val daemonBackupInfo = runCatchingNonFatal("SettingsViewModel", "Load daemon backup config", null) {
+            engine.getDaemonBackupConfigInfo()
+        }
+        val backups = runCatchingNonFatal("SettingsViewModel", "List daemon backups", emptyList()) {
+            engine.listDaemonBackups()
         }
         val backupHealth = backupVaultCoordinator.computeCurrentBackupHealth()
         lastBackupDiskScanMs = org.edranor.omnix.backoffice.platform.PlatformTime.currentEpochMillis()
@@ -465,9 +469,13 @@ class SettingsViewModel(
 
         _backupVaultState.update {
             it.copy(
-                databasePath = backupController?.databasePath ?: "",
-                autoBackupDirPath = backupController?.autoBackupDirectoryPath ?: "",
-                defaultAutoBackupDirPath = backupController?.defaultAutoBackupDirectoryPath ?: "",
+                databasePath = daemonBackupInfo?.databasePath?.ifBlank { null } ?: backupController?.databasePath ?: "",
+                autoBackupDirPath = daemonBackupInfo?.autoBackupDirectoryPath?.ifBlank { null }
+                    ?: backupController?.autoBackupDirectoryPath
+                    ?: "",
+                defaultAutoBackupDirPath = daemonBackupInfo?.defaultAutoBackupDirectoryPath?.ifBlank { null }
+                    ?: backupController?.defaultAutoBackupDirectoryPath
+                    ?: "",
                 autoBackupEnabled = autoBackupEnabled,
                 customAutoBackupDir = customAutoBackupDir,
                 autoBackupIntervalHours = autoBackupIntervalHours,
@@ -739,8 +747,10 @@ class SettingsViewModel(
 
     fun createQuickLocalSnapshot() = backupVaultCoordinator.createQuickLocalSnapshot()
 
-    fun prepareRestoreBackup(backupPath: String) =
-        backupVaultCoordinator.prepareRestoreBackup(backupPath)
+    fun prepareRestoreBackup(
+        backupPath: String,
+        isDaemonHostedSnapshot: Boolean = false,
+    ) = backupVaultCoordinator.prepareRestoreBackup(backupPath, isDaemonHostedSnapshot)
 
     fun dismissPendingRestore() = backupVaultCoordinator.dismissPendingRestore()
 
@@ -749,9 +759,10 @@ class SettingsViewModel(
         passphrase: String? = null,
         restoreWarehouseDatabases: Boolean = false,
         warehouseRestoreTargetDir: String? = null,
+        isDaemonHostedSnapshot: Boolean = false,
         onRestored: (() -> Unit)? = null,
     ) = backupVaultCoordinator.restoreDatabaseFromBackup(
-        backupPath, passphrase, restoreWarehouseDatabases, warehouseRestoreTargetDir, onRestored,
+        backupPath, passphrase, restoreWarehouseDatabases, warehouseRestoreTargetDir, isDaemonHostedSnapshot, onRestored,
     )
 
     fun setStorefrontVaultEnabled(enabled: Boolean) =

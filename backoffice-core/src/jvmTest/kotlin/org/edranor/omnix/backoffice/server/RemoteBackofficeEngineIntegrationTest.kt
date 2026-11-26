@@ -928,4 +928,289 @@ class RemoteBackofficeEngineIntegrationTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `RemoteBackofficeEngine round-trips daemon backup config, snapshots, and byte-based export validate restore over live RPC`() = runTest {
+        val tempDir = Files.createTempDirectory("omnix-remote-backup-rpc-test").toFile()
+        val daemonPort = ServerSocket(0).use { it.localPort }
+        val apiToken = "omnix_daemon_backup_rpc_token"
+        val host = BackofficeServiceHost.start(
+            config = BackofficeRuntimeConfig(
+                dbFile = File(tempDir, "backoffice.db"),
+                apiHost = "127.0.0.1",
+                apiPort = daemonPort,
+                apiToken = apiToken,
+                headless = true,
+                enableStartupAutoBackup = false,
+                enableSyncLoop = false,
+                registerShutdownHook = false,
+                failOnApiPortConflict = true,
+            ),
+        )
+        val remoteEngine = RemoteBackofficeEngine(
+            baseUrl = "http://127.0.0.1:$daemonPort",
+            token = apiToken,
+            startStatePolling = false,
+        )
+        try {
+            // 1. Daemon backup config info & directory validation
+            val info = remoteEngine.getDaemonBackupConfigInfo()
+            assertTrue(info.isBackupManagerAvailable)
+            assertTrue(info.databasePath.isNotBlank())
+            assertTrue(info.autoBackupDirectoryPath.isNotBlank())
+
+            val regularFile = File(tempDir, "not-a-dir.txt").apply { writeText("x") }
+            assertTrue(remoteEngine.setDaemonAutoBackupDirectory(regularFile.absolutePath).isFailure)
+
+            val customBackupDir = File(tempDir, "custom-backups")
+            val updatedInfo = remoteEngine.setDaemonAutoBackupDirectory(customBackupDir.absolutePath).getOrThrow()
+            assertEquals(customBackupDir.absolutePath, updatedInfo.autoBackupDirectoryPath)
+
+            // 2. Seed initial setting, create daemon safety snapshot, list, validate, mutate, and restore daemon snapshot
+            remoteEngine.setSetting("rpc_backup_marker", "v1_snapshot")
+            val snap = remoteEngine.createSafetySnapshot("rpc-test").getOrThrow()
+            assertTrue(snap.sizeBytes > 0L)
+            assertTrue(remoteEngine.listDaemonBackups().any { it.fileName == snap.fileName })
+
+            val snapValidation = remoteEngine.validateDaemonBackup(snap.path).getOrThrow()
+            assertTrue(snapValidation.isValid)
+
+            remoteEngine.setSetting("rpc_backup_marker", "v2_mutated")
+            assertEquals("v2_mutated", remoteEngine.getSetting("rpc_backup_marker"))
+
+            val snapRestore = remoteEngine.restoreFromDaemonBackup(snap.path).getOrThrow()
+            assertTrue(snapRestore.isValid)
+            assertEquals("v1_snapshot", remoteEngine.getSetting("rpc_backup_marker"))
+
+            // 3. Configure backup encryption over RPC (must sync immediately to daemon backupController!)
+            val passphrase = "correct-horse-battery-staple"
+            val encCfg = org.edranor.omnix.backoffice.platform.createBackupEncryptionConfig(
+                passphrase = passphrase.toCharArray(),
+                encryptLocalSnapshots = false,
+                kdfIterations = 10_000,
+            )
+            remoteEngine.saveBackupEncryptionConfig(encCfg)
+
+            // 4. Byte-based unencrypted (.db) and encrypted (.omnixbak) backup export over RPC
+            remoteEngine.setSetting("rpc_backup_marker", "v3_encrypted_export")
+            val exportedPlain = remoteEngine.exportBackupBytes(
+                encrypt = false,
+                includeWarehouseDatabases = false,
+            ).getOrThrow()
+            assertFalse(exportedPlain.info.isEncrypted)
+            assertTrue(exportedPlain.info.fileName.endsWith(".db"))
+            assertTrue(exportedPlain.bytes.isNotEmpty())
+            val plainValidation = remoteEngine.validateBackupBytes("plain-backup.db", exportedPlain.bytes).getOrThrow()
+            assertTrue(plainValidation.isValid)
+            assertFalse(plainValidation.isEncrypted)
+
+            val exported = remoteEngine.exportBackupBytes(
+                encrypt = true,
+                includeWarehouseDatabases = false,
+            ).getOrThrow()
+            assertTrue(exported.info.isEncrypted)
+            assertTrue(exported.info.fileName.endsWith(".omnixbak"))
+            assertTrue(exported.bytes.isNotEmpty())
+
+            // 5. Byte-based validation (including edge cases: empty bytes and path traversal filename)
+            assertTrue(remoteEngine.validateBackupBytes("empty.omnixbak", ByteArray(0)).isFailure)
+            val byteValidation = remoteEngine.validateBackupBytes("../../client-copy.omnixbak", exported.bytes).getOrThrow()
+            assertTrue(byteValidation.isValid)
+            assertTrue(byteValidation.isEncrypted)
+            assertTrue(byteValidation.requiresPassphrase)
+            assertEquals(encCfg.keyFingerprint, byteValidation.keyFingerprint)
+
+            // 6. Byte-based restore: empty bytes & wrong passphrase fail; correct passphrase restores DB!
+            assertTrue(remoteEngine.restoreFromBackupBytes("empty.omnixbak", ByteArray(0), passphrase).isFailure)
+            assertTrue(remoteEngine.restoreFromBackupBytes("client-copy.omnixbak", exported.bytes, "wrong-passphrase").isFailure)
+
+            remoteEngine.setSetting("rpc_backup_marker", "v4_before_byte_restore")
+            assertEquals("v4_before_byte_restore", remoteEngine.getSetting("rpc_backup_marker"))
+
+            val byteRestore = remoteEngine.restoreFromBackupBytes(
+                fileName = "client-copy.omnixbak",
+                bytes = exported.bytes,
+                passphrase = passphrase,
+            ).getOrThrow()
+            assertTrue(byteRestore.isValid)
+            assertEquals("v3_encrypted_export", remoteEngine.getSetting("rpc_backup_marker"))
+        } finally {
+            remoteEngine.close()
+            host.close()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `RemoteBackofficeEngine executes server-side Storefront Vault upload and restore over live RPC`() = runTest {
+        val tempDir = Files.createTempDirectory("omnix-remote-vault-rpc-test").toFile()
+        val daemonPort = ServerSocket(0).use { it.localPort }
+        val apiToken = "omnix_daemon_vault_rpc_token"
+        val storefrontToken = "sf_vault_test_token"
+
+        var storedVaultBytes: ByteArray? = null
+        var storedSha256: String? = null
+        var storedFingerprint: String? = null
+
+        val mockStorefront = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        mockStorefront.createContext("/api/v1/backup/vault") { ex ->
+            when {
+                ex.requestMethod == "PUT" && ex.requestURI.path == "/api/v1/backup/vault" -> {
+                    val uploadedBytes = ex.requestBody.readBytes()
+                    storedVaultBytes = uploadedBytes
+                    storedSha256 = ex.requestHeaders.getFirst("X-Vault-Sha256")
+                    storedFingerprint = ex.requestHeaders.getFirst("X-Vault-Key-Fingerprint")
+                    val body = """{"status":"ok","snapshotId":"snap_1","sizeBytes":${uploadedBytes.size},"sha256":"${storedSha256.orEmpty()}","keyFingerprint":"${storedFingerprint.orEmpty()}"}"""
+                    val out = body.toByteArray()
+                    ex.responseHeaders.add("Content-Type", "application/json")
+                    ex.sendResponseHeaders(200, out.size.toLong())
+                    ex.responseBody.use { it.write(out) }
+                }
+                ex.requestMethod == "GET" && ex.requestURI.path == "/api/v1/backup/vault/status" -> {
+                    val bytes = storedVaultBytes
+                    val body = if (bytes != null) {
+                        """{"available":true,"snapshotCount":1,"sizeBytes":${bytes.size},"sha256":"${storedSha256.orEmpty()}","keyFingerprint":"${storedFingerprint.orEmpty()}"}"""
+                    } else {
+                        """{"available":false,"snapshotCount":0,"sizeBytes":0}"""
+                    }
+                    val out = body.toByteArray()
+                    ex.responseHeaders.add("Content-Type", "application/json")
+                    ex.sendResponseHeaders(200, out.size.toLong())
+                    ex.responseBody.use { it.write(out) }
+                }
+                ex.requestMethod == "GET" && ex.requestURI.path == "/api/v1/backup/vault/latest" -> {
+                    val bytes = storedVaultBytes
+                    if (bytes == null) {
+                        ex.sendResponseHeaders(404, -1)
+                    } else {
+                        ex.responseHeaders.add("Content-Type", "application/octet-stream")
+                        ex.sendResponseHeaders(200, bytes.size.toLong())
+                        ex.responseBody.use { it.write(bytes) }
+                    }
+                }
+                else -> ex.sendResponseHeaders(404, -1)
+            }
+            ex.close()
+        }
+        mockStorefront.start()
+        val mockStorefrontUrl = "http://127.0.0.1:${mockStorefront.address.port}"
+
+        val host = BackofficeServiceHost.start(
+            config = BackofficeRuntimeConfig(
+                dbFile = File(tempDir, "backoffice.db"),
+                apiHost = "127.0.0.1",
+                apiPort = daemonPort,
+                apiToken = apiToken,
+                headless = true,
+                enableStartupAutoBackup = false,
+                enableSyncLoop = false,
+                registerShutdownHook = false,
+                failOnApiPortConflict = true,
+            ),
+        )
+        val remoteEngine = RemoteBackofficeEngine(
+            baseUrl = "http://127.0.0.1:$daemonPort",
+            token = apiToken,
+            startStatePolling = false,
+        )
+        try {
+            // Uploading before encryption is configured must fail cleanly
+            assertTrue(remoteEngine.uploadBackupToStorefrontVault(mockStorefrontUrl, storefrontToken).isFailure)
+            assertTrue(remoteEngine.uploadBackupToStorefrontVault("", storefrontToken).isFailure)
+
+            // Configure encryption and seed marker
+            val passphrase = "vault-recovery-passphrase-2026"
+            val encCfg = org.edranor.omnix.backoffice.platform.createBackupEncryptionConfig(
+                passphrase = passphrase.toCharArray(),
+                encryptLocalSnapshots = false,
+                kdfIterations = 10_000,
+            )
+            remoteEngine.saveBackupEncryptionConfig(encCfg)
+            remoteEngine.setSetting("vault_roundtrip_marker", "before_disaster")
+
+            // Server-side Vault upload over RPC
+            val uploaded = remoteEngine.uploadBackupToStorefrontVault(mockStorefrontUrl, storefrontToken).getOrThrow()
+            assertTrue(uploaded.sizeBytes > 0L)
+            assertEquals(encCfg.keyFingerprint, uploaded.keyFingerprint)
+            assertEquals(true, uploaded.remoteStatus?.available)
+            assertEquals(1, uploaded.remoteStatus?.snapshotCount)
+            assertTrue(storedVaultBytes?.isNotEmpty() == true)
+            assertTrue((remoteEngine.getVaultLastUploadedEpochMs() ?: 0L) > 0L)
+
+            // Mutate DB to simulate disaster/overwrite
+            remoteEngine.setSetting("vault_roundtrip_marker", "corrupted_state")
+            assertEquals("corrupted_state", remoteEngine.getSetting("vault_roundtrip_marker"))
+
+            // Wrong passphrase fails cleanly
+            assertTrue(remoteEngine.restoreFromStorefrontVault(mockStorefrontUrl, storefrontToken, "wrong-phrase").isFailure)
+
+            // Server-side Vault restore over RPC
+            val restored = remoteEngine.restoreFromStorefrontVault(mockStorefrontUrl, storefrontToken, passphrase).getOrThrow()
+            assertTrue(restored.isValid)
+            assertEquals("before_disaster", remoteEngine.getSetting("vault_roundtrip_marker"))
+            assertEquals(mockStorefrontUrl, remoteEngine.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.STOREFRONT_URL))
+            assertEquals(storefrontToken, remoteEngine.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.STOREFRONT_TOKEN))
+        } finally {
+            remoteEngine.close()
+            host.close()
+            mockStorefront.stop(0)
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `RemoteBackofficeEngine exports Open Shop Data as a ZIP byte payload over live RPC`() = runTest {
+        val tempDir = Files.createTempDirectory("omnix-remote-shop-export-rpc-test").toFile()
+        val daemonPort = ServerSocket(0).use { it.localPort }
+        val apiToken = "omnix_daemon_export_rpc_token"
+        val host = BackofficeServiceHost.start(
+            config = BackofficeRuntimeConfig(
+                dbFile = File(tempDir, "backoffice.db"),
+                apiHost = "127.0.0.1",
+                apiPort = daemonPort,
+                apiToken = apiToken,
+                headless = true,
+                enableStartupAutoBackup = false,
+                enableSyncLoop = false,
+                registerShutdownHook = false,
+                failOnApiPortConflict = true,
+            ),
+        )
+        val remoteEngine = RemoteBackofficeEngine(
+            baseUrl = "http://127.0.0.1:$daemonPort",
+            token = apiToken,
+            startStatePolling = false,
+        )
+        try {
+            remoteEngine.upsertStorefrontCustomers(
+                listOf(
+                    StorefrontCustomerDto(
+                        id = "cust_rpc_1",
+                        email = "ada@example.test",
+                        name = "Ada Lovelace",
+                    ),
+                ),
+            )
+            val exported = remoteEngine.exportShopDataZipBytes(includeImages = false).getOrThrow()
+            assertTrue(exported.fileName.endsWith(".zip"), "Expected .zip fileName, got ${exported.fileName}")
+            assertTrue(exported.zipBytes.isNotEmpty())
+            assertEquals(1, exported.customerCount)
+
+            val zipEntries = mutableSetOf<String>()
+            java.util.zip.ZipInputStream(java.io.ByteArrayInputStream(exported.zipBytes)).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    zipEntries += entry.name
+                    entry = zis.nextEntry
+                }
+            }
+            assertTrue(zipEntries.any { it.endsWith("ocf_shop_export.json") }, "Expected ocf_shop_export.json in $zipEntries")
+            assertTrue(zipEntries.any { it.endsWith("customers.csv") }, "Expected customers.csv in $zipEntries")
+            assertTrue(zipEntries.any { it.endsWith("products.csv") }, "Expected products.csv in $zipEntries")
+        } finally {
+            remoteEngine.close()
+            host.close()
+            tempDir.deleteRecursively()
+        }
+    }
 }

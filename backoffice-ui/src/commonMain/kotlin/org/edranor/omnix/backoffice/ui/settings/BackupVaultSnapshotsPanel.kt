@@ -152,9 +152,13 @@ internal fun BackupActionsAndRecentSnapshots(
     capabilities: ClientCapabilities = viewModel.capabilities,
     onOpenRebuildDialog: () -> Unit,
 ) {
-    val canManageDaemonBackups = capabilities.supportsDaemonHostPathPicking
-    val canSaveDirectBackup = capabilities.supportsDirectFileSave && canManageDaemonBackups && filePicker != null
-    val canRestoreFromPickedFile = canManageDaemonBackups && filePicker != null
+    val canSaveDirectBackup = capabilities.supportsDirectFileSave && filePicker != null
+    val canRestoreFromPickedFile = filePicker != null
+    val pickerInitialDir = if (capabilities.supportsDaemonHostPathPicking) {
+        state.autoBackupDirPath.ifBlank { null }
+    } else {
+        null
+    }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -168,7 +172,7 @@ internal fun BackupActionsAndRecentSnapshots(
                     title = "Export Verified BackOffice Backup",
                     suggestedFileName = "backoffice-backup.$defaultExt",
                     allowedExtensions = exts,
-                    initialPath = state.autoBackupDirPath.ifBlank { null },
+                    initialPath = pickerInitialDir,
                 )
                 if (!dest.isNullOrBlank()) {
                     val encryptFile = dest.endsWith(".omnixbak", ignoreCase = true)
@@ -199,7 +203,7 @@ internal fun BackupActionsAndRecentSnapshots(
                     title = "Full Backup",
                     suggestedFileName = "omnix-full-backup.$defaultExt",
                     allowedExtensions = exts,
-                    initialPath = state.autoBackupDirPath.ifBlank { null },
+                    initialPath = pickerInitialDir,
                 )
                 if (!dest.isNullOrBlank()) {
                     val encryptFile = dest.endsWith(".omnixbak", ignoreCase = true)
@@ -220,7 +224,7 @@ internal fun BackupActionsAndRecentSnapshots(
 
         OutlinedButton(
             onClick = { viewModel.createQuickLocalSnapshot() },
-            enabled = canManageDaemonBackups && !state.isBackingUpDatabase && !state.isRestoringDatabase,
+            enabled = !state.isBackingUpDatabase && !state.isRestoringDatabase,
         ) {
             Icon(Icons.Outlined.Storage, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(6.dp))
@@ -231,10 +235,10 @@ internal fun BackupActionsAndRecentSnapshots(
             onClick = {
                 val src = filePicker?.pickBackupFile(
                     title = "Select BackOffice Backup (.omnixbak, .db, .zip)",
-                    initialPath = state.autoBackupDirPath.ifBlank { null },
+                    initialPath = pickerInitialDir,
                 )
                 if (!src.isNullOrBlank()) {
-                    viewModel.prepareRestoreBackup(src)
+                    viewModel.prepareRestoreBackup(src, isDaemonHostedSnapshot = false)
                 }
             },
             enabled = canRestoreFromPickedFile && !state.isBackingUpDatabase && !state.isRestoringDatabase && !state.isInspectingRestoreBackup,
@@ -305,7 +309,7 @@ internal fun BackupActionsAndRecentSnapshots(
                         )
                     }
                     OutlinedButton(
-                        onClick = { viewModel.prepareRestoreBackup(backup.path) },
+                        onClick = { viewModel.prepareRestoreBackup(backup.path, isDaemonHostedSnapshot = true) },
                         enabled = !state.isRestoringDatabase && !state.isBackingUpDatabase && !state.isInspectingRestoreBackup,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                         modifier = Modifier.height(30.dp),

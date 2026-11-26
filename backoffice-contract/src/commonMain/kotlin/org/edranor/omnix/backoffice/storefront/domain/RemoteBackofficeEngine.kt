@@ -19,6 +19,7 @@ package org.edranor.omnix.backoffice.storefront.domain
 
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -48,12 +49,17 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
+import org.edranor.omnix.backoffice.export.ShopExportBytesResult
 import org.edranor.omnix.backoffice.export.ShopExportOptions
 import org.edranor.omnix.backoffice.export.ShopExportResult
 import org.edranor.omnix.backoffice.platform.BackofficeCloseable
 import org.edranor.omnix.backoffice.platform.BackupEncryptionConfig
+import org.edranor.omnix.backoffice.platform.BackupExportPayload
+import org.edranor.omnix.backoffice.platform.BackupFileInfo
 import org.edranor.omnix.backoffice.platform.BackupHealthSummary
 import org.edranor.omnix.backoffice.platform.BackupRecoverySheetData
+import org.edranor.omnix.backoffice.platform.BackupValidationResult
+import org.edranor.omnix.backoffice.platform.DaemonBackupConfigInfo
 import org.edranor.omnix.backoffice.platform.PlatformDispatchers
 import org.edranor.omnix.backoffice.platform.PlatformTime
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
@@ -92,6 +98,8 @@ class RemoteBackofficeEngine(
     }
 
     companion object {
+        private const val TRANSFER_RPC_TIMEOUT_MS = 300_000L
+
         fun createDefaultHttpClient(): HttpClient = HttpClient {
             install(HttpTimeout) {
                 connectTimeoutMillis = 10_000L
@@ -164,12 +172,22 @@ class RemoteBackofficeEngine(
         }
     }
 
-    private suspend fun rpcRaw(method: String, params: JsonObject = JsonObject(emptyMap())): JsonElement? {
+    private suspend fun rpcRaw(
+        method: String,
+        params: JsonObject = JsonObject(emptyMap()),
+        timeoutMs: Long? = null,
+    ): JsonElement? {
         val bodyText = json.encodeToString(EngineRpcRequest.serializer(), EngineRpcRequest(method, params))
         val response = httpClient.post("$cleanBaseUrl/api/v1/engine/rpc") {
             contentType(ContentType.Application.Json)
             if (token.isNotBlank()) {
                 header(HttpHeaders.Authorization, "Bearer $token")
+            }
+            if (timeoutMs != null) {
+                timeout {
+                    requestTimeoutMillis = timeoutMs
+                    socketTimeoutMillis = timeoutMs
+                }
             }
             setBody(bodyText)
         }
@@ -190,21 +208,30 @@ class RemoteBackofficeEngine(
         return envelope.result?.takeUnless { it is JsonNull }
     }
 
-    private suspend inline fun <reified T> rpc(method: String, params: JsonObject = JsonObject(emptyMap())): T {
-        val el = rpcRaw(method, params) ?: throw IllegalStateException("Missing RPC result for $method")
+    private suspend inline fun <reified T> rpc(
+        method: String,
+        params: JsonObject = JsonObject(emptyMap()),
+        timeoutMs: Long? = null,
+    ): T {
+        val el = rpcRaw(method, params, timeoutMs) ?: throw IllegalStateException("Missing RPC result for $method")
         return json.decodeFromJsonElement(el)
     }
 
-    private suspend inline fun <reified T> rpcOrNull(method: String, params: JsonObject = JsonObject(emptyMap())): T? {
-        val el = rpcRaw(method, params) ?: return null
+    private suspend inline fun <reified T> rpcOrNull(
+        method: String,
+        params: JsonObject = JsonObject(emptyMap()),
+        timeoutMs: Long? = null,
+    ): T? {
+        val el = rpcRaw(method, params, timeoutMs) ?: return null
         return json.decodeFromJsonElement(el)
     }
 
     private suspend inline fun <reified T> rpcResult(
         method: String,
         params: JsonObject = JsonObject(emptyMap()),
+        timeoutMs: Long? = null,
     ): Result<T> = try {
-        Result.success(rpc(method, params))
+        Result.success(rpc(method, params, timeoutMs))
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -894,6 +921,148 @@ class RemoteBackofficeEngine(
 
     override suspend fun computeCurrentBackupHealth(): BackupHealthSummary? = rpcOrNull("computeCurrentBackupHealth")
     override suspend fun computeDetailedBackupHealth(): BackupHealthSummary = rpc("computeDetailedBackupHealth")
+
+    override suspend fun getDaemonBackupConfigInfo(): DaemonBackupConfigInfo = rpc("getDaemonBackupConfigInfo")
+
+    override suspend fun setDaemonAutoBackupDirectory(directoryPath: String?): Result<DaemonBackupConfigInfo> =
+        rpcResult(
+            "setDaemonAutoBackupDirectory",
+            buildJsonObject {
+                if (directoryPath != null) put("directoryPath", directoryPath)
+            },
+        )
+
+    override suspend fun listDaemonBackups(): List<BackupFileInfo> = rpc("listDaemonBackups")
+
+    override suspend fun createSafetySnapshot(prefix: String): Result<BackupFileInfo> =
+        rpcResult(
+            "createSafetySnapshot",
+            buildJsonObject { put("prefix", prefix) },
+            timeoutMs = TRANSFER_RPC_TIMEOUT_MS,
+        )
+
+    override suspend fun ensureScheduledAutoBackup(
+        intervalHours: Int,
+        maxRetained: Int,
+        includeWarehouseDatabases: Boolean,
+    ): Result<BackupFileInfo?> = try {
+        Result.success(
+            rpcOrNull<BackupFileInfo>(
+                "ensureScheduledAutoBackup",
+                buildJsonObject {
+                    put("intervalHours", intervalHours)
+                    put("maxRetained", maxRetained)
+                    put("includeWarehouseDatabases", includeWarehouseDatabases)
+                },
+                timeoutMs = TRANSFER_RPC_TIMEOUT_MS,
+            ),
+        )
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    override suspend fun exportBackupBytes(
+        encrypt: Boolean,
+        includeWarehouseDatabases: Boolean,
+    ): Result<BackupExportPayload> = rpcResult<WireBackupExportPayload>(
+        "exportBackupBytes",
+        buildJsonObject {
+            put("encrypt", encrypt)
+            put("includeWarehouseDatabases", includeWarehouseDatabases)
+        },
+        timeoutMs = TRANSFER_RPC_TIMEOUT_MS,
+    ).map { it.toDomain() }
+
+    override suspend fun validateDaemonBackup(backupPath: String): Result<BackupValidationResult> =
+        rpcResult(
+            "validateDaemonBackup",
+            buildJsonObject { put("backupPath", backupPath) },
+            timeoutMs = TRANSFER_RPC_TIMEOUT_MS,
+        )
+
+    override suspend fun restoreFromDaemonBackup(
+        backupPath: String,
+        passphrase: String?,
+        restoreWarehouseDatabases: Boolean,
+        warehouseRestoreTargetDir: String?,
+    ): Result<BackupValidationResult> = rpcResult(
+        "restoreFromDaemonBackup",
+        buildJsonObject {
+            put("backupPath", backupPath)
+            if (passphrase != null) put("passphrase", passphrase)
+            put("restoreWarehouseDatabases", restoreWarehouseDatabases)
+            if (warehouseRestoreTargetDir != null) put("warehouseRestoreTargetDir", warehouseRestoreTargetDir)
+        },
+        timeoutMs = TRANSFER_RPC_TIMEOUT_MS,
+    )
+
+    override suspend fun validateBackupBytes(
+        fileName: String,
+        bytes: ByteArray,
+    ): Result<BackupValidationResult> = rpcResult(
+        "validateBackupBytes",
+        buildJsonObject {
+            put("fileName", fileName)
+            put("dataBase64", Base64.encode(bytes))
+        },
+        timeoutMs = TRANSFER_RPC_TIMEOUT_MS,
+    )
+
+    override suspend fun restoreFromBackupBytes(
+        fileName: String,
+        bytes: ByteArray,
+        passphrase: String?,
+        restoreWarehouseDatabases: Boolean,
+        warehouseRestoreTargetDir: String?,
+    ): Result<BackupValidationResult> = rpcResult(
+        "restoreFromBackupBytes",
+        buildJsonObject {
+            put("fileName", fileName)
+            put("dataBase64", Base64.encode(bytes))
+            if (passphrase != null) put("passphrase", passphrase)
+            put("restoreWarehouseDatabases", restoreWarehouseDatabases)
+            if (warehouseRestoreTargetDir != null) put("warehouseRestoreTargetDir", warehouseRestoreTargetDir)
+        },
+        timeoutMs = TRANSFER_RPC_TIMEOUT_MS,
+    )
+
+    override suspend fun uploadBackupToStorefrontVault(
+        baseUrl: String,
+        token: String,
+    ): Result<VaultUploadExecutionResult> = rpcResult(
+        "uploadBackupToStorefrontVault",
+        buildJsonObject {
+            put("baseUrl", baseUrl)
+            put("token", token)
+        },
+        timeoutMs = TRANSFER_RPC_TIMEOUT_MS,
+    )
+
+    override suspend fun restoreFromStorefrontVault(
+        baseUrl: String,
+        token: String,
+        passphrase: String,
+    ): Result<BackupValidationResult> = rpcResult(
+        "restoreFromStorefrontVault",
+        buildJsonObject {
+            put("baseUrl", baseUrl)
+            put("token", token)
+            put("passphrase", passphrase)
+        },
+        timeoutMs = TRANSFER_RPC_TIMEOUT_MS,
+    )
+
+    override suspend fun exportShopDataZipBytes(
+        includeImages: Boolean,
+    ): Result<ShopExportBytesResult> = rpcResult<WireShopExportBytesResult>(
+        "exportShopDataZipBytes",
+        buildJsonObject {
+            put("includeImages", includeImages)
+        },
+        timeoutMs = TRANSFER_RPC_TIMEOUT_MS,
+    ).map { it.toDomain() }
 
     // --- PrintingPort ---
     override suspend fun renderOrderSlipPdfBytes(orderData: OrderSlipData): Result<ByteArray> =

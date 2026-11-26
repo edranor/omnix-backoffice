@@ -222,10 +222,18 @@ internal class SettingsConnectivityCoordinator(
                 }
             }
 
-            val backups = runCatchingNonFatal("SettingsConnectivity", "List local backups after saving connectivity", emptyList()) {
-                backupController?.listLocalBackups().orEmpty()
+            val backups = runCatchingNonFatal("SettingsConnectivity", "List daemon backups after saving connectivity", emptyList()) {
+                engine.listDaemonBackups()
             }
-            val resolvedBackupDir = backupController?.autoBackupDirectoryPath ?: backupVaultState.value.autoBackupDirPath
+            val daemonBackupInfo = runCatchingNonFatal("SettingsConnectivity", "Fetch daemon backup config", null) {
+                engine.getDaemonBackupConfigInfo()
+            }
+            val resolvedBackupDir = daemonBackupInfo?.autoBackupDirectoryPath?.ifBlank { null }
+                ?: backupController?.autoBackupDirectoryPath
+                ?: backupVaultState.value.autoBackupDirPath
+            val resolvedDefaultDir = daemonBackupInfo?.defaultAutoBackupDirectoryPath?.ifBlank { null }
+                ?: backupController?.defaultAutoBackupDirectoryPath
+                ?: backupVaultState.value.defaultAutoBackupDirPath
             val backupHealth = backupVaultCoordinator.computeCurrentBackupHealth()
             state.update {
                 it.copy(
@@ -243,7 +251,7 @@ internal class SettingsConnectivityCoordinator(
                     autoBackupEnabled = autoBackupEnabled,
                     customAutoBackupDir = cleanAutoDir,
                     autoBackupDirPath = resolvedBackupDir,
-                    defaultAutoBackupDirPath = backupController?.defaultAutoBackupDirectoryPath ?: it.defaultAutoBackupDirPath,
+                    defaultAutoBackupDirPath = resolvedDefaultDir,
                     autoBackupIntervalHours = cleanAutoHours,
                     autoBackupMaxRetained = cleanAutoRetained,
                     localBackups = backups,
@@ -269,8 +277,14 @@ internal class SettingsConnectivityCoordinator(
                     isResettingStorefront = true,
                 )
             }
+            val canCreateSafetyBackup = createSafetyBackup && (
+                backupController != null ||
+                    runCatchingNonFatal("SettingsConnectivity", "Check daemon backup availability", false) {
+                        engine.getDaemonBackupConfigInfo().isBackupManagerAvailable
+                    }
+                )
             feedbackState.value = SettingsFeedbackState(
-                feedbackMessage = if (createSafetyBackup && backupController != null) {
+                feedbackMessage = if (canCreateSafetyBackup) {
                     "Stopping sync daemon, creating pre-reset safety backup, delisting Storefront & clearing BackOffice state..."
                 } else {
                     "Stopping sync daemon, delisting Storefront & clearing BackOffice state..."
@@ -279,9 +293,9 @@ internal class SettingsConnectivityCoordinator(
             )
             engine.stopSyncLoopAndAwait()
             var safetyBackupFileName: String? = null
-            if (createSafetyBackup && backupController != null) {
+            if (canCreateSafetyBackup) {
                 val snapshotRes = try {
-                    backupController.createSafetySnapshot("backoffice-pre-reset")
+                    engine.createSafetySnapshot("backoffice-pre-reset")
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {

@@ -164,19 +164,28 @@ internal fun OcfImportExportSection(
         OutlinedTextField(
             value = state.shopExportPath,
             onValueChange = { viewModel.updateShopExportPath(it) },
-            label = { Text("Export Destination Folder") },
-            placeholder = { Text("/path/to/shop-export", fontSize = 12.sp) },
+            label = { Text(if (capabilities.isRemoteEngine) "Export Destination (.zip or Folder)" else "Export Destination Folder") },
+            placeholder = { Text(if (capabilities.isRemoteEngine) "/path/to/omnix_shop_export.zip" else "/path/to/shop-export", fontSize = 12.sp) },
             modifier = Modifier.weight(1f),
             singleLine = true,
         )
 
-        if (filePicker != null && capabilities.supportsDaemonHostPathPicking) {
+        if (filePicker != null && (capabilities.supportsDaemonHostPathPicking || capabilities.supportsDirectFileSave)) {
             OutlinedButton(
                 onClick = {
-                    val chosen = filePicker.pickDirectory(
-                        title = "Choose Open Shop Export Folder",
-                        initialPath = state.shopExportPath.ifBlank { null },
-                    )
+                    val chosen = if (capabilities.isRemoteEngine) {
+                        filePicker.pickSaveFile(
+                            title = "Save Open Shop Export (.zip)",
+                            suggestedFileName = "omnix_shop_export.zip",
+                            allowedExtensions = listOf("zip"),
+                            initialPath = null,
+                        )
+                    } else {
+                        filePicker.pickDirectory(
+                            title = "Choose Open Shop Export Folder",
+                            initialPath = state.shopExportPath.ifBlank { null },
+                        )
+                    }
                     if (!chosen.isNullOrBlank()) {
                         viewModel.updateShopExportPath(chosen)
                     }
@@ -228,16 +237,19 @@ internal fun OcfImportExportSection(
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.clickable(enabled = !state.isExportingShopData) {
+            modifier = Modifier.clickable(enabled = !state.isExportingShopData && !capabilities.isRemoteEngine) {
                 viewModel.setShopExportCreateZip(!state.shopExportCreateZip)
             },
         ) {
             Checkbox(
-                checked = state.shopExportCreateZip,
+                checked = if (capabilities.isRemoteEngine) true else state.shopExportCreateZip,
                 onCheckedChange = { viewModel.setShopExportCreateZip(it) },
-                enabled = !state.isExportingShopData,
+                enabled = !state.isExportingShopData && !capabilities.isRemoteEngine,
             )
-            Text(text = "Create .zip archive", fontSize = 12.sp)
+            Text(
+                text = if (capabilities.isRemoteEngine) "Create .zip archive (remote transfer)" else "Create .zip archive",
+                fontSize = 12.sp,
+            )
         }
     }
 }

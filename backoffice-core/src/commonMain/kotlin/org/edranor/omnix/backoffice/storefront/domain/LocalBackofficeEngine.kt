@@ -22,12 +22,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.export.ShopDataExporter
+import org.edranor.omnix.backoffice.export.ShopExportBytesResult
 import org.edranor.omnix.backoffice.export.ShopExportOptions
 import org.edranor.omnix.backoffice.export.ShopExportResult
 import org.edranor.omnix.backoffice.platform.BackofficeCloseable
 import org.edranor.omnix.backoffice.platform.BackupEncryptionConfig
+import org.edranor.omnix.backoffice.platform.BackupExportPayload
+import org.edranor.omnix.backoffice.platform.BackupFileInfo
 import org.edranor.omnix.backoffice.platform.BackupHealthSummary
 import org.edranor.omnix.backoffice.platform.BackupRecoverySheetData
+import org.edranor.omnix.backoffice.platform.BackupValidationResult
+import org.edranor.omnix.backoffice.platform.DaemonBackupConfigInfo
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
@@ -70,6 +75,14 @@ class LocalBackofficeEngine(
         }
     }
     private val orderAggregator = UnifiedOrderAggregator(repository)
+    private val backupAndVaultDelegate = LocalBackupAndVaultDelegate(
+        repository = repository,
+        apiClient = apiClient,
+        backupController = backupController,
+        orchestrator = orchestrator,
+        warehouseGateway = warehouseGateway,
+        startSyncLoop = { intervalMs -> startSyncLoop(intervalMs) },
+    )
     private val fallbackSyncGeneration = MutableStateFlow(0L)
     private val fallbackSyncProgress = MutableStateFlow(SyncProgressState())
     private val fallbackCustomers = MutableStateFlow<List<StorefrontCustomerDto>>(emptyList())
@@ -630,11 +643,17 @@ class LocalBackofficeEngine(
     override suspend fun loadBackupEncryptionConfig(): BackupEncryptionConfig? =
         repository.loadBackupEncryptionConfig()
 
-    override suspend fun saveBackupEncryptionConfig(config: BackupEncryptionConfig) =
+    override suspend fun saveBackupEncryptionConfig(config: BackupEncryptionConfig) {
         repository.saveBackupEncryptionConfig(config)
+        backupController?.setEncryptionConfig(config)
+    }
 
-    override suspend fun setEncryptLocalSnapshots(enabled: Boolean) =
+    override suspend fun setEncryptLocalSnapshots(enabled: Boolean) {
         repository.setEncryptLocalSnapshots(enabled)
+        repository.loadBackupEncryptionConfig()?.let { cfg ->
+            backupController?.setEncryptionConfig(cfg.copy(encryptLocalSnapshots = enabled))
+        }
+    }
 
     override suspend fun isBackupIncludeWarehouseEnabled(): Boolean =
         repository.isBackupIncludeWarehouseEnabled()
@@ -660,6 +679,82 @@ class LocalBackofficeEngine(
 
     override suspend fun computeDetailedBackupHealth(): BackupHealthSummary =
         computeCurrentBackupHealth(repository, backupController)
+
+    override suspend fun getDaemonBackupConfigInfo(): DaemonBackupConfigInfo =
+        backupAndVaultDelegate.getDaemonBackupConfigInfo()
+
+    override suspend fun setDaemonAutoBackupDirectory(directoryPath: String?): Result<DaemonBackupConfigInfo> =
+        backupAndVaultDelegate.setDaemonAutoBackupDirectory(directoryPath)
+
+    override suspend fun listDaemonBackups(): List<BackupFileInfo> =
+        backupAndVaultDelegate.listDaemonBackups()
+
+    override suspend fun createSafetySnapshot(prefix: String): Result<BackupFileInfo> =
+        backupAndVaultDelegate.createSafetySnapshot(prefix)
+
+    override suspend fun ensureScheduledAutoBackup(
+        intervalHours: Int,
+        maxRetained: Int,
+        includeWarehouseDatabases: Boolean,
+    ): Result<BackupFileInfo?> =
+        backupAndVaultDelegate.ensureScheduledAutoBackup(intervalHours, maxRetained, includeWarehouseDatabases)
+
+    override suspend fun exportBackupBytes(
+        encrypt: Boolean,
+        includeWarehouseDatabases: Boolean,
+    ): Result<BackupExportPayload> =
+        backupAndVaultDelegate.exportBackupBytes(encrypt, includeWarehouseDatabases)
+
+    override suspend fun validateDaemonBackup(backupPath: String): Result<BackupValidationResult> =
+        backupAndVaultDelegate.validateDaemonBackup(backupPath)
+
+    override suspend fun restoreFromDaemonBackup(
+        backupPath: String,
+        passphrase: String?,
+        restoreWarehouseDatabases: Boolean,
+        warehouseRestoreTargetDir: String?,
+    ): Result<BackupValidationResult> = backupAndVaultDelegate.restoreFromDaemonBackup(
+        backupPath = backupPath,
+        passphrase = passphrase,
+        restoreWarehouseDatabases = restoreWarehouseDatabases,
+        warehouseRestoreTargetDir = warehouseRestoreTargetDir,
+    )
+
+    override suspend fun validateBackupBytes(
+        fileName: String,
+        bytes: ByteArray,
+    ): Result<BackupValidationResult> =
+        backupAndVaultDelegate.validateBackupBytes(fileName, bytes)
+
+    override suspend fun restoreFromBackupBytes(
+        fileName: String,
+        bytes: ByteArray,
+        passphrase: String?,
+        restoreWarehouseDatabases: Boolean,
+        warehouseRestoreTargetDir: String?,
+    ): Result<BackupValidationResult> = backupAndVaultDelegate.restoreFromBackupBytes(
+        fileName = fileName,
+        bytes = bytes,
+        passphrase = passphrase,
+        restoreWarehouseDatabases = restoreWarehouseDatabases,
+        warehouseRestoreTargetDir = warehouseRestoreTargetDir,
+    )
+
+    override suspend fun uploadBackupToStorefrontVault(
+        baseUrl: String,
+        token: String,
+    ): Result<VaultUploadExecutionResult> =
+        backupAndVaultDelegate.uploadBackupToStorefrontVault(baseUrl, token)
+
+    override suspend fun restoreFromStorefrontVault(
+        baseUrl: String,
+        token: String,
+        passphrase: String,
+    ): Result<BackupValidationResult> =
+        backupAndVaultDelegate.restoreFromStorefrontVault(baseUrl, token, passphrase)
+
+    override suspend fun exportShopDataZipBytes(includeImages: Boolean): Result<ShopExportBytesResult> =
+        backupAndVaultDelegate.exportShopDataZipBytes(includeImages)
 
     // --- PrintingPort ---
     private inline fun renderWithBackend(

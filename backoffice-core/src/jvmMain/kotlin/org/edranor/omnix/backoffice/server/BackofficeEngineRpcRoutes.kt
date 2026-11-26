@@ -49,6 +49,7 @@ import org.edranor.omnix.backoffice.storefront.domain.WireTransitionToEndedReque
 import org.edranor.omnix.backoffice.storefront.domain.WireTransitionToReservedRequest
 import org.edranor.omnix.backoffice.storefront.domain.WireTransitionToSoldRequest
 import org.edranor.omnix.backoffice.storefront.domain.toDomain
+import org.edranor.omnix.backoffice.storefront.domain.toWire
 import org.edranor.omnix.backoffice.util.BackofficeLogger
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -432,6 +433,69 @@ private suspend fun dispatchSettingsAndBackupRpc(
     "recordExternalEncryptedBackupEpochMs" -> { engine.recordExternalEncryptedBackupEpochMs(p.reqLong("epochMs")); JsonNull }
     "computeCurrentBackupHealth" -> engine.computeCurrentBackupHealth()?.let { json.encodeToJsonElement(it) } ?: JsonNull
     "computeDetailedBackupHealth" -> json.encodeToJsonElement(engine.computeDetailedBackupHealth())
+    "getDaemonBackupConfigInfo" -> json.encodeToJsonElement(engine.getDaemonBackupConfigInfo())
+    "setDaemonAutoBackupDirectory" -> json.encodeToJsonElement(
+        engine.setDaemonAutoBackupDirectory(p.optStr("directoryPath")).getOrThrow(),
+    )
+    "listDaemonBackups" -> json.encodeToJsonElement(engine.listDaemonBackups())
+    "createSafetySnapshot" -> json.encodeToJsonElement(
+        engine.createSafetySnapshot(p.optStr("prefix") ?: "backoffice-safety").getOrThrow(),
+    )
+    "ensureScheduledAutoBackup" -> engine.ensureScheduledAutoBackup(
+        intervalHours = p.optInt("intervalHours", 24),
+        maxRetained = p.optInt("maxRetained", 14),
+        includeWarehouseDatabases = p.optBool("includeWarehouseDatabases"),
+    ).getOrThrow()?.let { json.encodeToJsonElement(it) } ?: JsonNull
+    "exportBackupBytes" -> json.encodeToJsonElement(
+        engine.exportBackupBytes(
+            encrypt = p.optBool("encrypt"),
+            includeWarehouseDatabases = p.optBool("includeWarehouseDatabases"),
+        ).getOrThrow().toWire(),
+    )
+    "validateDaemonBackup" -> json.encodeToJsonElement(
+        engine.validateDaemonBackup(p.reqStr("backupPath")).getOrThrow(),
+    )
+    "restoreFromDaemonBackup" -> json.encodeToJsonElement(
+        engine.restoreFromDaemonBackup(
+            backupPath = p.reqStr("backupPath"),
+            passphrase = p.optStr("passphrase"),
+            restoreWarehouseDatabases = p.optBool("restoreWarehouseDatabases"),
+            warehouseRestoreTargetDir = p.optStr("warehouseRestoreTargetDir"),
+        ).getOrThrow(),
+    )
+    "validateBackupBytes" -> json.encodeToJsonElement(
+        engine.validateBackupBytes(
+            fileName = p.reqStr("fileName"),
+            bytes = Base64.decode(p.reqStr("dataBase64")),
+        ).getOrThrow(),
+    )
+    "restoreFromBackupBytes" -> json.encodeToJsonElement(
+        engine.restoreFromBackupBytes(
+            fileName = p.reqStr("fileName"),
+            bytes = Base64.decode(p.reqStr("dataBase64")),
+            passphrase = p.optStr("passphrase"),
+            restoreWarehouseDatabases = p.optBool("restoreWarehouseDatabases"),
+            warehouseRestoreTargetDir = p.optStr("warehouseRestoreTargetDir"),
+        ).getOrThrow(),
+    )
+    "uploadBackupToStorefrontVault" -> json.encodeToJsonElement(
+        engine.uploadBackupToStorefrontVault(
+            baseUrl = p.reqStr("baseUrl"),
+            token = p.reqStr("token"),
+        ).getOrThrow(),
+    )
+    "restoreFromStorefrontVault" -> json.encodeToJsonElement(
+        engine.restoreFromStorefrontVault(
+            baseUrl = p.reqStr("baseUrl"),
+            token = p.reqStr("token"),
+            passphrase = p.reqStr("passphrase"),
+        ).getOrThrow(),
+    )
+    "exportShopDataZipBytes" -> json.encodeToJsonElement(
+        engine.exportShopDataZipBytes(
+            includeImages = p.optBool("includeImages", true),
+        ).getOrThrow().toWire(),
+    )
     else -> UnhandledRpc
 }
 

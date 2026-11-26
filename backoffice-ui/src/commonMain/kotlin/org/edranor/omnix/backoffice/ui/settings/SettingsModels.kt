@@ -69,6 +69,7 @@ data class UnencryptedExportWarningState(
 data class PendingRestoreInspection(
     val backupPath: String,
     val validation: BackupValidationResult,
+    val isDaemonHostedSnapshot: Boolean = false,
 )
 
 data class SettingsFeedbackState(

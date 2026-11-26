@@ -357,6 +357,7 @@ internal fun PendingRestoreInspectionDialog(
                         backupPath = inspection.backupPath,
                         passphrase = phraseArg,
                         restoreWarehouseDatabases = whArg,
+                        isDaemonHostedSnapshot = inspection.isDaemonHostedSnapshot,
                         onRestored = onDatabaseRestored,
                     )
                 },

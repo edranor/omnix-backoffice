@@ -79,7 +79,9 @@ expect object PlatformFiles {
     fun writeBytes(path: String, bytes: ByteArray)
     fun mkdirs(path: String)
     fun createTempFile(prefix: String, suffix: String): String
+    fun createTempDirectory(prefix: String): String
     fun deleteIfExists(path: String)
+    fun deleteRecursively(path: String)
     fun resolveChild(basePath: String, child: String): String
     fun userHomePath(): String
     fun writeZipArchiveFromDirectory(sourceDirPath: String, zipOutputPath: String, rootPrefix: String)

@@ -36,3 +36,39 @@ data class ShopExportResult(
     val imageCount: Int,
     val filesWritten: List<String>,
 )
+
+data class ShopExportBytesResult(
+    val fileName: String,
+    val zipBytes: ByteArray,
+    val productCount: Int,
+    val customerCount: Int,
+    val orderCount: Int,
+    val pageCount: Int,
+    val imageCount: Int,
+    val filesWritten: List<String>,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ShopExportBytesResult) return false
+        return fileName == other.fileName &&
+            zipBytes.contentEquals(other.zipBytes) &&
+            productCount == other.productCount &&
+            customerCount == other.customerCount &&
+            orderCount == other.orderCount &&
+            pageCount == other.pageCount &&
+            imageCount == other.imageCount &&
+            filesWritten == other.filesWritten
+    }
+
+    override fun hashCode(): Int {
+        var result = fileName.hashCode()
+        result = 31 * result + zipBytes.contentHashCode()
+        result = 31 * result + productCount
+        result = 31 * result + customerCount
+        result = 31 * result + orderCount
+        result = 31 * result + pageCount
+        result = 31 * result + imageCount
+        result = 31 * result + filesWritten.hashCode()
+        return result
+    }
+}

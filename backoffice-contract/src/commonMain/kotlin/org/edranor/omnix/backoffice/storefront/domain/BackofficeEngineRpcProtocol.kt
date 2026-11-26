@@ -20,7 +20,12 @@ package org.edranor.omnix.backoffice.storefront.domain
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import org.edranor.omnix.backoffice.export.ShopExportBytesResult
+import org.edranor.omnix.backoffice.platform.BackupExportPayload
+import org.edranor.omnix.backoffice.platform.BackupFileInfo
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
 
 @Serializable
 data class EngineRpcRequest(
@@ -279,4 +284,58 @@ fun WirePublishWarehouseItemRequest.toDomain() = PublishWarehouseItemRequest(
     tokenOverride = tokenOverride,
     timestamp = timestamp,
     eventId = eventId,
+)
+
+@Serializable
+data class WireBackupExportPayload(
+    val info: BackupFileInfo,
+    val dataBase64: String,
+)
+
+@OptIn(ExperimentalEncodingApi::class)
+fun BackupExportPayload.toWire() = WireBackupExportPayload(
+    info = info,
+    dataBase64 = Base64.encode(bytes),
+)
+
+@OptIn(ExperimentalEncodingApi::class)
+fun WireBackupExportPayload.toDomain() = BackupExportPayload(
+    info = info,
+    bytes = Base64.decode(dataBase64),
+)
+
+@Serializable
+data class WireShopExportBytesResult(
+    val fileName: String,
+    val zipBytesBase64: String,
+    val productCount: Int,
+    val customerCount: Int,
+    val orderCount: Int,
+    val pageCount: Int,
+    val imageCount: Int,
+    val filesWritten: List<String>,
+)
+
+@OptIn(ExperimentalEncodingApi::class)
+fun ShopExportBytesResult.toWire() = WireShopExportBytesResult(
+    fileName = fileName,
+    zipBytesBase64 = Base64.encode(zipBytes),
+    productCount = productCount,
+    customerCount = customerCount,
+    orderCount = orderCount,
+    pageCount = pageCount,
+    imageCount = imageCount,
+    filesWritten = filesWritten,
+)
+
+@OptIn(ExperimentalEncodingApi::class)
+fun WireShopExportBytesResult.toDomain() = ShopExportBytesResult(
+    fileName = fileName,
+    zipBytes = Base64.decode(zipBytesBase64),
+    productCount = productCount,
+    customerCount = customerCount,
+    orderCount = orderCount,
+    pageCount = pageCount,
+    imageCount = imageCount,
+    filesWritten = filesWritten,
 )

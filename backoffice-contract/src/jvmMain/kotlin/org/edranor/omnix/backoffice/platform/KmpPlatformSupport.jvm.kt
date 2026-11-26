@@ -181,11 +181,22 @@ actual object PlatformFiles {
     actual fun createTempFile(prefix: String, suffix: String): String =
         Files.createTempFile(prefix, suffix).toFile().absolutePath
 
+    actual fun createTempDirectory(prefix: String): String =
+        Files.createTempDirectory(prefix).toFile().absolutePath
+
     actual fun deleteIfExists(path: String) {
         try {
             File(path).delete()
         } catch (e: Exception) {
             BackofficeLogger.warn("PlatformFiles", "Failed to delete file '$path': ${e.message ?: e::class.simpleName}", e)
+        }
+    }
+
+    actual fun deleteRecursively(path: String) {
+        try {
+            File(path).deleteRecursively()
+        } catch (e: Exception) {
+            BackofficeLogger.warn("PlatformFiles", "Failed to delete directory '$path': ${e.message ?: e::class.simpleName}", e)
         }
     }
 

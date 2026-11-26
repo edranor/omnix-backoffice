@@ -19,11 +19,16 @@ package org.edranor.omnix.backoffice.storefront.domain
 
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
+import org.edranor.omnix.backoffice.export.ShopExportBytesResult
 import org.edranor.omnix.backoffice.export.ShopExportOptions
 import org.edranor.omnix.backoffice.export.ShopExportResult
 import org.edranor.omnix.backoffice.platform.BackupEncryptionConfig
+import org.edranor.omnix.backoffice.platform.BackupExportPayload
+import org.edranor.omnix.backoffice.platform.BackupFileInfo
 import org.edranor.omnix.backoffice.platform.BackupHealthSummary
 import org.edranor.omnix.backoffice.platform.BackupRecoverySheetData
+import org.edranor.omnix.backoffice.platform.BackupValidationResult
+import org.edranor.omnix.backoffice.platform.DaemonBackupConfigInfo
 import org.edranor.omnix.backoffice.storefront.data.SaveReservationParams
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 import org.edranor.omnix.backoffice.warehouse.WarehouseValidationFix
@@ -255,6 +260,15 @@ interface CustomerOrderPort {
     ): List<StorefrontOrderDto>
 }
 
+@Serializable
+data class VaultUploadExecutionResult(
+    val sizeBytes: Long,
+    val sha256Hex: String,
+    val keyFingerprint: String,
+    val uploadedAtEpochMs: Long,
+    val remoteStatus: VaultSnapshotStatusDto? = null,
+)
+
 interface SettingsAndBackupPort {
     suspend fun getSetting(key: String): String?
 
@@ -389,6 +403,72 @@ interface SettingsAndBackupPort {
     suspend fun computeCurrentBackupHealth(): BackupHealthSummary?
 
     suspend fun computeDetailedBackupHealth(): BackupHealthSummary
+
+    suspend fun getDaemonBackupConfigInfo(): DaemonBackupConfigInfo = DaemonBackupConfigInfo()
+
+    suspend fun setDaemonAutoBackupDirectory(directoryPath: String?): Result<DaemonBackupConfigInfo> =
+        Result.failure(UnsupportedOperationException("Daemon backup directory configuration is not supported on this engine."))
+
+    suspend fun listDaemonBackups(): List<BackupFileInfo> = emptyList()
+
+    suspend fun createSafetySnapshot(prefix: String = "backoffice-safety"): Result<BackupFileInfo> =
+        Result.failure(UnsupportedOperationException("Safety snapshots are not configured on this engine."))
+
+    suspend fun ensureScheduledAutoBackup(
+        intervalHours: Int = 24,
+        maxRetained: Int = 14,
+        includeWarehouseDatabases: Boolean = false,
+    ): Result<BackupFileInfo?> = Result.success(null)
+
+    suspend fun exportBackupBytes(
+        encrypt: Boolean,
+        includeWarehouseDatabases: Boolean = false,
+    ): Result<BackupExportPayload> =
+        Result.failure(UnsupportedOperationException("Byte-based backup export is not configured on this engine."))
+
+    suspend fun validateDaemonBackup(backupPath: String): Result<BackupValidationResult> =
+        Result.failure(UnsupportedOperationException("Daemon backup validation is not configured on this engine."))
+
+    suspend fun restoreFromDaemonBackup(
+        backupPath: String,
+        passphrase: String? = null,
+        restoreWarehouseDatabases: Boolean = false,
+        warehouseRestoreTargetDir: String? = null,
+    ): Result<BackupValidationResult> =
+        Result.failure(UnsupportedOperationException("Daemon backup restore is not configured on this engine."))
+
+    suspend fun validateBackupBytes(
+        fileName: String,
+        bytes: ByteArray,
+    ): Result<BackupValidationResult> =
+        Result.failure(UnsupportedOperationException("Byte-based backup validation is not configured on this engine."))
+
+    suspend fun restoreFromBackupBytes(
+        fileName: String,
+        bytes: ByteArray,
+        passphrase: String? = null,
+        restoreWarehouseDatabases: Boolean = false,
+        warehouseRestoreTargetDir: String? = null,
+    ): Result<BackupValidationResult> =
+        Result.failure(UnsupportedOperationException("Byte-based backup restore is not configured on this engine."))
+
+    suspend fun uploadBackupToStorefrontVault(
+        baseUrl: String,
+        token: String,
+    ): Result<VaultUploadExecutionResult> =
+        Result.failure(UnsupportedOperationException("Server-side Storefront Vault upload is not configured on this engine."))
+
+    suspend fun restoreFromStorefrontVault(
+        baseUrl: String,
+        token: String,
+        passphrase: String,
+    ): Result<BackupValidationResult> =
+        Result.failure(UnsupportedOperationException("Server-side Storefront Vault restore is not configured on this engine."))
+
+    suspend fun exportShopDataZipBytes(
+        includeImages: Boolean = true,
+    ): Result<ShopExportBytesResult> =
+        Result.failure(UnsupportedOperationException("Byte-based Open Shop Data export is not configured on this engine."))
 }
 
 interface PrintingPort {

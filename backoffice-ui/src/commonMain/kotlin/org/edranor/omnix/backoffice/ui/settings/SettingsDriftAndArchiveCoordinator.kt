@@ -12,10 +12,12 @@ import org.edranor.omnix.backoffice.export.ShopExportOptions
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeListingStatus
 import org.edranor.omnix.backoffice.storefront.domain.expandUserHomePath
+import org.edranor.omnix.backoffice.platform.ClientCapabilities
 import org.edranor.omnix.backoffice.platform.PlatformFiles
 
 internal class SettingsDriftAndArchiveCoordinator(
     private val engine: BackofficeEngine,
+    private val capabilities: ClientCapabilities = ClientCapabilities(),
     private val scope: CoroutineScope,
     private val state: MutableStateFlow<DriftAndArchiveState>,
     private val connectivityState: StateFlow<ConnectivitySettingsState>,
@@ -421,20 +423,43 @@ internal class SettingsDriftAndArchiveCoordinator(
             )
 
             try {
-                val result = engine.exportShopData(
-                    ShopExportOptions(
-                        outputDirectory = expandedDir,
+                if (capabilities.isRemoteEngine) {
+                    val payload = engine.exportShopDataZipBytes(
                         includeImages = stateSnapshot.shopExportIncludeImages,
-                        createZipArchive = stateSnapshot.shopExportCreateZip,
-                    ),
-                )
-                engine.setSetting(BackofficeSettingKeys.SHOP_EXPORT_PATH, expandedDir)
-                val imgPart = if (result.imageCount > 0) ", ${result.imageCount} image(s)" else ""
-                state.update { it.copy(isExportingShopData = false) }
-                feedbackState.value = SettingsFeedbackState(
-                    feedbackMessage = "Open Shop Data exported to ${result.outputPath} (${result.productCount} item(s), ${result.customerCount} customer(s), ${result.orderCount} order(s), ${result.pageCount} page(s)$imgPart).",
-                    isError = false,
-                )
+                    ).getOrThrow()
+                    val outputFilePath = if (expandedDir.endsWith(".zip", ignoreCase = true)) {
+                        expandedDir
+                    } else {
+                        if (!PlatformFiles.exists(expandedDir)) {
+                            PlatformFiles.mkdirs(expandedDir)
+                        }
+                        PlatformFiles.resolveChild(expandedDir, payload.fileName)
+                    }
+                    PlatformFiles.writeBytes(outputFilePath, payload.zipBytes)
+                    val savedPath = PlatformFiles.absolutePath(outputFilePath)
+                    engine.setSetting(BackofficeSettingKeys.SHOP_EXPORT_PATH, expandedDir)
+                    val imgPart = if (payload.imageCount > 0) ", ${payload.imageCount} image(s)" else ""
+                    state.update { it.copy(isExportingShopData = false) }
+                    feedbackState.value = SettingsFeedbackState(
+                        feedbackMessage = "Open Shop Data exported to $savedPath (${payload.productCount} item(s), ${payload.customerCount} customer(s), ${payload.orderCount} order(s), ${payload.pageCount} page(s)$imgPart).",
+                        isError = false,
+                    )
+                } else {
+                    val result = engine.exportShopData(
+                        ShopExportOptions(
+                            outputDirectory = expandedDir,
+                            includeImages = stateSnapshot.shopExportIncludeImages,
+                            createZipArchive = stateSnapshot.shopExportCreateZip,
+                        ),
+                    )
+                    engine.setSetting(BackofficeSettingKeys.SHOP_EXPORT_PATH, expandedDir)
+                    val imgPart = if (result.imageCount > 0) ", ${result.imageCount} image(s)" else ""
+                    state.update { it.copy(isExportingShopData = false) }
+                    feedbackState.value = SettingsFeedbackState(
+                        feedbackMessage = "Open Shop Data exported to ${result.outputPath} (${result.productCount} item(s), ${result.customerCount} customer(s), ${result.orderCount} order(s), ${result.pageCount} page(s)$imgPart).",
+                        isError = false,
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
