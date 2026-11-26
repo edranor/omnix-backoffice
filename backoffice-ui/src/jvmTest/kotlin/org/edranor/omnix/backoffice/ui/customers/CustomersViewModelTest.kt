@@ -24,16 +24,23 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import org.edranor.omnix.backoffice.AppDependencies
 import org.edranor.omnix.backoffice.database.BackofficeDatabase
 import org.edranor.omnix.backoffice.platform.ClientCapabilities
+import org.edranor.omnix.backoffice.runtime.BackofficeRuntimeConfig
+import org.edranor.omnix.backoffice.runtime.BackofficeServiceHost
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
 import org.edranor.omnix.backoffice.storefront.domain.LocalBackofficeEngine
+import org.edranor.omnix.backoffice.storefront.domain.RemoteBackofficeEngine
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontCustomerDto
+import org.edranor.omnix.backoffice.ui.BackofficeAppSession
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import java.io.File
+import java.net.ServerSocket
 import java.nio.file.Files
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -159,6 +166,122 @@ class CustomersViewModelTest {
             assertTrue(vm.uiState.value.customers.any { it.email == "clara@example.co.uk" })
         } finally {
             vm.close()
+        }
+    }
+
+    @Test
+    fun `local desktop prefers OCF_IMPORT_PATH over DRUPAL_ARCHIVE_ORDERS_PATH on init`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        val engine = LocalBackofficeEngine(repository = repository, apiClient = apiClient)
+
+        repository.setSetting(BackofficeSettingKeys.OCF_IMPORT_PATH, "/local/primary-ocf.json")
+        repository.setSetting(BackofficeSettingKeys.DRUPAL_ARCHIVE_ORDERS_PATH, "/local/drupal-archive.json")
+
+        val vm = CustomersViewModel(
+            engine = engine,
+            ioDispatcher = dispatcher,
+            scope = scope,
+        )
+        try {
+            advanceUntilIdle()
+            assertEquals("/local/primary-ocf.json", vm.uiState.value.ocfImportPath)
+        } finally {
+            vm.close()
+        }
+    }
+
+    @Test
+    fun `remote HTTP RPC via BackofficeAppSession imports client OCF file without clobbering daemon OCF_IMPORT_PATH`() = runTest {
+        val freePort = ServerSocket(0).use { it.localPort }
+        val apiToken = "omnix_customers_rpc_token_12345"
+        val host = BackofficeServiceHost.start(
+            BackofficeRuntimeConfig(
+                dbFile = File(tempDir, "daemon-backoffice.db"),
+                apiHost = "127.0.0.1",
+                apiPort = freePort,
+                apiToken = apiToken,
+                headless = true,
+                enableStartupAutoBackup = false,
+                enableSyncLoop = false,
+                registerShutdownHook = false,
+                failOnApiPortConflict = true,
+            ),
+        )
+        host.repository.setSetting(BackofficeSettingKeys.OCF_IMPORT_PATH, "/srv/omnix/host-ocf.json")
+        host.repository.setSetting(BackofficeSettingKeys.DRUPAL_ARCHIVE_ORDERS_PATH, "/srv/omnix/host-drupal.json")
+        host.repository.upsertStorefrontCustomers(
+            listOf(
+                StorefrontCustomerDto(
+                    id = "cust_seed_1",
+                    email = "existing@example.co.uk",
+                    name = "Existing Collector",
+                ),
+            ),
+        )
+
+        val remoteEngine = RemoteBackofficeEngine(
+            baseUrl = "http://127.0.0.1:$freePort",
+            token = apiToken,
+            startStatePolling = false,
+        )
+        val session = BackofficeAppSession.fromDependencies(
+            dependencies = AppDependencies(
+                engine = remoteEngine,
+                capabilities = ClientCapabilities.desktopRemote(),
+            ),
+            initialWindowVisible = false,
+        )
+        try {
+            val vm = requireNotNull(session.customers)
+            assertTrue(vm.capabilities.isRemoteEngine)
+
+            // Wait until the init warmup coroutine has actually fetched cached customers over HTTP RPC.
+            val initDeadline = System.currentTimeMillis() + 5_000L
+            while (
+                vm.uiState.value.customers.none { it.email == "existing@example.co.uk" } &&
+                System.currentTimeMillis() < initDeadline
+            ) {
+                Thread.sleep(20)
+            }
+            assertTrue(
+                vm.uiState.value.customers.any { it.email == "existing@example.co.uk" },
+                "Expected init warmup to load seeded customer over HTTP RPC",
+            )
+            assertEquals(
+                "",
+                vm.uiState.value.ocfImportPath,
+                "Remote HTTP RPC client must not load daemon-host OCF_IMPORT_PATH",
+            )
+
+            val clientOcfFile = File(tempDir, "rpc-client-ocf.json").apply {
+                writeText(minimalOcfJson)
+            }
+            vm.updateOcfImportPath(clientOcfFile.absolutePath)
+            vm.importOcfData()
+
+            val importDeadline = System.currentTimeMillis() + 10_000L
+            while (
+                (vm.uiState.value.isImportingArchive || vm.uiState.value.customers.none { it.email == "clara@example.co.uk" }) &&
+                !vm.uiState.value.isError &&
+                System.currentTimeMillis() < importDeadline
+            ) {
+                Thread.sleep(25)
+            }
+
+            assertFalse(vm.uiState.value.isError, "Expected remote RPC OCF import to succeed: ${vm.uiState.value.feedbackMessage}")
+            assertEquals(clientOcfFile.absolutePath, vm.uiState.value.ocfImportPath)
+            assertTrue(vm.uiState.value.customers.any { it.email == "clara@example.co.uk" })
+            assertTrue(host.repository.getAllStorefrontCustomers().any { it.email == "clara@example.co.uk" })
+            assertEquals(
+                "/srv/omnix/host-ocf.json",
+                host.repository.getSetting(BackofficeSettingKeys.OCF_IMPORT_PATH),
+                "Daemon host OCF_IMPORT_PATH must remain untouched after remote client OCF import",
+            )
+        } finally {
+            session.close()
+            remoteEngine.close()
+            host.close()
         }
     }
 }
