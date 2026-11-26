@@ -171,7 +171,7 @@ internal fun BackupEncryptionSetupDialog(
                                         title = "Save Emergency Recovery Sheet (PDF)",
                                         suggestedFileName = "omnix-emergency-recovery-sheet.pdf",
                                         allowedExtensions = listOf("pdf"),
-                                        initialPath = state.autoBackupDirPath.ifBlank { null },
+                                        initialPath = if (capabilities.supportsDaemonHostPathPicking) state.autoBackupDirPath.ifBlank { null } else null,
                                     )
                                 } else {
                                     null

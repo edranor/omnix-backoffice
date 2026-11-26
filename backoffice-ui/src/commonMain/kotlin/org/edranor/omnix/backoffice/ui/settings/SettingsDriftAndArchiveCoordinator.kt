@@ -341,7 +341,9 @@ internal class SettingsDriftAndArchiveCoordinator(
                 val rawJson = PlatformFiles.readText(targetPath)
                 val mirrorSummary = engine.importOcfArchiveToLocalMirror(rawJson)
                 val parsed = mirrorSummary.parsed
-                engine.setSetting(BackofficeSettingKeys.OCF_IMPORT_PATH, absPath)
+                if (!capabilities.isRemoteEngine) {
+                    engine.setSetting(BackofficeSettingKeys.OCF_IMPORT_PATH, absPath)
+                }
 
                 val custCount = engine.countStorefrontCustomers()
                 val ordCount = engine.countStorefrontOrders()
@@ -424,10 +426,19 @@ internal class SettingsDriftAndArchiveCoordinator(
 
             try {
                 if (capabilities.isRemoteEngine) {
+                    val isZipFileTarget = expandedDir.endsWith(".zip", ignoreCase = true)
+                    if (!isZipFileTarget && PlatformFiles.exists(expandedDir) && !PlatformFiles.isDirectory(expandedDir)) {
+                        state.update { it.copy(isExportingShopData = false) }
+                        feedbackState.value = SettingsFeedbackState(
+                            feedbackMessage = "Export destination must be a .zip file or folder, not an existing file.",
+                            isError = true,
+                        )
+                        return@launch
+                    }
                     val payload = engine.exportShopDataZipBytes(
                         includeImages = stateSnapshot.shopExportIncludeImages,
                     ).getOrThrow()
-                    val outputFilePath = if (expandedDir.endsWith(".zip", ignoreCase = true)) {
+                    val outputFilePath = if (isZipFileTarget) {
                         expandedDir
                     } else {
                         if (!PlatformFiles.exists(expandedDir)) {
@@ -437,7 +448,6 @@ internal class SettingsDriftAndArchiveCoordinator(
                     }
                     PlatformFiles.writeBytes(outputFilePath, payload.zipBytes)
                     val savedPath = PlatformFiles.absolutePath(outputFilePath)
-                    engine.setSetting(BackofficeSettingKeys.SHOP_EXPORT_PATH, expandedDir)
                     val imgPart = if (payload.imageCount > 0) ", ${payload.imageCount} image(s)" else ""
                     state.update { it.copy(isExportingShopData = false) }
                     feedbackState.value = SettingsFeedbackState(

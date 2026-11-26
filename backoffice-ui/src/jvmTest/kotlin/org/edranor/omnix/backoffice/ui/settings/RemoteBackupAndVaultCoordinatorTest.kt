@@ -412,13 +412,28 @@ class RemoteBackupAndVaultCoordinatorTest {
             assertEquals(Triple("https://shop.example.test", "sf_secret_key", "vault-passphrase-123"), engine.lastVaultRestoreArgs)
             assertFalse(vm.feedbackState.value.isError)
 
-            // 3. Remote Open Shop Data ZIP byte transfer
+            // 3. Remote Open Shop Data ZIP byte transfer does not clobber daemon SHOP_EXPORT_PATH
+            repository.setSetting(BackofficeSettingKeys.SHOP_EXPORT_PATH, "/srv/omnix/host-exports")
+            repository.setSetting(BackofficeSettingKeys.OCF_IMPORT_PATH, "/srv/omnix/host-ocf.json")
+            vm.loadSettings()
+            advanceUntilIdle()
+            assertEquals("", vm.driftAndArchiveState.value.shopExportPath)
+            assertEquals("", vm.driftAndArchiveState.value.ocfImportPath)
+
+            // Reject existing non-zip regular file BEFORE making the RPC transfer
+            val existingNonZipFile = File(clientTempDir, "not-a-folder.txt").apply { writeText("hello") }
+            vm.exportShopData(existingNonZipFile.absolutePath)
+            advanceUntilIdle()
+            assertEquals(0, engine.exportShopZipCalls)
+            assertTrue(vm.feedbackState.value.isError)
+
             val clientZipFile = File(clientTempDir, "my-shop-export.zip")
             vm.exportShopData(clientZipFile.absolutePath)
             advanceUntilIdle()
             assertEquals(1, engine.exportShopZipCalls)
             assertTrue(clientZipFile.isFile)
             assertContentEquals("PK\u0003\u0004MOCK_ZIP_PAYLOAD".encodeToByteArray(), clientZipFile.readBytes())
+            assertEquals("/srv/omnix/host-exports", repository.getSetting(BackofficeSettingKeys.SHOP_EXPORT_PATH))
             assertFalse(vm.feedbackState.value.isError)
 
             // 4. Pre-reset safety snapshot runs on daemon even with backupController = null

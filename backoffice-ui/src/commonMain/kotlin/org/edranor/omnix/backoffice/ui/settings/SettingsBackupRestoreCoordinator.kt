@@ -84,7 +84,7 @@ internal class SettingsBackupRestoreCoordinator(
         scope.launch {
             state.update { it.copy(isInspectingRestoreBackup = true) }
             val valRes = try {
-                if (isDaemonHostedSnapshot || (!capabilities.isRemoteEngine && backupController != null)) {
+                if (isDaemonHostedSnapshot) {
                     engine.validateDaemonBackup(backupPath)
                 } else {
                     if (!PlatformFiles.exists(backupPath) || !PlatformFiles.isFile(backupPath)) {
@@ -149,7 +149,7 @@ internal class SettingsBackupRestoreCoordinator(
                 isError = false,
             )
             val res = try {
-                if (isDaemonHostedSnapshot || (!capabilities.isRemoteEngine && backupController != null)) {
+                if (isDaemonHostedSnapshot) {
                     engine.restoreFromDaemonBackup(
                         backupPath = backupPath,
                         passphrase = passphrase,

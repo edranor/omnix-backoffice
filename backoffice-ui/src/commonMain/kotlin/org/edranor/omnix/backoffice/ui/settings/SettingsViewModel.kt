@@ -417,11 +417,13 @@ class SettingsViewModel(
                 emailEnquiryBody = emailTemplates.enquiryReplyBody,
             )
         }
-        _driftAndArchiveState.update {
-            it.copy(
-                ocfImportPath = savedOcfImportPath,
-                shopExportPath = savedShopExportPath,
-            )
+        if (!capabilities.isRemoteEngine) {
+            _driftAndArchiveState.update {
+                it.copy(
+                    ocfImportPath = savedOcfImportPath,
+                    shopExportPath = savedShopExportPath,
+                )
+            }
         }
     }
 

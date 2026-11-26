@@ -143,6 +143,7 @@ internal class LocalBackupAndVaultDelegate(
             else -> ".db"
         }
         val tempPath = PlatformFiles.createTempFile("omnix-backup-export-", ext)
+        var createdPath: String? = null
         return try {
             val res = controller.createBackup(
                 destinationPath = tempPath,
@@ -153,6 +154,7 @@ internal class LocalBackupAndVaultDelegate(
                 Result.failure(res.exceptionOrNull() ?: IllegalStateException("Backup export failed."))
             } else {
                 val info = res.getOrThrow()
+                createdPath = info.path
                 val bytes = PlatformFiles.readBytes(info.path)
                 val suggestedName = if (includeWarehouseDatabases) {
                     "omnix-full-backup-${PlatformTime.currentUtcCompactStamp()}$ext"
@@ -175,16 +177,18 @@ internal class LocalBackupAndVaultDelegate(
             Result.failure(e)
         } finally {
             PlatformFiles.deleteIfExists(tempPath)
+            if (createdPath != null && createdPath != tempPath) {
+                PlatformFiles.deleteIfExists(createdPath)
+            }
         }
     }
 
     suspend fun validateDaemonBackup(backupPath: String): Result<BackupValidationResult> {
         val controller = backupController
             ?: return Result.failure(IllegalStateException("Backup manager is not configured on this BackOffice host."))
-        if (backupPath.isBlank()) {
-            return Result.failure(IllegalArgumentException("Backup path cannot be blank."))
-        }
-        return controller.validateBackupFile(backupPath)
+        val safePath = resolveAllowedDaemonBackupPath(controller, backupPath)
+            .getOrElse { return Result.failure(it) }
+        return controller.validateBackupFile(safePath)
     }
 
     suspend fun validateBackupBytes(
@@ -216,11 +220,12 @@ internal class LocalBackupAndVaultDelegate(
         restoreWarehouseDatabases: Boolean,
         warehouseRestoreTargetDir: String?,
     ): Result<BackupValidationResult> {
-        if (backupPath.isBlank()) {
-            return Result.failure(IllegalArgumentException("Backup path cannot be blank."))
-        }
+        val controller = backupController
+            ?: return Result.failure(IllegalStateException("Backup manager is not configured on this BackOffice host."))
+        val safePath = resolveAllowedDaemonBackupPath(controller, backupPath)
+            .getOrElse { return Result.failure(it) }
         return executeManagedRestore(
-            backupPath = backupPath,
+            backupPath = safePath,
             passphrase = passphrase,
             restoreWarehouseDatabases = restoreWarehouseDatabases,
             warehouseRestoreTargetDir = warehouseRestoreTargetDir,
@@ -446,6 +451,18 @@ internal class LocalBackupAndVaultDelegate(
             } else {
                 controller.setEncryptionConfig(repository.loadBackupEncryptionConfig())
             }
+            val restoredAutoDir = repository.getSetting(BackofficeSettingKeys.AUTO_BACKUP_DIR)?.trim().orEmpty()
+            try {
+                controller.setAutoBackupDirectory(restoredAutoDir.ifBlank { null })
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                org.edranor.omnix.backoffice.util.BackofficeLogger.warn(
+                    "LocalBackupAndVault",
+                    "Failed to apply restored auto-backup directory '$restoredAutoDir': ${e.message ?: e::class.simpleName}",
+                    e,
+                )
+            }
             orchestrator?.reloadLocalMirrors()
             if (wasSyncActive && !repository.isDaemonPaused()) {
                 startSyncLoop(syncIntervalSec * 1000L)
@@ -456,6 +473,39 @@ internal class LocalBackupAndVaultDelegate(
             }
         }
         return restoreRes
+    }
+
+    private fun resolveAllowedDaemonBackupPath(
+        controller: DatabaseBackupController,
+        backupPath: String,
+    ): Result<String> {
+        val clean = backupPath.trim()
+        if (clean.isBlank()) {
+            return Result.failure(IllegalArgumentException("Backup path cannot be blank."))
+        }
+        return try {
+            val canonicalFile = PlatformFiles.canonicalPath(clean)
+            val candidateParent = PlatformFiles.parentCanonicalPath(canonicalFile)
+            val allowedDirs = listOf(
+                controller.autoBackupDirectoryPath,
+                controller.defaultAutoBackupDirectoryPath,
+            ).mapNotNull { dir ->
+                dir.trim().takeIf { it.isNotEmpty() }?.let { PlatformFiles.canonicalPath(it) }
+            }.toSet()
+            if (candidateParent == null || candidateParent !in allowedDirs) {
+                return Result.failure(
+                    IllegalArgumentException("Daemon backup path must reside inside the configured BackOffice backup directory."),
+                )
+            }
+            if (!PlatformFiles.exists(canonicalFile) || !PlatformFiles.isFile(canonicalFile)) {
+                return Result.failure(IllegalArgumentException("Backup file does not exist: $canonicalFile"))
+            }
+            Result.success(canonicalFile)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 
     private fun resolveSafeBackupExtension(fileName: String, bytes: ByteArray): String {

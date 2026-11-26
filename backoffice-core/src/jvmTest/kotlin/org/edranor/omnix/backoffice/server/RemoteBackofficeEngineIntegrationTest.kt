@@ -975,6 +975,15 @@ class RemoteBackofficeEngineIntegrationTest {
             val snapValidation = remoteEngine.validateDaemonBackup(snap.path).getOrThrow()
             assertTrue(snapValidation.isValid)
 
+            // Daemon backup RPCs must reject paths outside the daemon's configured backup directories
+            val outsideFile = File(tempDir, "outside-copy.db").apply { writeBytes(File(snap.path).readBytes()) }
+            val outsideValidation = remoteEngine.validateDaemonBackup(outsideFile.absolutePath)
+            assertTrue(outsideValidation.isFailure, "Expected validateDaemonBackup to reject file outside backup directory")
+            val traversalValidation = remoteEngine.validateDaemonBackup("${customBackupDir.absolutePath}/../outside-copy.db")
+            assertTrue(traversalValidation.isFailure, "Expected validateDaemonBackup to reject .. traversal")
+            val outsideRestore = remoteEngine.restoreFromDaemonBackup(outsideFile.absolutePath)
+            assertTrue(outsideRestore.isFailure, "Expected restoreFromDaemonBackup to reject file outside backup directory")
+
             remoteEngine.setSetting("rpc_backup_marker", "v2_mutated")
             assertEquals("v2_mutated", remoteEngine.getSetting("rpc_backup_marker"))
 
@@ -1207,6 +1216,114 @@ class RemoteBackofficeEngineIntegrationTest {
             assertTrue(zipEntries.any { it.endsWith("ocf_shop_export.json") }, "Expected ocf_shop_export.json in $zipEntries")
             assertTrue(zipEntries.any { it.endsWith("customers.csv") }, "Expected customers.csv in $zipEntries")
             assertTrue(zipEntries.any { it.endsWith("products.csv") }, "Expected products.csv in $zipEntries")
+        } finally {
+            remoteEngine.close()
+            host.close()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `RemoteBackofficeEngine round-trips full-suite backup bytes with real warehouse SQLite database and dual restore over live RPC`() = runTest {
+        val tempDir = Files.createTempDirectory("omnix-remote-full-suite-rpc-test").toFile()
+        val warehouseDir = File(tempDir, "warehouse").apply { mkdirs() }
+        val warehouseDbFile = File(warehouseDir, "collection_main.db")
+        java.sql.DriverManager.getConnection("jdbc:sqlite:${warehouseDbFile.absolutePath}").use { conn ->
+            conn.createStatement().use { stmt ->
+                stmt.execute("CREATE TABLE items (id TEXT PRIMARY KEY, title TEXT NOT NULL)")
+                stmt.execute("INSERT INTO items (id, title) VALUES ('item-1', '1911 Gold Sovereign Original')")
+            }
+        }
+
+        val daemonPort = ServerSocket(0).use { it.localPort }
+        val apiToken = "omnix_daemon_full_suite_rpc_token"
+        val host = BackofficeServiceHost.start(
+            config = BackofficeRuntimeConfig(
+                dbFile = File(tempDir, "backoffice.db"),
+                apiHost = "127.0.0.1",
+                apiPort = daemonPort,
+                apiToken = apiToken,
+                headless = true,
+                enableStartupAutoBackup = false,
+                enableSyncLoop = false,
+                registerShutdownHook = false,
+                failOnApiPortConflict = true,
+            ),
+        )
+        val remoteEngine = RemoteBackofficeEngine(
+            baseUrl = "http://127.0.0.1:$daemonPort",
+            token = apiToken,
+            startStatePolling = false,
+        )
+        try {
+            remoteEngine.setSetting(BackofficeSettingKeys.WAREHOUSE_DB_PATH, warehouseDir.absolutePath)
+            remoteEngine.setWarehouseDatabasePath(warehouseDir.absolutePath)
+            remoteEngine.setSetting("suite_marker", "original_suite_state")
+
+            val passphrase = "full-suite-rpc-passphrase"
+            val encCfg = org.edranor.omnix.backoffice.platform.createBackupEncryptionConfig(
+                passphrase = passphrase.toCharArray(),
+                encryptLocalSnapshots = false,
+                kdfIterations = 10_000,
+            )
+            remoteEngine.saveBackupEncryptionConfig(encCfg)
+
+            // 1. Plain full-suite ZIP export & validation over RPC
+            val plainSuite = remoteEngine.exportBackupBytes(
+                encrypt = false,
+                includeWarehouseDatabases = true,
+            ).getOrThrow()
+            assertFalse(plainSuite.info.isEncrypted)
+            assertTrue(plainSuite.info.fileName.endsWith(".zip"))
+            assertEquals("FULL_SUITE", plainSuite.info.bundleType)
+            val plainSuiteVal = remoteEngine.validateBackupBytes(plainSuite.info.fileName, plainSuite.bytes).getOrThrow()
+            assertTrue(plainSuiteVal.isValid)
+            assertEquals("FULL_SUITE", plainSuiteVal.bundleType)
+            assertTrue(plainSuiteVal.warehouseDbNames.contains("collection_main.db"))
+
+            // 2. Encrypted full-suite .omnixbak export & validation over RPC
+            val encryptedSuite = remoteEngine.exportBackupBytes(
+                encrypt = true,
+                includeWarehouseDatabases = true,
+            ).getOrThrow()
+            assertTrue(encryptedSuite.info.isEncrypted)
+            assertTrue(encryptedSuite.info.fileName.endsWith(".omnixbak"))
+            assertEquals("FULL_SUITE", encryptedSuite.info.bundleType)
+            val encSuiteVal = remoteEngine.validateBackupBytes(encryptedSuite.info.fileName, encryptedSuite.bytes).getOrThrow()
+            assertTrue(encSuiteVal.isValid)
+            assertTrue(encSuiteVal.isEncrypted)
+            assertEquals("FULL_SUITE", encSuiteVal.bundleType)
+            assertTrue(encSuiteVal.warehouseDbNames.contains("collection_main.db"))
+
+            // 3. Mutate BOTH backoffice.db and warehouse collection_main.db
+            remoteEngine.setSetting("suite_marker", "mutated_suite_state")
+            java.sql.DriverManager.getConnection("jdbc:sqlite:${warehouseDbFile.absolutePath}").use { conn ->
+                conn.createStatement().use { stmt ->
+                    stmt.execute("UPDATE items SET title = 'Corrupted Title' WHERE id = 'item-1'")
+                }
+            }
+
+            // 4. Dual restore via restoreFromBackupBytes over live RPC
+            val restoreRes = remoteEngine.restoreFromBackupBytes(
+                fileName = encryptedSuite.info.fileName,
+                bytes = encryptedSuite.bytes,
+                passphrase = passphrase,
+                restoreWarehouseDatabases = true,
+                warehouseRestoreTargetDir = warehouseDir.absolutePath,
+            ).getOrThrow()
+            assertTrue(restoreRes.isValid)
+            assertEquals("FULL_SUITE", restoreRes.bundleType)
+            assertTrue(restoreRes.restoredWarehouseFiles.isNotEmpty(), "Expected restored warehouse DB files")
+            assertEquals("original_suite_state", remoteEngine.getSetting("suite_marker"))
+
+            val restoredTitle = java.sql.DriverManager.getConnection("jdbc:sqlite:${warehouseDbFile.absolutePath}").use { conn ->
+                conn.createStatement().use { stmt ->
+                    stmt.executeQuery("SELECT title FROM items WHERE id = 'item-1'").use { rs ->
+                        if (rs.next()) rs.getString(1) else null
+                    }
+                }
+            }
+            assertEquals("1911 Gold Sovereign Original", restoredTitle)
         } finally {
             remoteEngine.close()
             host.close()
