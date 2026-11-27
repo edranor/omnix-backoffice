@@ -20,10 +20,24 @@ package org.edranor.omnix.backoffice.platform
 import org.edranor.omnix.backoffice.util.BackofficeLogger
 import java.io.File
 
-class AutostartManager(
-    private val appPathOverride: String? = null,
-    private val customAutostartDir: File? = null,
+class AutostartManager internal constructor(
+    private val appPathOverride: String?,
+    private val customAutostartDir: File?,
+    private val osNameProvider: () -> String,
+    private val windowsCommandRunner: (List<String>) -> ProcessResult,
 ) : BackgroundServiceController {
+
+    constructor(
+        appPathOverride: String? = null,
+        customAutostartDir: File? = null,
+    ) : this(
+        appPathOverride = appPathOverride,
+        customAutostartDir = customAutostartDir,
+        osNameProvider = { System.getProperty("os.name", "") },
+        windowsCommandRunner = ::runSystemCommand,
+    )
+
+    internal data class ProcessResult(val exitCode: Int, val output: String)
 
     override val isAutostartSupported: Boolean = true
 
@@ -43,7 +57,10 @@ class AutostartManager(
             val cmd = ProcessHandle.current().info().command().orElse(null)
             if (!cmd.isNullOrBlank()) {
                 val f = File(cmd)
-                if (f.exists() && !cmd.endsWith("java") && !cmd.endsWith("java.exe")) {
+                val isJavaLauncher = f.name.equals("java", ignoreCase = true) ||
+                    f.name.equals("java.exe", ignoreCase = true) ||
+                    f.name.equals("javaw.exe", ignoreCase = true)
+                if (f.exists() && !isJavaLauncher) {
                     return f.absolutePath
                 }
             }
@@ -54,7 +71,11 @@ class AutostartManager(
         // 3. Fallback to jar location
         try {
             val codeSource = this::class.java.protectionDomain?.codeSource
-            val location = codeSource?.location?.toURI()?.path
+            val uri = codeSource?.location?.toURI()
+            if (uri != null && uri.scheme.equals("file", ignoreCase = true)) {
+                return File(uri).absolutePath
+            }
+            val location = uri?.path
             if (!location.isNullOrBlank()) {
                 return File(location).absolutePath
             }
@@ -71,7 +92,7 @@ class AutostartManager(
         return "$quote --daemon"
     }
 
-    private fun getOs(): String = System.getProperty("os.name", "").lowercase()
+    private fun getOs(): String = osNameProvider().lowercase()
 
     // Linux Desktop File
     fun getLinuxAutostartFile(): File {
@@ -190,8 +211,16 @@ class AutostartManager(
 
     private fun isWindowsRegistryAutostartEnabled(): Boolean {
         return try {
-            val process = ProcessBuilder("reg", "query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", "/v", "OmnixBackOffice").start()
-            process.waitFor() == 0
+            val result = windowsCommandRunner(
+                listOf(
+                    resolveWindowsRegExecutable(),
+                    "query",
+                    WINDOWS_RUN_REG_KEY,
+                    "/v",
+                    WINDOWS_RUN_REG_VALUE,
+                ),
+            )
+            result.exitCode == 0
         } catch (e: Exception) {
             BackofficeLogger.warn("AutostartManager", "Windows registry autostart query failed: ${e.message ?: e::class.simpleName}", e)
             false
@@ -200,27 +229,123 @@ class AutostartManager(
 
     private fun setWindowsRegistryAutostart(enabled: Boolean): Boolean {
         return try {
+            val regExe = resolveWindowsRegExecutable()
             if (enabled) {
                 val cmd = getAutostartCommand()
-                val process = ProcessBuilder(
-                    "reg", "add", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
-                    "/v", "OmnixBackOffice",
-                    "/t", "REG_SZ",
-                    "/d", cmd,
-                    "/f"
-                ).start()
-                process.waitFor() == 0
+                val escapedCmd = escapeWindowsProcessArg(cmd)
+                val result = windowsCommandRunner(
+                    listOf(
+                        regExe,
+                        "add",
+                        WINDOWS_RUN_REG_KEY,
+                        "/v",
+                        WINDOWS_RUN_REG_VALUE,
+                        "/t",
+                        "REG_SZ",
+                        "/d",
+                        escapedCmd,
+                        "/f",
+                    ),
+                )
+                if (result.exitCode != 0) {
+                    BackofficeLogger.warn(
+                        "AutostartManager",
+                        "Windows registry autostart add failed (exit=${result.exitCode}): ${result.output}",
+                    )
+                }
+                result.exitCode == 0
             } else {
-                val process = ProcessBuilder(
-                    "reg", "delete", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
-                    "/v", "OmnixBackOffice",
-                    "/f"
-                ).start()
-                process.waitFor() == 0
+                val queryResult = windowsCommandRunner(
+                    listOf(
+                        regExe,
+                        "query",
+                        WINDOWS_RUN_REG_KEY,
+                        "/v",
+                        WINDOWS_RUN_REG_VALUE,
+                    ),
+                )
+                if (queryResult.exitCode != 0) {
+                    if (queryResult.output.contains("access is denied", ignoreCase = true)) {
+                        BackofficeLogger.warn(
+                            "AutostartManager",
+                            "Windows registry autostart query failed during disable (exit=${queryResult.exitCode}): ${queryResult.output}",
+                        )
+                        return false
+                    }
+                    return true
+                }
+                val result = windowsCommandRunner(
+                    listOf(
+                        regExe,
+                        "delete",
+                        WINDOWS_RUN_REG_KEY,
+                        "/v",
+                        WINDOWS_RUN_REG_VALUE,
+                        "/f",
+                    ),
+                )
+                if (result.exitCode != 0) {
+                    BackofficeLogger.warn(
+                        "AutostartManager",
+                        "Windows registry autostart delete failed (exit=${result.exitCode}): ${result.output}",
+                    )
+                }
+                result.exitCode == 0
             }
         } catch (e: Exception) {
             BackofficeLogger.warn("AutostartManager", "Windows registry autostart update failed (enabled=$enabled): ${e.message ?: e::class.simpleName}", e)
             false
+        }
+    }
+
+    companion object {
+        internal const val WINDOWS_RUN_REG_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+        internal const val WINDOWS_RUN_REG_VALUE = "OmnixBackOffice"
+
+        internal fun resolveWindowsRegExecutable(): String {
+            val systemRoot = System.getenv("SystemRoot")?.takeIf { it.isNotBlank() } ?: "C:\\Windows"
+            val regExe = File(systemRoot, "System32\\reg.exe")
+            return if (regExe.isFile) regExe.absolutePath else "reg"
+        }
+
+        /**
+         * Java's ProcessBuilder on Windows wraps arguments containing spaces in quotes without
+         * escaping embedded double quotes, causing `reg.exe` to reject quoted paths (such as
+         * `"C:\Program Files\Omnix BackOffice\Omnix BackOffice.exe" --daemon`) with
+         * `ERROR: Invalid syntax.`. Escape embedded quotes (and any immediately preceding
+         * backslashes) per Windows CRT command-line parsing rules.
+         */
+        internal fun escapeWindowsProcessArg(value: String): String {
+            val sb = StringBuilder(value.length + 8)
+            var backslashes = 0
+            for (ch in value) {
+                when (ch) {
+                    '\\' -> {
+                        backslashes++
+                        sb.append('\\')
+                    }
+                    '"' -> {
+                        repeat(backslashes) { sb.append('\\') }
+                        sb.append("\\\"")
+                        backslashes = 0
+                    }
+                    else -> {
+                        backslashes = 0
+                        sb.append(ch)
+                    }
+                }
+            }
+            return sb.toString()
+        }
+
+        private fun runSystemCommand(command: List<String>): ProcessResult {
+            val process = ProcessBuilder(command)
+                .redirectErrorStream(true)
+                .start()
+            process.outputStream.close()
+            val output = process.inputStream.bufferedReader().use { it.readText().trim() }
+            val exitCode = process.waitFor()
+            return ProcessResult(exitCode = exitCode, output = output)
         }
     }
 }

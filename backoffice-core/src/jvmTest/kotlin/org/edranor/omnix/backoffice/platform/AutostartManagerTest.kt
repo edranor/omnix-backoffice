@@ -95,4 +95,87 @@ class AutostartManagerTest {
         assertTrue(disableSuccess)
         assertFalse(manager.isAutostartEnabled())
     }
+
+    @Test
+    fun testEscapeWindowsProcessArgEscapesEmbeddedQuotes() {
+        val raw = "\"C:\\Users\\robert\\AppData\\Local\\Omnix BackOffice\\Omnix BackOffice.exe\" --daemon"
+        val escaped = AutostartManager.escapeWindowsProcessArg(raw)
+        assertEquals(
+            "\\\"C:\\Users\\robert\\AppData\\Local\\Omnix BackOffice\\Omnix BackOffice.exe\\\" --daemon",
+            escaped,
+        )
+    }
+
+    @Test
+    fun testEscapeWindowsProcessArgLeavesUnquotedCommandIntact() {
+        val raw = "C:\\Omnix\\omnix-backoffice.exe --daemon"
+        assertEquals(raw, AutostartManager.escapeWindowsProcessArg(raw))
+    }
+
+    @Test
+    fun testWindowsRegistryAutostartEscapesQuotedExecutablePath() {
+        val recordedCommands = mutableListOf<List<String>>()
+        var registryPresent = false
+
+        val winManager = AutostartManager(
+            appPathOverride = "C:\\Users\\robert\\AppData\\Local\\Omnix BackOffice\\Omnix BackOffice.exe",
+            customAutostartDir = null,
+            osNameProvider = { "Windows 11" },
+            windowsCommandRunner = { cmd ->
+                recordedCommands.add(cmd)
+                when (cmd.getOrNull(1)) {
+                    "query" -> AutostartManager.ProcessResult(if (registryPresent) 0 else 1, "")
+                    "add" -> {
+                        registryPresent = true
+                        AutostartManager.ProcessResult(0, "The operation completed successfully.")
+                    }
+                    "delete" -> {
+                        if (registryPresent) {
+                            registryPresent = false
+                            AutostartManager.ProcessResult(0, "The operation completed successfully.")
+                        } else {
+                            AutostartManager.ProcessResult(1, "ERROR: The system was unable to find the specified registry key or value.")
+                        }
+                    }
+                    else -> AutostartManager.ProcessResult(1, "Unknown command")
+                }
+            },
+        )
+
+        // Disabling when already disabled should succeed without invoking reg delete
+        assertTrue(winManager.setAutostartEnabled(false))
+        assertEquals(1, recordedCommands.size)
+        assertEquals("query", recordedCommands[0][1])
+
+        // Enabling should invoke reg add with escaped embedded quotes in /d argument
+        assertTrue(winManager.setAutostartEnabled(true))
+        assertTrue(winManager.isAutostartEnabled())
+
+        val addCommand = recordedCommands.first { it[1] == "add" }
+        val dataIdx = addCommand.indexOf("/d")
+        assertTrue(dataIdx >= 0)
+        assertEquals(
+            "\\\"C:\\Users\\robert\\AppData\\Local\\Omnix BackOffice\\Omnix BackOffice.exe\\\" --daemon",
+            addCommand[dataIdx + 1],
+        )
+
+        // Disabling when enabled should invoke reg delete and succeed
+        assertTrue(winManager.setAutostartEnabled(false))
+        assertFalse(winManager.isAutostartEnabled())
+        assertTrue(recordedCommands.any { it[1] == "delete" })
+    }
+
+    @Test
+    fun testWindowsRegistryAutostartDisableFailsOnAccessDenied() {
+        val winManager = AutostartManager(
+            appPathOverride = "C:\\Users\\robert\\AppData\\Local\\Omnix BackOffice\\Omnix BackOffice.exe",
+            customAutostartDir = null,
+            osNameProvider = { "Windows 11" },
+            windowsCommandRunner = {
+                AutostartManager.ProcessResult(1, "ERROR: Access is denied.")
+            },
+        )
+
+        assertFalse(winManager.setAutostartEnabled(false))
+    }
 }
