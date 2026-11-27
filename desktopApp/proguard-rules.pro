@@ -44,3 +44,7 @@
 -keep class org.apache.commons.logging.impl.Jdk14Logger { *; }
 -keep class org.apache.commons.logging.impl.SimpleLog { *; }
 -keep class org.apache.commons.logging.impl.NoOpLog { *; }
+
+# ImageIO ServiceLoader SPI providers (e.g. jai-imageio-core) loaded by IIORegistry on ImageIO.<clinit>
+-keep class * extends javax.imageio.spi.IIOServiceProvider { *; }
+-keep class com.github.jaiimageio.** { *; }
