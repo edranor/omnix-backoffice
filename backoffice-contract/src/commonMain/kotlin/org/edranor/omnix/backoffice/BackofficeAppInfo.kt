@@ -19,7 +19,7 @@ package org.edranor.omnix.backoffice
 
 object BackofficeAppInfo {
     const val APP_NAME = "Omnix BackOffice"
-    const val APP_VERSION = "1.0.0"
+    const val APP_VERSION = BackofficeBuildVersion.VERSION
     const val SCHEMA_VERSION = 1
 
     val THIRD_PARTY_CREDITS: List<String> = listOf(

@@ -40,6 +40,7 @@ import io.ktor.server.routing.routing
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import org.edranor.omnix.backoffice.BackofficeAppInfo
 import org.edranor.omnix.backoffice.database.Storefront_listing
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
@@ -217,13 +218,13 @@ class BackofficeLocalApiServer(
             if (repository.isDaemonPaused()) {
                 call.respond(
                     HttpStatusCode.ServiceUnavailable,
-                    HealthResponse(status = "inactive", role = "BACKOFFICE", version = "1.0.0"),
+                    HealthResponse(status = "inactive", role = "BACKOFFICE", version = BackofficeAppInfo.APP_VERSION),
                 )
                 return@get
             }
             call.respond(
                 HttpStatusCode.OK,
-                HealthResponse(status = "ok", role = "BACKOFFICE", version = "1.0.0"),
+                HealthResponse(status = "ok", role = "BACKOFFICE", version = BackofficeAppInfo.APP_VERSION),
             )
         }
 

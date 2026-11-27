@@ -8,3 +8,8 @@ plugins {
     alias(libs.plugins.kotlinSerialization) apply false
     alias(libs.plugins.sqldelight) apply false
 }
+
+val appVersion: String = providers.gradleProperty("app.version").get()
+allprojects {
+    version = appVersion
+}

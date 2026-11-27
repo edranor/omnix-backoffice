@@ -21,10 +21,14 @@ compose.desktop {
     application {
         mainClass = "org.edranor.omnix.backoffice.MainKt"
 
+        buildTypes.release.proguard {
+            configurationFiles.from(project.file("proguard-rules.pro"))
+        }
+
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "Omnix BackOffice"
-            packageVersion = "1.0.0"
+            packageVersion = providers.gradleProperty("app.version").get().substringBefore("-")
             description = "Commercial Operations, Fulfillment, Accounting & Storefront CMS Desk for the Omnix Ecosystem"
             copyright = "© 2026 Robert Scott. Licensed under GPL-3.0-or-later."
             vendor = "Edranor"

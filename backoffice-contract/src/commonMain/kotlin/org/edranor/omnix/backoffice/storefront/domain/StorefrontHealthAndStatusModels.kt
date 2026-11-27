@@ -18,6 +18,7 @@
 package org.edranor.omnix.backoffice.storefront.domain
 
 import kotlinx.serialization.Serializable
+import org.edranor.omnix.backoffice.BackofficeAppInfo
 
 @Serializable
 data class ActionQueueMetricsDto(
@@ -154,7 +155,7 @@ data class StorefrontHealthMetricsDto(
 data class HealthResponse(
     val status: String = "ok",
     val healthStatus: String = "ok",
-    val version: String? = "1.0.0",
+    val version: String? = BackofficeAppInfo.APP_VERSION,
     val role: String? = null,
     val listingCount: Int = 0,
     val metrics: StorefrontHealthMetricsDto? = null,

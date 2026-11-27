@@ -19,6 +19,7 @@ package org.edranor.omnix.backoffice.platform
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import org.edranor.omnix.backoffice.BackofficeAppInfo
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -76,7 +77,7 @@ actual fun sha256Hex(bytes: ByteArray): String = OmnixBackupCrypto.sha256Hex(byt
 data class OmnixBakHeader(
     val version: Int = 1,
     val createdAt: String,
-    val appVersion: String = "1.0.0",
+    val appVersion: String = BackofficeAppInfo.APP_VERSION,
     val bundleType: String = "BACKOFFICE_ONLY",
     val listingCount: Long = 0L,
     val customerCount: Long = 0L,
@@ -266,7 +267,7 @@ object OmnixBackupCrypto {
         val customerCount: Long,
         val orderCount: Long,
         val assetCount: Long,
-        val appVersion: String = "1.0.0",
+        val appVersion: String = BackofficeAppInfo.APP_VERSION,
     )
 
     fun writeEncryptedArchive(request: EncryptedArchiveWriteRequest) {

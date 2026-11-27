@@ -17,6 +17,7 @@
 
 package org.edranor.omnix.backoffice.platform
 
+import org.edranor.omnix.backoffice.BackofficeAppInfo
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -170,7 +171,9 @@ class OmnixBackupCryptoTest {
         val headerLen = ByteBuffer.wrap(originalBytes, 9, 4).int
         val headerStart = 13
         val headerStr = originalBytes.copyOfRange(headerStart, headerStart + headerLen).decodeToString()
-        val tamperedHeaderBytes = headerStr.replace("\"appVersion\":\"1.0.0\"", "\"appVersion\":\"9.0.0\"").encodeToByteArray()
+        val currentVersion = BackofficeAppInfo.APP_VERSION
+        val tamperedVersion = if (currentVersion.startsWith("9")) "8" + currentVersion.drop(1) else "9" + currentVersion.drop(1)
+        val tamperedHeaderBytes = headerStr.replace("\"appVersion\":\"$currentVersion\"", "\"appVersion\":\"$tamperedVersion\"").encodeToByteArray()
         assertEquals(headerLen, tamperedHeaderBytes.size)
         val aadTampered = originalBytes.copyOf()
         System.arraycopy(tamperedHeaderBytes, 0, aadTampered, headerStart, headerLen)
