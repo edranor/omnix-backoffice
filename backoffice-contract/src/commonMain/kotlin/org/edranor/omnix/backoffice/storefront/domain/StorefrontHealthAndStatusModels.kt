@@ -166,12 +166,15 @@ data class ApiKeysStatusResponse(
     val pulseApiKey: String? = null,
     val pulseKeySource: String = "none",
     val storefrontKeySource: String = "env",
+    val storefrontKeyRotatedAt: String? = null,
+    val storefrontKeyGraceUntil: String? = null,
 )
 
 @Serializable
 data class RotateApiKeyRequest(
     val target: String,
     val newKey: String? = null,
+    val graceSeconds: Int? = null,
 )
 
 @Serializable
@@ -181,6 +184,8 @@ data class RotateApiKeyResponse(
     val pulseApiKey: String? = null,
     val storefrontKeySource: String? = null,
     val pulseKeySource: String? = null,
+    val rotatedAt: String? = null,
+    val graceUntil: String? = null,
     val timestamp: String? = null,
 )
 

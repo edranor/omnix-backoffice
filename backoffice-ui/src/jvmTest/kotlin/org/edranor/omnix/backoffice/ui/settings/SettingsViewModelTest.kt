@@ -381,11 +381,30 @@ class SettingsViewModelTest : SettingsViewModelTestBase() {
         assertEquals(newToken, repository.getSetting("storefront_token"))
         assertEquals(newToken, serverAdminKey)
         assertEquals("database", viewModel.connectivityState.value.storefrontKeySource)
+        assertEquals("2026-11-14T08:00:00Z", viewModel.connectivityState.value.storefrontKeyRotatedAt)
         assertEquals(1, viewModel.connectivityState.value.storefrontKeyRotationCount)
         assertFalse(viewModel.connectivityState.value.isKeyManagementError)
         assertTrue(viewModel.connectivityState.value.keyManagementMessage?.contains("Storefront API Key regenerated") == true)
         assertEquals(listOf("storefront"), keyRotationTargets)
         assertFalse(viewModel.feedbackState.value.isError)
+    }
+
+    @Test
+    fun testUpdateStorefrontKeyAutoRotateDaysPersistsSettingAndUpdatesState() = runTest(testDispatcher) {
+        assertEquals(0, viewModel.connectivityState.value.storefrontKeyAutoRotateDays)
+
+        viewModel.updateStorefrontKeyAutoRotateDays(90)
+        advanceUntilIdle()
+
+        assertEquals(90, viewModel.connectivityState.value.storefrontKeyAutoRotateDays)
+        assertEquals("90", repository.getSetting("storefront_key_auto_rotate_days"))
+        assertFalse(viewModel.feedbackState.value.isError)
+
+        viewModel.updateStorefrontKeyAutoRotateDays(0)
+        advanceUntilIdle()
+
+        assertEquals(0, viewModel.connectivityState.value.storefrontKeyAutoRotateDays)
+        assertEquals("0", repository.getSetting("storefront_key_auto_rotate_days"))
     }
 
     @Test

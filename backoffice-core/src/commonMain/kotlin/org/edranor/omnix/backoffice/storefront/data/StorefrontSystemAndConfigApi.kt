@@ -185,6 +185,7 @@ internal suspend fun StorefrontApiClient.rotateApiKeyImpl(
     token: String,
     target: String,
     newKey: String? = null,
+    graceSeconds: Int? = null,
 ): Result<RotateApiKeyResponse> =
     requestJson(
         baseUrl = baseUrl,
@@ -192,7 +193,7 @@ internal suspend fun StorefrontApiClient.rotateApiKeyImpl(
         path = "/api/v1/auth/keys",
         token = token,
         requestSerializer = RotateApiKeyRequest.serializer(),
-        requestBody = RotateApiKeyRequest(target = target, newKey = newKey),
+        requestBody = RotateApiKeyRequest(target = target, newKey = newKey, graceSeconds = graceSeconds),
         responseDeserializer = RotateApiKeyResponse.serializer(),
         noCache = true,
     )

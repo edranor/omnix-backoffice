@@ -13,6 +13,7 @@ import org.edranor.omnix.backoffice.platform.DatabaseBackupController
 import org.edranor.omnix.backoffice.platform.generateBackupRecoveryPassphrase
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import org.edranor.omnix.backoffice.platform.PlatformCrypto
+import org.edranor.omnix.backoffice.platform.PlatformTime
 import org.edranor.omnix.backoffice.storefront.domain.ApiKeysStatusResponse
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.util.runCatchingNonFatal
@@ -50,6 +51,7 @@ internal class SettingsConnectivityCoordinator(
                 pulseApiKey = fetchedPulse ?: current.pulseApiKey,
                 pulseKeySource = keysStatus.pulseKeySource,
                 storefrontKeySource = keysStatus.storefrontKeySource,
+                storefrontKeyRotatedAt = keysStatus.storefrontKeyRotatedAt,
             )
         }
         return keysStatus
@@ -169,9 +171,19 @@ internal class SettingsConnectivityCoordinator(
                 return@launch
             }
             val previousUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL)?.trim()
+            val storedToken = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)?.trim().orEmpty()
+            val effectiveToken = if (
+                cleanToken == state.value.storefrontToken.trim() &&
+                storedToken.isNotBlank() &&
+                storedToken != cleanToken
+            ) {
+                storedToken
+            } else {
+                cleanToken
+            }
             val cleanBundle = minimumBundleValue.coerceAtLeast(0.0)
             engine.setSetting(BackofficeSettingKeys.STOREFRONT_URL, cleanUrl)
-            engine.setSetting(BackofficeSettingKeys.STOREFRONT_TOKEN, cleanToken)
+            engine.setSetting(BackofficeSettingKeys.STOREFRONT_TOKEN, effectiveToken)
             engine.setSetting(BackofficeSettingKeys.STOREFRONT_SYNC_INTERVAL, intervalSeconds.toString())
             engine.setSetting(BackofficeSettingKeys.WAREHOUSE_DB_PATH, dbPath.trim())
             engine.setMinimumBundleValue(cleanBundle)
@@ -180,23 +192,24 @@ internal class SettingsConnectivityCoordinator(
                 engine.setSetting(BackofficeSettingKeys.STOREFRONT_SYNC_CURSOR, "")
                 engine.setSetting(BackofficeSettingKeys.LAST_SYNCED_STOREFRONT_URL, "")
                 engine.setSetting(BackofficeSettingKeys.PULSE_API_KEY, "")
-                state.update { it.copy(pulseApiKey = "", pulseKeySource = "none") }
+                engine.setSetting(BackofficeSettingKeys.STOREFRONT_KEY_LAST_ROTATED_AT, "")
+                state.update { it.copy(pulseApiKey = "", pulseKeySource = "none", storefrontKeyRotatedAt = null) }
             }
 
             engine.setWarehouseDatabasePath(dbPath.trim())
             val isWhAvailable = engine.isWarehouseAvailable()
             val dbNames = if (isWhAvailable) engine.getWarehouseDatabaseNames() else emptyList()
 
-            syncMinimumBundleValueToStorefront(cleanUrl, cleanToken, cleanBundle)
-            if (cleanUrl.isNotBlank() && cleanToken.isNotBlank()) {
-                fetchAndCacheApiKeys(cleanUrl, cleanToken)
+            syncMinimumBundleValueToStorefront(cleanUrl, effectiveToken, cleanBundle)
+            if (cleanUrl.isNotBlank() && effectiveToken.isNotBlank()) {
+                fetchAndCacheApiKeys(cleanUrl, effectiveToken)
             }
 
             if (state.value.isDaemonRunning) {
                 engine.startSyncLoop(intervalMs = (intervalSeconds * 1000L))
-            } else if (cleanUrl.isNotBlank() && cleanToken.isNotBlank()) {
+            } else if (cleanUrl.isNotBlank() && effectiveToken.isNotBlank()) {
                 runCatchingNonFatal("SettingsConnectivity", "Immediate sync cycle after saving connectivity", Unit) {
-                    engine.runSyncCycle(cleanUrl, cleanToken, reconcileCatalog = true)
+                    engine.runSyncCycle(cleanUrl, effectiveToken, reconcileCatalog = true)
                 }
             }
 
@@ -208,7 +221,7 @@ internal class SettingsConnectivityCoordinator(
             state.update {
                 it.copy(
                     storefrontUrl = url.trim(),
-                    storefrontToken = token.trim(),
+                    storefrontToken = effectiveToken,
                     syncIntervalSeconds = intervalSeconds,
                     warehouseDbPath = dbPath.trim(),
                     isWarehouseConnected = isWhAvailable,
@@ -274,7 +287,7 @@ internal class SettingsConnectivityCoordinator(
                     )
                     return@launch
                 }
-                safetyBackupFileName = snapshotRes.getOrNull()?.fileName
+                safetyBackupFileName = snapshotRes.getOrThrow().fileName
             }
             val url = state.value.storefrontUrl.ifBlank {
                 engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL).orEmpty()
@@ -426,12 +439,16 @@ internal class SettingsConnectivityCoordinator(
                 engine.startSyncLoop(intervalMs = (state.value.syncIntervalSeconds * 1000L))
             }
 
+            val rotatedAt = (if (rotateRes.isSuccess) rotateRes.getOrThrow().rotatedAt else null)
+                ?: PlatformTime.currentIsoTimestamp()
+            engine.setSetting(BackofficeSettingKeys.STOREFRONT_KEY_LAST_ROTATED_AT, rotatedAt)
             val okMsg = "Storefront API Key regenerated, encrypted in Storefront DB, and updated in BackOffice."
             state.update {
                 it.copy(
                     storefrontUrl = cleanUrl,
                     storefrontToken = committedKey,
                     storefrontKeySource = "database",
+                    storefrontKeyRotatedAt = rotatedAt,
                     connectionStatus = "ONLINE",
                     connectionError = null,
                     isRotatingStorefrontKey = false,
@@ -441,6 +458,20 @@ internal class SettingsConnectivityCoordinator(
                 )
             }
             feedbackState.value = SettingsFeedbackState(okMsg, isError = false)
+        }
+    }
+
+    fun updateStorefrontKeyAutoRotateDays(days: Int) {
+        val sanitized = if (days in setOf(0, 30, 90, 180)) days else 0
+        scope.launch {
+            engine.setSetting(BackofficeSettingKeys.STOREFRONT_KEY_AUTO_ROTATE_DAYS, sanitized.toString())
+            state.update { it.copy(storefrontKeyAutoRotateDays = sanitized) }
+            val msg = if (sanitized == 0) {
+                "Automatic Storefront API Key rotation disabled."
+            } else {
+                "Automatic Storefront API Key rotation set to every $sanitized days (5-minute grace window)."
+            }
+            feedbackState.value = SettingsFeedbackState(msg, isError = false)
         }
     }
 

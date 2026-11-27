@@ -343,6 +343,7 @@ interface SettingsAndBackupPort {
         token: String,
         target: String,
         newKey: String? = null,
+        graceSeconds: Int? = null,
     ): Result<RotateApiKeyResponse>
 
     suspend fun purgeAllRemoteListings(

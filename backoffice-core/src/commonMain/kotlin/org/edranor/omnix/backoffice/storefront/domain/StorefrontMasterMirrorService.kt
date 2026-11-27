@@ -10,7 +10,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import org.edranor.omnix.backoffice.platform.BackupStorageTopology
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
+import org.edranor.omnix.backoffice.platform.PlatformCrypto
 import org.edranor.omnix.backoffice.platform.PlatformFiles
+import org.edranor.omnix.backoffice.platform.PlatformTime
 import org.edranor.omnix.backoffice.platform.sha256Hex
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
 import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
@@ -32,6 +34,7 @@ class StorefrontMasterMirrorService(
     private val onNotification: () -> ((StorefrontNotification) -> Unit)?,
 ) {
     private var lastAutoBackupCheckMark: kotlin.time.TimeMark? = null
+    private var lastKeyRotationCheckMark: kotlin.time.TimeMark? = null
     private var lastPulseCheckTime = kotlin.time.TimeSource.Monotonic.markNow()
     private var hasDoneFirstPulseCheck = false
     private var lastEmailErrorAlertCount = 0
@@ -402,6 +405,100 @@ class StorefrontMasterMirrorService(
         } catch (e: Exception) {
             BackofficeLogger.warn("StorefrontMasterMirror", "Scheduled auto-backup or vault upload failed: ${e.message ?: e::class.simpleName}", e)
         }
+    }
+
+    suspend fun maybeRunScheduledApiKeyRotation(
+        baseUrl: String,
+        token: String,
+        forceCheck: Boolean = false,
+    ): String? {
+        val cleanUrl = baseUrl.trim()
+        val cleanToken = token.trim()
+        if (cleanUrl.isBlank() || cleanToken.isBlank()) return null
+
+        val intervalDays = repository.getSetting(BackofficeSettingKeys.STOREFRONT_KEY_AUTO_ROTATE_DAYS)
+            ?.trim()
+            ?.toIntOrNull()
+            ?: 0
+        if (intervalDays <= 0) return null
+
+        val lastCheck = lastKeyRotationCheckMark
+        if (!forceCheck && lastCheck != null && lastCheck.elapsedNow().inWholeMinutes < 60) {
+            return null
+        }
+        lastKeyRotationCheckMark = kotlin.time.TimeSource.Monotonic.markNow()
+
+        return try {
+            val status = apiClient.getApiKeysStatus(cleanUrl, cleanToken, ensurePulseKey = false)
+                .getOrWarn("StorefrontMasterMirror", "Scheduled API key status check failed")
+                ?: return null
+
+            val serverRotatedAt = status.storefrontKeyRotatedAt?.trim()?.takeIf { it.isNotEmpty() }
+            val localRotatedAt = repository.getSetting(BackofficeSettingKeys.STOREFRONT_KEY_LAST_ROTATED_AT)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+            val effectiveRotatedAt = serverRotatedAt ?: localRotatedAt
+            val isDue = when {
+                status.storefrontKeySource != "database" -> true
+                effectiveRotatedAt == null -> true
+                else -> {
+                    val rotatedDate = effectiveRotatedAt.take(10)
+                    val ageDays = PlatformTime.daysBetweenLocalDates(rotatedDate, PlatformTime.currentLocalDateIso())
+                    ageDays != null && ageDays >= intervalDays
+                }
+            }
+            if (!isDue) return null
+
+            val randomBytes = PlatformCrypto.secureRandomBytes(32)
+            val candidateKey = "omnix_sk_" + randomBytes.joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+            val rotateRes = apiClient.rotateApiKey(
+                baseUrl = cleanUrl,
+                token = cleanToken,
+                target = "storefront",
+                newKey = candidateKey,
+                graceSeconds = AUTO_ROTATION_GRACE_SECONDS,
+            )
+
+            val committedKey = if (rotateRes.isSuccess) {
+                rotateRes.getOrThrow().storefrontApiKey?.trim()?.takeIf { it.isNotBlank() } ?: candidateKey
+            } else {
+                val probeRes = apiClient.getApiKeysStatus(cleanUrl, candidateKey, ensurePulseKey = false)
+                if (probeRes.isSuccess) {
+                    candidateKey
+                } else {
+                    BackofficeLogger.warn(
+                        "StorefrontMasterMirror",
+                        "Scheduled Storefront API key auto-rotation failed: ${rotateRes.exceptionOrNull()?.message}",
+                    )
+                    return null
+                }
+            }
+
+            val rotatedTimestamp = (if (rotateRes.isSuccess) rotateRes.getOrThrow().rotatedAt else null)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?: PlatformTime.currentIsoTimestamp()
+            repository.setSetting(BackofficeSettingKeys.STOREFRONT_TOKEN, committedKey)
+            repository.setSetting(BackofficeSettingKeys.STOREFRONT_KEY_LAST_ROTATED_AT, rotatedTimestamp)
+            BackofficeLogger.debug(
+                "StorefrontMasterMirror",
+                "Auto-rotated Storefront API key (interval=${intervalDays}d, grace=${AUTO_ROTATION_GRACE_SECONDS}s).",
+            )
+            committedKey
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            BackofficeLogger.warn(
+                "StorefrontMasterMirror",
+                "Scheduled Storefront API key auto-rotation failed: ${e.message ?: e::class.simpleName}",
+                e,
+            )
+            null
+        }
+    }
+
+    companion object {
+        const val AUTO_ROTATION_GRACE_SECONDS = 300
     }
 
     suspend fun pushSyncHeartbeat(

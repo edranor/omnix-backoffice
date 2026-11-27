@@ -270,10 +270,15 @@ class StorefrontSyncOrchestrator(
         )
         masterMirrorService.maybeRunScheduledAutoBackup(cleanUrl, token)
         val hasHardError = syncError != null && !isConnError
+        val effectiveToken = if (!isConnError && !hasHardError) {
+            masterMirrorService.maybeRunScheduledApiKeyRotation(cleanUrl, token) ?: token
+        } else {
+            token
+        }
         if (!isConnError) {
             pushSyncHeartbeat(
                 baseUrl = cleanUrl,
-                token = token,
+                token = effectiveToken,
                 syncStatus = if (hasHardError) "error" else "ok",
                 lastSummary = finalSummary,
                 lastError = if (hasHardError) syncError else null,
@@ -281,7 +286,7 @@ class StorefrontSyncOrchestrator(
             )
         }
         _syncGeneration.update { it + 1L }
-        checkStorefrontPulseIntegrity(cleanUrl, token)
+        checkStorefrontPulseIntegrity(cleanUrl, effectiveToken)
         Result.success(
             SyncCycleResult(
                 drainedCount = drained + autoPublished,

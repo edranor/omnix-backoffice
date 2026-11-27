@@ -406,15 +406,18 @@ private fun StorefrontCloudSyncSection(
         state = state,
         urlText = urlText,
         tokenText = tokenText,
-        onTokenChange = onTokenChange,
         showStorefrontToken = showStorefrontToken,
-        onToggleStorefrontToken = onToggleStorefrontToken,
         showPulseApiKey = showPulseApiKey,
-        onTogglePulseApiKey = onTogglePulseApiKey,
-        onRequestRotateStorefront = { showRegenerateStorefrontDialog = true },
-        onRequestRotatePulse = { showRegeneratePulseDialog = true },
-        onOpenPulsePairing = onOpenPulsePairing,
-        onDismissKeyFeedback = { viewModel.dismissKeyManagementFeedback() },
+        actions = StorefrontApiKeyActions(
+            onTokenChange = onTokenChange,
+            onToggleStorefrontToken = onToggleStorefrontToken,
+            onTogglePulseApiKey = onTogglePulseApiKey,
+            onRequestRotateStorefront = { showRegenerateStorefrontDialog = true },
+            onRequestRotatePulse = { showRegeneratePulseDialog = true },
+            onAutoRotateDaysChange = { viewModel.updateStorefrontKeyAutoRotateDays(it) },
+            onOpenPulsePairing = onOpenPulsePairing,
+            onDismissKeyFeedback = { viewModel.dismissKeyManagementFeedback() },
+        ),
     )
 
     Spacer(modifier = Modifier.height(Dimens.spacingMedium))
@@ -460,29 +463,34 @@ private fun StorefrontCloudSyncSection(
     }
 }
 
+private data class StorefrontApiKeyActions(
+    val onTokenChange: (String) -> Unit,
+    val onToggleStorefrontToken: () -> Unit,
+    val onTogglePulseApiKey: () -> Unit,
+    val onRequestRotateStorefront: () -> Unit,
+    val onRequestRotatePulse: () -> Unit,
+    val onAutoRotateDaysChange: (Int) -> Unit,
+    val onOpenPulsePairing: () -> Unit,
+    val onDismissKeyFeedback: () -> Unit,
+)
+
 @Composable
 private fun StorefrontApiKeysSection(
     state: ConnectivitySettingsState,
     urlText: String,
     tokenText: String,
-    onTokenChange: (String) -> Unit,
     showStorefrontToken: Boolean,
-    onToggleStorefrontToken: () -> Unit,
     showPulseApiKey: Boolean,
-    onTogglePulseApiKey: () -> Unit,
-    onRequestRotateStorefront: () -> Unit,
-    onRequestRotatePulse: () -> Unit,
-    onOpenPulsePairing: () -> Unit,
-    onDismissKeyFeedback: () -> Unit,
+    actions: StorefrontApiKeyActions,
 ) {
     ApiKeyRow(
         value = tokenText,
-        onValueChange = onTokenChange,
+        onValueChange = actions.onTokenChange,
         readOnly = false,
         label = "Storefront API Key",
         placeholder = null,
         isRevealed = showStorefrontToken,
-        onToggleReveal = onToggleStorefrontToken,
+        onToggleReveal = actions.onToggleStorefrontToken,
         showDescription = "Show Storefront API Key",
         hideDescription = "Hide Storefront API Key",
         copyDescription = "Copy Storefront API Key",
@@ -490,7 +498,7 @@ private fun StorefrontApiKeysSection(
         rotateButtonLabel = "Regenerate Key...",
         isRotating = state.isRotatingStorefrontKey,
         rotateEnabled = urlText.isNotBlank() && tokenText.isNotBlank() && !state.isRotatingStorefrontKey,
-        onRotateClick = onRequestRotateStorefront,
+        onRotateClick = actions.onRequestRotateStorefront,
     )
 
     if (urlText.isNotBlank() && tokenText.isNotBlank()) {
@@ -502,7 +510,46 @@ private fun StorefrontApiKeysSection(
             "default_dev" -> "Using Storefront default development fallback — regenerate for production"
             else -> "Using Storefront .env fallback"
         }
-        Text(text = "$storefrontPrefix$storefrontSourceCaption", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val rotatedDateSuffix = state.storefrontKeyRotatedAt
+            ?.trim()
+            ?.take(10)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { " · Last rotated: $it" }
+            ?: ""
+        Text(
+            text = "$storefrontPrefix$storefrontSourceCaption$rotatedDateSuffix",
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(text = "Automatic Storefront Key Rotation", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+        Spacer(modifier = Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(0 to "Off", 30 to "30 Days", 90 to "90 Days", 180 to "180 Days").forEach { (days, label) ->
+                val isSelected = state.storefrontKeyAutoRotateDays == days
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isSelected) OmnixNavy else MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable { actions.onAutoRotateDaysChange(days) }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = label,
+                        color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                        fontSize = 12.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "When enabled, BackOffice rotates the Storefront API key on schedule with a 5-minute grace window so in-flight requests do not fail.",
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 
     Spacer(modifier = Modifier.height(Dimens.spacingMedium))
@@ -514,7 +561,7 @@ private fun StorefrontApiKeysSection(
         label = "Omnix Pulse App API Key (Read-Only)",
         placeholder = "Connect to Storefront to load or generate Pulse API key",
         isRevealed = showPulseApiKey,
-        onToggleReveal = onTogglePulseApiKey,
+        onToggleReveal = actions.onTogglePulseApiKey,
         showDescription = "Show Pulse API Key",
         hideDescription = "Hide Pulse API Key",
         copyDescription = "Copy Pulse API Key",
@@ -522,7 +569,7 @@ private fun StorefrontApiKeysSection(
         rotateButtonLabel = "Regenerate Pulse Key...",
         isRotating = state.isRotatingPulseKey,
         rotateEnabled = urlText.isNotBlank() && tokenText.isNotBlank() && !state.isRotatingPulseKey,
-        onRotateClick = onRequestRotatePulse,
+        onRotateClick = actions.onRequestRotatePulse,
     )
 
     Spacer(modifier = Modifier.height(4.dp))
@@ -545,8 +592,8 @@ private fun StorefrontApiKeysSection(
             message = keyMsg,
             isError = state.isKeyManagementError,
             hasPulseKey = state.pulseApiKey.isNotBlank(),
-            onShowPairingQr = onOpenPulsePairing,
-            onDismiss = onDismissKeyFeedback,
+            onShowPairingQr = actions.onOpenPulsePairing,
+            onDismiss = actions.onDismissKeyFeedback,
         )
     }
 }

@@ -391,7 +391,13 @@ private suspend fun dispatchSettingsAndBackupRpc(
         engine.getApiKeysStatus(p.reqStr("baseUrl"), p.reqStr("token"), p.optBool("ensurePulseKey", true)).getOrThrow(),
     )
     "rotateApiKey" -> json.encodeToJsonElement(
-        engine.rotateApiKey(p.reqStr("baseUrl"), p.reqStr("token"), p.reqStr("target"), p.optStr("newKey")).getOrThrow(),
+        engine.rotateApiKey(
+            baseUrl = p.reqStr("baseUrl"),
+            token = p.reqStr("token"),
+            target = p.reqStr("target"),
+            newKey = p.optStr("newKey"),
+            graceSeconds = p["graceSeconds"]?.jsonPrimitive?.intOrNull,
+        ).getOrThrow(),
     )
     "purgeAllRemoteListings" -> json.encodeToJsonElement(
         engine.purgeAllRemoteListings(

@@ -332,6 +332,7 @@ class BackofficeAppSessionTest {
             token: String,
             target: String,
             newKey: String?,
+            graceSeconds: Int?,
         ): Result<org.edranor.omnix.backoffice.storefront.domain.RotateApiKeyResponse> =
             Result.failure(UnsupportedOperationException())
 

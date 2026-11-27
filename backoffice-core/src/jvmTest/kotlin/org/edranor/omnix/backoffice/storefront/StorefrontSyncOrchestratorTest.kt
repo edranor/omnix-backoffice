@@ -22,8 +22,10 @@ import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.platform.BackupFileInfo
 import org.edranor.omnix.backoffice.platform.BackupValidationResult
 import org.edranor.omnix.backoffice.platform.DatabaseBackupController
+import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
 import org.edranor.omnix.backoffice.storefront.data.saveListing
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontCustomerDto
+import org.edranor.omnix.backoffice.storefront.domain.StorefrontMasterMirrorService
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontSyncOrchestrator
 import org.edranor.omnix.backoffice.storefront.domain.SyncHeartbeatRequest
@@ -31,6 +33,7 @@ import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class StorefrontSyncOrchestratorTest : StorefrontSyncOrchestratorTestBase() {
@@ -303,6 +306,59 @@ class StorefrontSyncOrchestratorTest : StorefrontSyncOrchestratorTestBase() {
         assertEquals(2, decoded.customersCount)
         assertEquals(2, decoded.ordersCount)
         assertEquals(java.time.Instant.ofEpochMilli(backupEpochMs).toString(), decoded.lastBackupAt)
+    }
+
+    @Test
+    fun testScheduledApiKeyAutoRotationRespectsSettingAndUsesGraceWindow() = runTest {
+        val baseUrl = "http://127.0.0.1:$port"
+        val initialToken = "test_token"
+        var serverRotatedAt: String? = "2020-01-01T00:00:00Z"
+        var serverSource = "database"
+        var capturedGraceSeconds: Int? = null
+        var rotationCount = 0
+
+        server.createContext("/api/v1/auth/keys") { exchange ->
+            exchange.responseHeaders.add("Content-Type", "application/json")
+            if (exchange.requestMethod == "GET") {
+                val rotatedJson = serverRotatedAt?.let { "\"$it\"" } ?: "null"
+                val resp = """{"pulseApiKey":"omnix_pk_test","pulseKeySource":"database","storefrontKeySource":"$serverSource","storefrontKeyRotatedAt":$rotatedJson,"storefrontKeyGraceUntil":null}"""
+                exchange.sendResponseHeaders(200, resp.toByteArray().size.toLong())
+                exchange.responseBody.write(resp.toByteArray())
+            } else if (exchange.requestMethod == "POST") {
+                val body = String(exchange.requestBody.readBytes())
+                val newKey = Regex(""""newKey"\s*:\s*"([^"]+)"""").find(body)?.groupValues?.get(1) ?: "omnix_sk_fallback"
+                capturedGraceSeconds = Regex(""""graceSeconds"\s*:\s*(\d+)""").find(body)?.groupValues?.get(1)?.toIntOrNull()
+                rotationCount++
+                serverRotatedAt = org.edranor.omnix.backoffice.platform.PlatformTime.currentIsoTimestamp()
+                serverSource = "database"
+                val resp = """{"rotated":"storefront","storefrontApiKey":"$newKey","storefrontKeySource":"database","rotatedAt":"$serverRotatedAt","graceUntil":"2099-01-01T00:00:00Z","timestamp":"$serverRotatedAt"}"""
+                exchange.sendResponseHeaders(200, resp.toByteArray().size.toLong())
+                exchange.responseBody.write(resp.toByteArray())
+            }
+            exchange.close()
+        }
+
+        // 1. Disabled by default (0): does not rotate
+        assertNull(orchestrator.masterMirrorService.maybeRunScheduledApiKeyRotation(baseUrl, initialToken, forceCheck = true))
+        assertEquals(0, rotationCount)
+
+        // 2. Enabled (90 days) with stale rotatedAt: rotates with 300s grace window and persists new token
+        repository.setSetting(BackofficeSettingKeys.STOREFRONT_KEY_AUTO_ROTATE_DAYS, "90")
+        val rotatedKey = orchestrator.masterMirrorService.maybeRunScheduledApiKeyRotation(baseUrl, initialToken, forceCheck = true)
+        assertNotNull(rotatedKey)
+        assertTrue(rotatedKey.startsWith("omnix_sk_"))
+        assertEquals(1, rotationCount)
+        assertEquals(StorefrontMasterMirrorService.AUTO_ROTATION_GRACE_SECONDS, capturedGraceSeconds)
+        assertEquals(rotatedKey, repository.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN))
+
+        // 3. Immediately checking again skips because serverRotatedAt is now today
+        assertNull(orchestrator.masterMirrorService.maybeRunScheduledApiKeyRotation(baseUrl, rotatedKey, forceCheck = true))
+        assertEquals(1, rotationCount)
+
+        // 4. Even if an older Storefront omits storefrontKeyRotatedAt, local fallback timestamp prevents re-rotation
+        serverRotatedAt = null
+        assertNull(orchestrator.masterMirrorService.maybeRunScheduledApiKeyRotation(baseUrl, rotatedKey, forceCheck = true))
+        assertEquals(1, rotationCount)
     }
 
 }

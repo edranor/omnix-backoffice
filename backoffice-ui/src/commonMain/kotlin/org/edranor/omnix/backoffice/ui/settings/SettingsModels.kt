@@ -89,6 +89,8 @@ data class ConnectivitySettingsState(
     val pulseApiKey: String = "",
     val pulseKeySource: String = "none",
     val storefrontKeySource: String = "env",
+    val storefrontKeyRotatedAt: String? = null,
+    val storefrontKeyAutoRotateDays: Int = 0, // 0 = Off, or 30 / 90 / 180 days
     val isRotatingStorefrontKey: Boolean = false,
     val isRotatingPulseKey: Boolean = false,
     val keyManagementMessage: String? = null,

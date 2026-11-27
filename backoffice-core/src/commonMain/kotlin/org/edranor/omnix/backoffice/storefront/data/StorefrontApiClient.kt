@@ -423,8 +423,9 @@ class StorefrontApiClient(
         token: String,
         target: String,
         newKey: String? = null,
+        graceSeconds: Int? = null,
     ): Result<RotateApiKeyResponse> =
-        rotateApiKeyImpl(baseUrl, token, target, newKey)
+        rotateApiKeyImpl(baseUrl, token, target, newKey, graceSeconds)
 
 
 

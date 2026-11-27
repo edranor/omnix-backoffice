@@ -26,6 +26,8 @@ object BackofficeSettingKeys {
     // Connectivity & Sync
     const val STOREFRONT_URL = "storefront_url"
     const val STOREFRONT_TOKEN = "storefront_token"
+    const val STOREFRONT_KEY_AUTO_ROTATE_DAYS = "storefront_key_auto_rotate_days"
+    const val STOREFRONT_KEY_LAST_ROTATED_AT = "storefront_key_last_rotated_at"
     const val PULSE_API_KEY = "pulse_api_key"
     const val LOCAL_IPC_TOKEN = "local_ipc_token"
     const val STOREFRONT_SYNC_INTERVAL = "storefront_sync_interval"

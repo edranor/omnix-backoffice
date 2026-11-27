@@ -237,6 +237,8 @@ class SettingsViewModel(
         val token = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN) ?: ""
         val localIpcToken = engine.getSetting(BackofficeSettingKeys.LOCAL_IPC_TOKEN).orEmpty()
         val cachedPulseKey = engine.getSetting(BackofficeSettingKeys.PULSE_API_KEY) ?: ""
+        val autoRotateDays = engine.getIntSetting(BackofficeSettingKeys.STOREFRONT_KEY_AUTO_ROTATE_DAYS, 0)
+            .let { if (it in setOf(0, 30, 90, 180)) it else 0 }
         val interval = engine.getIntSetting(BackofficeSettingKeys.STOREFRONT_SYNC_INTERVAL, 30)
         val savedPath = engine.getSetting(BackofficeSettingKeys.WAREHOUSE_DB_PATH)
         val resolved = engine.getWarehouseDatabasePath()
@@ -272,6 +274,7 @@ class SettingsViewModel(
                 storefrontToken = token,
                 localIpcToken = localIpcToken,
                 pulseApiKey = cachedPulseKey,
+                storefrontKeyAutoRotateDays = autoRotateDays,
                 syncIntervalSeconds = interval,
                 warehouseDbPath = dbPath,
                 isDaemonRunning = !daemonPaused,
@@ -590,6 +593,9 @@ class SettingsViewModel(
         url: String = _connectivityState.value.storefrontUrl,
         currentToken: String = _connectivityState.value.storefrontToken,
     ) = connectivityCoordinator.regenerateStorefrontApiKey(url, currentToken)
+
+    fun updateStorefrontKeyAutoRotateDays(days: Int) =
+        connectivityCoordinator.updateStorefrontKeyAutoRotateDays(days)
 
     fun regeneratePulseApiKey(
         url: String = _connectivityState.value.storefrontUrl,

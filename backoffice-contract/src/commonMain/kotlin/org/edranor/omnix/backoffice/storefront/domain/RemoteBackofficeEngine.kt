@@ -730,11 +730,13 @@ class RemoteBackofficeEngine(
         token: String,
         target: String,
         newKey: String?,
+        graceSeconds: Int?,
     ): Result<RotateApiKeyResponse> = rpcResult("rotateApiKey", buildJsonObject {
         put("baseUrl", baseUrl)
         put("token", token)
         put("target", target)
         if (newKey != null) put("newKey", newKey)
+        if (graceSeconds != null) put("graceSeconds", graceSeconds)
     })
 
     override suspend fun purgeAllRemoteListings(

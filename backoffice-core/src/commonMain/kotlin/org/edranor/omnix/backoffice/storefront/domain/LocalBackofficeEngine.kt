@@ -564,7 +564,8 @@ class LocalBackofficeEngine(
         token: String,
         target: String,
         newKey: String?,
-    ): Result<RotateApiKeyResponse> = apiClient.rotateApiKey(baseUrl, token, target, newKey)
+        graceSeconds: Int?,
+    ): Result<RotateApiKeyResponse> = apiClient.rotateApiKey(baseUrl, token, target, newKey, graceSeconds)
 
     override suspend fun purgeAllRemoteListings(
         baseUrl: String,

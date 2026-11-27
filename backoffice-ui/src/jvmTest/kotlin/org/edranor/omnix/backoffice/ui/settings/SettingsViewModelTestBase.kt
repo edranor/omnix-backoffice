@@ -128,7 +128,7 @@ open class SettingsViewModelTestBase {
                         val nextKey = requestedKey ?: "omnix_sk_generated_test_key_0123456789abcdef0123456789abcdef"
                         serverAdminKey = nextKey
                         serverAdminKeySource = "database"
-                        """{"rotated":"storefront","storefrontApiKey":"$nextKey","storefrontKeySource":"database","timestamp":"2026-11-14T08:00:00Z"}"""
+                        """{"rotated":"storefront","storefrontApiKey":"$nextKey","storefrontKeySource":"database","rotatedAt":"2026-11-14T08:00:00Z","graceUntil":null,"timestamp":"2026-11-14T08:00:00Z"}"""
                     }
                     "pulse" -> {
                         val nextKey = requestedKey ?: "omnix_pk_generated_test_key_0123456789abcdef0123456789abcdef"
