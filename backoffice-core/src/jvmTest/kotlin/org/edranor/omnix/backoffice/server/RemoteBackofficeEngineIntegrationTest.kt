@@ -1440,16 +1440,18 @@ class RemoteBackofficeEngineIntegrationTest {
 
             val regRes = remoteEngine.registerCustomBackofficePlugin(
                 org.edranor.omnix.backoffice.plugins.BackofficePluginDescriptor(
-                    id = "report:custom",
-                    name = "Custom Report",
+                    id = "custom:remote-hook",
+                    name = "Remote Custom Hook",
+                    hook = org.edranor.omnix.backoffice.plugins.BackofficePluginHook.ON_SYNC_COMPLETED,
+                    executable = "python3",
+                    arguments = "{plugin_dir}/hook.py",
                 ),
-            )
-            assertTrue(regRes.isFailure)
-            assertTrue(regRes.exceptionOrNull()?.message?.contains("not enabled yet") == true)
+            ).getOrThrow()
+            assertEquals("custom:remote-hook", regRes.id)
+            assertTrue(remoteEngine.getBackofficePlugins().any { it.id == "custom:remote-hook" })
 
-            val delRes = remoteEngine.removeCustomBackofficePlugin("report:custom")
-            assertTrue(delRes.isFailure)
-            assertTrue(delRes.exceptionOrNull()?.message?.contains("not enabled yet") == true)
+            remoteEngine.removeCustomBackofficePlugin("custom:remote-hook").getOrThrow()
+            assertFalse(remoteEngine.getBackofficePlugins().any { it.id == "custom:remote-hook" })
         } finally {
             remoteEngine.close()
             host.close()

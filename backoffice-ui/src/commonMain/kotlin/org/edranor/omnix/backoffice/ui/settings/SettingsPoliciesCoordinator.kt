@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import org.edranor.omnix.backoffice.plugins.BackofficePluginConfigUpdate
+import org.edranor.omnix.backoffice.plugins.BackofficePluginDescriptor
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateConfig
 import org.edranor.omnix.backoffice.storefront.domain.UpdatePluginRequest
@@ -228,6 +229,63 @@ internal class SettingsPoliciesCoordinator(
                 },
                 isError = false,
             )
+        }
+    }
+
+    fun registerCustomBackofficePlugin(descriptor: BackofficePluginDescriptor) {
+        scope.launch {
+            state.update { it.copy(isSavingBackofficePlugin = true) }
+            val res = engine.registerCustomBackofficePlugin(descriptor)
+            if (res.isSuccess) {
+                val created = res.getOrThrow()
+                val refreshed = runCatchingNonFatal("SettingsPolicies", "Refresh BackOffice plugins after register", emptyList()) {
+                    engine.getBackofficePlugins()
+                }
+                state.update {
+                    it.copy(
+                        isSavingBackofficePlugin = false,
+                        backofficePlugins = refreshed.ifEmpty { it.backofficePlugins },
+                    )
+                }
+                feedbackState.value = SettingsFeedbackState(
+                    feedbackMessage = "Added custom plugin '${created.name}'.",
+                    isError = false,
+                )
+            } else {
+                state.update { it.copy(isSavingBackofficePlugin = false) }
+                feedbackState.value = SettingsFeedbackState(
+                    feedbackMessage = "Failed to add custom plugin: ${res.exceptionOrNull()?.message}",
+                    isError = true,
+                )
+            }
+        }
+    }
+
+    fun removeCustomBackofficePlugin(pluginId: String) {
+        scope.launch {
+            state.update { it.copy(isSavingBackofficePlugin = true) }
+            val res = engine.removeCustomBackofficePlugin(pluginId)
+            if (res.isSuccess) {
+                val refreshed = runCatchingNonFatal("SettingsPolicies", "Refresh BackOffice plugins after remove", emptyList()) {
+                    engine.getBackofficePlugins()
+                }
+                state.update {
+                    it.copy(
+                        isSavingBackofficePlugin = false,
+                        backofficePlugins = refreshed,
+                    )
+                }
+                feedbackState.value = SettingsFeedbackState(
+                    feedbackMessage = "Removed custom plugin '$pluginId'.",
+                    isError = false,
+                )
+            } else {
+                state.update { it.copy(isSavingBackofficePlugin = false) }
+                feedbackState.value = SettingsFeedbackState(
+                    feedbackMessage = "Failed to remove custom plugin: ${res.exceptionOrNull()?.message}",
+                    isError = true,
+                )
+            }
         }
     }
 

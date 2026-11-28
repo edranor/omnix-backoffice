@@ -18,6 +18,7 @@
 package org.edranor.omnix.backoffice.plugins
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
@@ -39,9 +40,10 @@ internal data class PersistedBackofficePluginState(
 )
 
 /**
- * Registry and executor for `BUILT_IN` and bundled `LOCAL_PLUGIN` BackOffice plugins.
- * Persists enablement and validated JSON config in `backoffice_settings`, and enforces
- * capability-based payload filtering before invoking external scripts.
+ * Registry and executor for `BUILT_IN`, bundled `LOCAL_PLUGIN`, and user-defined custom
+ * `LOCAL_PLUGIN` BackOffice plugins. Persists enablement, config overrides, and custom
+ * descriptors in `backoffice_settings`, and enforces capability-based payload filtering
+ * before invoking external scripts.
  */
 class BackofficePluginRegistry(
     private val repository: BackofficeRepository,
@@ -67,7 +69,10 @@ class BackofficePluginRegistry(
         val bundledLocals = bundledLocalsById.values.map { descriptor ->
             mergeLocalDescriptor(descriptor, overrides[descriptor.id])
         }
-        return builtIns + bundledLocals
+        val customLocals = loadCustomPlugins()
+            .filter { it.id !in builtInsById && it.id !in bundledLocalsById }
+            .map { descriptor -> mergeLocalDescriptor(descriptor, overrides[descriptor.id]) }
+        return builtIns + bundledLocals + customLocals
     }
 
     fun savePluginConfig(update: BackofficePluginConfigUpdate): Result<BackofficePluginDescriptor> {
@@ -89,31 +94,97 @@ class BackofficePluginRegistry(
             return Result.success(mergeBuiltInDescriptor(builtIn, nextState))
         }
 
-        val bundledLocal = bundledLocalsById[update.pluginId]
+        val localDescriptor = bundledLocalsById[update.pluginId]
+            ?: loadCustomPlugins().firstOrNull { it.id == update.pluginId }
             ?: return Result.failure(IllegalArgumentException("Plugin '${update.pluginId}' is not registered."))
 
-        val nextConfig = rawConfig ?: existing?.config ?: bundledLocal.config
-        val nextEnabled = update.isEnabled ?: existing?.isEnabled ?: bundledLocal.isEnabled
+        val nextConfig = rawConfig ?: existing?.config ?: localDescriptor.config
+        val nextEnabled = update.isEnabled ?: existing?.isEnabled ?: localDescriptor.isEnabled
         val nextState = PersistedBackofficePluginState(isEnabled = nextEnabled, config = nextConfig)
         overrides[update.pluginId] = nextState
         saveOverrides(overrides)
-        return Result.success(mergeLocalDescriptor(bundledLocal, nextState))
+        return Result.success(mergeLocalDescriptor(localDescriptor, nextState))
     }
 
-    fun registerCustomPlugin(descriptor: BackofficePluginDescriptor): Result<BackofficePluginDescriptor> =
-        Result.failure(UnsupportedOperationException("Custom LOCAL_PLUGIN registration is not enabled yet."))
+    fun registerCustomPlugin(descriptor: BackofficePluginDescriptor): Result<BackofficePluginDescriptor> {
+        val cleanId = descriptor.id.trim().lowercase()
+        if (!PLUGIN_ID_REGEX.matches(cleanId)) {
+            return Result.failure(
+                IllegalArgumentException(
+                    "Invalid plugin ID '${descriptor.id}'. Use lowercase letters, digits, ':', '.', '_', or '-' (2-64 chars).",
+                ),
+            )
+        }
+        if (cleanId in builtInsById || cleanId in bundledLocalsById) {
+            return Result.failure(
+                IllegalArgumentException("Cannot overwrite built-in or bundled plugin '$cleanId'."),
+            )
+        }
+        val cleanName = descriptor.name.trim()
+        if (cleanName.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Plugin name is required."))
+        }
+        val cleanExecutable = descriptor.executable?.trim().orEmpty()
+        if (cleanExecutable.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Plugin executable (e.g. 'python3') is required."))
+        }
 
-    fun removeCustomPlugin(pluginId: String): Result<Unit> =
-        Result.failure(UnsupportedOperationException("Custom LOCAL_PLUGIN removal is not enabled yet."))
+        val normalized = descriptor.copy(
+            id = cleanId,
+            name = cleanName,
+            description = descriptor.description.trim(),
+            runtime = BackofficePluginRuntime.LOCAL_PLUGIN,
+            isBundled = false,
+            executable = cleanExecutable,
+            arguments = descriptor.arguments.trim(),
+            files = emptyList(),
+        )
+
+        val current = loadCustomPlugins().filterNot { it.id == cleanId } + normalized
+        saveCustomPlugins(current)
+
+        val overrides = loadOverrides().toMutableMap()
+        overrides[cleanId] = PersistedBackofficePluginState(
+            isEnabled = normalized.isEnabled,
+            config = normalized.config,
+        )
+        saveOverrides(overrides)
+        return Result.success(normalized)
+    }
+
+    fun removeCustomPlugin(pluginId: String): Result<Unit> {
+        val cleanId = pluginId.trim().lowercase()
+        if (cleanId in builtInsById || cleanId in bundledLocalsById) {
+            return Result.failure(
+                IllegalArgumentException("Cannot remove built-in or bundled plugin '$cleanId'."),
+            )
+        }
+        val existing = loadCustomPlugins()
+        if (existing.none { it.id == cleanId }) {
+            return Result.failure(IllegalArgumentException("Custom plugin '$cleanId' is not registered."))
+        }
+        saveCustomPlugins(existing.filterNot { it.id == cleanId })
+
+        val overrides = loadOverrides().toMutableMap()
+        if (overrides.remove(cleanId) != null) {
+            saveOverrides(overrides)
+        }
+        return Result.success(Unit)
+    }
 
     suspend fun executePlugin(request: BackofficePluginExecutionRequest): Result<BackofficePluginResponse> {
         val overrides = loadOverrides()
         val builtIn = builtInsById[request.pluginId]
-        val bundledLocal = if (builtIn == null) bundledLocalsById[request.pluginId] else null
+        val localDescriptor = if (builtIn == null) {
+            bundledLocalsById[request.pluginId]
+                ?: loadCustomPlugins().firstOrNull { it.id == request.pluginId }
+        } else {
+            null
+        }
 
         val descriptor = when {
             builtIn != null -> mergeBuiltInDescriptor(builtIn, overrides[request.pluginId])
-            bundledLocal != null -> mergeLocalDescriptor(bundledLocal, overrides[request.pluginId])
+            localDescriptor != null -> mergeLocalDescriptor(localDescriptor, overrides[request.pluginId])
             else -> return Result.failure(IllegalArgumentException("Plugin '${request.pluginId}' is not registered."))
         }
 
@@ -137,6 +208,7 @@ class BackofficePluginRegistry(
         val rawPayload = buildJsonObject {
             request.parameters["columns"]?.let { put("columns", it) }
             request.parameters["lineItems"]?.let { put("lineItems", it) }
+            request.parameters["event"]?.let { put("event", it) }
         }
         val filteredPayload = filterPayloadByCapabilities(rawPayload, descriptor.capabilities)
 
@@ -145,7 +217,7 @@ class BackofficePluginRegistry(
             pluginId = descriptor.id,
             hook = request.hook,
             config = descriptor.config,
-            parameters = request.parameters - setOf("columns", "lineItems"),
+            parameters = request.parameters - setOf("columns", "lineItems", "event"),
             storeName = storeName,
             currency = currency,
             outputPath = request.outputPath,
@@ -176,6 +248,7 @@ class BackofficePluginRegistry(
         capabilities: Set<PluginCapability>,
     ): JsonObject = buildJsonObject {
         payload["columns"]?.let { put("columns", it) }
+        payload["event"]?.let { put("event", it) }
         val items = payload["lineItems"] as? JsonArray
         if (items != null && PluginCapability.READ_SALES_LEDGER in capabilities) {
             val allowCost = PluginCapability.READ_COST_BASIS in capabilities
@@ -243,11 +316,32 @@ class BackofficePluginRegistry(
         repository.setSetting(BackofficeSettingKeys.BACKOFFICE_PLUGINS_CONFIG_JSON, encoded)
     }
 
+    private fun loadCustomPlugins(): List<BackofficePluginDescriptor> {
+        val raw = repository.getSetting(BackofficeSettingKeys.BACKOFFICE_CUSTOM_PLUGINS_JSON)
+            ?.takeIf { it.isNotBlank() } ?: return emptyList()
+        return runCatchingNonFatal(
+            tag = "BackofficePluginRegistry",
+            context = "Failed to decode persisted custom BackOffice plugins",
+            fallback = emptyList(),
+        ) {
+            json.decodeFromString(CUSTOM_PLUGINS_SERIALIZER, raw)
+        }
+    }
+
+    private fun saveCustomPlugins(plugins: List<BackofficePluginDescriptor>) {
+        val encoded = json.encodeToString(CUSTOM_PLUGINS_SERIALIZER, plugins)
+        repository.setSetting(BackofficeSettingKeys.BACKOFFICE_CUSTOM_PLUGINS_JSON, encoded)
+    }
+
     companion object {
+        private val PLUGIN_ID_REGEX = Regex("""^[a-z0-9][a-z0-9:._-]{1,63}$""")
+
         private val OVERRIDES_SERIALIZER = MapSerializer(
             String.serializer(),
             PersistedBackofficePluginState.serializer(),
         )
+
+        private val CUSTOM_PLUGINS_SERIALIZER = ListSerializer(BackofficePluginDescriptor.serializer())
 
         private val COST_BASIS_FIELDS = setOf(
             "purchaseCost",

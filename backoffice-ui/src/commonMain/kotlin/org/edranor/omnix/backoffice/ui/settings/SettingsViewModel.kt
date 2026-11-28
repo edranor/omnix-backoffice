@@ -589,6 +589,12 @@ class SettingsViewModel(
     fun saveDefaultReportExportDir(directory: String) =
         policiesCoordinator.saveDefaultReportExportDir(directory)
 
+    fun registerCustomBackofficePlugin(descriptor: org.edranor.omnix.backoffice.plugins.BackofficePluginDescriptor) =
+        policiesCoordinator.registerCustomBackofficePlugin(descriptor)
+
+    fun removeCustomBackofficePlugin(pluginId: String) =
+        policiesCoordinator.removeCustomBackofficePlugin(pluginId)
+
     fun validateAndSetDbPath(newPath: String, onChanged: (() -> Unit)? = null) =
         connectivityCoordinator.validateAndSetDbPath(newPath, onChanged)
 

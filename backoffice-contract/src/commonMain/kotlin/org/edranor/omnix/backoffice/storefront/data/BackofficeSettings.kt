@@ -48,6 +48,7 @@ object BackofficeSettingKeys {
     const val STOREFRONT_CONFIG_JSON = "storefront_config_json"
     const val STOREFRONT_PLUGINS_JSON = "storefront_plugins_json"
     const val BACKOFFICE_PLUGINS_CONFIG_JSON = "backoffice_plugins_config_json"
+    const val BACKOFFICE_CUSTOM_PLUGINS_JSON = "backoffice_custom_plugins_json"
     const val DEFAULT_REPORT_EXPORT_DIR = "default_report_export_dir"
     const val STOREFRONT_CONFIG_DIRTY = "storefront_config_dirty"
 

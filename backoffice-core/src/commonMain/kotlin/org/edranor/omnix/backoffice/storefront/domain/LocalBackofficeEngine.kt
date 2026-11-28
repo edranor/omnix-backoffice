@@ -45,6 +45,8 @@ import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
 import org.edranor.omnix.backoffice.plugins.BackofficePluginConfigUpdate
 import org.edranor.omnix.backoffice.plugins.BackofficePluginDescriptor
 import org.edranor.omnix.backoffice.plugins.BackofficePluginExecutionRequest
+import org.edranor.omnix.backoffice.plugins.BackofficePluginHook
+import org.edranor.omnix.backoffice.plugins.BackofficePluginHookCoordinator
 import org.edranor.omnix.backoffice.plugins.BackofficePluginRegistry
 import org.edranor.omnix.backoffice.plugins.BackofficePluginResponse
 import org.edranor.omnix.backoffice.plugins.LocalPluginExecutionRuntime
@@ -68,6 +70,7 @@ class LocalBackofficeEngine(
 ) : BackofficeEngine, BackofficeCloseable {
 
     override fun close() {
+        pluginHookCoordinator.close()
         omnixDesktopApiClient.close()
     }
 
@@ -86,6 +89,9 @@ class LocalBackofficeEngine(
         repository = repository,
         localPluginRuntime = localPluginRuntime,
         json = json,
+    )
+    internal val pluginHookCoordinator = BackofficePluginHookCoordinator(
+        registry = pluginRegistry,
     )
     private val backupAndVaultDelegate = LocalBackupAndVaultDelegate(
         repository = repository,
@@ -116,7 +122,15 @@ class LocalBackofficeEngine(
         val activeOrchestrator = orchestrator ?: return Result.failure(
             IllegalStateException("StorefrontSyncOrchestrator is not configured."),
         )
-        return activeOrchestrator.runSyncCycle(baseUrl, token, reconcileCatalog = reconcileCatalog)
+        return activeOrchestrator.runSyncCycle(baseUrl, token, reconcileCatalog = reconcileCatalog).also { res ->
+            if (res.isSuccess) {
+                val summary = res.getOrThrow()
+                pluginHookCoordinator.emitSyncCompleted(
+                    eventsProcessed = summary.polledCount,
+                    ordersPulled = summary.reconciledCount,
+                )
+            }
+        }
     }
 
     override suspend fun pollSyncUpdates(baseUrl: String, token: String): Result<Int> {
@@ -420,7 +434,21 @@ class LocalBackofficeEngine(
         baseUrl: String,
         token: String,
         request: UpdateStorefrontOrderRequest,
-    ): Result<Unit> = apiClient.updateOrder(baseUrl, token, request)
+    ): Result<Unit> = apiClient.updateOrder(baseUrl, token, request).also { res ->
+        val orderId = request.orderId?.takeIf { it.isNotBlank() }
+        if (res.isSuccess && orderId != null) {
+            val normalizedStatus = request.status?.trim()?.uppercase()
+            when {
+                normalizedStatus == "DISPATCHED" || normalizedStatus == "SHIPPED" ->
+                    pluginHookCoordinator.emitOrderDispatched(
+                        orderId = orderId,
+                        trackingNumber = request.trackingNumber,
+                    )
+                ReservationStatus.fromRaw(request.status) == ReservationStatus.PAID_SOLD ->
+                    pluginHookCoordinator.emitOrderPaid(orderId = orderId)
+            }
+        }
+    }
 
     override suspend fun getAllStorefrontCustomers(): List<StorefrontCustomerDto> =
         repository.getAllStorefrontCustomers()
@@ -702,14 +730,33 @@ class LocalBackofficeEngine(
         backupAndVaultDelegate.listDaemonBackups()
 
     override suspend fun createSafetySnapshot(prefix: String): Result<BackupFileInfo> =
-        backupAndVaultDelegate.createSafetySnapshot(prefix)
+        backupAndVaultDelegate.createSafetySnapshot(prefix).also { res ->
+            if (res.isSuccess) {
+                val info = res.getOrThrow()
+                pluginHookCoordinator.emitBackupCompleted(
+                    fileName = info.fileName,
+                    sizeBytes = info.sizeBytes,
+                    isEncrypted = info.isEncrypted,
+                )
+            }
+        }
 
     override suspend fun ensureScheduledAutoBackup(
         intervalHours: Int,
         maxRetained: Int,
         includeWarehouseDatabases: Boolean,
     ): Result<BackupFileInfo?> =
-        backupAndVaultDelegate.ensureScheduledAutoBackup(intervalHours, maxRetained, includeWarehouseDatabases)
+        backupAndVaultDelegate.ensureScheduledAutoBackup(intervalHours, maxRetained, includeWarehouseDatabases).also { res ->
+            if (res.isSuccess) {
+                res.getOrThrow()?.let { info ->
+                    pluginHookCoordinator.emitBackupCompleted(
+                        fileName = info.fileName,
+                        sizeBytes = info.sizeBytes,
+                        isEncrypted = info.isEncrypted,
+                    )
+                }
+            }
+        }
 
     override suspend fun exportBackupBytes(
         encrypt: Boolean,
@@ -858,5 +905,14 @@ class LocalBackofficeEngine(
     override suspend fun executeBackofficePlugin(
         request: BackofficePluginExecutionRequest,
     ): Result<BackofficePluginResponse> =
-        pluginRegistry.executePlugin(request)
+        pluginRegistry.executePlugin(request).also { res ->
+            if (request.hook == BackofficePluginHook.REPORT_EXPORTER && res.isSuccess) {
+                val response = res.getOrThrow()
+                pluginHookCoordinator.emitReportCompleted(
+                    pluginId = request.pluginId,
+                    suggestedFileName = response.suggestedFileName,
+                    success = response.success,
+                )
+            }
+        }
 }

@@ -35,6 +35,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Save
@@ -92,6 +94,18 @@ internal fun BackofficePluginsSection(
     state: PoliciesAndPluginsState,
     viewModel: SettingsViewModel,
 ) {
+    var showAddDialog by remember { mutableStateOf(false) }
+    if (showAddDialog) {
+        AddCustomPluginDialog(
+            isSaving = state.isSavingBackofficePlugin,
+            onDismiss = { showAddDialog = false },
+            onAdd = { descriptor ->
+                viewModel.registerCustomBackofficePlugin(descriptor)
+                showAddDialog = false
+            },
+        )
+    }
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -105,14 +119,21 @@ internal fun BackofficePluginsSection(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        OutlinedButton(onClick = { viewModel.loadBackofficePlugins() }, enabled = !state.isLoadingBackofficePlugins) {
-            if (state.isLoadingBackofficePlugins) {
-                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-            } else {
-                Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(onClick = { showAddDialog = true }, enabled = !state.isSavingBackofficePlugin) {
+                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Add Plugin")
             }
-            Spacer(modifier = Modifier.width(6.dp))
-            Text("Refresh")
+            OutlinedButton(onClick = { viewModel.loadBackofficePlugins() }, enabled = !state.isLoadingBackofficePlugins) {
+                if (state.isLoadingBackofficePlugins) {
+                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Refresh")
+            }
         }
     }
 
@@ -139,6 +160,11 @@ internal fun BackofficePluginsSection(
                     isSaving = state.isSavingBackofficePlugin,
                     onToggleEnabled = { enabled -> viewModel.setBackofficePluginEnabled(plugin.id, enabled) },
                     onSaveConfig = { cfg -> viewModel.updateBackofficePluginConfiguration(plugin.id, cfg) },
+                    onRemoveCustom = if (!plugin.isBundled && plugin.runtime == BackofficePluginRuntime.LOCAL_PLUGIN) {
+                        { viewModel.removeCustomBackofficePlugin(plugin.id) }
+                    } else {
+                        null
+                    },
                 )
             }
         }
@@ -192,6 +218,7 @@ private fun BackofficePluginCard(
     isSaving: Boolean,
     onToggleEnabled: (Boolean) -> Unit,
     onSaveConfig: (JsonObject) -> Unit,
+    onRemoveCustom: (() -> Unit)? = null,
 ) {
     var showDialog by remember(plugin.id) { mutableStateOf(false) }
     if (showDialog) {
@@ -202,6 +229,12 @@ private fun BackofficePluginCard(
             onSave = { cfg ->
                 onSaveConfig(cfg)
                 showDialog = false
+            },
+            onRemove = onRemoveCustom?.let { remove ->
+                {
+                    remove()
+                    showDialog = false
+                }
             },
         )
     }
@@ -294,6 +327,7 @@ private fun BackofficePluginDialog(
     isSaving: Boolean,
     onDismiss: () -> Unit,
     onSave: (JsonObject) -> Unit,
+    onRemove: (() -> Unit)? = null,
 ) {
     val schema = plugin.configSchema
     val hasOptions = schema.isNotEmpty()
@@ -408,30 +442,41 @@ private fun BackofficePluginDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 24.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.End,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (hasOptions) {
-                        TextButton(onClick = onDismiss, enabled = !isSaving) {
-                            Text("Cancel")
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Button(
-                            onClick = { onSave(buildSchemaConfigJson(schema, textValues, boolValues)) },
-                            enabled = !isSaving && !hasValidationErrors,
-                            colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
-                        ) {
-                            if (isSaving) {
-                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White)
-                            } else {
-                                Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                            }
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Save")
+                    if (onRemove != null) {
+                        TextButton(onClick = onRemove, enabled = !isSaving) {
+                            Icon(Icons.Outlined.Delete, contentDescription = null, tint = OmnixColors.Error, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Remove", color = OmnixColors.Error)
                         }
                     } else {
-                        TextButton(onClick = onDismiss) {
-                            Text("Close")
+                        Spacer(modifier = Modifier.width(1.dp))
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (hasOptions) {
+                            TextButton(onClick = onDismiss, enabled = !isSaving) {
+                                Text("Cancel")
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Button(
+                                onClick = { onSave(buildSchemaConfigJson(schema, textValues, boolValues)) },
+                                enabled = !isSaving && !hasValidationErrors,
+                                colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                            ) {
+                                if (isSaving) {
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White)
+                                } else {
+                                    Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Save")
+                            }
+                        } else {
+                            TextButton(onClick = onDismiss) {
+                                Text("Close")
+                            }
                         }
                     }
                 }

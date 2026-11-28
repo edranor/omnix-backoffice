@@ -528,6 +528,22 @@ class SettingsViewModelTest : SettingsViewModelTestBase() {
             "~/Accounting/2026",
             repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.DEFAULT_REPORT_EXPORT_DIR),
         )
+
+        vm.registerCustomBackofficePlugin(
+            org.edranor.omnix.backoffice.plugins.BackofficePluginDescriptor(
+                id = "custom:xero-export",
+                name = "Xero Export",
+                hook = org.edranor.omnix.backoffice.plugins.BackofficePluginHook.REPORT_EXPORTER,
+                executable = "python3",
+                arguments = "{plugin_dir}/xero.py",
+            ),
+        )
+        assertTrue(vm.policiesState.value.backofficePlugins.any { it.id == "custom:xero-export" })
+        assertFalse(vm.feedbackState.value.isError)
+
+        vm.removeCustomBackofficePlugin("custom:xero-export")
+        assertFalse(vm.policiesState.value.backofficePlugins.any { it.id == "custom:xero-export" })
+        assertFalse(vm.feedbackState.value.isError)
     }
 
     @Test
