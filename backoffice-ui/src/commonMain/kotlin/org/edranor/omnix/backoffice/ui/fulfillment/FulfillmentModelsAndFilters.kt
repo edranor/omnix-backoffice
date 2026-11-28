@@ -280,6 +280,7 @@ data class FulfillmentUiState(
     val holdDialogInquiry: BackofficeInquiry? = null,
     val holdDialogItemSummary: WarehouseItemSummary? = null,
     val showManualOrderDialog: Boolean = false,
+    val addItemsOrderGroup: ReservationOrderGroup? = null,
     val manualOrderCandidates: List<ManualOrderItemCandidate> = emptyList(),
 ) {
     val unreadInquiriesCount: Int

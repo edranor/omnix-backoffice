@@ -22,6 +22,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import org.edranor.omnix.backoffice.platform.PlatformTime
 import org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys
@@ -57,6 +59,18 @@ internal class FulfillmentReservationCoordinator(
     private val onCloseReservationDialog: () -> Unit,
     private val onReloadData: () -> Unit,
 ) {
+    private data class AddedOrderLine(
+        val reservationId: String,
+        val line: ManualOrderLineRequest,
+        val resolvedSku: String,
+        val storefrontListingId: String?,
+    )
+
+    /**
+     * Serializes background remote Storefront order/listing sync calls so rapid local transitions
+     * (e.g. Mark Paid followed immediately by Dispatch) always arrive at Storefront in order.
+     */
+    private val remoteOrderSyncMutex = Mutex()
     fun createReservation(request: CreateReservationRequest) {
         val inventoryItemId = request.inventoryItemId
         val itemTitle = request.itemTitle
@@ -307,6 +321,197 @@ internal class FulfillmentReservationCoordinator(
         }
     }
 
+    fun addItemsToOrder(
+        group: ReservationOrderGroup,
+        items: List<ManualOrderLineRequest>,
+        onCloseDialog: () -> Unit,
+    ) {
+        if (items.isEmpty() || group.typedStatus != ReservationStatus.PENDING_PAYMENT) return
+        scope.launch {
+            try {
+                val nowStr = engine.currentIsoTimestamp()
+                val primary = group.primaryReservation
+                val paymentRef = primary.paymentReference?.takeIf { it.isNotBlank() } ?: group.orderRef
+                val orderRef = resolveOrderReference(primary).removePrefix("REF-")
+                val sfUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+                val sfToken = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
+
+                // If this order originated only in the Storefront mirror (storefront_order),
+                // materialize existing line items into storefront_reservation first so they are
+                // preserved once local reservations exist for this orderRef.
+                val existingLocalIds = engine.getAllReservations().map { it.reservationId }.toMutableSet()
+                val normalizedPrimaryMethod = org.edranor.omnix.backoffice.storefront.domain.PaymentMethod.normalizeDbCode(primary.paymentMethod)
+                for (existing in group.items) {
+                    if (existing.reservationId !in existingLocalIds) {
+                        engine.saveReservation(
+                            SaveReservationParams(
+                                reservationId = existing.reservationId,
+                                inventoryItemId = existing.inventoryItemId,
+                                storefrontListingId = existing.storefrontListingId,
+                                sku = existing.sku,
+                                itemTitle = existing.itemTitle,
+                                buyerName = existing.buyerName,
+                                buyerEmail = existing.buyerEmail,
+                                buyerPostalAddress = existing.buyerPostalAddress,
+                                paymentMethod = org.edranor.omnix.backoffice.storefront.domain.PaymentMethod.normalizeDbCode(existing.paymentMethod),
+                                agreedPrice = existing.agreedPrice,
+                                postageAmount = existing.postageAmount,
+                                currency = existing.currency,
+                                paymentReference = paymentRef,
+                                status = existing.status,
+                                reservedAt = existing.reservedAt,
+                                holdExpiresAt = existing.holdExpiresAt,
+                                notes = existing.notes,
+                                sourceInquiryId = existing.sourceInquiryId,
+                            ),
+                        )
+                        existingLocalIds.add(existing.reservationId)
+                    }
+                }
+
+                // Preserve the primary reservation ID as prefix unless it is already a numbered
+                // sibling of another item in the same group (avoids stripping random/numeric IDs
+                // such as `res_man_123456` or `res_ord_1` and colliding with unrelated orders).
+                val strippedPrimary = Regex("^(.+)_\\d+$").matchEntire(primary.reservationId)?.groupValues?.get(1)
+                val baseId = if (strippedPrimary != null && group.items.any { it.reservationId == strippedPrimary }) {
+                    strippedPrimary
+                } else {
+                    primary.reservationId
+                }
+                val siblingSeqRegex = Regex("^${Regex.escape(baseId)}_(\\d+)$")
+                var nextSeq = (
+                    group.items.mapNotNull { siblingSeqRegex.matchEntire(it.reservationId)?.groupValues?.get(1)?.toIntOrNull() }
+                        .maxOrNull() ?: 1
+                    ) + 1
+                val addedEntries = mutableListOf<AddedOrderLine>()
+
+                for (line in items) {
+                    var resId = "${baseId}_${nextSeq++}"
+                    while (resId in existingLocalIds) {
+                        resId = "${baseId}_${nextSeq++}"
+                    }
+                    existingLocalIds.add(resId)
+                    val listing = engine.getListing(line.inventoryItemId)
+                    val explicitSku = line.sku.trim().takeIf { it.isNotBlank() && !it.equals("UNLISTED", ignoreCase = true) }
+                    val resolvedSku = listing?.sku?.takeIf { it.isNotBlank() }
+                        ?: explicitSku
+                        ?: "ITEM-${nextSeq - 1}"
+                    val itemCurrency = line.currency.ifBlank { listing?.currency ?: primary.currency }
+
+                    engine.saveReservation(
+                        SaveReservationParams(
+                            reservationId = resId,
+                            inventoryItemId = line.inventoryItemId,
+                            storefrontListingId = listing?.storefrontListingId,
+                            sku = resolvedSku,
+                            itemTitle = line.itemTitle,
+                            buyerName = primary.buyerName,
+                            buyerEmail = primary.buyerEmail,
+                            buyerPostalAddress = primary.buyerPostalAddress,
+                            paymentMethod = normalizedPrimaryMethod,
+                            agreedPrice = line.agreedPrice,
+                            postageAmount = 0.0,
+                            currency = itemCurrency,
+                            paymentReference = paymentRef,
+                            status = ReservationStatus.PENDING_PAYMENT.name,
+                            reservedAt = primary.reservedAt.ifBlank { nowStr },
+                            holdExpiresAt = primary.holdExpiresAt,
+                            notes = primary.notes,
+                            sourceInquiryId = null,
+                        ),
+                    )
+                    addedEntries += AddedOrderLine(
+                        reservationId = resId,
+                        line = line,
+                        resolvedSku = resolvedSku,
+                        storefrontListingId = listing?.storefrontListingId,
+                    )
+                }
+
+                // Update local mirrored Storefront order if present so Reports/Customers stay consistent
+                updateLocalMirroredOrder(orderRef) { ord ->
+                    val newOrderItems = addedEntries.map { entry ->
+                        org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto(
+                            id = "oi_${entry.reservationId}",
+                            orderId = ord.id,
+                            listingId = entry.storefrontListingId,
+                            inventoryItemId = entry.line.inventoryItemId,
+                            sku = entry.resolvedSku,
+                            title = entry.line.itemTitle,
+                            price = entry.line.agreedPrice,
+                            currency = entry.line.currency.ifBlank { ord.currency },
+                        )
+                    }
+                    val updatedItems = ord.items + newOrderItems
+                    val newSubtotal = updatedItems.sumOf { it.price }
+                    ord.copy(
+                        items = updatedItems,
+                        subtotalAmount = newSubtotal,
+                        totalAmount = newSubtotal + ord.shippingAmount + ord.taxAmount,
+                        updatedAt = nowStr,
+                    )
+                }
+
+                val addedLabel = if (addedEntries.size == 1) "1 item" else "${addedEntries.size} items"
+                val baseMsg = "Added $addedLabel to order ${group.orderRef}."
+                onCloseDialog()
+                onReloadData()
+                uiState.update { it.copy(feedbackMessage = baseMsg) }
+
+                // Synchronize RESERVED status across listings, warehouse, and remote Storefront in background
+                scope.launch {
+                    remoteOrderSyncMutex.withLock {
+                        val remoteWarnings = mutableListOf<String>()
+                        for (entry in addedEntries) {
+                            try {
+                                val transitioned = engine.transitionToReserved(
+                                    org.edranor.omnix.backoffice.storefront.domain.TransitionToReservedRequest(
+                                        inventoryItemId = entry.line.inventoryItemId,
+                                        timestamp = nowStr,
+                                        fallbackSku = entry.resolvedSku,
+                                        fallbackTitle = entry.line.itemTitle,
+                                        agreedPrice = entry.line.agreedPrice,
+                                        currency = entry.line.currency.ifBlank { primary.currency },
+                                        baseUrlOverride = sfUrl,
+                                        tokenOverride = sfToken,
+                                        onRemoteWarning = { remoteWarnings += it },
+                                    ),
+                                )
+                                engine.logSyncEvent(
+                                    LogSyncEventRequest(
+                                        eventId = "evt_add_hold_${entry.reservationId}",
+                                        timestamp = nowStr,
+                                        eventType = "ITEM_RESERVED",
+                                        inventoryItemId = entry.line.inventoryItemId,
+                                        channel = transitioned?.targetChannel ?: "DIRECT",
+                                        summary = "Added ${entry.resolvedSku} to order ${group.orderRef} for ${primary.buyerName} (${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(entry.line.agreedPrice, entry.line.currency)}).",
+                                    ),
+                                )
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                remoteWarnings += e.message ?: "Failed to sync reserved status for ${entry.resolvedSku}"
+                            }
+                        }
+                        val distinctWarnings = remoteWarnings.distinct()
+                        if (distinctWarnings.isNotEmpty()) {
+                            uiState.update {
+                                it.copy(feedbackMessage = "$baseMsg (Storefront sync warning: ${distinctWarnings.joinToString("; ")})")
+                            }
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onCloseDialog()
+                uiState.update {
+                    it.copy(feedbackMessage = "Failed to add item(s) to order: ${e.message ?: e::class.simpleName}")
+                }
+            }
+        }
+    }
+
     suspend fun getRelatedOrderReservations(reservation: BackofficeReservation): List<BackofficeReservation> {
         val targetRef = resolveOrderReference(reservation)
         val targetStatus = reservation.status.uppercase()
@@ -332,83 +537,133 @@ internal class FulfillmentReservationCoordinator(
         }
     }
 
+    private suspend fun updateLocalMirroredOrder(
+        orderRef: String,
+        transform: (org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto) -> org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto,
+    ) {
+        val matchingMirrored = engine.getAllStorefrontOrders().filter { ord ->
+            ord.orderNumber.trim().removePrefix("REF-").equals(orderRef, ignoreCase = true)
+        }
+        if (matchingMirrored.isNotEmpty()) {
+            engine.upsertStorefrontOrders(matchingMirrored.map(transform))
+        }
+    }
+
     fun markReservationSold(reservation: BackofficeReservation) {
         scope.launch {
-            val nowStr = engine.currentIsoTimestamp()
-            val groupItems = getRelatedOrderReservations(reservation)
-            val sfUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
-            val sfToken = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
+            uiState.update { it.copy(dispatchingReservationId = reservation.reservationId) }
+            try {
+                val nowStr = engine.currentIsoTimestamp()
+                val groupItems = getRelatedOrderReservations(reservation)
+                val sfUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
+                val sfToken = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
+                val orderRef = resolveOrderReference(reservation).removePrefix("REF-")
 
-            val remoteWarnings = mutableListOf<String>()
-            for (item in groupItems) {
-                // 1. Mark sold in repository reservation
-                engine.updateReservationStatus(
-                    reservationId = item.reservationId,
-                    status = ReservationStatus.PAID_SOLD.name,
-                    completedAt = nowStr,
-                    notes = (item.notes ?: "") + " [Payment Cleared - Item Sold]",
-                )
-
-                // 2. Synchronize SOLD status across BackOffice DB, Omnix Warehouse DB, and remote Storefront
-                val listing = engine.transitionToSold(
-                    org.edranor.omnix.backoffice.storefront.domain.TransitionToSoldRequest(
-                        inventoryItemId = item.inventoryItemId,
-                        soldPrice = item.agreedPrice,
-                        soldDate = nowStr,
-                        soldTo = item.buyerName,
-                        fallbackSku = item.sku,
-                        fallbackTitle = item.itemTitle,
-                        currency = item.currency,
-                        baseUrlOverride = sfUrl,
-                        tokenOverride = sfToken,
-                        onRemoteWarning = { remoteWarnings += it },
-                    ),
-                )
-
-                engine.logSyncEvent(
-                    LogSyncEventRequest(
-                        eventId = "evt_sold_${item.reservationId}",
-                        timestamp = nowStr,
-                        eventType = "ITEM_SOLD",
-                        inventoryItemId = item.inventoryItemId,
-                        channel = listing?.targetChannel ?: "DIRECT",
-                        summary = "Payment cleared (${item.sku}): sold to ${item.buyerName} for ${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(item.agreedPrice, item.currency)}.",
-                    ),
-                )
-            }
-
-            // 5. Sync PAID status back to Storefront order if linked to an ORD- number
-            val orderRef = resolveOrderReference(reservation).removePrefix("REF-")
-            if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && orderRef.startsWith("ORD-", ignoreCase = true)) {
-                try {
-                    val ordRes = engine.updateRemoteOrder(
-                        baseUrl = sfUrl,
-                        token = sfToken,
-                        request = UpdateStorefrontOrderRequest(
-                            orderNumber = orderRef,
-                            status = "PAID",
-                        ),
+                // 1. Update local reservations & mirrored Storefront order immediately (offline-first)
+                for (item in groupItems) {
+                    engine.updateReservationStatus(
+                        reservationId = item.reservationId,
+                        status = ReservationStatus.PAID_SOLD.name,
+                        completedAt = nowStr,
+                        notes = (item.notes ?: "") + " [Payment Cleared - Item Sold]",
                     )
-                    if (ordRes.isFailure) {
-                        remoteWarnings += ordRes.exceptionOrNull()?.message ?: "Storefront order sync failed"
+                }
+                updateLocalMirroredOrder(orderRef) { ord ->
+                    ord.copy(
+                        status = "PAID",
+                        paidAt = ord.paidAt ?: nowStr,
+                        updatedAt = nowStr,
+                    )
+                }
+
+                val baseMsg = if (groupItems.size > 1) {
+                    "Payment cleared! All ${groupItems.size} items in order marked as SOLD."
+                } else {
+                    "Payment cleared! Item marked as SOLD."
+                }
+                onReloadData()
+                uiState.update {
+                    it.copy(
+                        dispatchingReservationId = null,
+                        feedbackMessage = baseMsg,
+                    )
+                }
+
+                // 2. Synchronize listing SOLD status, warehouse, and remote Storefront order in background
+                scope.launch {
+                    remoteOrderSyncMutex.withLock {
+                        val remoteWarnings = mutableListOf<String>()
+                        for (item in groupItems) {
+                            try {
+                                val listing = engine.transitionToSold(
+                                    org.edranor.omnix.backoffice.storefront.domain.TransitionToSoldRequest(
+                                        inventoryItemId = item.inventoryItemId,
+                                        soldPrice = item.agreedPrice,
+                                        soldDate = nowStr,
+                                        soldTo = item.buyerName,
+                                        fallbackSku = item.sku,
+                                        fallbackTitle = item.itemTitle,
+                                        currency = item.currency,
+                                        baseUrlOverride = sfUrl,
+                                        tokenOverride = sfToken,
+                                        onRemoteWarning = { remoteWarnings += it },
+                                    ),
+                                )
+                                engine.logSyncEvent(
+                                    LogSyncEventRequest(
+                                        eventId = "evt_sold_${item.reservationId}",
+                                        timestamp = nowStr,
+                                        eventType = "ITEM_SOLD",
+                                        inventoryItemId = item.inventoryItemId,
+                                        channel = listing?.targetChannel ?: "DIRECT",
+                                        summary = "Payment cleared (${item.sku}): sold to ${item.buyerName} for ${org.edranor.omnix.backoffice.util.CurrencyFormatter.formatMoney(item.agreedPrice, item.currency)}.",
+                                    ),
+                                )
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                remoteWarnings += e.message ?: "Failed to sync sold status for ${item.sku}"
+                            }
+                        }
+
+                        if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && orderRef.startsWith("ORD-", ignoreCase = true)) {
+                            try {
+                                val ordRes = engine.updateRemoteOrder(
+                                    baseUrl = sfUrl,
+                                    token = sfToken,
+                                    request = UpdateStorefrontOrderRequest(
+                                        orderNumber = orderRef,
+                                        status = "PAID",
+                                    ),
+                                )
+                                if (ordRes.isFailure) {
+                                    remoteWarnings += ordRes.exceptionOrNull()?.message ?: "Storefront order sync failed"
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                remoteWarnings += e.message ?: "Storefront order sync failed"
+                            }
+                        }
+
+                        val distinctWarnings = remoteWarnings.distinct()
+                        if (distinctWarnings.isNotEmpty()) {
+                            uiState.update {
+                                it.copy(feedbackMessage = "$baseMsg (Storefront sync warning: ${distinctWarnings.joinToString("; ")})")
+                            }
+                        }
                     }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    remoteWarnings += e.message ?: "Storefront order sync failed"
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                uiState.update {
+                    it.copy(
+                        dispatchingReservationId = null,
+                        feedbackMessage = "Failed to mark order as paid: ${e.message ?: e::class.simpleName}",
+                    )
                 }
             }
-
-            onReloadData()
-            val warnSuffix = remoteWarnings.distinct().takeIf { it.isNotEmpty() }
-                ?.let { " (Storefront sync warning: ${it.joinToString("; ")})" }
-                .orEmpty()
-            val msg = if (groupItems.size > 1) {
-                "Payment cleared! All ${groupItems.size} items in order marked as SOLD.$warnSuffix"
-            } else {
-                "Payment cleared! Item marked as SOLD.$warnSuffix"
-            }
-            uiState.update { it.copy(feedbackMessage = msg) }
         }
     }
 
@@ -448,36 +703,54 @@ internal class FulfillmentReservationCoordinator(
                 }
 
                 val orderRef = resolveOrderReference(reservation).removePrefix("REF-")
-                var remoteWarning: String? = null
-                if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && orderRef.startsWith("ORD-", ignoreCase = true)) {
-                    try {
-                        val ordRes = engine.updateRemoteOrder(
-                            baseUrl = sfUrl,
-                            token = sfToken,
-                            request = UpdateStorefrontOrderRequest(
-                                orderNumber = orderRef,
-                                status = "DISPATCHED",
-                                trackingNumber = cleanTracking,
-                                trackingCarrier = cleanCarrier,
-                            ),
-                        )
-                        if (ordRes.isFailure) {
-                            remoteWarning = ordRes.exceptionOrNull()?.message ?: "Storefront dispatch sync failed"
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        remoteWarning = e.message ?: "Storefront dispatch sync failed"
-                    }
+                updateLocalMirroredOrder(orderRef) { ord ->
+                    ord.copy(
+                        status = "DISPATCHED",
+                        dispatchedAt = nowStr,
+                        trackingNumber = cleanTracking,
+                        updatedAt = nowStr,
+                    )
                 }
 
+                val baseMsg = "Order $orderRef marked as Dispatched${if (cleanTracking != null) " ($cleanTracking)" else ""}."
                 onReloadData()
-                val warnSuffix = remoteWarning?.let { " (Storefront sync warning: $it)" }.orEmpty()
                 uiState.update {
                     it.copy(
                         dispatchingReservationId = null,
-                        feedbackMessage = "Order $orderRef marked as Dispatched${if (cleanTracking != null) " ($cleanTracking)" else ""}.$warnSuffix",
+                        feedbackMessage = baseMsg,
                     )
+                }
+
+                if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && orderRef.startsWith("ORD-", ignoreCase = true)) {
+                    scope.launch {
+                        remoteOrderSyncMutex.withLock {
+                            var remoteWarning: String? = null
+                            try {
+                                val ordRes = engine.updateRemoteOrder(
+                                    baseUrl = sfUrl,
+                                    token = sfToken,
+                                    request = UpdateStorefrontOrderRequest(
+                                        orderNumber = orderRef,
+                                        status = "DISPATCHED",
+                                        trackingNumber = cleanTracking,
+                                        trackingCarrier = cleanCarrier,
+                                    ),
+                                )
+                                if (ordRes.isFailure) {
+                                    remoteWarning = ordRes.exceptionOrNull()?.message ?: "Storefront dispatch sync failed"
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                remoteWarning = e.message ?: "Storefront dispatch sync failed"
+                            }
+                            if (remoteWarning != null) {
+                                uiState.update {
+                                    it.copy(feedbackMessage = "$baseMsg (Storefront sync warning: $remoteWarning)")
+                                }
+                            }
+                        }
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -514,36 +787,55 @@ internal class FulfillmentReservationCoordinator(
                     )
                 }
 
-                var remoteWarning: String? = null
-                if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && orderRef.startsWith("ORD-", ignoreCase = true)) {
-                    try {
-                        val ordRes = engine.updateRemoteOrder(
-                            baseUrl = sfUrl,
-                            token = sfToken,
-                            request = UpdateStorefrontOrderRequest(
-                                orderNumber = orderRef,
-                                status = "PAID",
-                                trackingNumber = null,
-                                trackingCarrier = null,
-                            ),
-                        )
-                        if (ordRes.isFailure) {
-                            remoteWarning = ordRes.exceptionOrNull()?.message ?: "Storefront order sync failed"
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        remoteWarning = e.message ?: "Storefront order sync failed"
-                    }
+                val nowStr = engine.currentIsoTimestamp()
+                updateLocalMirroredOrder(orderRef) { ord ->
+                    ord.copy(
+                        status = "PAID",
+                        dispatchedAt = null,
+                        trackingNumber = null,
+                        updatedAt = nowStr,
+                    )
                 }
 
+                val baseMsg = "Dispatch status undone for order $orderRef. Status restored to Paid."
                 onReloadData()
-                val warnSuffix = remoteWarning?.let { " (Storefront sync warning: $it)" }.orEmpty()
                 uiState.update {
                     it.copy(
                         dispatchingReservationId = null,
-                        feedbackMessage = "Dispatch status undone for order $orderRef. Status restored to Paid.$warnSuffix",
+                        feedbackMessage = baseMsg,
                     )
+                }
+
+                if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && orderRef.startsWith("ORD-", ignoreCase = true)) {
+                    scope.launch {
+                        remoteOrderSyncMutex.withLock {
+                            var remoteWarning: String? = null
+                            try {
+                                val ordRes = engine.updateRemoteOrder(
+                                    baseUrl = sfUrl,
+                                    token = sfToken,
+                                    request = UpdateStorefrontOrderRequest(
+                                        orderNumber = orderRef,
+                                        status = "PAID",
+                                        trackingNumber = null,
+                                        trackingCarrier = null,
+                                    ),
+                                )
+                                if (ordRes.isFailure) {
+                                    remoteWarning = ordRes.exceptionOrNull()?.message ?: "Storefront order sync failed"
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                remoteWarning = e.message ?: "Storefront order sync failed"
+                            }
+                            if (remoteWarning != null) {
+                                uiState.update {
+                                    it.copy(feedbackMessage = "$baseMsg (Storefront sync warning: $remoteWarning)")
+                                }
+                            }
+                        }
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -591,80 +883,78 @@ internal class FulfillmentReservationCoordinator(
                         trackingCarrier = null,
                         notes = updatedNotes,
                     )
+                }
 
-                    val listing = if (relistItems) {
-                        engine.transitionToActive(
-                            org.edranor.omnix.backoffice.storefront.domain.TransitionToActiveRequest(
-                                inventoryItemId = item.inventoryItemId,
+                // Update local mirrored Storefront order immediately so Reports & Customer history exclude it
+                updateLocalMirroredOrder(orderRef) { ord ->
+                    ord.copy(
+                        status = ReservationStatus.CANCELLED.name,
+                        updatedAt = nowStr,
+                    )
+                }
+
+                // Serialize listing/order sync behind any in-flight Mark Paid / Dispatch transitions
+                remoteOrderSyncMutex.withLock {
+                    for (item in groupItems) {
+                        val listing = if (relistItems) {
+                            engine.transitionToActive(
+                                org.edranor.omnix.backoffice.storefront.domain.TransitionToActiveRequest(
+                                    inventoryItemId = item.inventoryItemId,
+                                    timestamp = nowStr,
+                                    fallbackSku = item.sku,
+                                    fallbackTitle = item.itemTitle,
+                                    fallbackPrice = item.agreedPrice,
+                                    currency = item.currency,
+                                    baseUrlOverride = sfUrl,
+                                    tokenOverride = sfToken,
+                                    onRemoteWarning = { remoteWarnings += it },
+                                ),
+                            )
+                        } else {
+                            engine.transitionToEnded(
+                                org.edranor.omnix.backoffice.storefront.domain.TransitionToEndedRequest(
+                                    inventoryItemId = item.inventoryItemId,
+                                    timestamp = nowStr,
+                                    baseUrlOverride = sfUrl,
+                                    tokenOverride = sfToken,
+                                    onRemoteWarning = { remoteWarnings += it },
+                                ),
+                            )
+                        }
+
+                        val relistDesc = if (relistItems) "relisted as Active" else "marked Ended (not relisted)"
+                        val reasonDesc = cleanReason?.let { " — $it" }.orEmpty()
+                        engine.logSyncEvent(
+                            LogSyncEventRequest(
+                                eventId = "evt_refund_${item.reservationId}_${nowStr.hashCode().toUInt()}",
                                 timestamp = nowStr,
-                                fallbackSku = item.sku,
-                                fallbackTitle = item.itemTitle,
-                                fallbackPrice = item.agreedPrice,
-                                currency = item.currency,
-                                baseUrlOverride = sfUrl,
-                                tokenOverride = sfToken,
-                                onRemoteWarning = { remoteWarnings += it },
-                            ),
-                        )
-                    } else {
-                        engine.transitionToEnded(
-                            org.edranor.omnix.backoffice.storefront.domain.TransitionToEndedRequest(
+                                eventType = "ORDER_REFUNDED",
                                 inventoryItemId = item.inventoryItemId,
-                                timestamp = nowStr,
-                                baseUrlOverride = sfUrl,
-                                tokenOverride = sfToken,
-                                onRemoteWarning = { remoteWarnings += it },
+                                channel = listing?.targetChannel ?: "DIRECT",
+                                summary = "Order $orderRef refunded/cancelled (${item.sku}); item $relistDesc$reasonDesc.",
                             ),
                         )
                     }
 
-                    val relistDesc = if (relistItems) "relisted as Active" else "marked Ended (not relisted)"
-                    val reasonDesc = cleanReason?.let { " — $it" }.orEmpty()
-                    engine.logSyncEvent(
-                        LogSyncEventRequest(
-                            eventId = "evt_refund_${item.reservationId}_${nowStr.hashCode().toUInt()}",
-                            timestamp = nowStr,
-                            eventType = "ORDER_REFUNDED",
-                            inventoryItemId = item.inventoryItemId,
-                            channel = listing?.targetChannel ?: "DIRECT",
-                            summary = "Order $orderRef refunded/cancelled (${item.sku}); item $relistDesc$reasonDesc.",
-                        ),
-                    )
-                }
-
-                // Update local mirrored Storefront order immediately so Reports & Customer history exclude it
-                val matchingMirrored = engine.getAllStorefrontOrders().filter { ord ->
-                    ord.orderNumber.trim().removePrefix("REF-").equals(orderRef, ignoreCase = true)
-                }
-                if (matchingMirrored.isNotEmpty()) {
-                    engine.upsertStorefrontOrders(
-                        matchingMirrored.map { ord ->
-                            ord.copy(
-                                status = ReservationStatus.CANCELLED.name,
-                                updatedAt = nowStr,
+                    // Sync CANCELLED status back to remote Storefront if linked to an ORD- number
+                    if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && orderRef.startsWith("ORD-", ignoreCase = true)) {
+                        try {
+                            val ordRes = engine.updateRemoteOrder(
+                                baseUrl = sfUrl,
+                                token = sfToken,
+                                request = UpdateStorefrontOrderRequest(
+                                    orderNumber = orderRef,
+                                    status = ReservationStatus.CANCELLED.name,
+                                ),
                             )
-                        },
-                    )
-                }
-
-                // Sync CANCELLED status back to remote Storefront if linked to an ORD- number
-                if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && orderRef.startsWith("ORD-", ignoreCase = true)) {
-                    try {
-                        val ordRes = engine.updateRemoteOrder(
-                            baseUrl = sfUrl,
-                            token = sfToken,
-                            request = UpdateStorefrontOrderRequest(
-                                orderNumber = orderRef,
-                                status = ReservationStatus.CANCELLED.name,
-                            ),
-                        )
-                        if (ordRes.isFailure) {
-                            remoteWarnings += ordRes.exceptionOrNull()?.message ?: "Storefront order cancellation sync failed"
+                            if (ordRes.isFailure) {
+                                remoteWarnings += ordRes.exceptionOrNull()?.message ?: "Storefront order cancellation sync failed"
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            remoteWarnings += e.message ?: "Storefront order cancellation sync failed"
                         }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        remoteWarnings += e.message ?: "Storefront order cancellation sync failed"
                     }
                 }
 
@@ -719,6 +1009,15 @@ internal class FulfillmentReservationCoordinator(
                 val itemPostage = if (idx == 0) postageAmount else 0.0
                 engine.updateReservationPostage(item.reservationId, itemPostage)
             }
+            val orderRef = resolveOrderReference(reservation).removePrefix("REF-")
+            val nowStr = engine.currentIsoTimestamp()
+            updateLocalMirroredOrder(orderRef) { ord ->
+                ord.copy(
+                    shippingAmount = postageAmount,
+                    totalAmount = ord.subtotalAmount + postageAmount + ord.taxAmount,
+                    updatedAt = nowStr,
+                )
+            }
             val subtotal = groupItems.sumOf { it.agreedPrice }
             val label = if (groupItems.size > 1) "order (${groupItems.size} items)" else reservation.sku
             onReloadData()
@@ -733,27 +1032,37 @@ internal class FulfillmentReservationCoordinator(
     fun releaseHold(reservation: BackofficeReservation) {
         scope.launch {
             val groupItems = getRelatedOrderReservations(reservation)
-            val remoteWarnings = releaseReservationsInternal(groupItems).toMutableList()
             val orderRef = resolveOrderReference(reservation).removePrefix("REF-")
+            val nowStr = engine.currentIsoTimestamp()
+            updateLocalMirroredOrder(orderRef) { ord ->
+                ord.copy(
+                    status = ReservationStatus.EXPIRED_RELEASED.name,
+                    updatedAt = nowStr,
+                )
+            }
             val sfUrl = engine.getSetting(BackofficeSettingKeys.STOREFRONT_URL)
             val sfToken = engine.getSetting(BackofficeSettingKeys.STOREFRONT_TOKEN)
-            if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && orderRef.startsWith("ORD-", ignoreCase = true)) {
-                try {
-                    val ordRes = engine.updateRemoteOrder(
-                        baseUrl = sfUrl,
-                        token = sfToken,
-                        request = UpdateStorefrontOrderRequest(
-                            orderNumber = orderRef,
-                            status = ReservationStatus.CANCELLED.name,
-                        ),
-                    )
-                    if (ordRes.isFailure) {
-                        remoteWarnings += ordRes.exceptionOrNull()?.message ?: "Storefront order sync failed"
+            val remoteWarnings = mutableListOf<String>()
+            remoteOrderSyncMutex.withLock {
+                remoteWarnings += releaseReservationsInternal(groupItems)
+                if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && orderRef.startsWith("ORD-", ignoreCase = true)) {
+                    try {
+                        val ordRes = engine.updateRemoteOrder(
+                            baseUrl = sfUrl,
+                            token = sfToken,
+                            request = UpdateStorefrontOrderRequest(
+                                orderNumber = orderRef,
+                                status = ReservationStatus.CANCELLED.name,
+                            ),
+                        )
+                        if (ordRes.isFailure) {
+                            remoteWarnings += ordRes.exceptionOrNull()?.message ?: "Storefront order sync failed"
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        remoteWarnings += e.message ?: "Storefront order sync failed"
                     }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    remoteWarnings += e.message ?: "Storefront order sync failed"
                 }
             }
             onReloadData()
@@ -786,35 +1095,37 @@ internal class FulfillmentReservationCoordinator(
             val mirroredUpdates = mutableListOf<org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto>()
             var totalItemsReleased = 0
 
-            for (group in expiredGroups) {
-                remoteWarnings += releaseReservationsInternal(group.items)
-                totalItemsReleased += group.items.size
-                val orderRef = resolveOrderReference(group.primaryReservation).removePrefix("REF-")
-                mirroredOrders.filter { ord ->
-                    ord.orderNumber.trim().removePrefix("REF-").equals(orderRef, ignoreCase = true)
-                }.forEach { ord ->
-                    mirroredUpdates += ord.copy(
-                        status = ReservationStatus.EXPIRED_RELEASED.name,
-                        updatedAt = nowStr,
-                    )
-                }
-                if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && orderRef.startsWith("ORD-", ignoreCase = true)) {
-                    try {
-                        val ordRes = engine.updateRemoteOrder(
-                            baseUrl = sfUrl,
-                            token = sfToken,
-                            request = UpdateStorefrontOrderRequest(
-                                orderNumber = orderRef,
-                                status = ReservationStatus.CANCELLED.name,
-                            ),
+            remoteOrderSyncMutex.withLock {
+                for (group in expiredGroups) {
+                    remoteWarnings += releaseReservationsInternal(group.items)
+                    totalItemsReleased += group.items.size
+                    val orderRef = resolveOrderReference(group.primaryReservation).removePrefix("REF-")
+                    mirroredOrders.filter { ord ->
+                        ord.orderNumber.trim().removePrefix("REF-").equals(orderRef, ignoreCase = true)
+                    }.forEach { ord ->
+                        mirroredUpdates += ord.copy(
+                            status = ReservationStatus.EXPIRED_RELEASED.name,
+                            updatedAt = nowStr,
                         )
-                        if (ordRes.isFailure) {
-                            remoteWarnings += ordRes.exceptionOrNull()?.message ?: "Storefront order sync failed"
+                    }
+                    if (!sfUrl.isNullOrBlank() && !sfToken.isNullOrBlank() && orderRef.startsWith("ORD-", ignoreCase = true)) {
+                        try {
+                            val ordRes = engine.updateRemoteOrder(
+                                baseUrl = sfUrl,
+                                token = sfToken,
+                                request = UpdateStorefrontOrderRequest(
+                                    orderNumber = orderRef,
+                                    status = ReservationStatus.CANCELLED.name,
+                                ),
+                            )
+                            if (ordRes.isFailure) {
+                                remoteWarnings += ordRes.exceptionOrNull()?.message ?: "Storefront order sync failed"
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            remoteWarnings += e.message ?: "Storefront order sync failed"
                         }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        remoteWarnings += e.message ?: "Storefront order sync failed"
                     }
                 }
             }
@@ -850,7 +1161,22 @@ internal class FulfillmentReservationCoordinator(
                     postageAmount = 0.0,
                 )
             }
-            val remoteWarnings = releaseReservationsInternal(listOf(reservation))
+            val orderRef = resolveOrderReference(reservation).removePrefix("REF-")
+            val nowStr = engine.currentIsoTimestamp()
+            updateLocalMirroredOrder(orderRef) { ord ->
+                val updatedItems = ord.items.filterNot { it.inventoryItemId == reservation.inventoryItemId }
+                val newSubtotal = updatedItems.sumOf { it.price }
+                ord.copy(
+                    status = if (updatedItems.isEmpty()) ReservationStatus.EXPIRED_RELEASED.name else ord.status,
+                    items = updatedItems,
+                    subtotalAmount = newSubtotal,
+                    totalAmount = if (updatedItems.isEmpty()) 0.0 else newSubtotal + ord.shippingAmount + ord.taxAmount,
+                    updatedAt = nowStr,
+                )
+            }
+            val remoteWarnings = remoteOrderSyncMutex.withLock {
+                releaseReservationsInternal(listOf(reservation))
+            }
             onReloadData()
             val warnSuffix = remoteWarnings.distinct().takeIf { it.isNotEmpty() }
                 ?.let { " (Storefront sync warning: ${it.joinToString("; ")})" }

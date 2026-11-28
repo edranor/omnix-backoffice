@@ -406,40 +406,53 @@ class FulfillmentViewModel(
         }
     }
 
-    fun openManualOrderDialog() {
-        scope.launch {
-            val candidatesById = LinkedHashMap<String, ManualOrderItemCandidate>()
-            val activeListings = engine.getAllListings().filter {
-                BackofficeListingStatus.fromRaw(it.listingStatus) == BackofficeListingStatus.ACTIVE
-            }
-            for (listing in activeListings) {
-                val title = listing.listingTitleOverride?.takeIf { it.isNotBlank() }
-                    ?: listing.toDerivedDescription(json)?.takeIf { it.isNotBlank() }
-                    ?: listing.sku
-                candidatesById[listing.inventoryItemId] = ManualOrderItemCandidate(
-                    inventoryItemId = listing.inventoryItemId,
-                    sku = listing.sku,
-                    title = title,
-                    askingPrice = listing.askingPrice ?: 0.0,
-                    currency = listing.currency.ifBlank { "GBP" },
+    private suspend fun loadAvailableOrderCandidates(
+        excludeInventoryItemIds: Set<String> = emptySet(),
+    ): List<ManualOrderItemCandidate> {
+        val activeReservedIds = engine.getAllReservations()
+            .filter { ReservationStatus.fromRaw(it.status)?.isActiveOrPaid == true }
+            .map { it.inventoryItemId }
+            .toSet()
+        val effectiveExclusions = excludeInventoryItemIds + activeReservedIds
+        val candidatesById = LinkedHashMap<String, ManualOrderItemCandidate>()
+        val activeListings = engine.getAllListings().filter {
+            BackofficeListingStatus.fromRaw(it.listingStatus) == BackofficeListingStatus.ACTIVE
+        }
+        for (listing in activeListings) {
+            if (listing.inventoryItemId in effectiveExclusions) continue
+            val title = listing.listingTitleOverride?.takeIf { it.isNotBlank() }
+                ?: listing.toDerivedDescription(json)?.takeIf { it.isNotBlank() }
+                ?: listing.sku
+            candidatesById[listing.inventoryItemId] = ManualOrderItemCandidate(
+                inventoryItemId = listing.inventoryItemId,
+                sku = listing.sku,
+                title = title,
+                askingPrice = listing.askingPrice ?: 0.0,
+                currency = listing.currency.ifBlank { "GBP" },
+            )
+        }
+        if (engine.isWarehouseAvailable()) {
+            val warehouseItems = engine.getWarehouseItemsForSale()
+            for (wh in warehouseItems) {
+                if (wh.inventoryItemId in effectiveExclusions) continue
+                val whStatus = WarehouseItemStatus.fromRaw(wh.status)
+                if (whStatus == WarehouseItemStatus.RESERVED || whStatus == WarehouseItemStatus.SOLD) continue
+                if (candidatesById.containsKey(wh.inventoryItemId)) continue
+                candidatesById[wh.inventoryItemId] = ManualOrderItemCandidate(
+                    inventoryItemId = wh.inventoryItemId,
+                    sku = wh.sku?.trim().orEmpty(),
+                    title = wh.toDerivedDescription().ifBlank { wh.title },
+                    askingPrice = wh.askingPrice ?: 0.0,
+                    currency = "GBP",
                 )
             }
-            if (engine.isWarehouseAvailable()) {
-                val warehouseItems = engine.getWarehouseItemsForSale()
-                for (wh in warehouseItems) {
-                    val whStatus = WarehouseItemStatus.fromRaw(wh.status)
-                    if (whStatus == WarehouseItemStatus.RESERVED || whStatus == WarehouseItemStatus.SOLD) continue
-                    if (candidatesById.containsKey(wh.inventoryItemId)) continue
-                    candidatesById[wh.inventoryItemId] = ManualOrderItemCandidate(
-                        inventoryItemId = wh.inventoryItemId,
-                        sku = wh.sku?.trim().orEmpty(),
-                        title = wh.toDerivedDescription().ifBlank { wh.title },
-                        askingPrice = wh.askingPrice ?: 0.0,
-                        currency = "GBP",
-                    )
-                }
-            }
-            val sortedCandidates = candidatesById.values.sortedBy { it.sku.uppercase() }
+        }
+        return candidatesById.values.sortedBy { it.sku.uppercase() }
+    }
+
+    fun openManualOrderDialog() {
+        scope.launch {
+            val sortedCandidates = loadAvailableOrderCandidates()
             _uiState.update {
                 it.copy(
                     showManualOrderDialog = true,
@@ -452,6 +465,26 @@ class FulfillmentViewModel(
     fun closeManualOrderDialog() {
         _uiState.update { it.copy(showManualOrderDialog = false) }
     }
+
+    fun openAddItemsToOrderDialog(group: ReservationOrderGroup) {
+        scope.launch {
+            val existingIds = group.items.map { it.inventoryItemId }.toSet()
+            val sortedCandidates = loadAvailableOrderCandidates(excludeInventoryItemIds = existingIds)
+            _uiState.update {
+                it.copy(
+                    addItemsOrderGroup = group,
+                    manualOrderCandidates = sortedCandidates,
+                )
+            }
+        }
+    }
+
+    fun closeAddItemsToOrderDialog() {
+        _uiState.update { it.copy(addItemsOrderGroup = null) }
+    }
+
+    fun addItemsToOrder(group: ReservationOrderGroup, items: List<ManualOrderLineRequest>) =
+        reservationCoordinator.addItemsToOrder(group, items, onCloseDialog = ::closeAddItemsToOrderDialog)
 
     fun createManualOrder(request: CreateManualOrderRequest) =
         reservationCoordinator.createManualOrder(request, onCloseDialog = ::closeManualOrderDialog)

@@ -172,6 +172,15 @@ fun FulfillmentScreen(
             onDismiss = { viewModel.closeManualOrderDialog() },
         )
     }
+
+    state.addItemsOrderGroup?.let { orderGroup ->
+        AddItemsToOrderDialog(
+            group = orderGroup,
+            candidates = state.manualOrderCandidates,
+            onConfirm = { items -> viewModel.addItemsToOrder(orderGroup, items) },
+            onDismiss = { viewModel.closeAddItemsToOrderDialog() },
+        )
+    }
 }
 
 @Composable

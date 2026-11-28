@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
@@ -94,6 +95,7 @@ internal fun ReservationOrderGroupRow(
     onUpdatePostage: (BackofficeReservation, Double) -> Unit,
     onUndoDispatch: (BackofficeReservation) -> Unit,
     onRefundOrder: (BackofficeReservation, String?, Boolean) -> Unit = { _, _, _ -> },
+    onAddItemsToOrder: (ReservationOrderGroup) -> Unit = {},
 ) {
     val res = group.primaryReservation
     val sym = CurrencyFormatter.symbolFor(group.currency)
@@ -140,6 +142,7 @@ internal fun ReservationOrderGroupRow(
                 onUpdatePostage = onUpdatePostage,
                 onUndoDispatch = onUndoDispatch,
                 onRefundOrder = onRefundOrder,
+                onAddItemsToOrder = onAddItemsToOrder,
             )
         }
 
@@ -288,15 +291,23 @@ private fun ReservationOrderRowActions(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (group.typedStatus == ReservationStatus.PENDING_PAYMENT) {
+            val isMarkingPaid = dispatchingReservationId == res.reservationId
             Button(
                 onClick = { onMarkSold(res) },
+                enabled = !isMarkingPaid,
                 colors = ButtonDefaults.buttonColors(containerColor = OmnixColors.Success),
                 shape = RoundedCornerShape(6.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
             ) {
-                Icon(Icons.Outlined.Paid, contentDescription = null, modifier = Modifier.size(13.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Mark Paid", fontSize = 11.sp)
+                if (isMarkingPaid) {
+                    CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp, color = Color.White)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Marking Paid...", fontSize = 11.sp)
+                } else {
+                    Icon(Icons.Outlined.Paid, contentDescription = null, modifier = Modifier.size(13.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Mark Paid", fontSize = 11.sp)
+                }
             }
         } else if (group.typedStatus == ReservationStatus.PAID_SOLD && !group.isDispatched) {
             val isDispatching = dispatchingReservationId == res.reservationId
@@ -360,6 +371,7 @@ private fun ReservationOrderExpandedDrawer(
     onUpdatePostage: (BackofficeReservation, Double) -> Unit,
     onUndoDispatch: (BackofficeReservation) -> Unit,
     onRefundOrder: (BackofficeReservation, String?, Boolean) -> Unit = { _, _, _ -> },
+    onAddItemsToOrder: (ReservationOrderGroup) -> Unit = {},
 ) {
     val res = group.primaryReservation
     Box(
@@ -377,6 +389,7 @@ private fun ReservationOrderExpandedDrawer(
                     res = res,
                     shippingRateOptions = shippingRateOptions,
                     onUpdatePostage = onUpdatePostage,
+                    onAddItemsToOrder = onAddItemsToOrder,
                     onIssueInvoice = onIssueInvoice,
                     onExtendHold = onExtendHold,
                     onReleaseHold = onReleaseHold,
@@ -469,6 +482,7 @@ private fun ReservationPendingPaymentControls(
     res: BackofficeReservation,
     shippingRateOptions: List<ShippingRateOption>,
     onUpdatePostage: (BackofficeReservation, Double) -> Unit,
+    onAddItemsToOrder: (ReservationOrderGroup) -> Unit,
     onIssueInvoice: (BackofficeReservation) -> Unit,
     onExtendHold: (BackofficeReservation) -> Unit,
     onReleaseHold: (BackofficeReservation) -> Unit,
@@ -509,6 +523,15 @@ private fun ReservationPendingPaymentControls(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            OutlinedButton(
+                onClick = { onAddItemsToOrder(group) },
+                shape = RoundedCornerShape(6.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(13.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Add Item", fontSize = 11.sp)
+            }
             OutlinedButton(
                 onClick = { onIssueInvoice(res) },
                 shape = RoundedCornerShape(6.dp),
@@ -592,7 +615,13 @@ private fun ReservationPaidDispatchControls(
                 shape = RoundedCornerShape(6.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             ) {
-                Text(if (isDispatched) "Update Tracking" else "Confirm Dispatch", fontSize = 11.sp)
+                if (isBusy) {
+                    CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp, color = Color.White)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (isDispatched) "Updating..." else "Dispatching...", fontSize = 11.sp)
+                } else {
+                    Text(if (isDispatched) "Update Tracking" else "Confirm Dispatch", fontSize = 11.sp)
+                }
             }
         }
 

@@ -270,7 +270,140 @@ internal fun ManualOrderDialog(
 }
 
 @Composable
-private fun ManualOrderItemPickerSection(
+internal fun AddItemsToOrderDialog(
+    group: ReservationOrderGroup,
+    candidates: List<ManualOrderItemCandidate>,
+    onConfirm: (List<ManualOrderLineRequest>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    val selectedLines = remember { mutableStateMapOf<String, ManualOrderItemCandidate>() }
+    val priceOverrides = remember { mutableStateMapOf<String, String>() }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var isSubmitting by remember { mutableStateOf(false) }
+
+    val filteredCandidates = remember(candidates, searchQuery, selectedLines.size) {
+        val q = searchQuery.trim()
+        candidates.filter { item ->
+            !selectedLines.containsKey(item.inventoryItemId) && (
+                q.isBlank() ||
+                    item.sku.contains(q, ignoreCase = true) ||
+                    item.title.contains(q, ignoreCase = true)
+                )
+        }.take(40)
+    }
+
+    val addedSubtotal = selectedLines.values.sumOf { item ->
+        priceOverrides[item.inventoryItemId]?.toDoubleOrNull() ?: item.askingPrice
+    }
+    val newTotal = group.totalAmount + addedSubtotal
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = OmnixDialogDefaults.dialogProperties,
+    ) {
+        OmnixDialogSurface(modifier = Modifier.omnixDialogSize(maxWidth = 680.dp, maxHeight = 700.dp)) {
+            Column(
+                modifier = Modifier
+                    .padding(Dimens.paddingLarge)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "Add Items to Order ${group.orderRef}",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = OmnixNavy,
+                )
+                Text(
+                    text = "Buyer: ${group.buyerName} • Current order: ${group.itemCount} item${if (group.itemCount == 1) "" else "s"} (${CurrencyFormatter.formatMoney(group.totalAmount, group.currency)} incl. P&P). Added items will be reserved under this order.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                ManualOrderItemPickerSection(
+                    searchQuery = searchQuery,
+                    onSearchChange = { searchQuery = it },
+                    filteredCandidates = filteredCandidates,
+                    selectedLines = selectedLines.values.toList(),
+                    priceOverrides = priceOverrides,
+                    onAddItem = { item ->
+                        selectedLines[item.inventoryItemId] = item
+                        priceOverrides[item.inventoryItemId] = CurrencyFormatter.formatDecimal(item.askingPrice)
+                    },
+                    onRemoveItem = { id ->
+                        selectedLines.remove(id)
+                        priceOverrides.remove(id)
+                    },
+                    onPriceChange = { id, text -> priceOverrides[id] = text },
+                    sectionTitle = "Select Items to Add",
+                )
+
+                errorMessage?.let { err ->
+                    Text(text = err, fontSize = 12.sp, color = OmnixColors.Error, fontWeight = FontWeight.SemiBold)
+                }
+
+                HorizontalDivider()
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column {
+                        Text(
+                            text = "New Order Total: ${CurrencyFormatter.formatMoney(newTotal, group.currency)}",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = OmnixNavy,
+                        )
+                        Text(
+                            text = "+${selectedLines.size} item${if (selectedLines.size == 1) "" else "s"} (${CurrencyFormatter.formatMoney(addedSubtotal, group.currency)})",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = onDismiss) { Text("Cancel") }
+                        Button(
+                            enabled = !isSubmitting,
+                            onClick = {
+                                if (selectedLines.isEmpty()) {
+                                    errorMessage = "Select at least one item to add."
+                                    return@Button
+                                }
+                                val lines = selectedLines.values.map { item ->
+                                    val parsed = priceOverrides[item.inventoryItemId]?.toDoubleOrNull()
+                                    if (parsed == null || !parsed.isFinite() || parsed < 0.0) {
+                                        val label = item.sku.ifBlank { item.title }
+                                        errorMessage = "Enter a valid price for $label."
+                                        return@Button
+                                    }
+                                    ManualOrderLineRequest(
+                                        inventoryItemId = item.inventoryItemId,
+                                        sku = item.sku,
+                                        itemTitle = item.title,
+                                        agreedPrice = parsed,
+                                        currency = item.currency.ifBlank { group.currency },
+                                    )
+                                }
+                                errorMessage = null
+                                isSubmitting = true
+                                onConfirm(lines)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
+                        ) {
+                            Text(if (isSubmitting) "Adding..." else "Add to Order")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ManualOrderItemPickerSection(
     searchQuery: String,
     onSearchChange: (String) -> Unit,
     filteredCandidates: List<ManualOrderItemCandidate>,
@@ -279,8 +412,9 @@ private fun ManualOrderItemPickerSection(
     onAddItem: (ManualOrderItemCandidate) -> Unit,
     onRemoveItem: (String) -> Unit,
     onPriceChange: (String, String) -> Unit,
+    sectionTitle: String = "1. Select Items",
 ) {
-    Text("1. Select Items", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
+    Text(sectionTitle, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
     OutlinedTextField(
         value = searchQuery,
         onValueChange = onSearchChange,

@@ -243,6 +243,7 @@ internal fun ReservationsTab(
                     dispatchingReservationId = state.dispatchingReservationId,
                     onUndoDispatch = { viewModel.undoOrderDispatched(it) },
                     onRefundOrder = { res, reason, relist -> viewModel.refundOrCancelPaidOrder(res, reason, relist) },
+                    onAddItemsToOrder = { viewModel.openAddItemsToOrderDialog(it) },
                 )
             }
         }
@@ -266,6 +267,7 @@ private fun ReservationsTable(
     dispatchingReservationId: String? = null,
     onUndoDispatch: (BackofficeReservation) -> Unit = {},
     onRefundOrder: (BackofficeReservation, String?, Boolean) -> Unit = { _, _, _ -> },
+    onAddItemsToOrder: (ReservationOrderGroup) -> Unit = {},
 ) {
     var expandedGroupKey by remember { mutableStateOf<String?>(null) }
     val pageSize = 50
@@ -334,6 +336,7 @@ private fun ReservationsTable(
                 onUpdatePostage = onUpdatePostage,
                 onUndoDispatch = onUndoDispatch,
                 onRefundOrder = onRefundOrder,
+                onAddItemsToOrder = onAddItemsToOrder,
             )
         }
 

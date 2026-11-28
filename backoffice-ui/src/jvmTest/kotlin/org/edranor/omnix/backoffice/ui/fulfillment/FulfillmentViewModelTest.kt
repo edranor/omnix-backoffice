@@ -969,6 +969,309 @@ class FulfillmentViewModelTest {
         assertTrue(ordersInBatch.any { it.orderRef == "ORD-2026-9002" })
     }
 
+    @Test
+    fun testMirroredInvoiceOrderUpdatesImmediatelyOnMarkPaidAndDispatch() = runTest(testDispatcher) {
+        advanceUntilIdle()
+        // Configure non-loopback Storefront URL (no token so no remote network call is made)
+        repository.setSetting(
+            org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.STOREFRONT_URL,
+            "https://shop.example.com",
+        )
+        repository.upsertStorefrontOrders(
+            listOf(
+                org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto(
+                    id = "ord_inv_1",
+                    orderNumber = "ORD-2026-7777",
+                    customerId = "cust_1",
+                    customerEmail = "buyer@example.com",
+                    customerName = "Jane Collector",
+                    status = "PENDING_PAYMENT",
+                    paymentMethod = "INVOICE",
+                    subtotalAmount = 120.0,
+                    shippingOptionId = "uk_sd",
+                    shippingLabel = "Special Delivery",
+                    shippingAmount = 8.95,
+                    totalAmount = 128.95,
+                    currency = "GBP",
+                    createdAt = "2026-11-28T10:00:00Z",
+                    updatedAt = "2026-11-28T10:00:00Z",
+                    items = listOf(
+                        org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto(
+                            id = "oi_1",
+                            orderId = "ord_inv_1",
+                            listingId = "lst_item_1",
+                            inventoryItemId = "item_1",
+                            sku = "COIN-10001",
+                            title = "1887 Double Florin",
+                            price = 120.0,
+                            currency = "GBP",
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        viewModel.loadData()
+        advanceUntilIdle()
+
+        val initialGroup = viewModel.uiState.value.reservationGroups.firstOrNull { it.orderRef == "ORD-2026-7777" }
+        assertNotNull(initialGroup)
+        assertEquals(
+            org.edranor.omnix.backoffice.storefront.domain.ReservationStatus.PENDING_PAYMENT,
+            initialGroup.typedStatus,
+        )
+
+        // Mark Paid should immediately update the local mirrored order & UI state without waiting for sync
+        viewModel.markReservationSold(initialGroup.primaryReservation)
+        advanceUntilIdle()
+
+        val paidGroup = viewModel.uiState.value.reservationGroups.firstOrNull { it.orderRef == "ORD-2026-7777" }
+        assertNotNull(paidGroup)
+        assertEquals(
+            org.edranor.omnix.backoffice.storefront.domain.ReservationStatus.PAID_SOLD,
+            paidGroup.typedStatus,
+        )
+        assertFalse(paidGroup.isDispatched)
+        assertEquals(null, viewModel.uiState.value.dispatchingReservationId)
+        assertEquals("PAID", repository.getAllStorefrontOrders().first { it.orderNumber == "ORD-2026-7777" }.status)
+
+        // Dispatch should also immediately update the local mirrored order & UI state
+        viewModel.markOrderDispatched(paidGroup.primaryReservation, "RM999999GB", "Royal Mail")
+        advanceUntilIdle()
+
+        val dispatchedGroup = viewModel.uiState.value.reservationGroups.firstOrNull { it.orderRef == "ORD-2026-7777" }
+        assertNotNull(dispatchedGroup)
+        assertTrue(dispatchedGroup.isDispatched)
+        assertEquals("DISPATCHED", repository.getAllStorefrontOrders().first { it.orderNumber == "ORD-2026-7777" }.status)
+
+        // Undo dispatch should immediately revert the local mirrored order back to PAID
+        viewModel.undoOrderDispatched(dispatchedGroup.primaryReservation)
+        advanceUntilIdle()
+
+        val undoneGroup = viewModel.uiState.value.reservationGroups.firstOrNull { it.orderRef == "ORD-2026-7777" }
+        assertNotNull(undoneGroup)
+        assertFalse(undoneGroup.isDispatched)
+        assertEquals("PAID", repository.getAllStorefrontOrders().first { it.orderNumber == "ORD-2026-7777" }.status)
+    }
+
+    @Test
+    fun testAddItemsToMirroredPendingInvoiceOrderPreservesOriginalAndReservesNewItem() = runTest(testDispatcher) {
+        advanceUntilIdle()
+        repository.setSetting(
+            org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.STOREFRONT_URL,
+            "https://shop.example.com",
+        )
+        repository.saveListing(
+            inventoryItemId = "item_2",
+            storefrontListingId = "lst_item_2",
+            sku = "COIN-10002",
+            listingStatus = "ACTIVE",
+            askingPrice = 45.0,
+            payloadJson = "{}",
+        )
+        repository.upsertStorefrontOrders(
+            listOf(
+                org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto(
+                    id = "ord_inv_add",
+                    orderNumber = "ORD-2026-8888",
+                    customerId = "cust_1",
+                    customerEmail = "buyer@example.com",
+                    customerName = "Jane Collector",
+                    status = "PENDING_PAYMENT",
+                    paymentMethod = "INVOICE",
+                    subtotalAmount = 120.0,
+                    shippingOptionId = "uk_sd",
+                    shippingLabel = "Special Delivery",
+                    shippingAmount = 8.95,
+                    totalAmount = 128.95,
+                    currency = "GBP",
+                    createdAt = "2026-11-28T10:00:00Z",
+                    updatedAt = "2026-11-28T10:00:00Z",
+                    items = listOf(
+                        org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto(
+                            id = "oi_1",
+                            orderId = "ord_inv_add",
+                            listingId = "lst_item_1",
+                            inventoryItemId = "item_1",
+                            sku = "COIN-10001",
+                            title = "1887 Double Florin",
+                            price = 120.0,
+                            currency = "GBP",
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        viewModel.loadData()
+        advanceUntilIdle()
+
+        val initialGroup = viewModel.uiState.value.reservationGroups.firstOrNull { it.orderRef == "ORD-2026-8888" }
+        assertNotNull(initialGroup)
+        assertEquals(1, initialGroup.itemCount)
+
+        viewModel.openAddItemsToOrderDialog(initialGroup)
+        advanceUntilIdle()
+        assertNotNull(viewModel.uiState.value.addItemsOrderGroup)
+        assertTrue(viewModel.uiState.value.manualOrderCandidates.any { it.inventoryItemId == "item_2" })
+        assertFalse(viewModel.uiState.value.manualOrderCandidates.any { it.inventoryItemId == "item_1" })
+
+        viewModel.addItemsToOrder(
+            group = initialGroup,
+            items = listOf(
+                ManualOrderLineRequest(
+                    inventoryItemId = "item_2",
+                    sku = "COIN-10002",
+                    itemTitle = "1902 Crown",
+                    agreedPrice = 45.0,
+                    currency = "GBP",
+                ),
+            ),
+        )
+        advanceUntilIdle()
+
+        assertEquals(null, viewModel.uiState.value.addItemsOrderGroup)
+        val updatedGroup = viewModel.uiState.value.reservationGroups.firstOrNull { it.orderRef == "ORD-2026-8888" }
+        assertNotNull(updatedGroup)
+        assertEquals(2, updatedGroup.itemCount)
+        assertEquals(165.0, updatedGroup.itemsSubtotal, 0.001)
+        assertEquals(8.95, updatedGroup.postageAmount, 0.001)
+        assertEquals(173.95, updatedGroup.totalAmount, 0.001)
+        assertEquals("RESERVED", repository.getListing("item_2")?.listing_status)
+        assertTrue(fakeWarehouse.reservedItems.contains("item_2"))
+        val updatedMirror = repository.getAllStorefrontOrders().first { it.orderNumber == "ORD-2026-8888" }
+        assertEquals(2, updatedMirror.items.size)
+        assertEquals("lst_item_2", updatedMirror.items.last().listingId)
+        assertEquals(173.95, updatedMirror.totalAmount, 0.001)
+
+        // Updating postage and releasing a single item should keep the mirrored order in sync
+        viewModel.updateReservationPostage(updatedGroup.primaryReservation, 12.0)
+        advanceUntilIdle()
+        val afterPostageMirror = repository.getAllStorefrontOrders().first { it.orderNumber == "ORD-2026-8888" }
+        assertEquals(12.0, afterPostageMirror.shippingAmount, 0.001)
+        assertEquals(177.0, afterPostageMirror.totalAmount, 0.001)
+
+        val addedReservation = viewModel.uiState.value.reservationGroups
+            .first { it.orderRef == "ORD-2026-8888" }
+            .items
+            .first { it.inventoryItemId == "item_2" }
+        viewModel.releaseSingleItemHold(addedReservation)
+        advanceUntilIdle()
+        val afterReleaseMirror = repository.getAllStorefrontOrders().first { it.orderNumber == "ORD-2026-8888" }
+        assertEquals(1, afterReleaseMirror.items.size)
+        assertEquals(120.0, afterReleaseMirror.subtotalAmount, 0.001)
+        assertEquals(132.0, afterReleaseMirror.totalAmount, 0.001)
+    }
+
+    @Test
+    fun testAddItemsToNumericIdMirroredOrderDoesNotCollideWithAdjacentOrder() = runTest(testDispatcher) {
+        advanceUntilIdle()
+        repository.setSetting(
+            org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.STOREFRONT_URL,
+            "https://shop.example.com",
+        )
+        repository.saveListing(
+            inventoryItemId = "item_3",
+            storefrontListingId = "lst_item_3",
+            sku = "COIN-10003",
+            listingStatus = "ACTIVE",
+            askingPrice = 60.0,
+            payloadJson = "{}",
+        )
+        repository.upsertStorefrontOrders(
+            listOf(
+                org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto(
+                    id = "ord_1",
+                    orderNumber = "ORD-2026-0001",
+                    customerId = "cust_1",
+                    customerEmail = "buyer1@example.com",
+                    customerName = "Alice",
+                    status = "PENDING_PAYMENT",
+                    paymentMethod = "INVOICE",
+                    subtotalAmount = 100.0,
+                    shippingOptionId = "uk_sd",
+                    shippingLabel = "Special Delivery",
+                    shippingAmount = 5.0,
+                    totalAmount = 105.0,
+                    currency = "GBP",
+                    createdAt = "2026-11-28T10:00:00Z",
+                    updatedAt = "2026-11-28T10:00:00Z",
+                    items = listOf(
+                        org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto(
+                            id = "oi_1",
+                            orderId = "ord_1",
+                            listingId = "lst_1",
+                            inventoryItemId = "item_1",
+                            sku = "COIN-10001",
+                            title = "First Coin",
+                            price = 100.0,
+                            currency = "GBP",
+                        ),
+                    ),
+                ),
+                org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto(
+                    id = "ord_2",
+                    orderNumber = "ORD-2026-0002",
+                    customerId = "cust_2",
+                    customerEmail = "buyer2@example.com",
+                    customerName = "Bob",
+                    status = "PENDING_PAYMENT",
+                    paymentMethod = "INVOICE",
+                    subtotalAmount = 80.0,
+                    shippingOptionId = "uk_sd",
+                    shippingLabel = "Special Delivery",
+                    shippingAmount = 5.0,
+                    totalAmount = 85.0,
+                    currency = "GBP",
+                    createdAt = "2026-11-28T10:05:00Z",
+                    updatedAt = "2026-11-28T10:05:00Z",
+                    items = listOf(
+                        org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderItemDto(
+                            id = "oi_2",
+                            orderId = "ord_2",
+                            listingId = "lst_2",
+                            inventoryItemId = "item_2",
+                            sku = "COIN-10002",
+                            title = "Second Coin",
+                            price = 80.0,
+                            currency = "GBP",
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        viewModel.loadData()
+        advanceUntilIdle()
+
+        val ord1 = viewModel.uiState.value.reservationGroups.first { it.orderRef == "ORD-2026-0001" }
+        viewModel.addItemsToOrder(
+            group = ord1,
+            items = listOf(
+                ManualOrderLineRequest(
+                    inventoryItemId = "item_3",
+                    sku = "COIN-10003",
+                    itemTitle = "Third Coin",
+                    agreedPrice = 60.0,
+                    currency = "GBP",
+                ),
+            ),
+        )
+        advanceUntilIdle()
+
+        val updatedOrd1 = viewModel.uiState.value.reservationGroups.first { it.orderRef == "ORD-2026-0001" }
+        val untouchedOrd2 = viewModel.uiState.value.reservationGroups.first { it.orderRef == "ORD-2026-0002" }
+        assertEquals(2, updatedOrd1.itemCount)
+        assertEquals(1, untouchedOrd2.itemCount)
+        assertTrue(updatedOrd1.items.none { it.reservationId == "res_ord_2" })
+        assertEquals("res_ord_1_2", updatedOrd1.items.first { it.inventoryItemId == "item_3" }.reservationId)
+
+        // Newly reserved item_3 must be excluded from candidates when opening Add Items on another order
+        viewModel.openAddItemsToOrderDialog(untouchedOrd2)
+        advanceUntilIdle()
+        assertFalse(viewModel.uiState.value.manualOrderCandidates.any { it.inventoryItemId == "item_3" })
+    }
+
     private class FakeDocumentPrinter : DocumentPrinter {
         val printedPickingLists = mutableListOf<OrderSlipData>()
         val printedBatchPickingLists = mutableListOf<List<OrderSlipData>>()
