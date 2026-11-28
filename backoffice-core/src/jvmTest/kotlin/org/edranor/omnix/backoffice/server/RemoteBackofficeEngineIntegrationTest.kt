@@ -1356,9 +1356,10 @@ class RemoteBackofficeEngineIntegrationTest {
         )
         try {
             val plugins = remoteEngine.getBackofficePlugins()
-            assertEquals(2, plugins.size)
+            assertEquals(3, plugins.size)
             val ids = plugins.map { it.id }.toSet()
             assertTrue(org.edranor.omnix.backoffice.plugins.BackofficeBuiltInPluginIds.SALES_LEDGER_CSV in ids)
+            assertTrue(org.edranor.omnix.backoffice.plugins.BackofficeBuiltInPluginIds.SALES_LEDGER_HTML in ids)
             assertTrue("report:sample-margin-vat-py" in ids)
 
             val saved = remoteEngine.saveBackofficePluginConfig(

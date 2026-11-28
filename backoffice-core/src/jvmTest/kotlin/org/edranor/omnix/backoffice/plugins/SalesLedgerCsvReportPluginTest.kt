@@ -49,9 +49,8 @@ class SalesLedgerCsvReportPluginTest {
     @Test
     fun `default built-in CSV plugin formats rows and neutralizes spreadsheet formulas`() = runTest {
         val plugins = registry.getPlugins()
-        assertEquals(1, plugins.size)
-        val csvPlugin = plugins.first()
-        assertEquals(BackofficeBuiltInPluginIds.SALES_LEDGER_CSV, csvPlugin.id)
+        assertEquals(2, plugins.size)
+        val csvPlugin = plugins.first { it.id == BackofficeBuiltInPluginIds.SALES_LEDGER_CSV }
         assertEquals(BackofficePluginRuntime.BUILT_IN, csvPlugin.runtime)
         assertEquals(BackofficePluginHook.REPORT_EXPORTER, csvPlugin.hook)
         assertTrue(csvPlugin.isEnabled)
@@ -163,5 +162,59 @@ class SalesLedgerCsvReportPluginTest {
         )
         assertTrue(execDisabled.isFailure)
         assertTrue(execDisabled.exceptionOrNull()?.message?.contains("disabled") == true)
+    }
+
+    @Test
+    fun `built-in Printable HTML plugin renders configured accent, KPIs, and footer note`() = runTest {
+        val invalidHex = registry.savePluginConfig(
+            BackofficePluginConfigUpdate(
+                pluginId = BackofficeBuiltInPluginIds.SALES_LEDGER_HTML,
+                config = buildJsonObject { put(SalesLedgerHtmlReportPlugin.CONFIG_ACCENT_COLOR, "navy") },
+            ),
+        )
+        assertTrue(invalidHex.isFailure)
+
+        registry.savePluginConfig(
+            BackofficePluginConfigUpdate(
+                pluginId = BackofficeBuiltInPluginIds.SALES_LEDGER_HTML,
+                config = buildJsonObject {
+                    put(SalesLedgerHtmlReportPlugin.CONFIG_SHOW_KPI_CARDS, false)
+                    put(SalesLedgerHtmlReportPlugin.CONFIG_ACCENT_COLOR, "#1B5E20")
+                    put(SalesLedgerHtmlReportPlugin.CONFIG_FOOTER_NOTE, "Prepared for Annual Self-Assessment")
+                },
+            ),
+        ).getOrThrow()
+
+        val response = registry.executePlugin(
+            BackofficePluginExecutionRequest(
+                pluginId = BackofficeBuiltInPluginIds.SALES_LEDGER_HTML,
+                hook = BackofficePluginHook.REPORT_EXPORTER,
+                parameters = mapOf(
+                    "templateSlug" to JsonPrimitive("collector_sales_profit"),
+                    "templateTitle" to JsonPrimitive("Collector Sales & Profit (No VAT)"),
+                    "dateSlug" to JsonPrimitive("2026-11-28"),
+                    "columns" to JsonArray(listOf(JsonPrimitive("SKU"), JsonPrimitive("ITEM_TITLE"), JsonPrimitive("SALE_PRICE"))),
+                    "lineItems" to buildJsonArray {
+                        add(
+                            buildJsonObject {
+                                put("orderNumber", "ORD-99")
+                                put("sku", "COIN-99")
+                                put("itemTitle", "1893 Crown <VF>")
+                                put("salePrice", 150.0)
+                            },
+                        )
+                    },
+                ),
+            ),
+        ).getOrThrow()
+
+        assertTrue(response.success)
+        assertEquals("text/html", response.mimeType)
+        assertEquals("omnix_sales_report_collector_sales_profit_2026-11-28.html", response.suggestedFileName)
+        val html = assertNotNull(response.outputContentText)
+        assertTrue(html.contains("#1B5E20"))
+        assertTrue(html.contains("Prepared for Annual Self-Assessment"))
+        assertTrue(html.contains("1893 Crown &lt;VF&gt;"))
+        assertFalse(html.contains("<div class=\"kpis\">"), "Expected KPI cards hidden when showKpiCards=false")
     }
 }

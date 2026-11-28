@@ -495,12 +495,11 @@ class SettingsViewModelTest : SettingsViewModelTestBase() {
             scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Unconfined),
         )
         val initialPlugins = vm.policiesState.value.backofficePlugins
-        assertEquals(1, initialPlugins.size)
-        assertEquals(
-            org.edranor.omnix.backoffice.plugins.BackofficeBuiltInPluginIds.SALES_LEDGER_CSV,
-            initialPlugins.first().id,
-        )
-        assertTrue(initialPlugins.first().isEnabled)
+        assertEquals(2, initialPlugins.size)
+        val csvPlugin = initialPlugins.first {
+            it.id == org.edranor.omnix.backoffice.plugins.BackofficeBuiltInPluginIds.SALES_LEDGER_CSV
+        }
+        assertTrue(csvPlugin.isEnabled)
 
         vm.setBackofficePluginEnabled(
             org.edranor.omnix.backoffice.plugins.BackofficeBuiltInPluginIds.SALES_LEDGER_CSV,

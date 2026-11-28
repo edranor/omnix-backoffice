@@ -1,7 +1,7 @@
 # Omnix BackOffice Plugin Contract
 
-> **Status:** Contract specification, RPC wiring, `BackofficePluginRegistry` (built-in, bundled, and custom user-installed `LOCAL_PLUGIN` persistence), `JvmLocalBackofficePluginRuntime`, `BackofficePluginHookCoordinator`, Settings → Plugins UI, and first `BUILT_IN` (`report:sales-ledger-csv`) + bundled Python (`report:sample-margin-vat-py`) plugins implemented and verified end-to-end.  
-> **Remaining stages:** Reports screen "Export via Plugin..." picker (Step 2), Fulfillment/Data exporter UI integration, and Windows `python3`→`python` fallback.
+> **Status:** Contract specification, RPC wiring, `BackofficePluginRegistry` (built-in, bundled, and custom user-installed `LOCAL_PLUGIN` persistence), `JvmLocalBackofficePluginRuntime`, `BackofficePluginHookCoordinator`, Settings → Plugins UI, Reports **Plugins** export menu, and built-in CSV (`report:sales-ledger-csv`), built-in Printable HTML (`report:sales-ledger-html`), and bundled Python (`report:sample-margin-vat-py`) plugins implemented and verified end-to-end.  
+> **Optional future domains:** Fulfillment (`FULFILLMENT_EXPORTER`) and Data Exporter (`DATA_EXPORTER`) UI integration, and Windows `python3`→`python` fallback.
 
 ---
 

@@ -34,6 +34,7 @@ object BackofficePluginProtocol {
 
 object BackofficeBuiltInPluginIds {
     const val SALES_LEDGER_CSV: String = "report:sales-ledger-csv"
+    const val SALES_LEDGER_HTML: String = "report:sales-ledger-html"
 }
 
 object BackofficePluginActions {

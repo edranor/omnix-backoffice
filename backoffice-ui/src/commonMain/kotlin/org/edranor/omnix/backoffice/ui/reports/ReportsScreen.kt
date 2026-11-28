@@ -44,6 +44,7 @@ import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.Print
@@ -107,9 +108,11 @@ fun ReportsScreen(
             description = state.selectedTemplate.description,
             isLoading = state.isLoading,
             hasRows = state.filteredLineItems.isNotEmpty(),
+            reportPlugins = state.reportPlugins,
             onRefresh = { viewModel?.refreshReports() },
             onPrint = { viewModel?.printReportSummary() },
             onExportCsv = { triggerCsvExport(viewModel, filePicker, capabilities) },
+            onExportViaPlugin = { plugin -> triggerPluginExport(viewModel, plugin, filePicker, capabilities) },
         )
         if (!state.feedbackMessage.isNullOrBlank()) {
             ReportsFeedbackBanner(
@@ -158,6 +161,28 @@ private fun triggerCsvExport(
     }
 }
 
+private fun triggerPluginExport(
+    viewModel: ReportsViewModel?,
+    plugin: org.edranor.omnix.backoffice.plugins.BackofficePluginDescriptor,
+    filePicker: PlatformFilePicker?,
+    capabilities: ClientCapabilities,
+) {
+    if (viewModel == null) return
+    val ext = plugin.outputExtension?.trimStart('.')?.takeIf { it.isNotBlank() }
+    if (capabilities.supportsDirectFileSave && filePicker != null && ext != null) {
+        val chosenPath = filePicker.pickSaveFile(
+            title = "Export via ${plugin.name}",
+            suggestedFileName = "omnix_report_${plugin.id.replace(':', '_')}.$ext",
+            allowedExtensions = listOf(ext),
+        )
+        if (!chosenPath.isNullOrBlank()) {
+            viewModel.exportViaPlugin(plugin, chosenPath)
+        }
+    } else {
+        viewModel.exportViaPlugin(plugin)
+    }
+}
+
 @Composable
 private fun ReportsCustomDateRangeBar(
     startDate: String,
@@ -197,10 +222,13 @@ private fun ReportsHeaderBar(
     description: String,
     isLoading: Boolean,
     hasRows: Boolean,
+    reportPlugins: List<org.edranor.omnix.backoffice.plugins.BackofficePluginDescriptor>,
     onRefresh: () -> Unit,
     onPrint: () -> Unit,
     onExportCsv: () -> Unit,
+    onExportViaPlugin: (org.edranor.omnix.backoffice.plugins.BackofficePluginDescriptor) -> Unit,
 ) {
+    var pluginsMenuExpanded by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -241,6 +269,33 @@ private fun ReportsHeaderBar(
                 Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Print / View HTML", fontSize = 12.sp)
+            }
+            if (reportPlugins.isNotEmpty()) {
+                Box {
+                    OutlinedButton(
+                        onClick = { pluginsMenuExpanded = true },
+                        enabled = hasRows && !isLoading,
+                    ) {
+                        Icon(Icons.Outlined.Extension, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text("Plugins", fontSize = 12.sp)
+                        Icon(Icons.Outlined.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                    androidx.compose.material3.DropdownMenu(
+                        expanded = pluginsMenuExpanded,
+                        onDismissRequest = { pluginsMenuExpanded = false },
+                    ) {
+                        reportPlugins.forEach { plugin ->
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = { Text(plugin.name, fontSize = 12.sp) },
+                                onClick = {
+                                    pluginsMenuExpanded = false
+                                    onExportViaPlugin(plugin)
+                                },
+                            )
+                        }
+                    }
+                }
             }
             Button(
                 onClick = onExportCsv,

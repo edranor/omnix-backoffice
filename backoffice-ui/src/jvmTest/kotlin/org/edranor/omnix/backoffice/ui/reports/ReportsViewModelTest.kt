@@ -776,4 +776,50 @@ class ReportsViewModelTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun testExportViaPluginSavesHtmlReportWithConfiguredFooterNote() = runTest {
+        val tempDir = java.nio.file.Files.createTempDirectory("omnix-plugin-html-export-").toFile()
+        try {
+            val engine = org.edranor.omnix.backoffice.storefront.domain.LocalBackofficeEngine(
+                repository = repository,
+                warehouseGateway = fakeWarehouse,
+                apiClient = apiClient,
+            )
+            engine.setSetting(
+                org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.DEFAULT_REPORT_EXPORT_DIR,
+                tempDir.absolutePath,
+            )
+            engine.saveBackofficePluginConfig(
+                org.edranor.omnix.backoffice.plugins.BackofficePluginConfigUpdate(
+                    pluginId = org.edranor.omnix.backoffice.plugins.BackofficeBuiltInPluginIds.SALES_LEDGER_HTML,
+                    config = kotlinx.serialization.json.buildJsonObject {
+                        put("showKpiCards", kotlinx.serialization.json.JsonPrimitive(true))
+                        put("accentColor", kotlinx.serialization.json.JsonPrimitive("#041E49"))
+                        put("footerNote", kotlinx.serialization.json.JsonPrimitive("Accountant Copy"))
+                    },
+                ),
+            ).getOrThrow()
+
+            val vm = ReportsViewModel(
+                engine = engine,
+                documentPrinter = null,
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+                referenceDateProvider = { "2026-11-28" },
+            )
+            val htmlPlugin = vm.uiState.value.reportPlugins.first {
+                it.id == org.edranor.omnix.backoffice.plugins.BackofficeBuiltInPluginIds.SALES_LEDGER_HTML
+            }
+            vm.exportViaPlugin(htmlPlugin)
+
+            val expectedFile = java.io.File(tempDir, "omnix_sales_report_collector_sales_profit_2026-11-28.html")
+            assertTrue(expectedFile.exists(), "Expected HTML report file at $expectedFile")
+            val html = expectedFile.readText()
+            assertTrue(html.contains("Accountant Copy"))
+            assertTrue(html.contains("1887 Victoria Crown"))
+            assertFalse(vm.uiState.value.isError)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }

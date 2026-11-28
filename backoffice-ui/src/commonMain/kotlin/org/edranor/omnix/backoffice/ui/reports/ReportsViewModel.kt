@@ -41,8 +41,11 @@ import org.edranor.omnix.backoffice.platform.PlatformDispatchers
 import org.edranor.omnix.backoffice.platform.PlatformFiles
 import org.edranor.omnix.backoffice.platform.PlatformTime
 import org.edranor.omnix.backoffice.plugins.BackofficeBuiltInPluginIds
+import org.edranor.omnix.backoffice.plugins.BackofficePluginDescriptor
 import org.edranor.omnix.backoffice.plugins.BackofficePluginExecutionRequest
 import org.edranor.omnix.backoffice.plugins.BackofficePluginHook
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto
 import org.edranor.omnix.backoffice.util.BackofficeJson
@@ -70,6 +73,7 @@ data class ReportsUiState(
     val availableCurrencies: List<String> = listOf("GBP"),
     val selectedCurrency: String? = null,
     val storeName: String = "Omnix BackOffice",
+    val reportPlugins: List<BackofficePluginDescriptor> = emptyList(),
     val lastExportPath: String? = null,
     val feedbackMessage: String? = null,
     val isError: Boolean = false,
@@ -132,6 +136,13 @@ class ReportsViewModel(
                 val resolvedStoreName = engine.getSetting(BackofficeSettingKeys.PACKING_SLIP_HEADER)?.takeIf { it.isNotBlank() }
                     ?: engine.getSetting(BackofficeSettingKeys.STOREFRONT_NAME)?.takeIf { it.isNotBlank() }
                     ?: "Omnix BackOffice"
+                val reportPlugins = org.edranor.omnix.backoffice.util.runCatchingNonFatal(
+                    "ReportsViewModel",
+                    "Failed to load report exporter plugins",
+                    emptyList(),
+                ) {
+                    engine.getBackofficePlugins().filter { it.isEnabled && it.isReportExporter }
+                }
 
                 _uiState.update { current ->
                     recomputeDerivedState(
@@ -139,6 +150,7 @@ class ReportsViewModel(
                             isLoading = false,
                             allLineItems = lineItems,
                             storeName = resolvedStoreName,
+                            reportPlugins = reportPlugins,
                         ),
                     )
                 }
@@ -780,7 +792,10 @@ class ReportsViewModel(
         return sb.toString()
     }
 
-    private fun buildCsvPluginExecutionRequest(state: ReportsUiState): BackofficePluginExecutionRequest {
+    private fun buildReportPluginExecutionRequest(
+        state: ReportsUiState,
+        pluginId: String,
+    ): BackofficePluginExecutionRequest {
         val columnsJson = JsonArray(state.visibleColumns.map { JsonPrimitive(it.name) })
         val lineItemsJson = buildJsonArray {
             for (item in state.filteredLineItems) {
@@ -810,10 +825,13 @@ class ReportsViewModel(
             }
         }
         return BackofficePluginExecutionRequest(
-            pluginId = BackofficeBuiltInPluginIds.SALES_LEDGER_CSV,
+            pluginId = pluginId,
             hook = BackofficePluginHook.REPORT_EXPORTER,
             parameters = mapOf(
                 "templateSlug" to JsonPrimitive(state.selectedTemplate.name.lowercase()),
+                "templateTitle" to JsonPrimitive(state.selectedTemplate.title),
+                "periodLabel" to JsonPrimitive(state.datePreset.label),
+                "channelFilter" to JsonPrimitive(state.channelFilter),
                 "dateSlug" to JsonPrimitive(referenceDateProvider()),
                 "currency" to JsonPrimitive(state.summary.currency),
                 "columns" to columnsJson,
@@ -834,11 +852,18 @@ class ReportsViewModel(
         return PlatformFiles.resolveChild(userHome, "Documents/Omnix/Reports")
     }
 
+    private fun sanitizeFileName(raw: String?, fallback: String): String =
+        raw?.trim()?.takeIf {
+            it.isNotEmpty() && !it.contains('/') && !it.contains('\\') && !it.contains("..")
+        } ?: fallback
+
     fun exportCsvToFile(targetPath: String? = null) {
         scope.launch {
             try {
                 val state = _uiState.value
-                val pluginResult = engine.executeBackofficePlugin(buildCsvPluginExecutionRequest(state))
+                val pluginResult = engine.executeBackofficePlugin(
+                    buildReportPluginExecutionRequest(state, BackofficeBuiltInPluginIds.SALES_LEDGER_CSV),
+                )
                 val (csv, suggestedName) = pluginResult.fold(
                     onSuccess = { response ->
                         if (!response.success) {
@@ -858,9 +883,7 @@ class ReportsViewModel(
                         }
                     },
                 )
-                val safeSuggestedName = suggestedName.trim().takeIf {
-                    it.isNotEmpty() && !it.contains('/') && !it.contains('\\') && !it.contains("..")
-                } ?: suggestedCsvFileName()
+                val safeSuggestedName = sanitizeFileName(suggestedName, suggestedCsvFileName())
                 val outPath = if (!targetPath.isNullOrBlank()) {
                     targetPath
                 } else {
@@ -884,6 +907,61 @@ class ReportsViewModel(
                 _uiState.update {
                     it.copy(
                         feedbackMessage = "Failed to export CSV: ${e.message}",
+                        isError = true,
+                    )
+                }
+            }
+        }
+    }
+
+    @OptIn(ExperimentalEncodingApi::class)
+    fun exportViaPlugin(plugin: BackofficePluginDescriptor, targetPath: String? = null) {
+        scope.launch {
+            try {
+                val state = _uiState.value
+                val response = engine.executeBackofficePlugin(
+                    buildReportPluginExecutionRequest(state, plugin.id),
+                ).getOrThrow()
+
+                if (!response.success) {
+                    throw IllegalStateException(response.errorMessage ?: "Plugin '${plugin.name}' failed.")
+                }
+
+                val ext = plugin.outputExtension?.takeIf { it.isNotBlank() } ?: ".txt"
+                val fallbackName = "omnix_report_${plugin.id.replace(':', '_')}_${referenceDateProvider()}$ext"
+                val safeName = sanitizeFileName(response.suggestedFileName, fallbackName)
+                val outPath = if (!targetPath.isNullOrBlank()) {
+                    targetPath
+                } else {
+                    val dir = resolveDefaultExportDirectory()
+                    PlatformFiles.mkdirs(dir)
+                    PlatformFiles.resolveChild(dir, safeName)
+                }
+
+                val textContent = response.outputContentText
+                val base64Content = response.outputContentBase64
+                when {
+                    textContent != null -> PlatformFiles.writeText(outPath, textContent)
+                    base64Content != null -> PlatformFiles.writeBytes(outPath, Base64.decode(base64Content))
+                    else -> throw IllegalStateException("Plugin '${plugin.name}' returned no file content.")
+                }
+
+                val absPath = PlatformFiles.absolutePath(outPath)
+                _uiState.update {
+                    it.copy(
+                        lastExportPath = absPath,
+                        feedbackMessage = response.displayMessage?.takeIf { m -> m.isNotBlank() }
+                            ?.let { m -> "$m Saved to $absPath" }
+                            ?: "Exported via ${plugin.name} to $absPath",
+                        isError = false,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        feedbackMessage = "Failed to export via ${plugin.name}: ${e.message}",
                         isError = true,
                     )
                 }
@@ -991,13 +1069,44 @@ class ReportsViewModel(
 
     fun printReportSummary() {
         scope.launch {
-            val html = generatePrintableReportHtml()
-            val ok = documentPrinter?.printOrderSlipHtml(html) ?: false
-            _uiState.update {
-                it.copy(
-                    feedbackMessage = if (ok) "Opened printable sales report in browser/viewer." else "Printable report generated.",
-                    isError = false,
+            try {
+                val state = _uiState.value
+                val pluginResult = engine.executeBackofficePlugin(
+                    buildReportPluginExecutionRequest(state, BackofficeBuiltInPluginIds.SALES_LEDGER_HTML),
                 )
+                val html = pluginResult.fold(
+                    onSuccess = { response ->
+                        if (!response.success) {
+                            throw IllegalStateException(response.errorMessage ?: "HTML report plugin failed.")
+                        }
+                        response.outputContentText ?: generatePrintableReportHtml()
+                    },
+                    onFailure = { err ->
+                        val isLegacyEngine = err is UnsupportedOperationException ||
+                            err.message?.contains("Unknown RPC method", ignoreCase = true) == true
+                        if (isLegacyEngine) {
+                            generatePrintableReportHtml()
+                        } else {
+                            throw err
+                        }
+                    },
+                )
+                val ok = documentPrinter?.printOrderSlipHtml(html) ?: false
+                _uiState.update {
+                    it.copy(
+                        feedbackMessage = if (ok) "Opened printable sales report in browser/viewer." else "Printable report generated.",
+                        isError = false,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        feedbackMessage = "Failed to generate printable report: ${e.message}",
+                        isError = true,
+                    )
+                }
             }
         }
     }

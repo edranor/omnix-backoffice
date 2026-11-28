@@ -361,6 +361,7 @@ class BackofficePluginRegistry(
 
         fun defaultBuiltInPlugins(): List<BuiltInBackofficePlugin> = listOf(
             SalesLedgerCsvReportPlugin(),
+            SalesLedgerHtmlReportPlugin(),
         )
     }
 }
