@@ -47,6 +47,7 @@ object BackofficeSettingKeys {
     const val STOREFRONT_BANNER_HASH = "storefront_banner_hash"
     const val STOREFRONT_CONFIG_JSON = "storefront_config_json"
     const val STOREFRONT_PLUGINS_JSON = "storefront_plugins_json"
+    const val BACKOFFICE_PLUGINS_CONFIG_JSON = "backoffice_plugins_config_json"
     const val STOREFRONT_CONFIG_DIRTY = "storefront_config_dirty"
 
     // Publishing Policies & Listings

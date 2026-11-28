@@ -42,6 +42,11 @@ import org.edranor.omnix.backoffice.storefront.data.toDomain
 import org.edranor.omnix.backoffice.util.BackofficeJson
 import org.edranor.omnix.backoffice.warehouse.OmnixDesktopApiClient
 import org.edranor.omnix.backoffice.warehouse.WarehouseGateway
+import org.edranor.omnix.backoffice.plugins.BackofficePluginConfigUpdate
+import org.edranor.omnix.backoffice.plugins.BackofficePluginDescriptor
+import org.edranor.omnix.backoffice.plugins.BackofficePluginExecutionRequest
+import org.edranor.omnix.backoffice.plugins.BackofficePluginRegistry
+import org.edranor.omnix.backoffice.plugins.BackofficePluginResponse
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 import org.edranor.omnix.backoffice.warehouse.WarehouseValidationFix
 
@@ -75,6 +80,10 @@ class LocalBackofficeEngine(
         }
     }
     private val orderAggregator = UnifiedOrderAggregator(repository)
+    private val pluginRegistry = BackofficePluginRegistry(
+        repository = repository,
+        json = json,
+    )
     private val backupAndVaultDelegate = LocalBackupAndVaultDelegate(
         repository = repository,
         apiClient = apiClient,
@@ -826,4 +835,25 @@ class LocalBackofficeEngine(
             Result.failure(e)
         }
     }
+
+    override suspend fun getBackofficePlugins(): List<BackofficePluginDescriptor> =
+        pluginRegistry.getPlugins()
+
+    override suspend fun saveBackofficePluginConfig(
+        update: BackofficePluginConfigUpdate,
+    ): Result<BackofficePluginDescriptor> =
+        pluginRegistry.savePluginConfig(update)
+
+    override suspend fun registerCustomBackofficePlugin(
+        descriptor: BackofficePluginDescriptor,
+    ): Result<BackofficePluginDescriptor> =
+        pluginRegistry.registerCustomPlugin(descriptor)
+
+    override suspend fun removeCustomBackofficePlugin(pluginId: String): Result<Unit> =
+        pluginRegistry.removeCustomPlugin(pluginId)
+
+    override suspend fun executeBackofficePlugin(
+        request: BackofficePluginExecutionRequest,
+    ): Result<BackofficePluginResponse> =
+        pluginRegistry.executePlugin(request)
 }

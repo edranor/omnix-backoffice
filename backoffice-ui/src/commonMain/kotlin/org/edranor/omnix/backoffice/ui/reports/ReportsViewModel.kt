@@ -30,11 +30,19 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.edranor.omnix.backoffice.platform.BackofficeCloseable
 import org.edranor.omnix.backoffice.platform.DocumentPrinter
 import org.edranor.omnix.backoffice.platform.PlatformDispatchers
 import org.edranor.omnix.backoffice.platform.PlatformFiles
 import org.edranor.omnix.backoffice.platform.PlatformTime
+import org.edranor.omnix.backoffice.plugins.BackofficeBuiltInPluginIds
+import org.edranor.omnix.backoffice.plugins.BackofficePluginExecutionRequest
+import org.edranor.omnix.backoffice.plugins.BackofficePluginHook
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.StorefrontOrderDto
 import org.edranor.omnix.backoffice.util.BackofficeJson
@@ -772,19 +780,82 @@ class ReportsViewModel(
         return sb.toString()
     }
 
+    private fun buildCsvPluginExecutionRequest(state: ReportsUiState): BackofficePluginExecutionRequest {
+        val columnsJson = JsonArray(state.visibleColumns.map { JsonPrimitive(it.name) })
+        val lineItemsJson = buildJsonArray {
+            for (item in state.filteredLineItems) {
+                add(
+                    buildJsonObject {
+                        put("date", item.date)
+                        put("orderNumber", item.orderNumber)
+                        put("customerName", item.customerName)
+                        put("channel", item.channel)
+                        put("categoryName", item.categoryName)
+                        put("countryName", item.countryName)
+                        put("sku", item.sku)
+                        put("itemTitle", item.itemTitle)
+                        put("salePrice", item.salePrice)
+                        if (item.purchaseCost != null) {
+                            put("purchaseCost", item.purchaseCost)
+                        }
+                        put("grossProfit", item.grossProfit)
+                        put("marginPercent", item.marginPercent)
+                        put("allocatedPostage", item.allocatedPostage)
+                        put("allocatedTax", item.allocatedTax)
+                        put("marginSchemeVat", item.marginSchemeVat)
+                        put("totalCollected", item.totalCollected)
+                        put("currency", item.currency)
+                    },
+                )
+            }
+        }
+        return BackofficePluginExecutionRequest(
+            pluginId = BackofficeBuiltInPluginIds.SALES_LEDGER_CSV,
+            hook = BackofficePluginHook.REPORT_EXPORTER,
+            parameters = mapOf(
+                "templateSlug" to JsonPrimitive(state.selectedTemplate.name.lowercase()),
+                "dateSlug" to JsonPrimitive(referenceDateProvider()),
+                "currency" to JsonPrimitive(state.summary.currency),
+                "columns" to columnsJson,
+                "lineItems" to lineItemsJson,
+            ),
+        )
+    }
+
     fun exportCsvToFile(targetPath: String? = null) {
         scope.launch {
             try {
-                val csv = generateCsvContent()
+                val state = _uiState.value
+                val pluginResult = engine.executeBackofficePlugin(buildCsvPluginExecutionRequest(state))
+                val (csv, suggestedName) = pluginResult.fold(
+                    onSuccess = { response ->
+                        if (!response.success) {
+                            throw IllegalStateException(response.errorMessage ?: "CSV export plugin failed.")
+                        }
+                        val content = response.outputContentText
+                            ?: throw IllegalStateException("CSV export plugin returned no content.")
+                        content to (response.suggestedFileName ?: suggestedCsvFileName())
+                    },
+                    onFailure = { err ->
+                        val isLegacyEngine = err is UnsupportedOperationException ||
+                            err.message?.contains("Unknown RPC method", ignoreCase = true) == true
+                        if (isLegacyEngine) {
+                            generateCsvContent() to suggestedCsvFileName()
+                        } else {
+                            throw err
+                        }
+                    },
+                )
+                val safeSuggestedName = suggestedName.trim().takeIf {
+                    it.isNotEmpty() && !it.contains('/') && !it.contains('\\') && !it.contains("..")
+                } ?: suggestedCsvFileName()
                 val outPath = if (!targetPath.isNullOrBlank()) {
                     targetPath
                 } else {
                     val userHome = PlatformFiles.userHomePath().ifBlank { "." }
                     val dir = PlatformFiles.resolveChild(userHome, "Documents/Omnix/Reports")
                     PlatformFiles.mkdirs(dir)
-                    val tplSlug = _uiState.value.selectedTemplate.name.lowercase()
-                    val dateSlug = referenceDateProvider()
-                    PlatformFiles.resolveChild(dir, "omnix_sales_report_${tplSlug}_$dateSlug.csv")
+                    PlatformFiles.resolveChild(dir, safeSuggestedName)
                 }
                 PlatformFiles.writeText(outPath, csv)
                 val absPath = PlatformFiles.absolutePath(outPath)
@@ -792,7 +863,7 @@ class ReportsViewModel(
                 _uiState.update {
                     it.copy(
                         lastExportPath = absPath,
-                        feedbackMessage = "Exported ${_uiState.value.filteredLineItems.size} rows to $absPath",
+                        feedbackMessage = "Exported ${state.filteredLineItems.size} rows to $absPath",
                         isError = false,
                     )
                 }

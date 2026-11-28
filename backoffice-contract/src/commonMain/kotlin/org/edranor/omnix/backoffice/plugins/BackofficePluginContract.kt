@@ -32,6 +32,10 @@ object BackofficePluginProtocol {
     const val CURRENT_VERSION: Int = 1
 }
 
+object BackofficeBuiltInPluginIds {
+    const val SALES_LEDGER_CSV: String = "report:sales-ledger-csv"
+}
+
 object BackofficePluginActions {
     const val WRITE_FILE: String = "WRITE_FILE"
     const val DISPLAY_TABLE: String = "DISPLAY_TABLE"

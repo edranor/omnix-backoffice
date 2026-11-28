@@ -1355,16 +1355,53 @@ class RemoteBackofficeEngineIntegrationTest {
             startStatePolling = false,
         )
         try {
-            assertEquals(emptyList(), remoteEngine.getBackofficePlugins())
-
-            val saveRes = remoteEngine.saveBackofficePluginConfig(
-                org.edranor.omnix.backoffice.plugins.BackofficePluginConfigUpdate(
-                    pluginId = "report:test",
-                    isEnabled = true,
-                ),
+            val plugins = remoteEngine.getBackofficePlugins()
+            assertEquals(1, plugins.size)
+            assertEquals(
+                org.edranor.omnix.backoffice.plugins.BackofficeBuiltInPluginIds.SALES_LEDGER_CSV,
+                plugins.first().id,
             )
-            assertTrue(saveRes.isFailure)
-            assertTrue(saveRes.exceptionOrNull()?.message?.contains("not configured") == true)
+
+            val saved = remoteEngine.saveBackofficePluginConfig(
+                org.edranor.omnix.backoffice.plugins.BackofficePluginConfigUpdate(
+                    pluginId = org.edranor.omnix.backoffice.plugins.BackofficeBuiltInPluginIds.SALES_LEDGER_CSV,
+                    isEnabled = true,
+                    config = kotlinx.serialization.json.buildJsonObject {
+                        put("delimiter", kotlinx.serialization.json.JsonPrimitive(";"))
+                        put("includeBom", kotlinx.serialization.json.JsonPrimitive(true))
+                    },
+                ),
+            ).getOrThrow()
+            assertTrue(saved.isEnabled)
+
+            val execRes = remoteEngine.executeBackofficePlugin(
+                org.edranor.omnix.backoffice.plugins.BackofficePluginExecutionRequest(
+                    pluginId = org.edranor.omnix.backoffice.plugins.BackofficeBuiltInPluginIds.SALES_LEDGER_CSV,
+                    hook = org.edranor.omnix.backoffice.plugins.BackofficePluginHook.REPORT_EXPORTER,
+                    parameters = mapOf(
+                        "templateSlug" to kotlinx.serialization.json.JsonPrimitive("collector_sales_profit"),
+                        "dateSlug" to kotlinx.serialization.json.JsonPrimitive("2026-11-28"),
+                        "columns" to kotlinx.serialization.json.JsonArray(
+                            listOf(
+                                kotlinx.serialization.json.JsonPrimitive("SKU"),
+                                kotlinx.serialization.json.JsonPrimitive("SALE_PRICE"),
+                            ),
+                        ),
+                        "lineItems" to kotlinx.serialization.json.buildJsonArray {
+                            add(
+                                kotlinx.serialization.json.buildJsonObject {
+                                    put("sku", kotlinx.serialization.json.JsonPrimitive("COIN-10001"))
+                                    put("salePrice", kotlinx.serialization.json.JsonPrimitive(42.5))
+                                },
+                            )
+                        },
+                    ),
+                ),
+            ).getOrThrow()
+            assertTrue(execRes.success)
+            assertEquals("omnix_sales_report_collector_sales_profit_2026-11-28.csv", execRes.suggestedFileName)
+            assertTrue(execRes.outputContentText?.startsWith("\uFEFFSKU;Sale Price") == true)
+            assertTrue(execRes.outputContentText?.contains("COIN-10001;42.50") == true)
 
             val regRes = remoteEngine.registerCustomBackofficePlugin(
                 org.edranor.omnix.backoffice.plugins.BackofficePluginDescriptor(
@@ -1373,20 +1410,11 @@ class RemoteBackofficeEngineIntegrationTest {
                 ),
             )
             assertTrue(regRes.isFailure)
-            assertTrue(regRes.exceptionOrNull()?.message?.contains("not configured") == true)
+            assertTrue(regRes.exceptionOrNull()?.message?.contains("not enabled yet") == true)
 
             val delRes = remoteEngine.removeCustomBackofficePlugin("report:custom")
             assertTrue(delRes.isFailure)
-            assertTrue(delRes.exceptionOrNull()?.message?.contains("not configured") == true)
-
-            val execRes = remoteEngine.executeBackofficePlugin(
-                org.edranor.omnix.backoffice.plugins.BackofficePluginExecutionRequest(
-                    pluginId = "report:custom",
-                    hook = org.edranor.omnix.backoffice.plugins.BackofficePluginHook.REPORT_EXPORTER,
-                ),
-            )
-            assertTrue(execRes.isFailure)
-            assertTrue(execRes.exceptionOrNull()?.message?.contains("not configured") == true)
+            assertTrue(delRes.exceptionOrNull()?.message?.contains("not enabled yet") == true)
         } finally {
             remoteEngine.close()
             host.close()

@@ -710,4 +710,42 @@ class ReportsViewModelTest {
             ReportCountryResolver.resolve(null, null, null, null, null, "BRITISH INDIA 1918 ONE RUPEE", emptyList()),
         )
     }
+
+    @Test
+    fun testExportCsvToFileUsesBuiltInCsvPluginConfig() = runTest {
+        val engine = org.edranor.omnix.backoffice.storefront.domain.LocalBackofficeEngine(
+            repository = repository,
+            warehouseGateway = fakeWarehouse,
+            apiClient = apiClient,
+        )
+        engine.saveBackofficePluginConfig(
+            org.edranor.omnix.backoffice.plugins.BackofficePluginConfigUpdate(
+                pluginId = org.edranor.omnix.backoffice.plugins.BackofficeBuiltInPluginIds.SALES_LEDGER_CSV,
+                isEnabled = true,
+                config = kotlinx.serialization.json.buildJsonObject {
+                    put("delimiter", kotlinx.serialization.json.JsonPrimitive(";"))
+                    put("includeBom", kotlinx.serialization.json.JsonPrimitive(true))
+                },
+            ),
+        ).getOrThrow()
+
+        val vm = ReportsViewModel(
+            engine = engine,
+            documentPrinter = null,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            referenceDateProvider = { "2026-11-28" },
+        )
+
+        val tempFile = java.io.File.createTempFile("omnix-plugin-csv-export-", ".csv")
+        try {
+            vm.exportCsvToFile(tempFile.absolutePath)
+            val content = tempFile.readText()
+            assertTrue(content.startsWith("\uFEFFDate;Order #;"), "Expected BOM + semicolon header, got: ${content.take(40)}")
+            assertTrue(content.contains("COIN-001;1887 Victoria Crown;120.00;80.00;40.00"))
+            assertFalse(vm.uiState.value.isError)
+            assertEquals(tempFile.absolutePath, vm.uiState.value.lastExportPath)
+        } finally {
+            tempFile.delete()
+        }
+    }
 }

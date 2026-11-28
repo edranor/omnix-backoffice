@@ -1,7 +1,7 @@
 # Omnix BackOffice Plugin Contract
 
-> **Status:** Contract specification & `:backoffice-contract` / RPC wiring implemented.  
-> **Scope of this stage:** Defines the canonical KMP models, `BackofficePluginPort`, JSON-RPC wire methods, and `LOCAL_PLUGIN` stdin/stdout protocol. Existing built-in reports, fulfillment exporters, and Storefront plugin UI have **not** been migrated yet.
+> **Status:** Contract specification, RPC wiring, `BackofficePluginRegistry`, and first `BUILT_IN` plugin (`report:sales-ledger-csv`) implemented.  
+> **Scope of this stage:** `ReportsViewModel.exportCsvToFile` now executes through `BackofficeEngine.executeBackofficePlugin("report:sales-ledger-csv")`. External `LOCAL_PLUGIN` subprocess execution, additional built-in exporters, and schema-driven Settings UI remain in subsequent stages.
 
 ---
 
