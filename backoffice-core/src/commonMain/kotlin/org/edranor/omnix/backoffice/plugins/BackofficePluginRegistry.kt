@@ -21,7 +21,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -37,46 +39,65 @@ internal data class PersistedBackofficePluginState(
 )
 
 /**
- * In-process registry and executor for BackOffice plugins (starting with `BUILT_IN` plugins).
- * Persists enablement and validated JSON config in `backoffice_settings`.
+ * Registry and executor for `BUILT_IN` and bundled `LOCAL_PLUGIN` BackOffice plugins.
+ * Persists enablement and validated JSON config in `backoffice_settings`, and enforces
+ * capability-based payload filtering before invoking external scripts.
  */
 class BackofficePluginRegistry(
     private val repository: BackofficeRepository,
     builtInPlugins: List<BuiltInBackofficePlugin> = defaultBuiltInPlugins(),
+    private val localPluginRuntime: LocalPluginExecutionRuntime? = null,
     private val json: Json = BackofficeJson.Default,
 ) {
     private val builtInsById: Map<String, BuiltInBackofficePlugin> =
         builtInPlugins.associateBy { it.descriptor.id }
 
+    private val bundledLocalsById: Map<String, BackofficePluginDescriptor> by lazy {
+        localPluginRuntime?.loadBundledDescriptors()
+            ?.filter { it.runtime == BackofficePluginRuntime.LOCAL_PLUGIN && it.id !in builtInsById }
+            ?.associateBy { it.id }
+            ?: emptyMap()
+    }
+
     fun getPlugins(): List<BackofficePluginDescriptor> {
         val overrides = loadOverrides()
-        return builtInsById.values.map { plugin ->
-            mergeDescriptor(plugin, overrides[plugin.descriptor.id])
+        val builtIns = builtInsById.values.map { plugin ->
+            mergeBuiltInDescriptor(plugin, overrides[plugin.descriptor.id])
         }
+        val bundledLocals = bundledLocalsById.values.map { descriptor ->
+            mergeLocalDescriptor(descriptor, overrides[descriptor.id])
+        }
+        return builtIns + bundledLocals
     }
 
     fun savePluginConfig(update: BackofficePluginConfigUpdate): Result<BackofficePluginDescriptor> {
-        val plugin = builtInsById[update.pluginId]
-            ?: return Result.failure(IllegalArgumentException("Plugin '${update.pluginId}' is not registered."))
-
         val overrides = loadOverrides().toMutableMap()
         val existing = overrides[update.pluginId]
-
         val rawConfig = update.config
-        val nextConfig = if (rawConfig != null) {
-            plugin.validateConfig(rawConfig).getOrElse { return Result.failure(it) }
-        } else {
-            existing?.config ?: plugin.descriptor.config
-        }
-        val nextEnabled = update.isEnabled ?: existing?.isEnabled ?: plugin.descriptor.isEnabled
 
-        val nextState = PersistedBackofficePluginState(
-            isEnabled = nextEnabled,
-            config = nextConfig,
-        )
+        val builtIn = builtInsById[update.pluginId]
+        if (builtIn != null) {
+            val nextConfig = if (rawConfig != null) {
+                builtIn.validateConfig(rawConfig).getOrElse { return Result.failure(it) }
+            } else {
+                existing?.config ?: builtIn.descriptor.config
+            }
+            val nextEnabled = update.isEnabled ?: existing?.isEnabled ?: builtIn.descriptor.isEnabled
+            val nextState = PersistedBackofficePluginState(isEnabled = nextEnabled, config = nextConfig)
+            overrides[update.pluginId] = nextState
+            saveOverrides(overrides)
+            return Result.success(mergeBuiltInDescriptor(builtIn, nextState))
+        }
+
+        val bundledLocal = bundledLocalsById[update.pluginId]
+            ?: return Result.failure(IllegalArgumentException("Plugin '${update.pluginId}' is not registered."))
+
+        val nextConfig = rawConfig ?: existing?.config ?: bundledLocal.config
+        val nextEnabled = update.isEnabled ?: existing?.isEnabled ?: bundledLocal.isEnabled
+        val nextState = PersistedBackofficePluginState(isEnabled = nextEnabled, config = nextConfig)
         overrides[update.pluginId] = nextState
         saveOverrides(overrides)
-        return Result.success(mergeDescriptor(plugin, nextState))
+        return Result.success(mergeLocalDescriptor(bundledLocal, nextState))
     }
 
     fun registerCustomPlugin(descriptor: BackofficePluginDescriptor): Result<BackofficePluginDescriptor> =
@@ -86,10 +107,16 @@ class BackofficePluginRegistry(
         Result.failure(UnsupportedOperationException("Custom LOCAL_PLUGIN removal is not enabled yet."))
 
     suspend fun executePlugin(request: BackofficePluginExecutionRequest): Result<BackofficePluginResponse> {
-        val plugin = builtInsById[request.pluginId]
-            ?: return Result.failure(IllegalArgumentException("Plugin '${request.pluginId}' is not registered."))
+        val overrides = loadOverrides()
+        val builtIn = builtInsById[request.pluginId]
+        val bundledLocal = if (builtIn == null) bundledLocalsById[request.pluginId] else null
 
-        val descriptor = mergeDescriptor(plugin, loadOverrides()[request.pluginId])
+        val descriptor = when {
+            builtIn != null -> mergeBuiltInDescriptor(builtIn, overrides[request.pluginId])
+            bundledLocal != null -> mergeLocalDescriptor(bundledLocal, overrides[request.pluginId])
+            else -> return Result.failure(IllegalArgumentException("Plugin '${request.pluginId}' is not registered."))
+        }
+
         if (!descriptor.isEnabled) {
             return Result.failure(IllegalStateException("Plugin '${descriptor.name}' is currently disabled."))
         }
@@ -107,10 +134,11 @@ class BackofficePluginRegistry(
         val currency = request.parameters["currency"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
             ?: "GBP"
 
-        val payload = buildJsonObject {
+        val rawPayload = buildJsonObject {
             request.parameters["columns"]?.let { put("columns", it) }
             request.parameters["lineItems"]?.let { put("lineItems", it) }
         }
+        val filteredPayload = filterPayloadByCapabilities(rawPayload, descriptor.capabilities)
 
         val pluginRequest = BackofficePluginRequest(
             protocolVersion = BackofficePluginProtocol.CURRENT_VERSION,
@@ -121,13 +149,58 @@ class BackofficePluginRegistry(
             storeName = storeName,
             currency = currency,
             outputPath = request.outputPath,
-            payload = payload,
+            payload = filteredPayload,
         )
 
-        return Result.success(plugin.execute(pluginRequest))
+        val rawResult = if (builtIn != null) {
+            Result.success(builtIn.execute(pluginRequest))
+        } else {
+            val runtime = localPluginRuntime
+                ?: return Result.failure(
+                    UnsupportedOperationException("Local plugin execution runtime is not configured on this host."),
+                )
+            runtime.executeLocalPlugin(descriptor, pluginRequest)
+        }
+
+        return rawResult.map { response ->
+            if (PluginCapability.WRITE_ORDER_METADATA !in descriptor.capabilities) {
+                response.copy(trackingUpdates = null, orderNotes = null)
+            } else {
+                response
+            }
+        }
     }
 
-    private fun mergeDescriptor(
+    internal fun filterPayloadByCapabilities(
+        payload: JsonObject,
+        capabilities: Set<PluginCapability>,
+    ): JsonObject = buildJsonObject {
+        payload["columns"]?.let { put("columns", it) }
+        val items = payload["lineItems"] as? JsonArray
+        if (items != null && PluginCapability.READ_SALES_LEDGER in capabilities) {
+            val allowCost = PluginCapability.READ_COST_BASIS in capabilities
+            val allowPii = PluginCapability.READ_CUSTOMER_PII in capabilities
+            put(
+                "lineItems",
+                buildJsonArray {
+                    for (el in items) {
+                        val obj = el as? JsonObject ?: continue
+                        add(
+                            buildJsonObject {
+                                for ((k, v) in obj) {
+                                    if (!allowCost && k in COST_BASIS_FIELDS) continue
+                                    if (!allowPii && k in CUSTOMER_PII_FIELDS) continue
+                                    put(k, v)
+                                }
+                            },
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    private fun mergeBuiltInDescriptor(
         plugin: BuiltInBackofficePlugin,
         override: PersistedBackofficePluginState?,
     ): BackofficePluginDescriptor {
@@ -139,6 +212,17 @@ class BackofficePluginRegistry(
         return base.copy(
             isEnabled = override.isEnabled ?: base.isEnabled,
             config = normalizedConfig,
+        )
+    }
+
+    private fun mergeLocalDescriptor(
+        base: BackofficePluginDescriptor,
+        override: PersistedBackofficePluginState?,
+    ): BackofficePluginDescriptor {
+        if (override == null) return base
+        return base.copy(
+            isEnabled = override.isEnabled ?: base.isEnabled,
+            config = override.config ?: base.config,
         )
     }
 
@@ -163,6 +247,22 @@ class BackofficePluginRegistry(
         private val OVERRIDES_SERIALIZER = MapSerializer(
             String.serializer(),
             PersistedBackofficePluginState.serializer(),
+        )
+
+        private val COST_BASIS_FIELDS = setOf(
+            "purchaseCost",
+            "grossProfit",
+            "marginPercent",
+            "marginSchemeVat",
+        )
+
+        private val CUSTOMER_PII_FIELDS = setOf(
+            "customerName",
+            "customerEmail",
+            "shippingAddress",
+            "buyerName",
+            "buyerEmail",
+            "buyerPostalAddress",
         )
 
         fun defaultBuiltInPlugins(): List<BuiltInBackofficePlugin> = listOf(

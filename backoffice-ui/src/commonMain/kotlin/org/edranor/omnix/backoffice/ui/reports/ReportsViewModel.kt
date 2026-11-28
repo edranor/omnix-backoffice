@@ -822,6 +822,18 @@ class ReportsViewModel(
         )
     }
 
+    private suspend fun resolveDefaultExportDirectory(): String {
+        val configured = engine.getSetting(BackofficeSettingKeys.DEFAULT_REPORT_EXPORT_DIR)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { org.edranor.omnix.backoffice.storefront.domain.expandUserHomePath(it) }
+        if (!configured.isNullOrBlank()) {
+            return configured
+        }
+        val userHome = PlatformFiles.userHomePath().ifBlank { "." }
+        return PlatformFiles.resolveChild(userHome, "Documents/Omnix/Reports")
+    }
+
     fun exportCsvToFile(targetPath: String? = null) {
         scope.launch {
             try {
@@ -852,8 +864,7 @@ class ReportsViewModel(
                 val outPath = if (!targetPath.isNullOrBlank()) {
                     targetPath
                 } else {
-                    val userHome = PlatformFiles.userHomePath().ifBlank { "." }
-                    val dir = PlatformFiles.resolveChild(userHome, "Documents/Omnix/Reports")
+                    val dir = resolveDefaultExportDirectory()
                     PlatformFiles.mkdirs(dir)
                     PlatformFiles.resolveChild(dir, safeSuggestedName)
                 }

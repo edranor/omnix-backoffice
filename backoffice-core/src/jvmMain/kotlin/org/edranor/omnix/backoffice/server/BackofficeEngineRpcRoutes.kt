@@ -557,8 +557,12 @@ private suspend fun dispatchPluginRpc(
         engine.removeCustomBackofficePlugin(p.reqStr("pluginId")).getOrThrow()
         JsonPrimitive(true)
     }
-    "executeBackofficePlugin" -> json.encodeToJsonElement(
-        engine.executeBackofficePlugin(p.reqObj(json, "request")).getOrThrow(),
-    )
+    "executeBackofficePlugin" -> {
+        val rawReq: org.edranor.omnix.backoffice.plugins.BackofficePluginExecutionRequest = p.reqObj(json, "request")
+        // Remote thin clients must not direct daemon-side plugins to arbitrary host filesystem paths.
+        json.encodeToJsonElement(
+            engine.executeBackofficePlugin(rawReq.copy(outputPath = null)).getOrThrow(),
+        )
+    }
     else -> UnhandledRpc
 }

@@ -1356,11 +1356,10 @@ class RemoteBackofficeEngineIntegrationTest {
         )
         try {
             val plugins = remoteEngine.getBackofficePlugins()
-            assertEquals(1, plugins.size)
-            assertEquals(
-                org.edranor.omnix.backoffice.plugins.BackofficeBuiltInPluginIds.SALES_LEDGER_CSV,
-                plugins.first().id,
-            )
+            assertEquals(2, plugins.size)
+            val ids = plugins.map { it.id }.toSet()
+            assertTrue(org.edranor.omnix.backoffice.plugins.BackofficeBuiltInPluginIds.SALES_LEDGER_CSV in ids)
+            assertTrue("report:sample-margin-vat-py" in ids)
 
             val saved = remoteEngine.saveBackofficePluginConfig(
                 org.edranor.omnix.backoffice.plugins.BackofficePluginConfigUpdate(
@@ -1402,6 +1401,42 @@ class RemoteBackofficeEngineIntegrationTest {
             assertEquals("omnix_sales_report_collector_sales_profit_2026-11-28.csv", execRes.suggestedFileName)
             assertTrue(execRes.outputContentText?.startsWith("\uFEFFSKU;Sale Price") == true)
             assertTrue(execRes.outputContentText?.contains("COIN-10001;42.50") == true)
+
+            // Enable and execute bundled Python LOCAL_PLUGIN over live HTTP RPC
+            remoteEngine.saveBackofficePluginConfig(
+                org.edranor.omnix.backoffice.plugins.BackofficePluginConfigUpdate(
+                    pluginId = "report:sample-margin-vat-py",
+                    isEnabled = true,
+                    config = kotlinx.serialization.json.buildJsonObject {
+                        put("vatRatePercent", kotlinx.serialization.json.JsonPrimitive(20.0))
+                    },
+                ),
+            ).getOrThrow()
+            val pyExecRes = remoteEngine.executeBackofficePlugin(
+                org.edranor.omnix.backoffice.plugins.BackofficePluginExecutionRequest(
+                    pluginId = "report:sample-margin-vat-py",
+                    hook = org.edranor.omnix.backoffice.plugins.BackofficePluginHook.REPORT_EXPORTER,
+                    parameters = mapOf(
+                        "currency" to kotlinx.serialization.json.JsonPrimitive("GBP"),
+                        "dateSlug" to kotlinx.serialization.json.JsonPrimitive("2026-11-28"),
+                        "lineItems" to kotlinx.serialization.json.buildJsonArray {
+                            add(
+                                kotlinx.serialization.json.buildJsonObject {
+                                    put("date", kotlinx.serialization.json.JsonPrimitive("2026-11-25"))
+                                    put("orderNumber", kotlinx.serialization.json.JsonPrimitive("ORD-77"))
+                                    put("sku", kotlinx.serialization.json.JsonPrimitive("COIN-77"))
+                                    put("itemTitle", kotlinx.serialization.json.JsonPrimitive("1902 Sovereign"))
+                                    put("purchaseCost", kotlinx.serialization.json.JsonPrimitive(200.0))
+                                    put("salePrice", kotlinx.serialization.json.JsonPrimitive(320.0))
+                                },
+                            )
+                        },
+                    ),
+                ),
+            ).getOrThrow()
+            assertTrue(pyExecRes.success)
+            assertEquals("omnix_margin_vat_gbp_2026-11-28.csv", pyExecRes.suggestedFileName)
+            assertTrue(pyExecRes.outputContentText?.contains("200.00,320.00,120.00,20.00") == true)
 
             val regRes = remoteEngine.registerCustomBackofficePlugin(
                 org.edranor.omnix.backoffice.plugins.BackofficePluginDescriptor(

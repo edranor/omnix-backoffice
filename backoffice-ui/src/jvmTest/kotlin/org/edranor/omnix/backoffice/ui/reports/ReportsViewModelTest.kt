@@ -748,4 +748,32 @@ class ReportsViewModelTest {
             tempFile.delete()
         }
     }
+
+    @Test
+    fun testExportCsvToFileUsesConfiguredDefaultExportDirWhenTargetPathOmitted() = runTest {
+        val tempDir = java.nio.file.Files.createTempDirectory("omnix-default-export-dir-").toFile()
+        try {
+            repository.setSetting(
+                org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.DEFAULT_REPORT_EXPORT_DIR,
+                tempDir.absolutePath,
+            )
+            val vm = ReportsViewModel(
+                repository = repository,
+                warehouseGateway = fakeWarehouse,
+                apiClient = apiClient,
+                documentPrinter = null,
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+                referenceDateProvider = { "2026-11-28" },
+            )
+
+            vm.exportCsvToFile(targetPath = null)
+
+            val expectedFile = java.io.File(tempDir, "omnix_sales_report_collector_sales_profit_2026-11-28.csv")
+            assertTrue(expectedFile.exists(), "Expected export file in configured default export dir: $expectedFile")
+            assertEquals(expectedFile.absolutePath, vm.uiState.value.lastExportPath)
+            assertFalse(vm.uiState.value.isError)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }

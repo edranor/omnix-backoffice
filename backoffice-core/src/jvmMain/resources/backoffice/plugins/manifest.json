@@ -1,0 +1,36 @@
+[
+  {
+    "id": "report:sample-margin-vat-py",
+    "name": "Sample Margin VAT Exporter (Python)",
+    "description": "Bundled sample Python report plugin demonstrating JSON stdin/stdout IPC, configurable VAT rate, and capability-filtered sales ledger export.",
+    "version": "1.0.0",
+    "runtime": "LOCAL_PLUGIN",
+    "hook": "REPORT_EXPORTER",
+    "capabilities": [
+      "READ_SALES_LEDGER",
+      "READ_COST_BASIS"
+    ],
+    "isEnabled": false,
+    "isBundled": true,
+    "executable": "python3",
+    "arguments": "{plugin_dir}/sample_margin_vat_report.py",
+    "outputExtension": ".csv",
+    "outputMimeType": "text/csv",
+    "files": [
+      "sample_margin_vat_report.py"
+    ],
+    "configSchema": [
+      {
+        "key": "vatRatePercent",
+        "label": "VAT Rate (%)",
+        "type": "number",
+        "description": "Percentage rate used to calculate inclusive Margin Scheme VAT on positive item profit.",
+        "required": true,
+        "defaultValue": 20.0
+      }
+    ],
+    "config": {
+      "vatRatePercent": 20.0
+    }
+  }
+]

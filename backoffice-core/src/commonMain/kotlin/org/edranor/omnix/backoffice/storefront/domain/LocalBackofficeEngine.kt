@@ -47,6 +47,7 @@ import org.edranor.omnix.backoffice.plugins.BackofficePluginDescriptor
 import org.edranor.omnix.backoffice.plugins.BackofficePluginExecutionRequest
 import org.edranor.omnix.backoffice.plugins.BackofficePluginRegistry
 import org.edranor.omnix.backoffice.plugins.BackofficePluginResponse
+import org.edranor.omnix.backoffice.plugins.LocalPluginExecutionRuntime
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 import org.edranor.omnix.backoffice.warehouse.WarehouseValidationFix
 
@@ -63,6 +64,7 @@ class LocalBackofficeEngine(
     private val json: Json = BackofficeJson.Default,
     private val omnixDesktopApiClient: OmnixDesktopApiClient = OmnixDesktopApiClient(),
     private val documentPrinter: DocumentPrinter? = null,
+    private val localPluginRuntime: LocalPluginExecutionRuntime? = null,
 ) : BackofficeEngine, BackofficeCloseable {
 
     override fun close() {
@@ -82,6 +84,7 @@ class LocalBackofficeEngine(
     private val orderAggregator = UnifiedOrderAggregator(repository)
     private val pluginRegistry = BackofficePluginRegistry(
         repository = repository,
+        localPluginRuntime = localPluginRuntime,
         json = json,
     )
     private val backupAndVaultDelegate = LocalBackupAndVaultDelegate(

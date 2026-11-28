@@ -158,6 +158,9 @@ class BackofficeServiceHost private constructor(
             orchestrator.onNotification = { notif ->
                 notificationDispatcher.dispatch(notif)
             }
+            val localPluginRuntime = org.edranor.omnix.backoffice.plugins.JvmLocalBackofficePluginRuntime(
+                pluginsDir = java.io.File(config.dbFile.parentFile ?: java.io.File("."), "plugins"),
+            )
             val engine = LocalBackofficeEngine(
                 repository = repository,
                 warehouseGateway = warehouseGateway,
@@ -165,6 +168,7 @@ class BackofficeServiceHost private constructor(
                 orchestrator = orchestrator,
                 backupController = backupManager,
                 documentPrinter = documentPrinter,
+                localPluginRuntime = localPluginRuntime,
             )
 
             val localServer = BackofficeLocalApiServer(

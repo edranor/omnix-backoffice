@@ -1,7 +1,7 @@
 # Omnix BackOffice Plugin Contract
 
-> **Status:** Contract specification, RPC wiring, `BackofficePluginRegistry`, and first `BUILT_IN` plugin (`report:sales-ledger-csv`) implemented.  
-> **Scope of this stage:** `ReportsViewModel.exportCsvToFile` now executes through `BackofficeEngine.executeBackofficePlugin("report:sales-ledger-csv")`. External `LOCAL_PLUGIN` subprocess execution, additional built-in exporters, and schema-driven Settings UI remain in subsequent stages.
+> **Status:** Contract specification, RPC wiring, `BackofficePluginRegistry`, first `BUILT_IN` plugin (`report:sales-ledger-csv`), and `JvmLocalBackofficePluginRuntime` with bundled sample Python plugin (`report:sample-margin-vat-py`) implemented and verified end-to-end.  
+> **Scope of this stage:** `ReportsViewModel.exportCsvToFile` runs through `report:sales-ledger-csv`, and `report:sample-margin-vat-py` verifies opt-in `LOCAL_PLUGIN` extraction, capability-filtered JSON stdin/stdout IPC, and live HTTP RPC execution. User-defined custom plugin registration and schema-driven Settings UI remain in Stage 3.
 
 ---
 
@@ -170,7 +170,7 @@ Supported standard `action` values (`BackofficePluginActions`):
 - `UPDATE_ORDER_METADATA` — Plugin returned `trackingUpdates` and/or `orderNotes` (applied only when `WRITE_ORDER_METADATA` is granted).
 - `NOOP` — Lifecycle hook completed without client-visible output.
 
-> **Remote Daemon Path Safety:** When `executeBackofficePlugin` is invoked over `/api/v1/engine/rpc` from a remote thin client, the daemon must ignore or reject arbitrary client-supplied `outputPath` values (or strictly confine writes to a managed server export directory) to prevent host path traversal. Interactive exporter plugins should prefer returning `outputContentText` or `outputContentBase64` so the client saves the file locally.
+> **Remote Daemon Path Safety:** When `executeBackofficePlugin` is invoked over `/api/v1/engine/rpc` from a remote thin client, the daemon strips any client-supplied `outputPath` (`outputPath = null`) to prevent host path traversal. Interactive exporter plugins should return `outputContentText` or `outputContentBase64` + `suggestedFileName`, which the client writes to its configured `default_report_export_dir` (defaulting to `~/Documents/Omnix/Reports`) or a user-selected Save-As target.
 
 ### 4.3 Environment Variables & Argument Placeholders
 
