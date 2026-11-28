@@ -223,7 +223,7 @@ class DocumentPrintRouterTest {
         override suspend fun uploadVaultBackup(baseUrl: String, token: String, encryptedBytes: ByteArray, sha256Hex: String, keyFingerprint: String) = Result.failure<VaultUploadResponseDto>(UnsupportedOperationException())
         override suspend fun downloadLatestVaultBackup(baseUrl: String, token: String) = Result.failure<ByteArray>(UnsupportedOperationException())
         override suspend fun getApiKeysStatus(baseUrl: String, token: String, ensurePulseKey: Boolean) = Result.failure<ApiKeysStatusResponse>(UnsupportedOperationException())
-        override suspend fun rotateApiKey(baseUrl: String, token: String, target: String, newKey: String?) = Result.failure<RotateApiKeyResponse>(UnsupportedOperationException())
+        override suspend fun rotateApiKey(baseUrl: String, token: String, target: String, newKey: String?, graceSeconds: Int?) = Result.failure<RotateApiKeyResponse>(UnsupportedOperationException())
         override suspend fun purgeAllRemoteListings(baseUrl: String, token: String, purge: Boolean, purgeOrders: Boolean, purgeCustomers: Boolean) = Result.failure<PurgeListingsResponse>(UnsupportedOperationException())
         override suspend fun clearAllStorefrontRecords() {}
         override suspend fun exportShopData(options: ShopExportOptions): ShopExportResult = error("unused")
