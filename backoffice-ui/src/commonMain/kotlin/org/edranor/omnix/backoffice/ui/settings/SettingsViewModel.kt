@@ -278,6 +278,10 @@ class SettingsViewModel(
         val cachedPlugins = runCatchingNonFatal("SettingsViewModel", "Load cached plugins snapshot", emptyList()) {
             engine.getPluginsSnapshot()
         }
+        val backofficePlugins = runCatchingNonFatal("SettingsViewModel", "Load BackOffice plugins", emptyList()) {
+            engine.getBackofficePlugins()
+        }
+        val defaultExportDir = engine.getSetting(BackofficeSettingKeys.DEFAULT_REPORT_EXPORT_DIR).orEmpty()
 
         _connectivityState.update {
             it.copy(
@@ -310,6 +314,8 @@ class SettingsViewModel(
                 showSoldListingsTab = showSold,
                 listingsArchiveWindow = archiveWindow,
                 plugins = cachedPlugins.ifEmpty { it.plugins },
+                backofficePlugins = backofficePlugins,
+                defaultReportExportDir = defaultExportDir,
             )
         }
         return LoadedSettingsRemoteContext(url = url, token = token, cachedPlugins = cachedPlugins)
@@ -569,6 +575,19 @@ class SettingsViewModel(
         pluginId: String,
         config: kotlinx.serialization.json.JsonObject,
     ) = policiesCoordinator.updatePluginConfiguration(pluginId, config)
+
+    fun loadBackofficePlugins() = policiesCoordinator.loadBackofficePlugins()
+
+    fun setBackofficePluginEnabled(pluginId: String, enabled: Boolean) =
+        policiesCoordinator.setBackofficePluginEnabled(pluginId, enabled)
+
+    fun updateBackofficePluginConfiguration(
+        pluginId: String,
+        config: kotlinx.serialization.json.JsonObject,
+    ) = policiesCoordinator.updateBackofficePluginConfiguration(pluginId, config)
+
+    fun saveDefaultReportExportDir(directory: String) =
+        policiesCoordinator.saveDefaultReportExportDir(directory)
 
     fun validateAndSetDbPath(newPath: String, onChanged: (() -> Unit)? = null) =
         connectivityCoordinator.validateAndSetDbPath(newPath, onChanged)

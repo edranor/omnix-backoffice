@@ -63,8 +63,9 @@ internal fun PublishingPoliciesTab(
     onPoliciesSaved: (() -> Unit)? = null,
 ) {
     val state by viewModel.policiesState.collectAsState()
+    val savedMinBundleText = org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(state.minimumBundleValue)
     var minBundleValueText by remember(state.minimumBundleValue) {
-        mutableStateOf(org.edranor.omnix.backoffice.util.CurrencyFormatter.formatDecimal(state.minimumBundleValue))
+        mutableStateOf(savedMinBundleText)
     }
 
     Card(
@@ -73,65 +74,59 @@ internal fun PublishingPoliciesTab(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(Dimens.paddingLarge)
-                .verticalScroll(rememberScrollState()),
-        ) {
-            Text(text = "Storefront Publishing Policies", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Configure listing validation criteria, price safeguards, and order checkout constraints.",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        Column(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(Dimens.paddingLarge)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Text(text = "Storefront Publishing Policies", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = OmnixNavy)
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Configure listing validation criteria, price safeguards, and order checkout constraints.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
 
-            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
-            HorizontalDivider()
-            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
+                Spacer(modifier = Modifier.height(Dimens.spacingLarge))
+                HorizontalDivider()
+                Spacer(modifier = Modifier.height(Dimens.spacingLarge))
 
-            ListingSafeguardAndOrderSection(
-                allowZeroPriceItems = state.allowZeroPriceItems,
-                minBundleValueText = minBundleValueText,
-                onToggleZeroPrice = { viewModel.toggleAllowZeroPriceItems(it) },
-                onMinBundleValueChange = { minBundleValueText = it },
-            )
+                ListingSafeguardAndOrderSection(
+                    allowZeroPriceItems = state.allowZeroPriceItems,
+                    minBundleValueText = minBundleValueText,
+                    onToggleZeroPrice = { viewModel.toggleAllowZeroPriceItems(it) },
+                    onMinBundleValueChange = { minBundleValueText = it },
+                )
 
-            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
+                Spacer(modifier = Modifier.height(Dimens.spacingLarge))
 
-            ListingsArchivePreferencesSection(
-                showSoldListingsTab = state.showSoldListingsTab,
-                listingsArchiveWindow = state.listingsArchiveWindow,
-                onShowSoldChange = { viewModel.setShowSoldListingsTab(it) },
-                onArchiveWindowChange = { viewModel.setListingsArchiveWindow(it) },
-            )
+                ListingsArchivePreferencesSection(
+                    showSoldListingsTab = state.showSoldListingsTab,
+                    listingsArchiveWindow = state.listingsArchiveWindow,
+                    onShowSoldChange = { viewModel.setShowSoldListingsTab(it) },
+                    onArchiveWindowChange = { viewModel.setListingsArchiveWindow(it) },
+                )
 
-            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
-            HorizontalDivider()
-            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
+                Spacer(modifier = Modifier.height(Dimens.spacingLarge))
+                HorizontalDivider()
+                Spacer(modifier = Modifier.height(Dimens.spacingLarge))
 
-            ActivePoliciesComplianceCard()
-
-            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
-            HorizontalDivider()
-            Spacer(modifier = Modifier.height(Dimens.spacingLarge))
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                Button(
-                    onClick = {
-                        viewModel.savePublishingPolicies(
-                            minimumBundleValue = minBundleValueText.toDoubleOrNull() ?: state.minimumBundleValue,
-                            onSaved = onPoliciesSaved,
-                        )
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = OmnixNavy),
-                ) {
-                    Icon(Icons.Outlined.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Save Policies")
-                }
+                ActivePoliciesComplianceCard()
             }
+
+            StickySettingsSaveBar(
+                buttonLabel = "Save Policies",
+                hasUnsavedChanges = minBundleValueText.trim() != savedMinBundleText,
+                onSave = {
+                    viewModel.savePublishingPolicies(
+                        minimumBundleValue = minBundleValueText.toDoubleOrNull() ?: state.minimumBundleValue,
+                        onSaved = onPoliciesSaved,
+                    )
+                },
+            )
         }
     }
 }
@@ -305,19 +300,32 @@ internal fun SalesChannelsTab(
     viewModel: SettingsViewModel,
 ) {
     val state by viewModel.policiesState.collectAsState()
+    var selectedSubTab by remember { mutableStateOf(0) }
     Card(
         modifier = Modifier.fillMaxSize(),
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(Dimens.paddingLarge)
-                .verticalScroll(rememberScrollState()),
-        ) {
-            PluginsConfigurationSection(state = state, viewModel = viewModel)
+        Column(modifier = Modifier.fillMaxSize()) {
+            SettingsSubTabBar(
+                tabs = listOf("Storefront Plugins", "BackOffice Plugins"),
+                selectedIndex = selectedSubTab,
+                onSelect = { selectedSubTab = it },
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(Dimens.paddingLarge)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                if (selectedSubTab == 0) {
+                    PluginsConfigurationSection(state = state, viewModel = viewModel)
+                } else {
+                    BackofficePluginsSection(state = state, viewModel = viewModel)
+                }
+            }
         }
     }
 }

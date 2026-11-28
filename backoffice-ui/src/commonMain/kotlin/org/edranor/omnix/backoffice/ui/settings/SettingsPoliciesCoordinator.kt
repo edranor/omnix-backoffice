@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
+import org.edranor.omnix.backoffice.plugins.BackofficePluginConfigUpdate
 import org.edranor.omnix.backoffice.storefront.domain.BackofficeEngine
 import org.edranor.omnix.backoffice.storefront.domain.ShippingRateConfig
 import org.edranor.omnix.backoffice.storefront.domain.UpdatePluginRequest
@@ -132,6 +133,101 @@ internal class SettingsPoliciesCoordinator(
                     isError = true,
                 )
             }
+        }
+    }
+
+    fun loadBackofficePlugins() {
+        scope.launch {
+            state.update { it.copy(isLoadingBackofficePlugins = true) }
+            val loaded = runCatchingNonFatal("SettingsPolicies", "Load BackOffice plugins", emptyList()) {
+                engine.getBackofficePlugins()
+            }
+            val exportDir = engine.getSetting(BackofficeSettingKeys.DEFAULT_REPORT_EXPORT_DIR).orEmpty()
+            state.update {
+                it.copy(
+                    isLoadingBackofficePlugins = false,
+                    backofficePlugins = loaded,
+                    defaultReportExportDir = exportDir,
+                )
+            }
+        }
+    }
+
+    fun setBackofficePluginEnabled(pluginId: String, enabled: Boolean) {
+        scope.launch {
+            state.update { it.copy(isSavingBackofficePlugin = true) }
+            val res = engine.saveBackofficePluginConfig(
+                BackofficePluginConfigUpdate(pluginId = pluginId, isEnabled = enabled),
+            )
+            if (res.isSuccess) {
+                val updated = res.getOrThrow()
+                val refreshed = runCatchingNonFatal("SettingsPolicies", "Refresh BackOffice plugins", emptyList()) {
+                    engine.getBackofficePlugins()
+                }
+                state.update {
+                    it.copy(
+                        isSavingBackofficePlugin = false,
+                        backofficePlugins = refreshed.ifEmpty { it.backofficePlugins },
+                    )
+                }
+                feedbackState.value = SettingsFeedbackState(
+                    feedbackMessage = "${updated.name} ${if (enabled) "enabled" else "disabled"}.",
+                    isError = false,
+                )
+            } else {
+                state.update { it.copy(isSavingBackofficePlugin = false) }
+                feedbackState.value = SettingsFeedbackState(
+                    feedbackMessage = "Failed to update plugin: ${res.exceptionOrNull()?.message}",
+                    isError = true,
+                )
+            }
+        }
+    }
+
+    fun updateBackofficePluginConfiguration(pluginId: String, config: JsonObject) {
+        scope.launch {
+            state.update { it.copy(isSavingBackofficePlugin = true) }
+            val res = engine.saveBackofficePluginConfig(
+                BackofficePluginConfigUpdate(pluginId = pluginId, config = config),
+            )
+            if (res.isSuccess) {
+                val updated = res.getOrThrow()
+                val refreshed = runCatchingNonFatal("SettingsPolicies", "Refresh BackOffice plugins after save", emptyList()) {
+                    engine.getBackofficePlugins()
+                }
+                state.update {
+                    it.copy(
+                        isSavingBackofficePlugin = false,
+                        backofficePlugins = refreshed.ifEmpty { it.backofficePlugins },
+                    )
+                }
+                feedbackState.value = SettingsFeedbackState(
+                    feedbackMessage = "Saved configuration for ${updated.name}.",
+                    isError = false,
+                )
+            } else {
+                state.update { it.copy(isSavingBackofficePlugin = false) }
+                feedbackState.value = SettingsFeedbackState(
+                    feedbackMessage = "Failed to save plugin configuration: ${res.exceptionOrNull()?.message}",
+                    isError = true,
+                )
+            }
+        }
+    }
+
+    fun saveDefaultReportExportDir(directory: String) {
+        scope.launch {
+            val clean = directory.trim()
+            engine.setSetting(BackofficeSettingKeys.DEFAULT_REPORT_EXPORT_DIR, clean)
+            state.update { it.copy(defaultReportExportDir = clean) }
+            feedbackState.value = SettingsFeedbackState(
+                feedbackMessage = if (clean.isBlank()) {
+                    "Default report export folder reset to ~/Documents/Omnix/Reports."
+                } else {
+                    "Default report export folder saved: $clean"
+                },
+                isError = false,
+            )
         }
     }
 

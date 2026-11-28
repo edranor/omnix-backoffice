@@ -484,4 +484,81 @@ class SettingsViewModelTest : SettingsViewModelTestBase() {
         )
         assertEquals("local_ipc_bearer_secret_42", viewModel.connectivityState.value.localIpcToken)
     }
+
+    @Test
+    fun testBackofficePluginsAndDefaultExportDirSettings() = runTest {
+        val vm = SettingsViewModel(
+            repository = repository,
+            warehouseGateway = fakeWarehouse,
+            apiClient = org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient(),
+            ioDispatcher = kotlinx.coroutines.Dispatchers.Unconfined,
+            scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Unconfined),
+        )
+        val initialPlugins = vm.policiesState.value.backofficePlugins
+        assertEquals(1, initialPlugins.size)
+        assertEquals(
+            org.edranor.omnix.backoffice.plugins.BackofficeBuiltInPluginIds.SALES_LEDGER_CSV,
+            initialPlugins.first().id,
+        )
+        assertTrue(initialPlugins.first().isEnabled)
+
+        vm.setBackofficePluginEnabled(
+            org.edranor.omnix.backoffice.plugins.BackofficeBuiltInPluginIds.SALES_LEDGER_CSV,
+            false,
+        )
+        assertFalse(vm.policiesState.value.backofficePlugins.first().isEnabled)
+        assertFalse(vm.feedbackState.value.isError)
+
+        vm.updateBackofficePluginConfiguration(
+            org.edranor.omnix.backoffice.plugins.BackofficeBuiltInPluginIds.SALES_LEDGER_CSV,
+            kotlinx.serialization.json.buildJsonObject {
+                put("delimiter", kotlinx.serialization.json.JsonPrimitive(";"))
+                put("includeBom", kotlinx.serialization.json.JsonPrimitive(true))
+            },
+        )
+        assertEquals(
+            ";",
+            vm.policiesState.value.backofficePlugins.first().config["delimiter"]?.toString()?.trim('"'),
+        )
+        assertFalse(vm.feedbackState.value.isError)
+
+        vm.saveDefaultReportExportDir("~/Accounting/2026")
+        assertEquals("~/Accounting/2026", vm.policiesState.value.defaultReportExportDir)
+        assertEquals(
+            "~/Accounting/2026",
+            repository.getSetting(org.edranor.omnix.backoffice.storefront.data.BackofficeSettingKeys.DEFAULT_REPORT_EXPORT_DIR),
+        )
+    }
+
+    @Test
+    fun testPluginSchemaFieldValidationCatchesInvalidNumbersAndBlankRequiredFields() {
+        val schema = listOf(
+            org.edranor.omnix.backoffice.storefront.domain.PluginConfigFieldSchema(
+                key = "vatRatePercent",
+                label = "VAT Rate (%)",
+                type = "number",
+                required = true,
+            ),
+            org.edranor.omnix.backoffice.storefront.domain.PluginConfigFieldSchema(
+                key = "label",
+                label = "Tax Label",
+                type = "string",
+                required = true,
+            ),
+        )
+
+        val invalidErrors = validateSchemaConfigFields(
+            schema = schema,
+            textValues = mapOf("vatRatePercent" to "abc", "label" to "   "),
+        )
+        assertEquals(2, invalidErrors.size)
+        assertTrue(invalidErrors["vatRatePercent"]?.contains("valid number") == true)
+        assertTrue(invalidErrors["label"]?.contains("required") == true)
+
+        val validErrors = validateSchemaConfigFields(
+            schema = schema,
+            textValues = mapOf("vatRatePercent" to "19.0", "label" to "MwSt"),
+        )
+        assertTrue(validErrors.isEmpty())
+    }
 }

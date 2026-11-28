@@ -118,6 +118,10 @@ data class PoliciesAndPluginsState(
     val plugins: List<PluginStateDto> = emptyList(),
     val isLoadingPlugins: Boolean = false,
     val isSavingPlugin: Boolean = false,
+    val backofficePlugins: List<org.edranor.omnix.backoffice.plugins.BackofficePluginDescriptor> = emptyList(),
+    val isLoadingBackofficePlugins: Boolean = false,
+    val isSavingBackofficePlugin: Boolean = false,
+    val defaultReportExportDir: String = "",
 )
 
 data class PrintersAndTemplatesState(
