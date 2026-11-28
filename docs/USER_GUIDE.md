@@ -132,3 +132,6 @@ Orders and enquiries sit safely on your Storefront website. As soon as you open 
 
 **I lost my backup encryption passphrase — what do I do?**
 Encrypted `.omnixbak` files cannot be decrypted without the passphrase. If your local `backoffice.db` and `omnix.db` are still intact, go to **Settings → Data & Backups → Backups & Vault** and click **Rotate Key...** to create a new passphrase and print a fresh **Recovery PDF**.
+
+**My Storefront API token stopped working after a key rotation or backup restore — how do I recover?**
+Once you rotate your Storefront API key in BackOffice, Storefront saves the new key in its SQLite database and ignores the original `OMNIX_API_KEY` in `.env`. If BackOffice no longer has the latest rotated key, clear the DB-stored key on your Storefront server by following **Emergency API Key Recovery (Clearing DB-Stored Keys)** in `omnix-storefront/README.md`, then reconnect using your `.env` `OMNIX_API_KEY` in **Settings → Connectivity → Storefront & Pulse** and rotate the key again.
