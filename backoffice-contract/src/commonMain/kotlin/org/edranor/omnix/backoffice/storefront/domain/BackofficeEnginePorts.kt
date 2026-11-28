@@ -29,6 +29,10 @@ import org.edranor.omnix.backoffice.platform.BackupHealthSummary
 import org.edranor.omnix.backoffice.platform.BackupRecoverySheetData
 import org.edranor.omnix.backoffice.platform.BackupValidationResult
 import org.edranor.omnix.backoffice.platform.DaemonBackupConfigInfo
+import org.edranor.omnix.backoffice.plugins.BackofficePluginConfigUpdate
+import org.edranor.omnix.backoffice.plugins.BackofficePluginDescriptor
+import org.edranor.omnix.backoffice.plugins.BackofficePluginExecutionRequest
+import org.edranor.omnix.backoffice.plugins.BackofficePluginResponse
 import org.edranor.omnix.backoffice.storefront.data.SaveReservationParams
 import org.edranor.omnix.backoffice.warehouse.WarehouseItemSummary
 import org.edranor.omnix.backoffice.warehouse.WarehouseValidationFix
@@ -506,13 +510,36 @@ interface PrintingPort {
         Result.failure(UnsupportedOperationException("Daemon host print spooling is not configured on this engine."))
 }
 
+interface BackofficePluginPort {
+    suspend fun getBackofficePlugins(): List<BackofficePluginDescriptor> = emptyList()
+
+    suspend fun saveBackofficePluginConfig(
+        update: BackofficePluginConfigUpdate,
+    ): Result<BackofficePluginDescriptor> =
+        Result.failure(UnsupportedOperationException("BackOffice plugins are not configured on this engine."))
+
+    suspend fun registerCustomBackofficePlugin(
+        descriptor: BackofficePluginDescriptor,
+    ): Result<BackofficePluginDescriptor> =
+        Result.failure(UnsupportedOperationException("BackOffice plugins are not configured on this engine."))
+
+    suspend fun removeCustomBackofficePlugin(pluginId: String): Result<Unit> =
+        Result.failure(UnsupportedOperationException("BackOffice plugins are not configured on this engine."))
+
+    suspend fun executeBackofficePlugin(
+        request: BackofficePluginExecutionRequest,
+    ): Result<BackofficePluginResponse> =
+        Result.failure(UnsupportedOperationException("BackOffice plugins are not configured on this engine."))
+}
+
 interface BackofficeEngine :
     SyncStatusPort,
     ListingCatalogPort,
     FulfillmentPort,
     CustomerOrderPort,
     SettingsAndBackupPort,
-    PrintingPort
+    PrintingPort,
+    BackofficePluginPort
 
 suspend fun BackofficeEngine.updateStorefrontConfigSnapshot(
     transform: (StorefrontConfigPayload) -> StorefrontConfigPayload,

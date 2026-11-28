@@ -58,6 +58,10 @@ import org.edranor.omnix.backoffice.platform.BackupExportPayload
 import org.edranor.omnix.backoffice.platform.BackupFileInfo
 import org.edranor.omnix.backoffice.platform.BackupHealthSummary
 import org.edranor.omnix.backoffice.platform.BackupRecoverySheetData
+import org.edranor.omnix.backoffice.plugins.BackofficePluginConfigUpdate
+import org.edranor.omnix.backoffice.plugins.BackofficePluginDescriptor
+import org.edranor.omnix.backoffice.plugins.BackofficePluginExecutionRequest
+import org.edranor.omnix.backoffice.plugins.BackofficePluginResponse
 import org.edranor.omnix.backoffice.platform.BackupValidationResult
 import org.edranor.omnix.backoffice.platform.DaemonBackupConfigInfo
 import org.edranor.omnix.backoffice.platform.PlatformDispatchers
@@ -1136,5 +1140,44 @@ class RemoteBackofficeEngine(
             if (printerName != null) put("printerName", printerName)
             put("jobName", jobName)
         },
+    )
+
+    override suspend fun getBackofficePlugins(): List<BackofficePluginDescriptor> = try {
+        rpc("getBackofficePlugins")
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        BackofficeLogger.warn(
+            "RemoteBackofficeEngine",
+            "Failed to query BackOffice plugins from daemon: ${e.message ?: e::class.simpleName}",
+            e,
+        )
+        emptyList()
+    }
+
+    override suspend fun saveBackofficePluginConfig(
+        update: BackofficePluginConfigUpdate,
+    ): Result<BackofficePluginDescriptor> = rpcResult(
+        "saveBackofficePluginConfig",
+        buildJsonObject { put("update", json.encodeToJsonElement(update)) },
+    )
+
+    override suspend fun registerCustomBackofficePlugin(
+        descriptor: BackofficePluginDescriptor,
+    ): Result<BackofficePluginDescriptor> = rpcResult(
+        "registerCustomBackofficePlugin",
+        buildJsonObject { put("descriptor", json.encodeToJsonElement(descriptor)) },
+    )
+
+    override suspend fun removeCustomBackofficePlugin(pluginId: String): Result<Unit> = rpcUnitResult(
+        "removeCustomBackofficePlugin",
+        buildJsonObject { put("pluginId", pluginId) },
+    )
+
+    override suspend fun executeBackofficePlugin(
+        request: BackofficePluginExecutionRequest,
+    ): Result<BackofficePluginResponse> = rpcResult(
+        "executeBackofficePlugin",
+        buildJsonObject { put("request", json.encodeToJsonElement(request)) },
     )
 }

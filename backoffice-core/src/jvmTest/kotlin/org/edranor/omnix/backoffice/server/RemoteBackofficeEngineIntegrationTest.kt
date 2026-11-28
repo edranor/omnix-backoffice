@@ -1330,4 +1330,67 @@ class RemoteBackofficeEngineIntegrationTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `RemoteBackofficeEngine routes BackofficePluginPort RPC methods end-to-end`() = runTest {
+        val tempDir = Files.createTempDirectory("omnix-remote-plugin-rpc-test").toFile()
+        val freePort = ServerSocket(0).use { it.localPort }
+        val apiToken = "omnix_daemon_plugin_rpc_token_123456"
+        val host = BackofficeServiceHost.start(
+            BackofficeRuntimeConfig(
+                dbFile = File(tempDir, "backoffice.db"),
+                apiHost = "127.0.0.1",
+                apiPort = freePort,
+                apiToken = apiToken,
+                headless = true,
+                enableStartupAutoBackup = false,
+                enableSyncLoop = false,
+                registerShutdownHook = false,
+                failOnApiPortConflict = true,
+            ),
+        )
+        val remoteEngine = RemoteBackofficeEngine(
+            baseUrl = "http://127.0.0.1:$freePort",
+            token = apiToken,
+            startStatePolling = false,
+        )
+        try {
+            assertEquals(emptyList(), remoteEngine.getBackofficePlugins())
+
+            val saveRes = remoteEngine.saveBackofficePluginConfig(
+                org.edranor.omnix.backoffice.plugins.BackofficePluginConfigUpdate(
+                    pluginId = "report:test",
+                    isEnabled = true,
+                ),
+            )
+            assertTrue(saveRes.isFailure)
+            assertTrue(saveRes.exceptionOrNull()?.message?.contains("not configured") == true)
+
+            val regRes = remoteEngine.registerCustomBackofficePlugin(
+                org.edranor.omnix.backoffice.plugins.BackofficePluginDescriptor(
+                    id = "report:custom",
+                    name = "Custom Report",
+                ),
+            )
+            assertTrue(regRes.isFailure)
+            assertTrue(regRes.exceptionOrNull()?.message?.contains("not configured") == true)
+
+            val delRes = remoteEngine.removeCustomBackofficePlugin("report:custom")
+            assertTrue(delRes.isFailure)
+            assertTrue(delRes.exceptionOrNull()?.message?.contains("not configured") == true)
+
+            val execRes = remoteEngine.executeBackofficePlugin(
+                org.edranor.omnix.backoffice.plugins.BackofficePluginExecutionRequest(
+                    pluginId = "report:custom",
+                    hook = org.edranor.omnix.backoffice.plugins.BackofficePluginHook.REPORT_EXPORTER,
+                ),
+            )
+            assertTrue(execRes.isFailure)
+            assertTrue(execRes.exceptionOrNull()?.message?.contains("not configured") == true)
+        } finally {
+            remoteEngine.close()
+            host.close()
+            tempDir.deleteRecursively()
+        }
+    }
 }

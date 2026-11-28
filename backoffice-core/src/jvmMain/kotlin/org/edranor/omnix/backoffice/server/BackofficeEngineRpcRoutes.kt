@@ -159,6 +159,8 @@ private suspend fun dispatchEngineRpc(
     if (r3 !== UnhandledRpc) return r3 as JsonElement
     val r4 = dispatchPrintingRpc(engine, json, method, p)
     if (r4 !== UnhandledRpc) return r4 as JsonElement
+    val r5 = dispatchPluginRpc(engine, json, method, p)
+    if (r5 !== UnhandledRpc) return r5 as JsonElement
     throw UnknownEngineRpcMethodException(method)
 }
 
@@ -534,6 +536,29 @@ private suspend fun dispatchPrintingRpc(
             printerName = p.optStr("printerName"),
             jobName = p.optStr("jobName") ?: "omnix_document",
         ).getOrThrow(),
+    )
+    else -> UnhandledRpc
+}
+
+private suspend fun dispatchPluginRpc(
+    engine: BackofficeEngine,
+    json: Json,
+    method: String,
+    p: JsonObject,
+): Any = when (method) {
+    "getBackofficePlugins" -> json.encodeToJsonElement(engine.getBackofficePlugins())
+    "saveBackofficePluginConfig" -> json.encodeToJsonElement(
+        engine.saveBackofficePluginConfig(p.reqObj(json, "update")).getOrThrow(),
+    )
+    "registerCustomBackofficePlugin" -> json.encodeToJsonElement(
+        engine.registerCustomBackofficePlugin(p.reqObj(json, "descriptor")).getOrThrow(),
+    )
+    "removeCustomBackofficePlugin" -> {
+        engine.removeCustomBackofficePlugin(p.reqStr("pluginId")).getOrThrow()
+        JsonPrimitive(true)
+    }
+    "executeBackofficePlugin" -> json.encodeToJsonElement(
+        engine.executeBackofficePlugin(p.reqObj(json, "request")).getOrThrow(),
     )
     else -> UnhandledRpc
 }
