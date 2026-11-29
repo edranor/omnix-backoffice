@@ -17,10 +17,14 @@
 
 package org.edranor.omnix.backoffice.database
 
+import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
+import app.cash.sqldelight.db.SqlSchema
 import org.edranor.omnix.backoffice.util.BackofficeLogger
 
 object BackofficeDatabaseManager {
+    private const val LEGACY_BASELINE_VERSION = 1L
+
     fun initializeDatabase(driver: SqlDriver): BackofficeDatabase {
         driver.execute(null, "PRAGMA foreign_keys = ON;", 0)
         try {
@@ -31,41 +35,8 @@ object BackofficeDatabaseManager {
             BackofficeLogger.warn("BackofficeDatabaseManager", "SQLite WAL/busy_timeout PRAGMA setup skipped: ${e.message ?: e::class.simpleName}", e)
         }
 
-        BackofficeDatabase.Schema.create(driver)
-
-        // Ensure structured fulfillment columns exist on pre-existing storefront_reservation tables
-        listOf(
-            "ALTER TABLE storefront_reservation ADD COLUMN dispatched_at TEXT;",
-            "ALTER TABLE storefront_reservation ADD COLUMN tracking_number TEXT;",
-            "ALTER TABLE storefront_reservation ADD COLUMN tracking_carrier TEXT;",
-            "ALTER TABLE storefront_reservation ADD COLUMN delivery_method TEXT;",
-        ).forEach { alterSql ->
-            try {
-                driver.execute(null, alterSql, 0)
-            } catch (e: Exception) {
-                val msg = e.message.orEmpty()
-                if (!msg.contains("duplicate column", ignoreCase = true)) {
-                    BackofficeLogger.warn("BackofficeDatabaseManager", "Migration statement failed ('$alterSql'): ${e.message ?: e::class.simpleName}", e)
-                }
-            }
-        }
-
-        // Backfill dispatched_at from legacy [Dispatched...] markers in notes
-        try {
-            driver.execute(
-                null,
-                """
-                UPDATE storefront_reservation
-                SET dispatched_at = COALESCE(completed_at, reserved_at)
-                WHERE dispatched_at IS NULL
-                  AND notes IS NOT NULL
-                  AND UPPER(notes) LIKE '%[DISPATCHED%';
-                """.trimIndent(),
-                0,
-            )
-        } catch (e: Exception) {
-            BackofficeLogger.warn("BackofficeDatabaseManager", "Legacy dispatched_at backfill failed: ${e.message ?: e::class.simpleName}", e)
-        }
+        val database = BackofficeDatabase(driver)
+        applySchema(driver, database, BackofficeDatabase.Schema)
 
         // Install the immutable SKU trigger
         val triggerSql = """
@@ -84,6 +55,129 @@ object BackofficeDatabaseManager {
             BackofficeLogger.warn("BackofficeDatabaseManager", "Immutable SKU trigger setup skipped: ${e.message ?: e::class.simpleName}", e)
         }
 
-        return BackofficeDatabase(driver)
+        return database
     }
+
+    internal fun applySchema(
+        driver: SqlDriver,
+        database: BackofficeDatabase,
+        schema: SqlSchema<QueryResult.Value<Unit>>,
+    ) {
+        val targetVersion = schema.version
+        val storedVersion = readUserVersion(driver)
+
+        if (storedVersion < 0L) {
+            throw IllegalStateException(
+                "BackOffice database has invalid schema version $storedVersion."
+            )
+        }
+
+        if (storedVersion > targetVersion) {
+            throw IllegalStateException(
+                "BackOffice database schema version $storedVersion is newer than supported version $targetVersion. " +
+                    "Please upgrade Omnix BackOffice before opening this database."
+            )
+        }
+
+        if (storedVersion == 0L) {
+            if (!hasExistingBackofficeTables(driver)) {
+                database.transaction {
+                    schema.create(driver)
+                    setUserVersion(driver, targetVersion)
+                }
+                return
+            }
+
+            // Adopt an existing pre-versioning v1 database and apply any pending migrations forward.
+            if (LEGACY_BASELINE_VERSION < targetVersion) {
+                migrateWithForeignKeysDisabled(
+                    driver = driver,
+                    database = database,
+                    schema = schema,
+                    fromVersion = LEGACY_BASELINE_VERSION,
+                    toVersion = targetVersion,
+                )
+            } else {
+                database.transaction {
+                    setUserVersion(driver, targetVersion)
+                }
+            }
+            return
+        }
+
+        if (storedVersion < targetVersion) {
+            BackofficeLogger.debug("BackofficeDatabaseManager", "Migrating BackOffice database schema from v$storedVersion to v$targetVersion")
+            migrateWithForeignKeysDisabled(
+                driver = driver,
+                database = database,
+                schema = schema,
+                fromVersion = storedVersion,
+                toVersion = targetVersion,
+            )
+        }
+    }
+
+    private fun migrateWithForeignKeysDisabled(
+        driver: SqlDriver,
+        database: BackofficeDatabase,
+        schema: SqlSchema<QueryResult.Value<Unit>>,
+        fromVersion: Long,
+        toVersion: Long,
+    ) {
+        driver.execute(null, "PRAGMA foreign_keys = OFF;", 0)
+        try {
+            database.transaction {
+                schema.migrate(driver, fromVersion, toVersion)
+                verifyForeignKeyIntegrity(driver)
+                setUserVersion(driver, toVersion)
+            }
+        } finally {
+            driver.execute(null, "PRAGMA foreign_keys = ON;", 0)
+        }
+    }
+
+    private fun verifyForeignKeyIntegrity(driver: SqlDriver) {
+        val violation = driver.executeQuery(
+            identifier = null,
+            sql = "PRAGMA foreign_key_check;",
+            mapper = { cursor ->
+                val message = if (cursor.next().value) {
+                    val table = cursor.getString(0) ?: "unknown"
+                    val rowId = cursor.getLong(1)
+                    val parent = cursor.getString(2) ?: "unknown"
+                    "table=$table, rowid=$rowId, parent=$parent"
+                } else {
+                    null
+                }
+                QueryResult.Value(message)
+            },
+            parameters = 0,
+        ).value
+        if (violation != null) {
+            throw IllegalStateException("Foreign key violation detected after schema migration ($violation)")
+        }
+    }
+
+    internal fun readUserVersion(driver: SqlDriver): Long =
+        driver.executeQuery(
+            identifier = null,
+            sql = "PRAGMA user_version;",
+            mapper = { cursor ->
+                val value = if (cursor.next().value) cursor.getLong(0) ?: 0L else 0L
+                QueryResult.Value(value)
+            },
+            parameters = 0,
+        ).value
+
+    private fun setUserVersion(driver: SqlDriver, version: Long) {
+        driver.execute(null, "PRAGMA user_version = $version;", 0)
+    }
+
+    private fun hasExistingBackofficeTables(driver: SqlDriver): Boolean =
+        driver.executeQuery(
+            identifier = null,
+            sql = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'storefront_listing' LIMIT 1;",
+            mapper = { cursor -> QueryResult.Value(cursor.next().value) },
+            parameters = 0,
+        ).value
 }

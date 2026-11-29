@@ -115,6 +115,22 @@ internal class BackupStorageTopologyClassifier(
         }
     }
 
+    private fun isExplicitRemovableMountPath(target: File): Boolean {
+        val normalized = target.absolutePath.replace('\\', '/')
+        val parts = normalized.split('/').filter { it.isNotEmpty() }
+        if (normalized.startsWith("/Volumes/") && parts.size >= 2) return true
+        if (normalized.startsWith("/media/") && parts.size >= 3) return true
+        if (normalized.startsWith("/run/media/") && parts.size >= 4) return true
+        if (Regex("^[A-Za-z]:/.*").matches(normalized)) {
+            val targetDrive = normalized.substring(0, 2).uppercase()
+            val dbNormalized = dbFile.absolutePath.replace('\\', '/')
+            if (Regex("^[A-Za-z]:/.*").matches(dbNormalized)) {
+                return targetDrive != dbNormalized.substring(0, 2).uppercase()
+            }
+        }
+        return false
+    }
+
     companion object {
         private val CLOUD_SYNC_FOLDER_NAMES = setOf(
             "dropbox",
@@ -158,9 +174,6 @@ internal class BackupStorageTopologyClassifier(
                 false
             }
         }
-
-        private fun isExplicitRemovableMountPath(dir: File): Boolean =
-            resolveExternalMountRoot(dir) != null
 
         private fun resolveExternalMountRoot(dir: File): File? {
             val normalized = dir.absolutePath.replace('\\', '/')

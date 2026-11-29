@@ -40,24 +40,6 @@ internal class BackofficeSettingsStore(
 ) {
     private val queries = db.backofficeDatabaseQueries
 
-    fun migratePlaintextSecretSettings() {
-        db.transaction {
-            for (secretKey in BackofficeSecretVault.SECRET_SETTING_KEYS) {
-                val stored = queries.getSetting(secretKey).executeAsOneOrNull() ?: continue
-                if (stored.isEmpty()) continue
-                if (!stored.startsWith("enc:bo1:")) {
-                    val encrypted = BackofficeSecretVault.encryptSettingValue(db, secretKey, stored)
-                    queries.setSetting(secretKey, encrypted)
-                } else {
-                    val res = BackofficeSecretVault.decryptSettingValue(db, secretKey, stored)
-                    if (res != null && res.needsRewrap && res.plaintext.isNotEmpty()) {
-                        queries.setSetting(secretKey, BackofficeSecretVault.encryptSettingValue(db, secretKey, res.plaintext))
-                    }
-                }
-            }
-        }
-    }
-
     fun readDecryptedSetting(key: String): String? {
         val stored = queries.getSetting(key).executeAsOneOrNull() ?: return null
         if (!BackofficeSecretVault.isSecretSettingKey(key)) return stored

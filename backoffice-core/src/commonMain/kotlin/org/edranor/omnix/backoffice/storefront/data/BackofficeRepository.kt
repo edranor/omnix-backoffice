@@ -122,11 +122,6 @@ class BackofficeRepository(
             } catch (e: Exception) {
                 BackofficeLogger.warn("BackofficeRepository", "Failed to repair sync event timestamps during init: ${e.message}", e)
             }
-            try {
-                settingsStore.migratePlaintextSecretSettings()
-            } catch (e: Exception) {
-                BackofficeLogger.error("BackofficeRepository", "Failed to migrate plaintext secret settings during init: ${e.message}", e)
-            }
         }
     }
 
