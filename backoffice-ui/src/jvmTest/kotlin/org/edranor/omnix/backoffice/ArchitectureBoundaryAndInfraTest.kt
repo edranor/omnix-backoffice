@@ -218,6 +218,7 @@ class ArchitectureBoundaryAndInfraTest {
             "commonMain/kotlin/org/edranor/omnix/backoffice/storefront/domain/UnifiedOrderAggregator.kt",
             "commonMain/kotlin/org/edranor/omnix/backoffice/storefront/data/BackofficeRepository.kt",
             "commonMain/kotlin/org/edranor/omnix/backoffice/database/BackofficeDatabaseManager.kt",
+            "commonMain/kotlin/org/edranor/omnix/backoffice/database/DatabaseMigrationManager.kt",
             "jvmMain/kotlin/org/edranor/omnix/backoffice/warehouse/WarehouseDatabaseLocator.jvm.kt",
             "jvmMain/kotlin/org/edranor/omnix/backoffice/warehouse/WarehouseRowMapper.jvm.kt",
             "jvmMain/kotlin/org/edranor/omnix/backoffice/warehouse/SqliteWarehouseGateway.jvm.kt",

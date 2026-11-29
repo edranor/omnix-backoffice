@@ -32,6 +32,8 @@ import kotlin.test.assertTrue
 
 class BackofficeDatabaseMigrationTest {
 
+    private val migrationManager = DatabaseMigrationManager()
+
     private fun createRawInMemoryDriver(): JdbcSqliteDriver {
         val props = Properties().apply {
             setProperty("foreign_keys", "true")
@@ -43,14 +45,28 @@ class BackofficeDatabaseMigrationTest {
     @Test
     fun testFreshDatabaseCreatesSchemaAndStampsUserVersion() {
         createRawInMemoryDriver().use { driver ->
-            assertEquals(0L, BackofficeDatabaseManager.readUserVersion(driver))
+            assertEquals(0L, migrationManager.getCurrentVersion(driver))
 
             val db = BackofficeDatabaseManager.initializeDatabase(driver)
 
-            assertEquals(BackofficeDatabase.Schema.version, BackofficeDatabaseManager.readUserVersion(driver))
+            assertEquals(BackofficeDatabase.Schema.version, migrationManager.getCurrentVersion(driver))
             // Basic smoke check that tables are usable
             db.backofficeDatabaseQueries.setSetting("migration_smoke_key", "ok")
             assertEquals("ok", db.backofficeDatabaseQueries.getSetting("migration_smoke_key").executeAsOneOrNull())
+        }
+    }
+
+    @Test
+    fun testMigrateIfNeededInitializesFreshDriverDirectly() {
+        createRawInMemoryDriver().use { driver ->
+            assertEquals(0L, migrationManager.getCurrentVersion(driver))
+
+            DatabaseMigrationManager().migrateIfNeeded(driver)
+
+            assertEquals(BackofficeDatabase.Schema.version, migrationManager.getCurrentVersion(driver))
+            val db = BackofficeDatabase(driver)
+            db.backofficeDatabaseQueries.setSetting("direct_migration_key", "ok")
+            assertEquals("ok", db.backofficeDatabaseQueries.getSetting("direct_migration_key").executeAsOneOrNull())
         }
     }
 
@@ -59,7 +75,7 @@ class BackofficeDatabaseMigrationTest {
         createRawInMemoryDriver().use { driver ->
             // Simulate a pre-versioning v1 database: tables exist, user_version == 0
             BackofficeDatabase.Schema.create(driver)
-            assertEquals(0L, BackofficeDatabaseManager.readUserVersion(driver))
+            assertEquals(0L, migrationManager.getCurrentVersion(driver))
 
             val calls = mutableListOf<String>()
             val v2Schema = object : SqlSchema<QueryResult.Value<Unit>> {
@@ -81,10 +97,10 @@ class BackofficeDatabaseMigrationTest {
             }
 
             val db = BackofficeDatabase(driver)
-            BackofficeDatabaseManager.applySchema(driver, db, v2Schema)
+            migrationManager.applySchema(driver, db, v2Schema)
 
             assertEquals(listOf("migrate:1->2"), calls)
-            assertEquals(2L, BackofficeDatabaseManager.readUserVersion(driver))
+            assertEquals(2L, migrationManager.getCurrentVersion(driver))
             val probeExists = driver.executeQuery(
                 identifier = null,
                 sql = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'migration_probe';",
@@ -99,7 +115,7 @@ class BackofficeDatabaseMigrationTest {
     fun testVersionedDatabaseMigratesForwardAndSkipsWhenUpToDate() {
         createRawInMemoryDriver().use { driver ->
             val db = BackofficeDatabaseManager.initializeDatabase(driver)
-            assertEquals(1L, BackofficeDatabaseManager.readUserVersion(driver))
+            assertEquals(1L, migrationManager.getCurrentVersion(driver))
 
             val calls = mutableListOf<String>()
             val v3Schema = object : SqlSchema<QueryResult.Value<Unit>> {
@@ -120,12 +136,12 @@ class BackofficeDatabaseMigrationTest {
             }
 
             // First call migrates 1 -> 3
-            BackofficeDatabaseManager.applySchema(driver, db, v3Schema)
+            migrationManager.applySchema(driver, db, v3Schema)
             assertEquals(listOf("migrate:1->3"), calls)
-            assertEquals(3L, BackofficeDatabaseManager.readUserVersion(driver))
+            assertEquals(3L, migrationManager.getCurrentVersion(driver))
 
             // Second call at v3 is a no-op
-            BackofficeDatabaseManager.applySchema(driver, db, v3Schema)
+            migrationManager.applySchema(driver, db, v3Schema)
             assertEquals(listOf("migrate:1->3"), calls)
         }
     }
@@ -134,7 +150,7 @@ class BackofficeDatabaseMigrationTest {
     fun testFailedMigrationRollsBackSchemaAndUserVersion() {
         createRawInMemoryDriver().use { driver ->
             val db = BackofficeDatabaseManager.initializeDatabase(driver)
-            assertEquals(1L, BackofficeDatabaseManager.readUserVersion(driver))
+            assertEquals(1L, migrationManager.getCurrentVersion(driver))
 
             val failingSchema = object : SqlSchema<QueryResult.Value<Unit>> {
                 override val version: Long = 2L
@@ -151,10 +167,10 @@ class BackofficeDatabaseMigrationTest {
             }
 
             assertFailsWith<IllegalStateException> {
-                BackofficeDatabaseManager.applySchema(driver, db, failingSchema)
+                migrationManager.applySchema(driver, db, failingSchema)
             }
 
-            assertEquals(1L, BackofficeDatabaseManager.readUserVersion(driver))
+            assertEquals(1L, migrationManager.getCurrentVersion(driver))
             val rolledBackTableExists = driver.executeQuery(
                 identifier = null,
                 sql = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'should_rollback';",
@@ -172,7 +188,7 @@ class BackofficeDatabaseMigrationTest {
             driver.execute(null, "PRAGMA user_version = 99;", 0)
 
             val err = assertFailsWith<IllegalStateException> {
-                BackofficeDatabaseManager.applySchema(driver, db, BackofficeDatabase.Schema)
+                migrationManager.applySchema(driver, db, BackofficeDatabase.Schema)
             }
             assertTrue(err.message.orEmpty().contains("99"))
             assertTrue(err.message.orEmpty().contains("${BackofficeDatabase.Schema.version}"))
@@ -186,7 +202,7 @@ class BackofficeDatabaseMigrationTest {
             driver.execute(null, "PRAGMA user_version = -1;", 0)
 
             val err = assertFailsWith<IllegalStateException> {
-                BackofficeDatabaseManager.applySchema(driver, db, BackofficeDatabase.Schema)
+                migrationManager.applySchema(driver, db, BackofficeDatabase.Schema)
             }
             assertTrue(err.message.orEmpty().contains("-1"))
         }
@@ -223,9 +239,9 @@ class BackofficeDatabaseMigrationTest {
                 }
             }
 
-            BackofficeDatabaseManager.applySchema(driver, db, rebuildSchema)
+            migrationManager.applySchema(driver, db, rebuildSchema)
 
-            assertEquals(2L, BackofficeDatabaseManager.readUserVersion(driver))
+            assertEquals(2L, migrationManager.getCurrentVersion(driver))
             val fkEnabled = driver.executeQuery(
                 identifier = null,
                 sql = "PRAGMA foreign_keys;",
@@ -263,10 +279,10 @@ class BackofficeDatabaseMigrationTest {
             }
 
             val err = assertFailsWith<IllegalStateException> {
-                BackofficeDatabaseManager.applySchema(driver, db, brokenFkSchema)
+                migrationManager.applySchema(driver, db, brokenFkSchema)
             }
             assertTrue(err.message.orEmpty().contains("Foreign key violation"))
-            assertEquals(1L, BackofficeDatabaseManager.readUserVersion(driver))
+            assertEquals(1L, migrationManager.getCurrentVersion(driver))
 
             val fkEnabled = driver.executeQuery(
                 identifier = null,
@@ -294,7 +310,7 @@ class BackofficeDatabaseMigrationTest {
             BackofficeDatabaseFactory.createManagedDatabase(dbFile).let { managed ->
                 try {
                     val driver = managed.driver ?: error("Expected driver")
-                    assertEquals(BackofficeDatabase.Schema.version, BackofficeDatabaseManager.readUserVersion(driver))
+                    assertEquals(BackofficeDatabase.Schema.version, migrationManager.getCurrentVersion(driver))
                 } finally {
                     managed.close()
                 }
@@ -303,7 +319,7 @@ class BackofficeDatabaseMigrationTest {
             BackofficeDatabaseFactory.createManagedDatabase(dbFile).let { reopened ->
                 try {
                     val driver = reopened.driver ?: error("Expected driver")
-                    assertEquals(BackofficeDatabase.Schema.version, BackofficeDatabaseManager.readUserVersion(driver))
+                    assertEquals(BackofficeDatabase.Schema.version, migrationManager.getCurrentVersion(driver))
                 } finally {
                     reopened.close()
                 }
