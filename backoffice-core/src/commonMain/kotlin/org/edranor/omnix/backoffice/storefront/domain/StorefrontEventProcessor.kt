@@ -18,6 +18,7 @@ internal class StorefrontEventProcessor(
     private val json: Json,
     private val syncGeneration: MutableStateFlow<Long>,
     private val onNotification: () -> ((StorefrontNotification) -> Unit)?,
+    private val onOrderCreated: () -> ((orderId: String, orderNumber: String, totalAmount: Double, currency: String) -> Unit)? = { null },
     internal val lifecycleCoordinator: ListingLifecycleCoordinator = ListingLifecycleCoordinator(
         repository = repository,
         warehouseGateway = warehouseGateway,
@@ -340,6 +341,13 @@ internal class StorefrontEventProcessor(
                 message = summaryDesc,
                 type = StorefrontNotificationType.INFO,
             ),
+        )
+
+        onOrderCreated()?.invoke(
+            resId,
+            orderContext.sharedPaymentRef,
+            totalAgreedPrice + orderPostageAmount,
+            primaryListing?.currency ?: "GBP",
         )
     }
 

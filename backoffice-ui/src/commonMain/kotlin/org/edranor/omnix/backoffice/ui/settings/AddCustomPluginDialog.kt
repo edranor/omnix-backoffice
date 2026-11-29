@@ -66,6 +66,16 @@ import org.edranor.omnix.backoffice.ui.components.OmnixDialogDefaults
 import org.edranor.omnix.backoffice.ui.components.OmnixDialogSurface
 import org.edranor.omnix.backoffice.ui.components.omnixDialogSize
 
+private val ACTIVE_CUSTOM_PLUGIN_HOOKS: List<BackofficePluginHook> = listOf(
+    BackofficePluginHook.REPORT_EXPORTER,
+    BackofficePluginHook.ON_ORDER_CREATED,
+    BackofficePluginHook.ON_ORDER_PAID,
+    BackofficePluginHook.ON_ORDER_DISPATCHED,
+    BackofficePluginHook.ON_REPORT_COMPLETED,
+    BackofficePluginHook.ON_BACKUP_COMPLETED,
+    BackofficePluginHook.ON_SYNC_COMPLETED,
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AddCustomPluginDialog(
@@ -184,7 +194,12 @@ internal fun AddCustomPluginDialog(
                                 expanded = hookMenuExpanded,
                                 onDismissRequest = { hookMenuExpanded = false },
                             ) {
-                                BackofficePluginHook.entries.forEach { hook ->
+                                val availableHooks = if (selectedHook in ACTIVE_CUSTOM_PLUGIN_HOOKS) {
+                                    ACTIVE_CUSTOM_PLUGIN_HOOKS
+                                } else {
+                                    ACTIVE_CUSTOM_PLUGIN_HOOKS + selectedHook
+                                }
+                                availableHooks.forEach { hook ->
                                     DropdownMenuItem(
                                         text = { Text(hook.name.replace('_', ' '), fontSize = 12.sp) },
                                         onClick = {

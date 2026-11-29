@@ -1,7 +1,7 @@
 # Omnix BackOffice Plugin Contract
 
-> **Status:** Contract specification, RPC wiring, `BackofficePluginRegistry` (built-in, bundled, and custom user-installed `LOCAL_PLUGIN` persistence), `JvmLocalBackofficePluginRuntime`, `BackofficePluginHookCoordinator`, Settings → Plugins UI, Reports **Plugins** export menu, and built-in CSV (`report:sales-ledger-csv`), built-in Printable HTML (`report:sales-ledger-html`), and bundled Python (`report:sample-margin-vat-py`) plugins implemented and verified end-to-end.  
-> **Optional future domains:** Fulfillment (`FULFILLMENT_EXPORTER`) and Data Exporter (`DATA_EXPORTER`) UI integration, and Windows `python3`→`python` fallback.
+> **Status:** Contract specification, RPC wiring, `BackofficePluginRegistry` (built-in, bundled, and custom user-installed `LOCAL_PLUGIN` persistence), `JvmLocalBackofficePluginRuntime` (including Windows `python3` → `python` / `py -3` fallback), `BackofficePluginHookCoordinator` (all 6 lifecycle hooks wired), Settings → Plugins UI, Reports **Plugins** export menu, and built-in CSV (`report:sales-ledger-csv`), built-in Printable HTML (`report:sales-ledger-html`), and bundled Python (`report:sample-margin-vat-py`) plugins are implemented and verified end-to-end.  
+> **Optional future domains:** Fulfillment (`FULFILLMENT_EXPORTER`), Data Exporter (`DATA_EXPORTER`), and `MANUAL` interactive UI triggers.
 
 ---
 
@@ -32,9 +32,9 @@
 - **`:backoffice-contract`** (`org.edranor.omnix.backoffice.plugins`):  
   Pure KMP serializable contract models (`BackofficePluginHook`, `BackofficePluginRuntime`, `PluginCapability`, `BackofficePluginDescriptor`, `BackofficePluginRequest`, `BackofficePluginResponse`, `BackofficePluginConfigUpdate`, `BackofficePluginExecutionRequest`), `BackofficePluginPort` (part of `BackofficeEngine`), and `RemoteBackofficeEngine` RPC client bindings.
 - **`:backoffice-core`** (`org.edranor.omnix.backoffice.plugins` & `server/BackofficeEngineRpcRoutes.kt`):  
-  `BuiltInBackofficePlugin` SPI for in-process JVM plugins, `BackofficeEngineRpcRoutes` dispatch for `BackofficePluginPort`, and (in future stages) `BackofficePluginRegistry`, `BackofficePluginExecutor`, and `BackofficePluginHookCoordinator`.
-- **`:backoffice-ui`** *(future stage)*:  
-  Schema-driven Settings → Plugins UI (shared across Storefront and BackOffice plugins) and "Export via Plugin..." menus in Reports and Fulfillment.
+  `BuiltInBackofficePlugin` SPI for in-process JVM plugins, `BackofficePluginRegistry`, `JvmLocalBackofficePluginRuntime`, `BackofficePluginHookCoordinator`, built-in report plugins (`SalesLedgerCsvReportPlugin`, `SalesLedgerHtmlReportPlugin`), and `BackofficeEngineRpcRoutes` dispatch for `BackofficePluginPort`.
+- **`:backoffice-ui`**:  
+  Schema-driven Settings → Plugins UI (`BackofficePluginsSection`, `AddCustomPluginDialog`) and Reports **Plugins** export menu (`ReportsViewModel`).
 
 ---
 
@@ -243,8 +243,9 @@ if __name__ == "__main__":
 
 ---
 
-## 7. Phased Rollout Plan
+## 7. Implementation Status
 
-1. **Stage 1 (Current):** Document contract (`PLUGIN_CONTRACT.md`) and implement `:backoffice-contract` models, `BackofficePluginPort`, `BuiltInBackofficePlugin` SPI in `:backoffice-core`, and JSON-RPC wiring across `RemoteBackofficeEngine` and `BackofficeEngineRpcRoutes`. **No existing reports or UI migrated yet.**
-2. **Stage 2:** Implement `BackofficePluginRegistry`, `BackofficePluginExecutor` (capability-filtered JSON snapshots + sandboxed `ProcessBuilder`), and `BackofficePluginHookCoordinator` in `:backoffice-core`, plus persistence in `backoffice.db`.
-3. **Stage 3:** Build shared schema-driven Settings → Plugins UI and "Export via Plugin..." integration in Reports and Fulfillment, optionally migrating built-in report templates onto `BuiltInBackofficePlugin`.
+1. **Stage 1 (Complete):** Contract documentation (`docs/PLUGIN_CONTRACT.md`), `:backoffice-contract` models, `BackofficePluginPort`, `BuiltInBackofficePlugin` SPI in `:backoffice-core`, and JSON-RPC wiring across `RemoteBackofficeEngine` and `BackofficeEngineRpcRoutes`.
+2. **Stage 2 (Complete):** `BackofficePluginRegistry`, `JvmLocalBackofficePluginRuntime` (capability-filtered JSON snapshots, sanitized `ProcessBuilder`, Windows `python3` → `python` / `py -3` fallback), `BackofficePluginHookCoordinator` (all 6 lifecycle hooks wired), and persistence in `backoffice.db`.
+3. **Stage 3 (Complete):** Schema-driven Settings → Plugins UI (`BackofficePluginsSection`, `AddCustomPluginDialog`), Reports **Plugins** menu, built-in CSV (`report:sales-ledger-csv`) and Printable HTML (`report:sales-ledger-html`) plugins, and bundled Python (`report:sample-margin-vat-py`) sample plugin.
+4. **Optional Future Extensions:** Interactive UI triggers for `FULFILLMENT_EXPORTER`, `DATA_EXPORTER`, and `MANUAL` hooks.

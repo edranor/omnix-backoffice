@@ -28,6 +28,7 @@ import org.edranor.omnix.backoffice.util.BackofficeLogger
 import org.edranor.omnix.backoffice.util.runCatchingNonFatal
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
@@ -135,84 +136,117 @@ class JvmLocalBackofficePluginRuntime(
                 emptyList()
             }
 
-            val command = listOf(executable) + resolvedArgs
-            val pb = ProcessBuilder(command)
-            pb.directory(pluginsDir.canonicalFile)
-
-            // Strip BackOffice secrets from child process environment
-            val env = pb.environment()
-            SENSITIVE_ENV_KEYS.forEach { env.remove(it) }
-            env["OMNIX_EVENT_NAME"] = hookName
-            env["OMNIX_HOOK_NAME"] = hookName
-            env["OMNIX_PLUGIN_ID"] = descriptor.id
-            env["OMNIX_PLUGIN_DIR"] = pluginDirAbs
-            request.outputPath?.takeIf { it.isNotBlank() }?.let { env["OMNIX_OUTPUT_PATH"] = it }
-
-            val process = pb.start()
             val stdinJson = json.encodeToString(BackofficePluginRequest.serializer(), request)
+            val candidates = resolveExecutableCandidates(executable)
+            var lastStartError: IOException? = null
 
-            var stdoutBytes = ByteArray(0)
-            var stderrBytes = ByteArray(0)
-            var stdoutTruncated = false
+            for ((candidateIndex, executablePrefix) in candidates.withIndex()) {
+                val hasNextCandidate = candidateIndex < candidates.lastIndex
+                val command = executablePrefix + resolvedArgs
+                val pb = ProcessBuilder(command)
+                pb.directory(pluginsDir.canonicalFile)
 
-            val outThread = thread(start = true, isDaemon = true, name = "omnix-plugin-stdout") {
-                val (bytes, truncated) = readBounded(process.inputStream, maxStdoutBytes)
-                stdoutBytes = bytes
-                stdoutTruncated = truncated
-            }
-            val errThread = thread(start = true, isDaemon = true, name = "omnix-plugin-stderr") {
-                val (bytes, _) = readBounded(process.errorStream, maxStderrBytes)
-                stderrBytes = bytes
-            }
+                // Strip BackOffice secrets from child process environment
+                val env = pb.environment()
+                SENSITIVE_ENV_KEYS.forEach { env.remove(it) }
+                env["OMNIX_EVENT_NAME"] = hookName
+                env["OMNIX_HOOK_NAME"] = hookName
+                env["OMNIX_PLUGIN_ID"] = descriptor.id
+                env["OMNIX_PLUGIN_DIR"] = pluginDirAbs
+                request.outputPath?.takeIf { it.isNotBlank() }?.let { env["OMNIX_OUTPUT_PATH"] = it }
 
-            try {
-                process.outputStream.use { os ->
-                    os.write(stdinJson.toByteArray(StandardCharsets.UTF_8))
-                    os.flush()
+                val process = try {
+                    pb.start()
+                } catch (io: IOException) {
+                    lastStartError = io
+                    if (hasNextCandidate) {
+                        BackofficeLogger.warn(
+                            TAG,
+                            "Executable '${executablePrefix.joinToString(" ")}' unavailable for plugin '${descriptor.id}'; trying fallback.",
+                        )
+                        continue
+                    }
+                    throw io
                 }
-            } catch (e: Exception) {
-                BackofficeLogger.warn(TAG, "Failed writing stdin to plugin '${descriptor.id}': ${e.message}", e)
+
+                var stdoutBytes = ByteArray(0)
+                var stderrBytes = ByteArray(0)
+                var stdoutTruncated = false
+
+                val outThread = thread(start = true, isDaemon = true, name = "omnix-plugin-stdout") {
+                    val (bytes, truncated) = readBounded(process.inputStream, maxStdoutBytes)
+                    stdoutBytes = bytes
+                    stdoutTruncated = truncated
+                }
+                val errThread = thread(start = true, isDaemon = true, name = "omnix-plugin-stderr") {
+                    val (bytes, _) = readBounded(process.errorStream, maxStderrBytes)
+                    stderrBytes = bytes
+                }
+
+                try {
+                    process.outputStream.use { os ->
+                        os.write(stdinJson.toByteArray(StandardCharsets.UTF_8))
+                        os.flush()
+                    }
+                } catch (e: Exception) {
+                    BackofficeLogger.warn(TAG, "Failed writing stdin to plugin '${descriptor.id}': ${e.message}", e)
+                }
+
+                val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
+                if (!finished) {
+                    process.destroyForcibly()
+                    outThread.join(1_000)
+                    errThread.join(1_000)
+                    return@withContext Result.failure(
+                        IllegalStateException("Plugin '${descriptor.name}' timed out after ${timeoutSeconds}s."),
+                    )
+                }
+
+                outThread.join(2_000)
+                errThread.join(2_000)
+
+                if (stdoutTruncated) {
+                    return@withContext Result.failure(
+                        IllegalStateException("Plugin '${descriptor.name}' exceeded maximum stdout size ($maxStdoutBytes bytes)."),
+                    )
+                }
+
+                val stdoutText = stdoutBytes.toString(StandardCharsets.UTF_8).trim()
+                val stderrText = stderrBytes.toString(StandardCharsets.UTF_8).trim()
+                val exitCode = process.exitValue()
+
+                if (hasNextCandidate && isWindowsPythonStubFailure(stdoutText, stderrText, exitCode)) {
+                    BackofficeLogger.warn(
+                        TAG,
+                        "Executable '${executablePrefix.joinToString(" ")}' hit Windows alias/missing interpreter (exit $exitCode); trying fallback.",
+                    )
+                    continue
+                }
+
+                if (stdoutText.isBlank()) {
+                    val detail = stderrText.ifBlank { "exit code $exitCode with empty stdout" }
+                    return@withContext Result.failure(
+                        IllegalStateException("Plugin '${descriptor.name}' failed: $detail"),
+                    )
+                }
+
+                val parsed = json.decodeFromString(BackofficePluginResponse.serializer(), stdoutText)
+                if (exitCode != 0 && parsed.success) {
+                    return@withContext Result.failure(
+                        IllegalStateException(
+                            "Plugin '${descriptor.name}' exited with code $exitCode: ${stderrText.ifBlank { "non-zero exit" }}",
+                        ),
+                    )
+                }
+                return@withContext Result.success(parsed)
             }
 
-            val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
-            if (!finished) {
-                process.destroyForcibly()
-                outThread.join(1_000)
-                errThread.join(1_000)
-                return@withContext Result.failure(
-                    IllegalStateException("Plugin '${descriptor.name}' timed out after ${timeoutSeconds}s."),
-                )
-            }
-
-            outThread.join(2_000)
-            errThread.join(2_000)
-
-            if (stdoutTruncated) {
-                return@withContext Result.failure(
-                    IllegalStateException("Plugin '${descriptor.name}' exceeded maximum stdout size ($maxStdoutBytes bytes)."),
-                )
-            }
-
-            val stdoutText = stdoutBytes.toString(StandardCharsets.UTF_8).trim()
-            val stderrText = stderrBytes.toString(StandardCharsets.UTF_8).trim()
-            val exitCode = process.exitValue()
-
-            if (stdoutText.isBlank()) {
-                val detail = stderrText.ifBlank { "exit code $exitCode with empty stdout" }
-                return@withContext Result.failure(
-                    IllegalStateException("Plugin '${descriptor.name}' failed: $detail"),
-                )
-            }
-
-            val parsed = json.decodeFromString(BackofficePluginResponse.serializer(), stdoutText)
-            if (exitCode != 0 && parsed.success) {
-                return@withContext Result.failure(
-                    IllegalStateException(
-                        "Plugin '${descriptor.name}' exited with code $exitCode: ${stderrText.ifBlank { "non-zero exit" }}",
-                    ),
-                )
-            }
-            Result.success(parsed)
+            Result.failure(
+                IllegalStateException(
+                    "Failed to execute plugin '${descriptor.name}': ${lastStartError?.message ?: "no runnable executable found"}",
+                    lastStartError,
+                ),
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -292,5 +326,35 @@ class JvmLocalBackofficePluginRuntime(
             "OMNIX_REMOTE_TOKEN",
             "OMNIX_PULSE_API_KEY",
         )
+
+        internal fun isWindowsOs(osName: String = System.getProperty("os.name").orEmpty()): Boolean =
+            osName.contains("win", ignoreCase = true)
+
+        /**
+         * On Windows, `python3` is frequently missing or points to the Microsoft Store stub,
+         * while `python` or `py -3` is installed. Fall back automatically when launching `python3`.
+         */
+        internal fun resolveExecutableCandidates(
+            executable: String,
+            isWindows: Boolean = isWindowsOs(),
+        ): List<List<String>> {
+            val trimmed = executable.trim()
+            return if (isWindows && trimmed.equals("python3", ignoreCase = true)) {
+                listOf(listOf("python3"), listOf("python"), listOf("py", "-3"))
+            } else {
+                listOf(listOf(trimmed))
+            }
+        }
+
+        internal fun isWindowsPythonStubFailure(
+            stdoutText: String,
+            stderrText: String,
+            exitCode: Int,
+        ): Boolean {
+            if (stdoutText.isNotBlank() || exitCode == 0) return false
+            return exitCode == 9009 ||
+                stderrText.contains("Microsoft Store", ignoreCase = true) ||
+                stderrText.contains("Python was not found", ignoreCase = true)
+        }
     }
 }

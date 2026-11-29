@@ -69,7 +69,17 @@ class LocalBackofficeEngine(
     private val localPluginRuntime: LocalPluginExecutionRuntime? = null,
 ) : BackofficeEngine, BackofficeCloseable {
 
+    private var previousOrderCreatedListener: ((String, String, Double, String) -> Unit)? = null
+    private var installedOrderCreatedListener: ((String, String, Double, String) -> Unit)? = null
+
     override fun close() {
+        orchestrator?.let { activeOrchestrator ->
+            if (activeOrchestrator.onOrderCreated === installedOrderCreatedListener) {
+                activeOrchestrator.onOrderCreated = previousOrderCreatedListener
+            }
+        }
+        installedOrderCreatedListener = null
+        previousOrderCreatedListener = null
         pluginHookCoordinator.close()
         omnixDesktopApiClient.close()
     }
@@ -93,6 +103,24 @@ class LocalBackofficeEngine(
     internal val pluginHookCoordinator = BackofficePluginHookCoordinator(
         registry = pluginRegistry,
     )
+
+    init {
+        orchestrator?.let { activeOrchestrator ->
+            val previousListener = activeOrchestrator.onOrderCreated
+            val listener: (String, String, Double, String) -> Unit = { orderId, orderNumber, totalAmount, currency ->
+                previousListener?.invoke(orderId, orderNumber, totalAmount, currency)
+                pluginHookCoordinator.emitOrderCreated(
+                    orderId = orderId,
+                    orderNumber = orderNumber,
+                    totalAmount = totalAmount,
+                    currency = currency,
+                )
+            }
+            previousOrderCreatedListener = previousListener
+            installedOrderCreatedListener = listener
+            activeOrchestrator.onOrderCreated = listener
+        }
+    }
     private val backupAndVaultDelegate = LocalBackupAndVaultDelegate(
         repository = repository,
         apiClient = apiClient,
@@ -375,8 +403,18 @@ class LocalBackofficeEngine(
     override suspend fun getReservationForInventoryItem(inventoryItemId: String): BackofficeReservation? =
         repository.getReservationForInventoryItem(inventoryItemId)?.toDomain()
 
-    override suspend fun saveReservation(params: SaveReservationParams) =
+    override suspend fun saveReservation(params: SaveReservationParams) {
+        val isNewReservation = repository.getReservation(params.reservationId) == null
         repository.saveReservation(params)
+        if (isNewReservation) {
+            pluginHookCoordinator.emitOrderCreated(
+                orderId = params.reservationId,
+                orderNumber = params.paymentReference?.takeIf { it.isNotBlank() } ?: params.reservationId,
+                totalAmount = params.agreedPrice + params.postageAmount,
+                currency = params.currency,
+            )
+        }
+    }
 
     override suspend fun updateReservationStatus(
         reservationId: String,

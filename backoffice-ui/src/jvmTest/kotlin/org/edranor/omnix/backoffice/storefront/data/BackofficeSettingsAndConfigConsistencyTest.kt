@@ -227,15 +227,11 @@ class BackofficeSettingsAndConfigConsistencyTest {
 
     @Test
     fun testProductionSourcesContainNoHardcodedPersonalPiiOrWorkstationPaths() {
-        val forbiddenLiterals = listOf(
-            "/home/example/",
-            "14 Sample Street",
-            "Sample Lane",
-            "Example Town",
-            "EX1 1AA",
-            "S. Seller",
-            "Sample Seller",
-            "Sample Coin Shop",
+        val forbiddenPatterns = listOf(
+            "Linux home path" to Regex("""/home/[a-zA-Z0-9._-]+/"""),
+            "Windows user path" to Regex("""[A-Za-z]:\\Users\\[a-zA-Z0-9._-]+\\"""),
+            "macOS user path" to Regex("""/Users/[a-zA-Z0-9._-]+/"""),
+            "Personal email address" to Regex("""\b[a-zA-Z0-9._%+-]+@(gmail|outlook|hotmail|yahoo)\.com\b""", RegexOption.IGNORE_CASE),
         )
         val repoRoot = File(System.getProperty("user.dir") ?: ".").let { cwd ->
             if (File(cwd, "backoffice-core").exists()) cwd else cwd.parentFile
@@ -260,9 +256,9 @@ class BackofficeSettingsAndConfigConsistencyTest {
                 .forEach { file ->
                     file.readLines().forEachIndexed { idx, line ->
                         if (line.contains("Copyright (C)")) return@forEachIndexed
-                        for (literal in forbiddenLiterals) {
-                            if (line.contains(literal, ignoreCase = true)) {
-                                violations.add("${file.name}:${idx + 1} contains '$literal'")
+                        for ((label, regex) in forbiddenPatterns) {
+                            if (regex.containsMatchIn(line)) {
+                                violations.add("${file.name}:${idx + 1} matches $label")
                             }
                         }
                     }

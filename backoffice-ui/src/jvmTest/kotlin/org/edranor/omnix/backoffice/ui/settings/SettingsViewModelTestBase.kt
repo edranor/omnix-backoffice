@@ -92,7 +92,7 @@ open class SettingsViewModelTestBase {
             val resp = if (exchange.requestMethod == "PUT" && reqBytes.isNotEmpty()) {
                 String(reqBytes)
             } else {
-                """{"storeName":"Sample Coin Shop","tagline":"Affordable Coins and More","currency":"GBP"}"""
+                """{"storeName":"Sample Coin Shop","tagline":"Quality Collectible Coins","currency":"GBP"}"""
             }
             exchange.sendResponseHeaders(200, resp.toByteArray().size.toLong())
             exchange.responseBody.write(resp.toByteArray())

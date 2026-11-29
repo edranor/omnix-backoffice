@@ -385,21 +385,17 @@ class SqliteWarehouseGatewayTest : SqliteWarehouseGatewayTestBase() {
 
     @Test
     fun testRealCoinsDatabaseIfPresent() = runTest {
-        val userCoinsDb = File("/home/example/Documents/Omnix/Data/Databases/coins.db")
+        val dbPath = System.getenv("OMNIX_TEST_REAL_COINS_DB")?.takeIf { it.isNotBlank() } ?: return@runTest
+        val userCoinsDb = File(dbPath)
         if (userCoinsDb.exists()) {
             val realGateway = SqliteWarehouseGateway(
                 explicitDatabasePath = userCoinsDb.absolutePath,
                 sellingEnabledProvider = { true },
             )
-            assertTrue(realGateway.isAvailable(), "Real coins.db must be available when selling enabled")
-            assertEquals(listOf("coins.db"), realGateway.getResolvedDatabaseNames())
+            assertTrue(realGateway.isAvailable(), "Configured real warehouse DB must be available when selling enabled")
+            assertEquals(listOf(userCoinsDb.name), realGateway.getResolvedDatabaseNames())
             val items = realGateway.getItemsForSale()
-            assertNotNull(items, "coins.db should query items for sale without error")
-
-            val item13303 = realGateway.getItemById("inv_522aa9ae-8a23-4f05-a827-c62a119a0c73")
-            if (item13303 != null) {
-                assertEquals("Store Coin Stock", item13303.storageLocation)
-            }
+            assertNotNull(items, "Real warehouse DB should query items for sale without error")
         }
     }
 

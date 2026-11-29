@@ -60,6 +60,7 @@ class StorefrontSyncOrchestrator(
     @Volatile
     private var hasReconciledThisSession: Boolean = false
     var onNotification: ((StorefrontNotification) -> Unit)? = null
+    var onOrderCreated: ((orderId: String, orderNumber: String, totalAmount: Double, currency: String) -> Unit)? = null
     private val _syncGeneration = kotlinx.coroutines.flow.MutableStateFlow(0L)
     val syncGeneration: kotlinx.coroutines.flow.StateFlow<Long> = _syncGeneration
     private val _syncProgress = kotlinx.coroutines.flow.MutableStateFlow(SyncProgressState())
@@ -96,6 +97,7 @@ class StorefrontSyncOrchestrator(
         json = json,
         syncGeneration = _syncGeneration,
         onNotification = { onNotification },
+        onOrderCreated = { onOrderCreated },
         lifecycleCoordinator = lifecycleCoordinator,
     )
 

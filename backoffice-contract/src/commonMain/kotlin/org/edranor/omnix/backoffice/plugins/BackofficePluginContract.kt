@@ -26,7 +26,7 @@ import org.edranor.omnix.backoffice.storefront.domain.PluginConfigFieldSchema
 
 /**
  * Protocol version and standard action identifiers for Omnix BackOffice plugins.
- * See `PLUGIN_CONTRACT.md` in the project root for the full specification.
+ * See `docs/PLUGIN_CONTRACT.md` for the full specification.
  */
 object BackofficePluginProtocol {
     const val CURRENT_VERSION: Int = 1

@@ -29,9 +29,14 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.edranor.omnix.backoffice.database.BackofficeDatabase
+import org.edranor.omnix.backoffice.storefront.StorefrontSyncOrchestratorTestBase.FakeWarehouseGateway
 import org.edranor.omnix.backoffice.storefront.data.BackofficeRepository
+import org.edranor.omnix.backoffice.storefront.data.SaveReservationParams
+import org.edranor.omnix.backoffice.storefront.data.StorefrontApiClient
+import org.edranor.omnix.backoffice.storefront.domain.LocalBackofficeEngine
 import org.junit.Before
 import org.junit.Test
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -39,7 +44,7 @@ import kotlin.test.assertTrue
 class CustomPluginAndHookCoordinatorTest {
 
     private lateinit var repository: BackofficeRepository
-    private val capturedRequests = mutableListOf<Pair<BackofficePluginDescriptor, BackofficePluginRequest>>()
+    private val capturedRequests = CopyOnWriteArrayList<Pair<BackofficePluginDescriptor, BackofficePluginRequest>>()
 
     private val fakeLocalRuntime = object : LocalPluginExecutionRuntime {
         override fun loadBundledDescriptors(): List<BackofficePluginDescriptor> = emptyList()
@@ -171,6 +176,94 @@ class CustomPluginAndHookCoordinatorTest {
             assertEquals("ord-2", paidEvt["orderId"]?.jsonPrimitive?.content)
         } finally {
             coordinator.close()
+        }
+    }
+
+    @Test
+    fun `windows python3 executable resolves fallback candidates and detects store stub failures`() {
+        assertEquals(
+            listOf(listOf("python3"), listOf("python"), listOf("py", "-3")),
+            JvmLocalBackofficePluginRuntime.resolveExecutableCandidates("python3", isWindows = true),
+        )
+        assertEquals(
+            listOf(listOf("python3")),
+            JvmLocalBackofficePluginRuntime.resolveExecutableCandidates("python3", isWindows = false),
+        )
+        assertEquals(
+            listOf(listOf("node")),
+            JvmLocalBackofficePluginRuntime.resolveExecutableCandidates("node", isWindows = true),
+        )
+
+        assertTrue(
+            JvmLocalBackofficePluginRuntime.isWindowsPythonStubFailure(
+                stdoutText = "",
+                stderrText = "Python was not found; run without arguments to install from the Microsoft Store",
+                exitCode = 9009,
+            ),
+        )
+        assertFalse(
+            JvmLocalBackofficePluginRuntime.isWindowsPythonStubFailure(
+                stdoutText = "{\"success\":true}",
+                stderrText = "",
+                exitCode = 0,
+            ),
+        )
+    }
+
+    @Test
+    fun `saveReservation emits ON_ORDER_CREATED only for newly created reservations`() = runTest {
+        val engine = LocalBackofficeEngine(
+            repository = repository,
+            apiClient = StorefrontApiClient(),
+            warehouseGateway = FakeWarehouseGateway(),
+            localPluginRuntime = fakeLocalRuntime,
+        )
+        try {
+            engine.registerCustomBackofficePlugin(
+                BackofficePluginDescriptor(
+                    id = "custom:on-order-created",
+                    name = "Order Created Hook",
+                    hook = BackofficePluginHook.ON_ORDER_CREATED,
+                    executable = "python3",
+                    isEnabled = true,
+                ),
+            ).getOrThrow()
+
+            val params = SaveReservationParams(
+                reservationId = "res-new-1",
+                inventoryItemId = "item-1",
+                storefrontListingId = null,
+                sku = "COIN-10001",
+                itemTitle = "1901 Florin",
+                buyerName = "Alice",
+                buyerEmail = "alice@example.com",
+                buyerPostalAddress = "1 High St",
+                agreedPrice = 50.0,
+                postageAmount = 5.0,
+                currency = "GBP",
+                paymentReference = "ORD-500",
+                reservedAt = "2026-11-29T10:00:00",
+                holdExpiresAt = "2026-12-13T23:59:59",
+            )
+
+            engine.saveReservation(params)
+            // Poll briefly for debounced coordinator dispatch on background dispatcher
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (capturedRequests.none { it.first.id == "custom:on-order-created" } && System.currentTimeMillis() < deadline) {
+                Thread.sleep(50)
+            }
+            val createdCalls = capturedRequests.filter { it.first.id == "custom:on-order-created" }
+            assertEquals(1, createdCalls.size)
+            val evt = (createdCalls[0].second.payload as JsonObject)["event"]!!.jsonObject
+            assertEquals("res-new-1", evt["orderId"]?.jsonPrimitive?.content)
+            assertEquals("ORD-500", evt["orderNumber"]?.jsonPrimitive?.content)
+
+            // Updating the existing reservation should not re-emit ON_ORDER_CREATED (wait past 1.5s debounce)
+            engine.saveReservation(params.copy(notes = "Updated note"))
+            Thread.sleep(1_700)
+            assertEquals(1, capturedRequests.count { it.first.id == "custom:on-order-created" })
+        } finally {
+            engine.close()
         }
     }
 }
